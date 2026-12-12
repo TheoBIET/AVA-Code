@@ -899,86 +899,6 @@ textarea {
   }
 }
 
-/* Pets: a Codex spritesheet has 8 columns of frames and a row per animation (11 rows in v2 sheets); each animation
-   steps along its row. --w and --h are the frame's size on screen (components/pets/PetSprite.tsx). */
-@keyframes pet-idle {
-  from {
-    background-position: 0 calc(var(--h) * -0);
-  }
-  to {
-    background-position: calc(var(--w) * -6) calc(var(--h) * -0);
-  }
-}
-@keyframes pet-running-right {
-  from {
-    background-position: 0 calc(var(--h) * -1);
-  }
-  to {
-    background-position: calc(var(--w) * -8) calc(var(--h) * -1);
-  }
-}
-@keyframes pet-running-left {
-  from {
-    background-position: 0 calc(var(--h) * -2);
-  }
-  to {
-    background-position: calc(var(--w) * -8) calc(var(--h) * -2);
-  }
-}
-@keyframes pet-waving {
-  from {
-    background-position: 0 calc(var(--h) * -3);
-  }
-  to {
-    background-position: calc(var(--w) * -4) calc(var(--h) * -3);
-  }
-}
-@keyframes pet-jumping {
-  from {
-    background-position: 0 calc(var(--h) * -4);
-  }
-  to {
-    background-position: calc(var(--w) * -5) calc(var(--h) * -4);
-  }
-}
-@keyframes pet-failed {
-  from {
-    background-position: 0 calc(var(--h) * -5);
-  }
-  to {
-    background-position: calc(var(--w) * -8) calc(var(--h) * -5);
-  }
-}
-@keyframes pet-waiting {
-  from {
-    background-position: 0 calc(var(--h) * -6);
-  }
-  to {
-    background-position: calc(var(--w) * -6) calc(var(--h) * -6);
-  }
-}
-@keyframes pet-running {
-  from {
-    background-position: 0 calc(var(--h) * -7);
-  }
-  to {
-    background-position: calc(var(--w) * -6) calc(var(--h) * -7);
-  }
-}
-@keyframes pet-review {
-  from {
-    background-position: 0 calc(var(--h) * -8);
-  }
-  to {
-    background-position: calc(var(--w) * -6) calc(var(--h) * -8);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .pet-sprite {
-    animation: none !important;
-  }
-}
-
 /* The room's sleeping pets dream: a "z" that rises and fades. */
 @keyframes room-z {
   0% {
@@ -1031,20 +951,207 @@ textarea {
 }
 
 /*
- * AVA, the mascot (components/AvaBot.tsx). Its soft glow is the drawing's own violet, blurred under the body and a
- * little below it, as in the designer's art. The eyes follow the pointer through `--ava-eye-x` and `--ava-eye-y`, set
- * by the component; the animation's eye layers carry the `ava-eye` class.
+ * AVA alive (components/ava/AvaRig.tsx): it breathes, a soft squash and stretch on its feet, slower and deeper asleep;
+ * the z's, hearts and stars it gives off float up and fade. The rest of its moves are springs written by the rig.
  */
-.ava-bot::before {
-  content: '';
-  position: absolute;
-  inset: 32% 13% 0;
-  border-radius: 50%;
-  background: #6a5efa;
-  opacity: 0.32;
-  filter: blur(calc(var(--ava-size, 48px) * 0.08));
+.ava-breathe {
+  transform-origin: 50% 89%;
+  animation: ava-breathe 3.4s ease-in-out infinite;
 }
-.ava-bot .ava-eye {
-  translate: var(--ava-eye-x, 0px) var(--ava-eye-y, 0px);
-  transition: translate 220ms var(--ease-out-soft);
+.ava-breathe[data-asleep] {
+  animation-duration: 5.6s;
+  --ava-breath: 0.035;
+}
+@keyframes ava-breathe {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(calc(1 - var(--ava-breath, 0.022) * 0.5), calc(1 + var(--ava-breath, 0.022)));
+  }
+}
+.ava-float {
+  animation: ava-float 1.9s var(--ease-out-soft) forwards;
+}
+@keyframes ava-float {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 0) scale(0.6);
+  }
+  18% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--ava-dx, 0px)), calc(var(--ava-rise, 40px) * -1)) scale(1.1);
+  }
+}
+
+/*
+ * AVA's poses: what it does while it is in a state, on a layer of its own under the springs' transform (so a hop and a
+ * pose add up). The prop it holds (a laptop, a book) has a few of its own. All of them stop under reduced motion.
+ */
+.ava-pose {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 89%;
+}
+.ava-pose-droop {
+  animation: ava-droop 5s ease-in-out infinite;
+}
+.ava-pose-sob {
+  animation: ava-sob 0.62s ease-in-out infinite;
+}
+.ava-pose-typing {
+  animation: ava-typing 0.42s ease-in-out infinite;
+}
+.ava-pose-sway {
+  animation: ava-sway 2.6s ease-in-out infinite;
+}
+.ava-pose-shake {
+  animation: ava-shake 2.8s ease-in-out infinite;
+}
+.ava-pose-lean {
+  transform: rotate(var(--ava-lean, 0deg));
+}
+.ava-prop {
+  position: absolute;
+  inset: 0;
+  transform-origin: 62% 70%;
+}
+.ava-prop-typing {
+  animation: ava-prop-typing 0.42s ease-in-out infinite;
+}
+.ava-prop-page {
+  animation: ava-prop-page 6s ease-in-out infinite;
+}
+.ava-prop-up {
+  animation: ava-prop-up 2.4s ease-in-out infinite;
+}
+@keyframes ava-droop {
+  0%,
+  100% {
+    transform: translateY(3%) scale(1.03, 0.94) rotate(-1.5deg);
+  }
+  50% {
+    transform: translateY(3.6%) scale(1.04, 0.93) rotate(1.5deg);
+  }
+}
+@keyframes ava-sob {
+  0%,
+  100% {
+    transform: translateY(2.5%) scale(1.02, 0.95) rotate(-1.6deg);
+  }
+  50% {
+    transform: translateY(1.4%) scale(1.01, 0.97) rotate(1.6deg);
+  }
+}
+@keyframes ava-typing {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-0.9%) rotate(0.5deg);
+  }
+}
+@keyframes ava-sway {
+  0%,
+  100% {
+    transform: rotate(-2.2deg);
+  }
+  50% {
+    transform: rotate(2.2deg);
+  }
+}
+@keyframes ava-shake {
+  0%,
+  60%,
+  100% {
+    transform: translateX(0) rotate(0);
+  }
+  64%,
+  72%,
+  80% {
+    transform: translateX(-2.4%) rotate(-2.2deg);
+  }
+  68%,
+  76%,
+  84% {
+    transform: translateX(2.4%) rotate(2.2deg);
+  }
+}
+@keyframes ava-prop-typing {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-1.6%) rotate(-0.8deg);
+  }
+}
+@keyframes ava-prop-page {
+  0%,
+  78%,
+  100% {
+    transform: none;
+  }
+  84% {
+    transform: scale(0.94, 1) rotate(-2deg);
+  }
+  90% {
+    transform: scale(1.02, 1) rotate(1deg);
+  }
+}
+@keyframes ava-prop-up {
+  0%,
+  100% {
+    transform: translateY(-9%) rotate(-5deg);
+  }
+  50% {
+    transform: translateY(-11%) rotate(-3deg);
+  }
+}
+/* The little drops and signs that go with a state. */
+.ava-drop {
+  position: absolute;
+  border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%;
+  background: var(--color-accent);
+  opacity: 0;
+  animation: ava-drop 1.5s ease-in infinite;
+}
+@keyframes ava-drop {
+  0% {
+    opacity: 0;
+    transform: translateY(0) scale(0.5);
+  }
+  15% {
+    opacity: 0.95;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(calc(var(--ava-fall, 14px))) scale(0.9);
+  }
+}
+.ava-sign {
+  position: absolute;
+  animation: ava-sign-in 260ms var(--ease-out-soft) backwards;
+}
+@keyframes ava-sign-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.7);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ava-breathe,
+  .ava-float,
+  .ava-pose,
+  .ava-prop,
+  .ava-drop,
+  .ava-sign {
+    animation: none;
+  }
 }

@@ -5,13 +5,13 @@ import { useEffect, useState } from 'react';
 import { FILE_MANAGER } from '@/lib/platform';
 
 import { CommandPalette, type PaletteMode } from './components/CommandPalette';
+import { CompanionOverlay } from './components/companion/CompanionOverlay';
 import { DictationIndicator } from './components/DictationIndicator';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomeView } from './components/HomeView';
 import { LaunchUpdate } from './components/LaunchUpdate';
 import { NewProjectDialog, type NewProjectKind } from './components/NewProjectDialog';
 import { type MenuItem, useOverlay } from './components/Overlay';
-import { CompanionOverlay } from './components/pets/CompanionOverlay';
 import { ProfileView } from './components/profile/ProfileView';
 import { projectColor } from './components/ProjectBanner';
 import { toProjectTab } from './components/projectTabs';
@@ -27,10 +27,11 @@ import { Toaster } from './components/Toaster';
 import { type Project, api } from './lib/api';
 import { zoom } from './lib/appearance';
 import { type CommandId, requestOpenFile, runCommand, useCommand, useShortcuts } from './lib/commands';
+import { OPEN_COMPANION } from './lib/companion';
 import { toggleDictation } from './lib/dictation';
 import { OPEN_PROJECT_INTEGRATIONS } from './lib/integrations';
+import { dismissLaunch, useRememberLaunch } from './lib/launch';
 import { MEMBER_RUN_EVENT, type MemberRun, queueRun } from './lib/memberRuns';
-import { OPEN_COMPANION } from './lib/pets';
 import { reportActivity, usePresence } from './lib/presence';
 import { requestProject } from './lib/projectRequest';
 import { discardEverywhere, quitApp, saveEverywhere, unsavedEverywhere } from './lib/unsaved';
@@ -95,6 +96,13 @@ export function App() {
   }, [selectedId, home, profile, projectTab]);
 
   const { confirm, choose } = useOverlay();
+
+  // AVA's launch screen fades once there is something to show, and remembers this AVA for the next launch.
+  const loaded = projects !== null;
+  useEffect(() => {
+    if (loaded) dismissLaunch();
+  }, [loaded]);
+  useRememberLaunch();
 
   // The companion's overlay and status bar open its settings from anywhere.
   useEffect(() => {
@@ -378,6 +386,7 @@ export function App() {
           project={shownProject}
           tab={projectTab}
           onTab={(tab) => shownProject && openProject(shownProject.id, tab)}
+          onViews={(layout) => shownProject && void actions.setProjectTabs(shownProject.id, layout)}
           agents={agents}
           onNewSession={() => {
             if (!selected) {
@@ -484,6 +493,7 @@ export function App() {
           current={selected}
           onOpenProject={(id) => openProject(id)}
           onOpenTask={(id) => openProject(id, 'tasks')}
+          onOpenView={(tab) => selected && openProject(selected.id, tab)}
           onOpenFile={(path, line) => {
             if (!selected) return;
             openProject(selected.id, 'code');

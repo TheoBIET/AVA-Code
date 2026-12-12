@@ -58,7 +58,14 @@ export const TASK_TYPES: { id: TaskType; label: string }[] = [
 ];
 
 /**
- * A bot as its avatar and its mark read it. `emoji` shows when its avatar is `emoji`; `avatar` is `<style>:<seed>` for
- * a drawn face (`botFaces.tsx`), a `data:image/…` URL, or `emoji`; `color` is one of the cover colours.
+ * A bot as its avatar and its mark read it. `emoji` shows when its avatar is `emoji`; `avatar` is a
+ * `data:image/…` URL for a picture; anything else is its AVA (`ava`, drawn by the app) or, in the console, a face
+ * made from a seed (`<style>:<seed>`, `botFaces.tsx`); `color` is one of the cover colours.
  */
-export type BotLook = { id: string; name: string; emoji: string; color: string; avatar?: string };
+export type BotLook = { id: string; name: string; emoji: string; color: string; avatar?: string; ava?: AvaLook | null };
+
+/** What an agent is doing, as a mark shows it (`AgentMark`'s state): the app draws its AVA to match. */
+export type AvaActivity = 'working' | 'waiting' | 'done' | 'stopped' | 'idle';
+
+/** An AVA as the 3D kit's parts, by their ids in its manifest: what a bot or the companion is drawn from. */
+export type AvaLook = { body: string; eyes: string; accessories: string[] };

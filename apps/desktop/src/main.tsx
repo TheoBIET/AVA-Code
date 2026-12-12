@@ -2,12 +2,14 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { App } from './App';
+import { BotAvaProvider } from './components/ava/BotAva';
+import { CompanionWindow } from './components/companion/CompanionWindow';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OverlayProvider } from './components/Overlay';
-import { CompanionWindow } from './components/pets/CompanionWindow';
 import { logUiError } from './lib/api';
 import { applyAppearance, watchSettings } from './lib/appearance';
 import { guardExternalLinks } from './lib/externalLinks';
+import { dismissLaunch } from './lib/launch';
 
 import './styles.css';
 
@@ -32,12 +34,11 @@ window.addEventListener('unhandledrejection', (event) => {
 const root = document.getElementById('root');
 if (!root) throw new Error('missing #root element');
 
-// The desktop pet's transparent window loads the same page: it draws only the pet, on nothing.
+// The desktop companion's transparent window loads the same page: it draws only the companion, on nothing
+// (index.html leaves its ground out).
 const companion = new URLSearchParams(window.location.search).get('window') === 'companion';
-if (companion) {
-  document.documentElement.style.background = 'transparent';
-  document.body.style.background = 'transparent';
-}
+// The launch screen goes once the app has its projects (`App`), or after a while whatever happens.
+window.setTimeout(dismissLaunch, 8000);
 
 createRoot(root).render(
   <StrictMode>
@@ -45,9 +46,11 @@ createRoot(root).render(
       {companion ? (
         <CompanionWindow />
       ) : (
-        <OverlayProvider>
-          <App />
-        </OverlayProvider>
+        <BotAvaProvider>
+          <OverlayProvider>
+            <App />
+          </OverlayProvider>
+        </BotAvaProvider>
       )}
     </ErrorBoundary>
   </StrictMode>,

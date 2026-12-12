@@ -288,9 +288,20 @@ pub struct NewTask {
     pub(crate) priority: Option<Priority>,
     #[serde(default)]
     pub(crate) version: Option<String>,
+    /// The creation dialog sends the whole task at once.
+    #[serde(default)]
+    pub(crate) description: Option<String>,
     /// Its own tags; a sub-task given none takes its parent's.
     #[serde(default)]
     pub(crate) tags: Vec<String>,
+    /// Ids no one in the project has are dropped.
+    #[serde(default)]
+    pub(crate) assignees: Vec<String>,
+    #[serde(default)]
+    pub(crate) size: Option<Size>,
+    /// A time estimate in minutes, from an older page: read as a size.
+    #[serde(default)]
+    pub(crate) estimate_minutes: Option<u32>,
     /// Who takes it when it starts in progress: `you` when none (see `staff`).
     #[serde(skip)]
     pub(crate) starter: Option<String>,
@@ -497,13 +508,13 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
         }
     }
     let status = task.status.unwrap_or_default();
-    let mut assignees = Vec::new();
+    let mut assignees = known_assignees(project, task.assignees);
     staff(status, &mut assignees, &starter(project, task.starter));
     project.tasks.push(Task {
         extra: Default::default(),
         id: Uuid::new_v4().to_string(),
         title,
-        description: String::new(),
+        description: task.description.unwrap_or_default(),
         status,
         kind: task.kind.unwrap_or_default(),
         service_id: service_ids.first().cloned(),
@@ -521,7 +532,9 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
         assignees,
         assignee: None,
         github_people: Vec::new(),
-        size: None,
+        size: task
+            .size
+            .or_else(|| task.estimate_minutes.filter(|m| *m > 0).map(Size::of_minutes)),
         minutes: None,
         points: None,
         number: {
@@ -1545,6 +1558,7 @@ mod tests {
             kind: None,
             tags: Vec::new(),
             starter: None,
+            ..Default::default()
         };
         create(project, task, 1, YOU)?;
         Ok(project.tasks.last().unwrap().id.clone())
@@ -1563,6 +1577,26 @@ mod tests {
         assert_eq!(p.tasks[2].service_id.as_deref(), Some("api"));
         assert!(add(&mut p, "Too deep", Some(&subsub), None).is_err());
         assert!(add(&mut p, "Unknown service", None, Some("nope")).is_err());
+    }
+
+    #[test]
+    fn a_task_can_be_created_with_all_its_fields_at_once() {
+        let mut p = project();
+        let task = NewTask {
+            title: "Whole".into(),
+            description: Some("Why".into()),
+            tags: vec!["#ui".into(), "UI".into()],
+            assignees: vec![YOU.into(), "nobody".into()],
+            estimate_minutes: Some(90),
+            ..Default::default()
+        };
+        create(&mut p, task, 1, YOU).unwrap();
+        let t = &p.tasks[0];
+        assert_eq!((t.description.as_str(), t.size), ("Why", Some(Size::of_minutes(90))));
+        assert_eq!(
+            (t.tags.as_slice(), t.assignees.as_slice()),
+            (&["ui".to_owned()][..], &[YOU.to_owned()][..])
+        );
     }
 
     #[test]

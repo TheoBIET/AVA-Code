@@ -31,9 +31,9 @@ pub struct Data {
     /// The global bots and every project's messages.
     #[serde(default)]
     pub workforce: crate::bots::Workforce,
-    /// The companion: its pet, the favourites agents draw theirs from, and the time spent together.
+    /// The companion: its AVA and the time spent together.
     #[serde(default)]
-    pub companion: crate::pets::Companion,
+    pub companion: crate::companion::Companion,
     /// The integrations connected for every project; each project has its own as well.
     #[serde(default)]
     pub integrations: Vec<crate::integrations::Integration>,
@@ -166,10 +166,26 @@ pub struct Project {
     /// The Cloudflare zone picked in its Cloudflare tab; `None` matches one from its website.
     #[serde(default)]
     pub cloudflare_zone_id: Option<String>,
+    /// The order of its views in the sidebar and the ones hidden; `None` is the default, which follows what the
+    /// project has (Railway and Cloudflare show once it has one).
+    #[serde(default)]
+    pub tab_layout: Option<TabLayout>,
     /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
     /// never drops them.
     #[serde(flatten)]
     pub extra: Unknown,
+}
+
+/// The views of a project (or of Home) as its user arranged them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabLayout {
+    /// View ids, first to last.
+    #[serde(default)]
+    pub order: Vec<String>,
+    /// View ids left out of the sidebar.
+    #[serde(default)]
+    pub hidden: Vec<String>,
 }
 
 /// A GitHub organization or user account a project follows. Nothing comes in on its own: its repositories are offered.
@@ -490,6 +506,7 @@ mod tests {
                     repo_focus: None,
                     parent_folder: false,
                     cloudflare_zone_id: None,
+                    tab_layout: None,
                 });
                 Ok(())
             })

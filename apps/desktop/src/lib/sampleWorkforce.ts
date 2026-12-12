@@ -15,8 +15,8 @@ function bot(id: string, name: string, role: string, emoji: string, color: strin
     name,
     role,
     emoji,
-    // Every bot has a face, as AVA gives one to a bot that has none.
-    avatar: `bot:${id}`,
+    // Every bot is an AVA, the one its id gives it unless it has its own (`ava`).
+    avatar: 'ava',
     color,
     description: '',
     instructions: '',
@@ -31,7 +31,7 @@ function bot(id: string, name: string, role: string, emoji: string, color: strin
 export function sampleBots(): Bot[] {
   return [
     bot('bot-dev', 'Developer', 'Fullstack developer', '🛠️', 'blue', {
-      avatar: 'bot:halden-dev',
+      ava: { body: 'body-blue', eyes: 'eyes-original', accessories: ['acc-gaming-headset', 'acc-hoodie-zip'] },
       description: 'Ships small, tested changes and says what is left.',
       instructions:
         '- Read the task and the code around it before changing anything.\n- Small, focused changes with tests; run the checks before saying it is done.',
@@ -40,16 +40,17 @@ export function sampleBots(): Bot[] {
     bot('bot-review', 'Code Reviewer', 'Reviews changes before they merge', '🔍', 'yellow', {
       instructions:
         '- Real problems first: bugs, regressions, missing tests. No style nits.\n- Change nothing yourself.',
-      avatar: 'face:mira',
+      ava: { body: 'body-lavender', eyes: 'eyes-determined', accessories: ['acc-square-glasses', 'acc-button-shirt'] },
       skills: ['code review', 'security', 'testing'],
       runtimes: ['codex', 'claude'],
     }),
     bot('bot-qa', 'QA Engineer', 'Tests what was built', '🧪', 'green', {
       instructions: '- Try the change as a shopper would, then the edge cases.\n- A failing test for each bug found.',
-      avatar: 'pixel:qa-halden',
+      ava: { body: 'body-mint', eyes: 'eyes-happy', accessories: ['acc-hard-hat'] },
       skills: ['Playwright', 'testing', 'bug reports'],
     }),
     bot('bot-arch', 'Architect', 'Designs before building', '📐', 'purple', {
+      ava: { body: 'body-graphite', eyes: 'eyes-original', accessories: ['acc-monocle', 'acc-tie'] },
       skills: ['architecture', 'planning'],
     }),
   ];
@@ -87,7 +88,7 @@ export function withTeams(projects: Project[]): Project[] {
         bots: [
           bot('bot-payments', 'Payments Specialist', 'Stripe, refunds and taxes', '💳', 'teal', {
             instructions: '- Every money flow has an idempotency key.\n- Test with the test cards of each bank flow.',
-            avatar: 'shapes:payments',
+            ava: { body: 'body-gold', eyes: 'eyes-wink', accessories: ['acc-cap'] },
             skills: ['Stripe', 'payments', 'taxes'],
             runtimes: ['claude'],
           }),

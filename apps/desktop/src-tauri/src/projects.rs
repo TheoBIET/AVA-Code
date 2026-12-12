@@ -78,6 +78,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             repo_focus: None,
             parent_folder: false,
             cloudflare_zone_id: None,
+            tab_layout: None,
         };
         let id = project.id.clone();
         d.projects.push(project);
@@ -308,6 +309,20 @@ pub fn set_project_logo(
     store.write(|d| {
         let project = find(d, &project_id)?;
         project.logo = logo;
+        Ok(project.clone())
+    })
+}
+
+/// Saves how the project's views are arranged; `None` goes back to the default.
+#[tauri::command]
+pub fn set_project_tabs(
+    store: State<'_, Store>,
+    project_id: String,
+    layout: Option<crate::store::TabLayout>,
+) -> Result<Project> {
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        project.tab_layout = layout;
         Ok(project.clone())
     })
 }

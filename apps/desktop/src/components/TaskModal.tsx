@@ -411,7 +411,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
 }
 
 /** A row of the properties column: a label above its value. */
-function Property({ label, children }: { label: string; children: ReactNode }) {
+export function Property({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-0.5 rounded-md px-2 py-1.5">
       <span className="text-xs text-faint">{label}</span>
@@ -421,7 +421,7 @@ function Property({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** A select that reads as plain text until hovered. */
-function PropertySelect({
+export function PropertySelect({
   label,
   value,
   empty = false,

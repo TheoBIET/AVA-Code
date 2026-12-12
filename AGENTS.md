@@ -55,9 +55,11 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   (whisper.cpp through Homebrew, models in the app data dir), `format.rs`: Format Document with the project's own formatter, `scm.rs`: the Source control view (stage,
   discard, diffs, commit, branches, sync), `lsp.rs`: language servers for the Code tab (relayed to `lib/lsp.ts`),
   `editorconfig.rs`: `.editorconfig` for a file, `watch.rs`: the open folder's changes on disk, `scripts.rs`: the Run view (package.json scripts, Cargo, Makefile, justfile, Deno, `.vscode/tasks.json`), `updates.rs`: AVA's own updates (stable or experimental
-  channel) and its GitHub releases as patch notes), `pets.rs`: the companion (Codex-format pets from `~/.codex/pets`
-  and petdex.dev's catalogue, favourites, a pet per agent and session, time spent with the companion). Team's Room (`components/room/`, three.js, its own chunk) shows a project's
-  agents' pets in a 3D office, in the room that matches their last event (`lib/room.ts`).
+  channel) and its GitHub releases as patch notes), `companion.rs`: the companion (AVA: the app icon's or one of its own,
+  the desktop window it roams, time spent with it). Every agent has an AVA too: a bot's `ava` recipe, or one its id
+  gives it (`seededAva`); `components/ava/` draws them (`AvaPet`, the animated `AvaRig`, `lib/avaState.ts` for its states).
+  Team's Room (`components/room/`, three.js, its own chunk) shows a project's agents' AVAs in a 3D office, in the room
+  that matches their last event (`lib/room.ts`).
 - Commands and shortcuts live in one table, `lib/commands.ts` (⌘K palette, keybindings); appearance (themes, fonts,
   zoom) in `lib/appearance.ts`, read from `settings.json`; file icons from Material Icon Theme in `lib/fileIcons.ts`.
 - `PRODUCT.md`: what the product is and what the MVP covers. Read it before proposing a feature.

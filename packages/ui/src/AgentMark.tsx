@@ -93,7 +93,7 @@ export function AgentMark({
   let face;
   let badge = null;
   if (bot) {
-    face = <BotAvatar bot={bot} size={size} />;
+    face = <BotAvatar bot={bot} size={size} activity={state} />;
     // The provider in a small round badge, its ring in the state's colour; too small for a logo, the dot alone.
     if (kind && size >= 22) {
       const badgeSize = Math.max(14, Math.round(size * 0.44));

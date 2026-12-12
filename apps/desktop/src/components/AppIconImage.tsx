@@ -31,6 +31,33 @@ export function AvaIconImage({ recipe, className = '' }: { recipe: AvaRecipe; cl
   );
 }
 
+/** A square window on the kit's 1024 canvas: its centre and side, as fractions of the canvas. */
+export type Crop = { x: number; y: number; size: number };
+
+/**
+ * Pictures of the kit (aligned layers on one canvas, bottom to top) cut to a `crop`, to show a part on its own: the
+ * face, a hat, a ground. The layers sit on the canvas itself, without the macOS margin an icon has.
+ */
+export function CropImage({ layers, crop, className = '' }: { layers: string[]; crop: Crop; className?: string }) {
+  const { x, y, size } = crop;
+  return (
+    <span aria-hidden="true" className={`relative block shrink-0 overflow-hidden ${className}`}>
+      <span
+        className="absolute block aspect-square"
+        style={{
+          width: `${100 / size}%`,
+          left: `${(-(x - size / 2) / size) * 100}%`,
+          top: `${(-(y - size / 2) / size) * 100}%`,
+        }}
+      >
+        {layers.map((url) => (
+          <img key={url} src={url} alt="" draggable={false} className="absolute inset-0 size-full max-w-none" />
+        ))}
+      </span>
+    </span>
+  );
+}
+
 /** The icon a choice names, put together from the kit. */
 export function ChoiceImage({ choice, className = '' }: { choice: AppIconChoice; className?: string }) {
   return <AvaIconImage recipe={avaRecipeOf(choice)} className={className} />;
@@ -62,7 +89,7 @@ export function IconChoice({
   children: ReactNode;
 }) {
   return (
-    <div className="group relative w-[72px]">
+    <div className="group relative mx-auto w-[72px]">
       <button
         type="button"
         role={checkbox ? 'checkbox' : 'radio'}

@@ -20,6 +20,32 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.6.0-exp.6 (2026-12-12)
+
+- **AVA pets**: every agent has its own AVA, dressed from the 3D kit in its Team page (an AVA tab with Customize and Another, or an uploaded image). One not dressed yet gets a look of its own that stays. The Codex pets, Petdex and the Face and Emoji avatars are gone.
+- **16 states**: idle, walking, jumping, waving, happy, sad, crying, coding (laptop), reading (book), thinking, needs you, review, failed, sleeping, celebrating; each AVA follows what its agent does, in Team, on the board, in chat, on Home and in the Room (coding at the desks, reading in the library, sleeping in the dormitory).
+- **The companion is AVA**: your app icon's AVA (or one of its own in Settings › Companion) walks along the bottom, sits, naps, can be picked up and dropped, and follows your agents' mood. Settings › Companion shows every state and each agent's AVA.
+- **Launch screen**: AVA alive, without the white background.
+
+## 0.6.0-exp.5 (2026-12-12)
+
+- **Settings use their width**: every page fills the wider dialog, its sections side by side when there is room (General, Sessions, Editor, AI completion, Terminal, Git, Browser, Simulator, Dictation, Discord…), one column when the window is small.
+- **The views fill the sidebar again**: since exp.4 the rows of a project's views had shrunk to their text.
+- **No orchestrator opening by itself**: opening a project no longer starts an orchestrator session on main (the setting is gone).
+- **Agents to resume are the ones you left**: AVA kept offering agents of projects you had not opened since, at every launch, even after you dismissed them. The list is read once at launch now.
+
+## 0.6.0-exp.4 (2026-12-12)
+
+- **Views your way**: drag a project's or Home's views to reorder them (full sidebar or folded rail), hide the ones a project does not need (right-click › Hide, or Customize views: a checkbox and a handle per view, Reset to default). New projects show Railway and Cloudflare once connected. A hidden view still opens from ⌘K.
+- **^1…^9 follow the sidebar**: they open the 1st…9th view as listed, in a project and on Home; each row shows its shortcut; next / previous tab follow the same order.
+- **New task opens the dialog**: the toolbar button, C, a column's or group's + and ⌘K › New task open a creation dialog with every field (title, description, status, type, assignees, priority, estimate, parent, tags, service). "Create another" (remembered) keeps it open, clears the title and description and keeps the rest, with a "Created STO-22" link.
+
+## 0.6.0-exp.3 (2026-12-12)
+
+- **Settings, wider**: the Settings dialog uses up to 1280 × 860 px.
+- **Appearance, laid out**: Theme (mode cards, then a compact grid of editor themes), Interface (accent, project light, translucency, density), Fonts and size, and App icon: your current icon with Customize, the presets (Show all 48), the Gallery and your own backgrounds, each in its own section.
+- **Customize AVA, redone**: a dialog of its own with a large live preview, Randomize and Reset; Background, Body, Eyes and Accessories with tiles that show the part itself (the face for eyes, the head for a hat…); accessories by category with counts, a search, what AVA wears as removable chips, colours as swatches; Cancel and Use this icon; arrows, Enter and Esc.
+
 ## 0.6.0-exp.2 (2026-12-12)
 
 - **AVA in 3D, everywhere**: the old flat AVA icons and the Flat / 3D switch are gone. The app icon (Dock, Finder), the Home button, the favicon and the sync console are the 3D AVA; a flat icon you had chosen loads as the 3D AVA.

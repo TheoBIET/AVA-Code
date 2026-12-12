@@ -5,8 +5,214 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AVA Code</title>
     <link rel="icon" type="image/png" href="/icon.png" />
+    <script>
+      // Before anything paints. The desktop companion's window shows nothing but the companion, on nothing; the app's
+      // opens on its theme's ground, kept by the app (lib/launch.ts), AVA alone on it while the app loads.
+      (function () {
+        var root = document.documentElement;
+        if (/[?&]window=companion(&|$)/.test(location.search)) {
+          root.className = 'companion';
+          return;
+        }
+        try {
+          var launch = JSON.parse(localStorage.getItem('ava.launch') || 'null') || {};
+          var dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var ground = launch.canvas || (dark ? launch.dark : launch.light);
+          if (typeof ground === 'string') root.style.setProperty('--ava-launch-ground', ground);
+        } catch (e) {
+          // The default grounds below.
+        }
+      })();
+    </script>
+    <style>
+      /* AVA's own grounds (--ava-window in packages/theme/themes.css), until the app's own styles load. */
+      :root {
+        --ava-launch-ground: #f1f2f4;
+        background: var(--ava-launch-ground);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --ava-launch-ground: #0f1013;
+        }
+      }
+      html.companion,
+      html.companion body {
+        background: transparent !important;
+      }
+      html.companion #ava-launch {
+        display: none;
+      }
+      #ava-launch {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483000;
+        display: grid;
+        place-items: center;
+        background: var(--ava-launch-ground);
+        transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      #ava-launch.ava-launch-out {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #ava-launch .ava-launch-ava {
+        position: relative;
+        width: 104px;
+        height: 104px;
+        animation: ava-launch-in 520ms cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+      }
+      #ava-launch.ava-launch-out .ava-launch-ava {
+        transform: translateY(-6px) scale(1.04);
+        transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      #ava-launch .ava-launch-shadow {
+        position: absolute;
+        inset: auto 22% 5%;
+        height: 7%;
+        border-radius: 50%;
+        background: radial-gradient(closest-side, rgb(0 0 0 / 0.2), transparent);
+        animation: ava-launch-shadow 2.6s ease-in-out 0.5s infinite;
+      }
+      #ava-launch .ava-launch-hop,
+      #ava-launch .ava-launch-breath {
+        position: absolute;
+        inset: 0;
+        transform-origin: 50% 89%;
+      }
+      #ava-launch .ava-launch-hop {
+        animation: ava-launch-hop 2.6s ease-in-out 0.5s infinite;
+      }
+      #ava-launch .ava-launch-breath {
+        animation: ava-launch-breathe 3.4s ease-in-out infinite;
+      }
+      #ava-launch img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      #ava-launch .ava-launch-eyes {
+        transform-origin: 50% 61%;
+        animation: ava-launch-blink 3.1s ease-in-out 0.35s infinite;
+      }
+      @keyframes ava-launch-in {
+        from {
+          opacity: 0;
+          transform: translateY(8px) scale(0.9);
+        }
+      }
+      @keyframes ava-launch-breathe {
+        50% {
+          transform: scale(0.989, 1.022);
+        }
+      }
+      @keyframes ava-launch-blink {
+        0%,
+        8%,
+        100% {
+          transform: none;
+        }
+        4% {
+          transform: scaleY(0.1);
+        }
+      }
+      @keyframes ava-launch-hop {
+        0%,
+        48%,
+        100% {
+          transform: none;
+          animation-timing-function: ease-out;
+        }
+        54% {
+          transform: scale(1.08, 0.9);
+        }
+        66% {
+          transform: translateY(-22px) scale(0.95, 1.07);
+          animation-timing-function: ease-in;
+        }
+        78% {
+          transform: scale(1.1, 0.88);
+        }
+        86% {
+          transform: scale(0.97, 1.03);
+        }
+        92% {
+          transform: none;
+        }
+      }
+      @keyframes ava-launch-shadow {
+        0%,
+        54%,
+        78%,
+        100% {
+          transform: none;
+          opacity: 1;
+        }
+        66% {
+          transform: scale(0.7, 1);
+          opacity: 0.6;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #ava-launch *,
+        #ava-launch {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+    </style>
   </head>
   <body>
+    <div id="ava-launch" aria-hidden="true">
+      <div class="ava-launch-ava">
+        <div class="ava-launch-shadow"></div>
+        <div class="ava-launch-hop">
+          <div class="ava-launch-breath">
+            <img class="ava-launch-body" src="/src/assets/ava-icon-3d/bodies/original.webp" alt="" />
+            <img class="ava-launch-eyes" src="/src/assets/ava-icon-3d/eyes/original.webp" alt="" />
+          </div>
+        </div>
+      </div>
+    </div>
+    <script>
+      // The user's AVA in place of the designer's, as the app last drew it; the designer's again if a picture is gone.
+      (function () {
+        try {
+          var launch = JSON.parse(localStorage.getItem('ava.launch') || 'null');
+          if (!launch || typeof launch.body !== 'string' || typeof launch.eyes !== 'string') return;
+          var breath = document.querySelector('#ava-launch .ava-launch-breath');
+          var body = breath.querySelector('.ava-launch-body');
+          var eyes = breath.querySelector('.ava-launch-eyes');
+          var first = [body.src, eyes.src];
+          var failed = false;
+          var back = function () {
+            if (failed) return;
+            failed = true;
+            body.src = first[0];
+            eyes.src = first[1];
+            eyes.style.transformOrigin = '';
+            breath.querySelectorAll('.ava-launch-accessory').forEach(function (node) {
+              node.remove();
+            });
+          };
+          body.onerror = back;
+          eyes.onerror = back;
+          body.src = launch.body;
+          eyes.src = launch.eyes;
+          if (typeof launch.origin === 'string') eyes.style.transformOrigin = launch.origin;
+          (Array.isArray(launch.accessories) ? launch.accessories : []).forEach(function (url) {
+            var image = new Image();
+            image.className = 'ava-launch-accessory';
+            image.alt = '';
+            image.onerror = back;
+            image.src = url;
+            breath.appendChild(image);
+          });
+        } catch (e) {
+          // The designer's AVA stays.
+        }
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -5,6 +5,7 @@ import {
   Plus,
   Search,
   Settings,
+  SlidersHorizontal,
   Sparkles,
   UserRound,
   Users,
@@ -12,6 +13,7 @@ import {
 import {
   type CSSProperties,
   type DragEvent,
+  Fragment,
   type KeyboardEvent,
   type ReactNode,
   useEffect,
@@ -23,12 +25,12 @@ import {
 import { createPortal } from 'react-dom';
 
 import { type Activity, useActivity } from '@/lib/activity';
-import type { Project, RailEntry } from '@/lib/api';
-import { useCloudflareShown } from '@/lib/cloudflare';
-import { commandShortcut } from '@/lib/commands';
+import type { Project, RailEntry, ViewLayout } from '@/lib/api';
+import { commandShortcut, VIEW_SLOTS } from '@/lib/commands';
 import { isMac } from '@/lib/platform';
 import { type RailDrop, dropOnRail, normalizeRail } from '@/lib/rail';
 import type { Agents } from '@/lib/useAgents';
+import { layoutOf, nudgeSlot } from '@/lib/viewLayout';
 
 import { ActivityBadge } from './ActivityBadge';
 import { unconnected, useIntegrationServers } from './IntegrationServers';
@@ -36,9 +38,10 @@ import { Logo } from './Logo';
 import { type MenuItem, useOverlay } from './Overlay';
 import { projectColor } from './ProjectBanner';
 import { ProjectLogo } from './ProjectLogo';
-import { PROJECT_TABS, type ProjectTab, TAB_COMMANDS } from './projectTabs';
+import { PROJECT_TABS, type ProjectTab, useProjectViews } from './projectTabs';
 import { setSidebarFolded, sidebarSlotRef, sidebarViewsRef, useSidebarFolded } from './SidebarSlot';
 import { QuotaRings } from './UsageRings';
+import { type Arrange, DropLine, useSlotDrag, ViewsPopover } from './ViewsArrange';
 
 type Props = {
   /** Projects whose logo is loading. */
@@ -68,6 +71,8 @@ type Props = {
   project: Project | null;
   tab: ProjectTab;
   onTab: (tab: ProjectTab) => void;
+  /** Saves how the project's views are arranged; null goes back to the default. */
+  onViews: (layout: ViewLayout | null) => void;
   agents: Agents;
   onNewSession: () => void;
   onSearch: () => void;
@@ -147,29 +152,41 @@ export function Sidebar(props: Props) {
   const [integrationServers] = useIntegrationServers(project);
   const mcpWaits = unconnected(integrationServers).length > 0;
 
-  // A project's views, every one of them, always listed (Cloudflare once connected). Home lists its own through the
-  // views place (`SidebarSlot`).
-  const cloudflare = useCloudflareShown(project);
+  // A project's views as its user arranged them; Home lists its own through the views place (`SidebarSlot`).
+  const slots = useProjectViews(project);
+  const tabOf = (id: ProjectTab) => PROJECT_TABS.find((t) => t.id === id);
+  const items: Arrange['items'] = slots.flatMap((slot) => {
+    const tab = tabOf(slot.id);
+    return tab?.icon ? [{ ...slot, label: tab.label, icon: tab.icon }] : [];
+  });
   const nav: NavEntry[] = project
-    ? PROJECT_TABS.filter((t) => t.id !== 'cloudflare' || cloudflare)
-        .sort((a, b) => viewRank(a.id) - viewRank(b.id))
-        .flatMap((t) => {
-          if (!t.icon) return [];
-          const command = TAB_COMMANDS[t.id];
+    ? slots
+        .filter((slot) => slot.shown)
+        .flatMap((slot, i) => {
+          const tab = tabOf(slot.id);
+          const key = VIEW_SLOTS[i];
+          if (!tab?.icon) return [];
           return [
             {
-              id: t.id,
-              label: t.label,
-              icon: t.icon,
-              current: onPage && props.tab === t.id,
-              count: t.id === 'tasks' && tasksOpen.length > 0 ? String(tasksOpen.length) : undefined,
-              dot: t.id === 'skills' && mcpWaits,
-              shortcut: command ? commandShortcut(command) : undefined,
-              onClick: () => props.onTab(t.id),
+              id: slot.id,
+              label: tab.label,
+              icon: tab.icon,
+              current: onPage && props.tab === slot.id,
+              count: slot.id === 'tasks' && tasksOpen.length > 0 ? String(tasksOpen.length) : undefined,
+              dot: slot.id === 'skills' && mcpWaits,
+              shortcut: key ? commandShortcut(key) : undefined,
+              onClick: () => props.onTab(slot.id),
             },
           ];
         })
     : [];
+  const arrange: Arrange = {
+    items,
+    locked: 'overview',
+    custom: Boolean(project?.tabLayout),
+    onChange: (next) => props.onViews(layoutOf(next)),
+    onReset: () => props.onViews(null),
+  };
 
   const avatar = props.account?.avatarUrl ? (
     <img src={props.account.avatarUrl} alt="" className="size-full object-cover" draggable={false} />
@@ -181,7 +198,7 @@ export function Sidebar(props: Props) {
   const newSession = 'New project';
   const hr = <hr aria-hidden className="my-2 h-px w-7 shrink-0 border-0 bg-border-strong" />;
   const views = project ? (
-    <SidebarNav entries={nav} folded={folded} />
+    <SidebarNav entries={nav} folded={folded} arrange={arrange} />
   ) : (
     // Home's views come in here.
     <div ref={sidebarViewsRef} className={folded ? 'contents' : 'flex shrink-0 flex-col'} />
@@ -589,12 +606,47 @@ export type NavEntry = {
 
 /**
  * A list of views: 30 px rows on glass, their shortcut on hover; folded into the rail, icons with a tooltip. The
- * arrow keys move between them, Home and End to the ends.
+ * arrow keys move between them, Home and End to the ends. With `arrange` the user drags a view to its place, or
+ * right-clicks it (Hide, Move up or down, Customize views…), and a quiet row at the end opens the whole list.
  */
-export function SidebarNav({ entries, folded: foldedProp }: { entries: NavEntry[]; folded?: boolean }) {
+export function SidebarNav({
+  entries,
+  folded: foldedProp,
+  arrange,
+}: {
+  entries: NavEntry[];
+  folded?: boolean;
+  arrange?: Arrange;
+}) {
   const railFolded = useSidebarFolded();
   const folded = foldedProp ?? railFolded;
-  const { tipProps, node } = useTips('right');
+  const { tipProps, setTip, node } = useTips('right');
+  const { openMenu } = useOverlay();
+  const nav = useRef<HTMLElement>(null);
+  const [customizing, setCustomizing] = useState<DOMRect | null>(null);
+  const items = arrange?.items ?? [];
+  const drag = useSlotDrag(items, (next) => arrange?.onChange(next));
+  const customize = () => nav.current && setCustomizing(nav.current.getBoundingClientRect());
+  function menuOf(id: string): MenuItem[] {
+    if (!arrange) return [];
+    const shown = items.filter((i) => i.shown);
+    const at = shown.findIndex((i) => i.id === id);
+    return [
+      {
+        label: 'Hide',
+        disabled: id === arrange.locked,
+        onSelect: () => arrange.onChange(items.map((i) => (i.id === id ? { ...i, shown: false } : i))),
+      },
+      { label: 'Move up', disabled: at <= 0, onSelect: () => arrange.onChange(nudgeSlot(items, id, -1)) },
+      {
+        label: 'Move down',
+        disabled: at === -1 || at >= shown.length - 1,
+        onSelect: () => arrange.onChange(nudgeSlot(items, id, 1)),
+      },
+      'separator',
+      { label: 'Customize views…', onSelect: customize },
+    ];
+  }
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
     const at = buttons.findIndex((b) => b === document.activeElement);
@@ -610,23 +662,50 @@ export function SidebarNav({ entries, folded: foldedProp }: { entries: NavEntry[
   }
   return (
     <nav
+      ref={nav}
       aria-label="Views"
       onKeyDown={onKeyDown}
-      className={`flex shrink-0 flex-col ${folded ? 'items-center' : 'gap-px'}`}
+      className={`group/views flex shrink-0 flex-col ${folded ? 'items-center' : 'gap-px'}`}
     >
-      {entries.map((entry) => (
-        <NavRow key={entry.id} entry={entry} folded={folded} tip={tipProps} />
-      ))}
+      {entries.map((entry) => {
+        const row = <NavRow entry={entry} folded={folded} tip={tipProps} />;
+        if (!arrange) return <Fragment key={entry.id}>{row}</Fragment>;
+        const props = drag.props(entry.id);
+        return (
+          <div
+            key={entry.id}
+            {...props}
+            onDragStart={(e) => {
+              setTip(null);
+              props.onDragStart(e);
+            }}
+            onContextMenu={(e) => {
+              setTip(null);
+              openMenu(e, menuOf(entry.id));
+            }}
+            className={`relative ${folded ? '' : 'w-full'} ${drag.dragging === entry.id ? 'opacity-40' : ''}`}
+          >
+            {drag.drop?.id === entry.id && <DropLine at={drag.drop.after ? 'after' : 'before'} />}
+            {row}
+          </div>
+        );
+      })}
+      {arrange && !folded && (
+        <button
+          type="button"
+          onClick={customize}
+          className="flex h-[26px] press items-center gap-2.5 rounded-control px-2 text-left text-[12px] text-faint opacity-0 transition-opacity group-focus-within/views:opacity-100 group-hover/views:opacity-100 hover:text-foreground"
+        >
+          <SlidersHorizontal className="size-3.5 shrink-0" />
+          Customize views
+        </button>
+      )}
       {node}
+      {arrange && customizing && (
+        <ViewsPopover arrange={arrange} anchor={customizing} onClose={() => setCustomizing(null)} />
+      )}
     </nav>
   );
-}
-
-/** The sidebar's order of a project's views: the daily ones first, then the team, its tools and its hosting. */
-const VIEW_ORDER: ProjectTab[] = ['overview', 'tasks', 'code', 'releases', 'memory', 'team', 'skills'];
-function viewRank(id: ProjectTab): number {
-  const i = VIEW_ORDER.indexOf(id);
-  return i === -1 ? VIEW_ORDER.length : i;
 }
 
 /** The dot of a view where something waits. */
@@ -670,7 +749,7 @@ function NavRow({ entry, folded, tip }: { entry: NavEntry; folded: boolean; tip:
       aria-current={entry.current ? 'page' : undefined}
       disabled={entry.disabled}
       onClick={(e) => entry.onClick(e.currentTarget)}
-      className={`group flex h-[30px] press items-center gap-2.5 rounded-control px-2 text-left disabled:pointer-events-none disabled:opacity-40 ${
+      className={`group flex h-[30px] w-full press items-center gap-2.5 rounded-control px-2 text-left disabled:pointer-events-none disabled:opacity-40 ${
         entry.current ? SELECTED : 'text-muted hover:bg-hover hover:text-foreground'
       }`}
     >

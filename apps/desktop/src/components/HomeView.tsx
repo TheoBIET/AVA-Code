@@ -28,13 +28,14 @@ import {
   api,
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
-import { commandShortcut, useCommand } from '@/lib/commands';
+import { commandShortcut, useCommand, VIEW_SLOTS } from '@/lib/commands';
 import { baseName } from '@/lib/format';
 import { useInterval } from '@/lib/interval';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { hoursLabel } from '@/lib/stats';
 import { keyOf } from '@/lib/tasks';
 import { localDay } from '@/lib/timeTracking';
+import { arrangeViews, layoutOf, stepIndex, useHomeLayout } from '@/lib/viewLayout';
 import { botOf, useBots } from '@/lib/workforce';
 
 import { AGENT_STATE_NAMES, AgentMark, type AgentState } from './AgentMark';
@@ -57,6 +58,7 @@ import { WorkforceView } from './team/WorkforceView';
 import { TitleBarSlot } from './TitleBar';
 import { Button } from './ui';
 import { VaultView } from './VaultView';
+import type { Arrange } from './ViewsArrange';
 
 /**
  * AVA's home: what is happening across every project, as a dashboard of widgets the user arranges (the same widgets as
@@ -105,18 +107,45 @@ export function HomeView(props: HomeProps) {
     setTab(next);
   };
   const hermes = useHermesState();
-  const options = HOME_TABS.filter((t) => hermes.present || !HERMES_TABS.has(t.id)).map((t) =>
+  // The views as their user arranged them: the order and what the sidebar lists, kept on this Mac.
+  const [layout, setLayout] = useHomeLayout();
+  const available = HOME_TABS.filter((t) => hermes.present || !HERMES_TABS.has(t.id)).map((t) =>
     HERMES_TABS.has(t.id) && hermes.state !== 'ready' ? { ...t, disabled: true } : t,
   );
+  const slots = arrangeViews(
+    available.map((t) => t.id),
+    layout,
+    new Set<HomeTab>(),
+    'overview',
+  );
+  const items = slots.flatMap((slot) => {
+    const tab = available.find((t) => t.id === slot.id);
+    return tab ? [{ ...slot, label: tab.label, icon: tab.icon }] : [];
+  });
+  const options = items.filter((i) => i.shown).flatMap((i) => available.filter((t) => t.id === i.id));
+  const arrange: Arrange = {
+    items,
+    locked: 'overview',
+    custom: layout !== null,
+    onChange: (next) => setLayout(layoutOf(next)),
+    onReset: () => setLayout(null),
+  };
   // A Hermes tab saved while Hermes was there, now gone: the overview.
   const shown = hermes.present === false && HERMES_TABS.has(tab) ? 'overview' : tab;
   const waiting = HERMES_TABS.has(shown) && hermes.state !== 'ready';
   const newProject = commandShortcut('newProject');
-  // ⌘⇧] and ⌘⇧[ go through Home's views as through a project's.
-  useCommand(['nextView', 'previousView'], (id) => {
+  // ⌘⇧] and ⌘⇧[ go through Home's views as through a project's, and ⌃1…⌃9 to the nth one the sidebar lists.
+  useCommand(['nextView', 'previousView', ...VIEW_SLOTS], (id) => {
+    const slot = (VIEW_SLOTS as readonly string[]).indexOf(id);
+    if (slot !== -1) {
+      const view = options[slot];
+      if (view && !view.disabled) choose(view.id);
+      return;
+    }
     const open = options.filter((o) => !o.disabled);
     const at = open.findIndex((o) => o.id === shown);
-    const next = open[(at + (id === 'nextView' ? 1 : -1) + open.length) % open.length];
+    const step = id === 'nextView' ? 1 : -1;
+    const next = open[stepIndex(at, step, open.length)];
     if (next) choose(next.id);
   });
   return (
@@ -124,21 +153,26 @@ export function HomeView(props: HomeProps) {
       {/* Home's views are listed in the sidebar, as a project's are. */}
       <SidebarSlot place="views">
         <SidebarNav
-          entries={options.map((o) => ({
-            id: o.id,
-            label: o.label,
-            icon: o.icon,
-            current: o.id === shown,
-            disabled: o.disabled,
-            onClick: () => choose(o.id),
-          }))}
+          arrange={arrange}
+          entries={options.map((o, i) => {
+            const key = VIEW_SLOTS[i];
+            return {
+              id: o.id,
+              label: o.label,
+              icon: o.icon,
+              current: o.id === shown,
+              disabled: o.disabled,
+              shortcut: key ? commandShortcut(key) : undefined,
+              onClick: () => choose(o.id),
+            };
+          })}
         />
       </SidebarSlot>
       <TitleBarSlot>
         <nav aria-label="Where you are" className="flex min-w-0 items-center gap-1.5 pl-1 font-medium text-muted">
           <span className="shrink-0 font-semibold text-foreground">Home</span>
           <ChevronRight aria-hidden className="size-3 shrink-0 text-faint" />
-          <span className="truncate">{options.find((o) => o.id === shown)?.label}</span>
+          <span className="truncate">{HOME_TABS.find((o) => o.id === shown)?.label}</span>
         </nav>
         <Button
           className="ml-auto"

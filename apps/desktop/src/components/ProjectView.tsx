@@ -25,8 +25,7 @@ import {
 import { AUTOFETCH_KEY, ProjectSettings, useSettingValue } from '@/lib/appearance';
 import { setBranchStatus } from '@/lib/branchStatus';
 import { browserHomePage } from '@/lib/browserNav';
-import { useCloudflareShown } from '@/lib/cloudflare';
-import { ActiveProject, commandShortcut, useCommand, useOpenFileRequest } from '@/lib/commands';
+import { ActiveProject, commandShortcut, useCommand, useOpenFileRequest, VIEW_SLOTS } from '@/lib/commands';
 import { watchFolder } from '@/lib/folderWatch';
 import { type MemberRun, onRuns, ORCHESTRATOR, takeRuns } from '@/lib/memberRuns';
 import { reportActivity } from '@/lib/presence';
@@ -50,6 +49,7 @@ import { reportUnsaved } from '@/lib/unsaved';
 import { dirty, isFilePath, type OpenOptions, useEditor } from '@/lib/useEditor';
 import type { GitHub } from '@/lib/useGitHub';
 import type { ProjectActions } from '@/lib/useProjects';
+import { stepIndex } from '@/lib/viewLayout';
 import { botOf, runtimeOf, useBots } from '@/lib/workforce';
 
 import { CloudflareView } from './cloudflare/CloudflareView';
@@ -61,7 +61,7 @@ import { MemoryView } from './MemoryView';
 import { useOverlay } from './Overlay';
 import { ProjectLogo } from './ProjectLogo';
 import { ProjectOverview } from './ProjectOverview';
-import { PROJECT_TABS, type ProjectTab, SKILLS_PARTS, TEAM_PARTS, usePart } from './projectTabs';
+import { PROJECT_TABS, type ProjectTab, SKILLS_PARTS, TEAM_PARTS, usePart, useProjectViews } from './projectTabs';
 import { RailwayView } from './RailwayView';
 import { ReleasesView } from './ReleasesView';
 import { RenameDialog } from './RenameProject';
@@ -97,10 +97,6 @@ type ViewProps = Props & {
 // The 3D room is heavy: its own chunk, loaded when Team first shows it.
 const RoomView = lazy(() => import('./room/RoomView').then((m) => ({ default: m.RoomView })));
 
-const OPEN_ON_START_KEY = 'sessions.openOnProjectOpen';
-/** The projects that got their default agent session since AVA started. */
-const startedProjects = new Set<string>();
-
 export function ProjectView({
   project,
   actions,
@@ -112,9 +108,8 @@ export function ProjectView({
   active,
   onJoinShared,
 }: ViewProps) {
-  // Every project has a Railway tab: unlinked, it offers to link one. Cloudflare only once it is connected.
-  const cloudflare = useCloudflareShown(project);
-  const shownTabs = PROJECT_TABS.filter((t) => t.id !== 'cloudflare' || cloudflare);
+  // The views the sidebar lists, in the user's order: ⌃1…⌃9 and ⌘⇧] / ⌘⇧[ go through them.
+  const shownTabs = useProjectViews(project).filter((t) => t.shown);
   const [explorer, setExplorer] = useExplorerOpen();
   // Team holds the members and the room, switched in the title bar; the room's "Open in Team" picks a member.
   const [teamPart, setTeamPart] = usePart('team');
@@ -160,6 +155,7 @@ export function ProjectView({
     return () => window.removeEventListener('blur', blur);
   }, [autoSave, saveAll]);
   const [explorerRequest, setExplorerRequest] = useState<ExplorerRequest | null>(null);
+  const [newTaskRequest, setNewTaskRequest] = useState(false);
   // settings.json's explorer.side: the files on the right (default) or the left, on every tab.
   const explorerSide = useSettingValue('explorer.side') === 'left' ? 'left' : 'right';
   // The sessions on the left of the Code tab.
@@ -408,49 +404,6 @@ export function ProjectView({
     return onRuns(drain);
   }, [project.id]);
 
-  // The project's orchestrator: an agent on main that leads its board and team (start_member, assignments), with every
-  // permission. It runs as `orchestrator` (AVA_MEMBER_ID): the boards know it, and AVA gives it its role.
-  const orchestratorKind: AgentKind = agentSetting === 'codex' ? 'codex' : 'claude';
-  function startOrchestrator() {
-    if (!project.path) return;
-    const args = agentArgs(orchestratorKind, orchestratorKind === 'claude' ? 'bypassPermissions' : 'full-auto');
-    const launch = orchestratorKind === 'claude' ? claudeLaunch(args) : { args, conversation: null };
-    // On main, whichever session is on screen.
-    editorState.openTerminal(
-      launch.args,
-      'Orchestrator',
-      project.path,
-      orchestratorKind,
-      project.path,
-      launch.conversation,
-      ORCHESTRATOR,
-    );
-  }
-
-  // sessions.openOnProjectOpen: a project opened for the first time since AVA started gets its orchestrator, on main,
-  // and it comes back when its tab is closed. In a background project too (a member an agent started there).
-  const openOnStart = own(OPEN_ON_START_KEY, useSettingValue(OPEN_ON_START_KEY)) !== false;
-  const orchestrated = useRef(false);
-  // Opened, its tab not there yet: not opened twice.
-  const opening = useRef(false);
-  const hasOrchestrator = editorState.tabs.some((t) => t.member === ORCHESTRATOR);
-  useEffect(() => {
-    if (!openOnStart || agentSetting === 'none' || !project.path) return;
-    if (hasOrchestrator) {
-      orchestrated.current = true;
-      opening.current = false;
-      return;
-    }
-    if (opening.current) return;
-    if (orchestrated.current || !startedProjects.has(project.id)) {
-      startedProjects.add(project.id);
-      orchestrated.current = true;
-      opening.current = true;
-      startOrchestrator();
-    }
-    // When it is missing; with the settings of that moment.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasOrchestrator, openOnStart, agentSetting, project.id, project.path]);
   // The agents at work, written down so a crash or a restart can resume them.
   useEffect(() => {
     recordLive(
@@ -537,8 +490,10 @@ export function ProjectView({
       'runTask',
       'nextView',
       'previousView',
+      ...VIEW_SLOTS,
       'view.overview',
       'view.tasks',
+      'newTask',
       'view.sessions',
       'newSession',
       'importSessions',
@@ -562,6 +517,11 @@ export function ProjectView({
       // The Sessions tab is gone: its key shows the sessions in the sidebar.
       if (id === 'view.sessions') {
         if (!rail) toggleRail();
+        return;
+      }
+      if (id === 'newTask') {
+        onTab('tasks');
+        setNewTaskRequest(true);
         return;
       }
       if (id === 'newSession') {
@@ -614,10 +574,16 @@ export function ProjectView({
       } else if (id === 'nextView' || id === 'previousView') {
         const at = shownTabs.findIndex((t) => t.id === tab);
         const step = id === 'nextView' ? 1 : -1;
-        onTab(shownTabs[(at + step + shownTabs.length) % shownTabs.length]?.id ?? 'overview');
+        const to = stepIndex(at, step, shownTabs.length);
+        onTab(shownTabs[to]?.id ?? 'overview');
       } else {
-        const view = shownTabs.find((t) => `view.${t.id}` === id);
+        const slot = (VIEW_SLOTS as readonly string[]).indexOf(id);
+        const view = slot === -1 ? undefined : shownTabs[slot];
         if (view) onTab(view.id);
+        // The old named commands, still bound by some keybindings.json.
+        else if (id === 'view.overview') onTab('overview');
+        else if (id === 'view.tasks') onTab('tasks');
+        else if (id === 'view.code') onTab('code');
       }
     },
   );
@@ -753,6 +719,8 @@ export function ProjectView({
                 <TaskBoard
                   project={project}
                   actions={actions}
+                  newTaskRequest={newTaskRequest}
+                  onNewTaskTaken={() => setNewTaskRequest(false)}
                   onOpenSession={(path) => {
                     void chooseWorkspace(path);
                     onTab('code');

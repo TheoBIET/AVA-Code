@@ -298,7 +298,7 @@ export function AiSettings() {
                 />
               </Row>
               <Row label="Keys">
-                <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-[13px] text-muted">
+                <span className="flex max-w-80 flex-wrap items-center justify-end gap-x-3 gap-y-1 text-[13px] text-muted">
                   <span className="flex items-center gap-1.5">
                     <Keys keys="Tab" /> accept
                   </span>
@@ -334,6 +334,7 @@ export function AiSettings() {
 
       <Section
         title="Provider"
+        wide
         detail="Tab completion and inline edit run on your own subscription, through each provider's official tools. You don't need an API key, and AVA stores no token."
       >
         <Choices

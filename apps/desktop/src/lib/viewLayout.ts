@@ -1,0 +1,87 @@
+import { useCallback, useState } from 'react';
+
+import type { ViewLayout } from './api';
+
+/** A view in the order its user gave it, with whether the sidebar lists it. */
+export type ViewSlot<T extends string = string> = { id: T; shown: boolean };
+
+/**
+ * Every view in the user's order, new views after the ones they placed. Without a layout, the default order and what
+ * `autoHidden` says; the view they land on (`locked`) is always shown.
+ */
+export function arrangeViews<T extends string>(
+  all: readonly T[],
+  layout: ViewLayout | null | undefined,
+  autoHidden: ReadonlySet<T>,
+  locked: T,
+): ViewSlot<T>[] {
+  const known = new Set<string>(all);
+  const placed = (layout?.order ?? []).filter((id): id is T => known.has(id));
+  const order = [...new Set([...placed, ...all])];
+  return order.map((id) => ({
+    id,
+    shown: id === locked || (layout ? !layout.hidden.includes(id) : !autoHidden.has(id)),
+  }));
+}
+
+/** The layout that saves what the slots say. */
+export function layoutOf(slots: readonly ViewSlot[]): ViewLayout {
+  return { order: slots.map((s) => s.id), hidden: slots.filter((s) => !s.shown).map((s) => s.id) };
+}
+
+/** The slots with `id` moved before (or, after) `target`; `target` null puts it last. */
+export function moveSlot<S extends ViewSlot>(
+  slots: readonly S[],
+  id: string,
+  target: string | null,
+  after = false,
+): S[] {
+  const moving = slots.find((s) => s.id === id);
+  if (!moving || id === target) return [...slots];
+  const rest = slots.filter((s) => s.id !== id);
+  const at = target === null ? rest.length : rest.findIndex((s) => s.id === target) + (after ? 1 : 0);
+  return [...rest.slice(0, at), moving, ...rest.slice(at)];
+}
+
+/** The slots with `id` one place up or down among the shown ones. */
+export function nudgeSlot<S extends ViewSlot>(slots: readonly S[], id: string, step: 1 | -1): S[] {
+  const shown = slots.filter((s) => s.shown);
+  const at = shown.findIndex((s) => s.id === id);
+  const next = shown[at + step];
+  if (at === -1 || !next) return [...slots];
+  return moveSlot(slots, id, next.id, step === 1);
+}
+
+/**
+ * The place ⌘⇧] (1) or ⌘⇧[ (-1) goes to from `at` among `count`, around the ends. From a view the list does not hold
+ * (opened by ⌘K), the next is the first and the previous the last.
+ */
+export function stepIndex(at: number, step: 1 | -1, count: number): number {
+  if (at === -1) return step === 1 ? 0 : count - 1;
+  return (at + step + count) % count;
+}
+
+const HOME_VIEWS_KEY = 'ava.home.views';
+
+function savedHomeLayout(): ViewLayout | null {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(HOME_VIEWS_KEY) ?? 'null');
+    if (typeof value !== 'object' || value === null) return null;
+    const { order, hidden } = value as Partial<ViewLayout>;
+    const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+    return strings(order) && strings(hidden) ? { order, hidden } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Home's views as arranged, kept on this Mac like Home's other choices. */
+export function useHomeLayout(): [ViewLayout | null, (next: ViewLayout | null) => void] {
+  const [layout, set] = useState(savedHomeLayout);
+  const save = useCallback((next: ViewLayout | null) => {
+    if (next) localStorage.setItem(HOME_VIEWS_KEY, JSON.stringify(next));
+    else localStorage.removeItem(HOME_VIEWS_KEY);
+    set(next);
+  }, []);
+  return [layout, save];
+}
