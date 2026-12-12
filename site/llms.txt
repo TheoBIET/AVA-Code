@@ -7,8 +7,9 @@
 - A task on the project's board is given to an agent, which works in its own git worktree and branch, moves its card
   through AVA's MCP server (127.0.0.1:9130/mcp) and comes back for review with a pull request.
 - Each project has an Orchestrator session that creates and gives tasks and starts the team members who work them.
-- Hermes Agent (Nous Research), installed by AVA in Docker, leads the projects, keeps the shared memory and answers on
-  Telegram and Discord.
+- Home's chat runs the user's own Claude Code or Codex across every board and the shared memory; automations run it
+  headless on a schedule or when a board moves (the nightly memory consolidation is one). No Docker, no API key: the
+  user's own subscription.
 - Shared memory: an Obsidian vault with a folder per project, optionally synced to a private GitHub repository.
 - A Code tab with source control, language servers, linters and Ctrl+K inline edits; Claude Code uses AVA as its IDE.
 - AVA Code is built with AVA Code: its backlog is a board in the app, and experimental builds ship every few hours.

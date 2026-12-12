@@ -4,6 +4,22 @@
 
 ### Latest (December 2026)
 
+- Hermes removed (2026-12-12; PRODUCT.md › Choices). What it did is the user's own agent now. **Home › Chat**
+  (`HomeChat.tsx`, `home_chat.rs`): the lead, Claude Code or Codex picked per conversation with its account and folder
+  (the home folder by default), on the projects' chat (`ChatPane` with `home`, `chat_open` with an empty project and an
+  `account`); conversations in `Data::home_chats` (agent, account, folder, the agent's conversation id, title), listed
+  in the sidebar and resumed (`--resume` / Codex's thread), transcripts in `chats/`. It runs with
+  `AVA_MEMBER_ID=lead` (`bots::LEAD`, `Caller::lead`): every board as `board_access.orchestrator` allows, messages to
+  the lead (members report to it by default; saved `hermes` ids load as `lead`), start/stop members; its role
+  (`workforce::LEAD_ROLE`) and the vault (`memory::lead_memory`: `--add-dir` and the rules) come through
+  `terminal::lead_args`. Home's headless runs in the home folder run as the lead too (runs.rs); the vault's (the
+  consolidation, `curator`) do not. Dashboard folded into Overview, Hermes jobs and Logs into Automations (its runs and
+  transcripts), Configuration into Settings; old saved tab ids fall back (`RENAMED` in HomeView.tsx). Gone: hermes.rs,
+  integrations/hermes.rs, the Docker set-up and compose file, Telegram/Discord connectors, Hermes's usage card, the
+  bot import from Hermes profiles, its core-memory files' write guard, `host.docker.internal` on the boards server. The
+  vault's own files say `curator`/`lead` (REWRITTEN passages update existing vaults). The `ava-hermes` container a user
+  installed is left alone: AVA no longer talks to it.
+
 - Headless runs and automations (AVA-458, AVA-459; Hermes's replacement, see PRODUCT.md › Choices). `runs.rs` starts
   the user's own agent without a terminal: Claude Code `-p --output-format stream-json --verbose --permission-mode
   <acceptEdits|bypassPermissions> --allowedTools mcp__ava-boards [--model --effort --max-turns --max-budget-usd]`,
@@ -22,9 +38,7 @@
   diffs the boards for events. The first built-in one, "Consolidate the memory" (03:00, in the vault, made once when
   a vault is set: `Data::builtins_made`), runs `resources/consolidation-prompt.md` as `curator`, now the vault's sole
   writer of `shared/` and the indexes (vault templates and `REWRITTEN` passages in memory.rs, `ava-memory` skill);
-  linking Hermes no longer makes its cron job and removes an old one. UI: Automations in each project's views and on
-  Home (Hermes's cron moved to "Hermes jobs"), `AutomationDialog`, `RunDialog` (transcript). Next: the global chat
-  and orchestrator as headless runs, then Hermes's removal.
+  UI: Automations in each project's views and on Home, `AutomationDialog`, `RunDialog` (transcript).
 
 - "Needs you" inbox (AVA-456): Home › Inbox (⇧⌘I, palette "Open the inbox"), `InboxView.tsx`. `inbox.rs` derives
   the items, never stores them: sources (`SOURCES`, one function each) read the agents' events (a folder whose last
@@ -72,7 +86,7 @@
   Translucency hidden; in terminals Ctrl+Shift+C/V/F copy, paste and find. Still macOS-only:
   whisper.cpp install, Dock icon, iOS simulators. Checked in an arm64 ubuntu:24.04 container (clippy, tests, bundle).
 
-- Workforce (epic "Hermes orchestrator & multi-agent workforce", design in the vault:
+- Workforce (epic "orchestrator & multi-agent workforce", design in the vault:
   `projects/ava-code/notes/multi-agent-workforce-design.md`). **Bots** are identities independent of their runtime
   (`bots.rs`: global in `Data::workforce.bots`, or private in `Project::team.bots`); a project's **team** has
   **members** (a bot in that project: runtime, model, instructions, autonomy, enabled). A member starts from the Team
@@ -83,19 +97,19 @@
   (`events.rs`, a JSONL per day in the app data dir), never by reading terminals; states are derived from events.
   `workforce.rs` adds 11 tools to `ava-boards`, few and general on purpose (see the vault note on harness design):
   `whoami`, `list_team`, `claim_task`, `send_message` (its `kind` does reviews, handoffs, blockers, results),
-  `get_messages`, and for Hermes, orchestrators and the user's agents only `list_bots`, `save_bot`, `add_to_team`,
+  `get_messages`, and for the lead, orchestrators and the user's agents only `list_bots`, `save_bot`, `add_to_team`,
   `update_member`, `start_member`, `stop_member`; giving a task is `create_task`/`update_task` `assignee`, which tells
   the member. Starting or stopping is the UI's (terminals are tabs): the backend emits `member-run`, `App.tsx` mounts
   the project's view in the background if needed and queues it (`lib/memberRuns.ts`), `ProjectView` starts the member
-  on its task in its own session without switching the user's. A task given by Hermes or the orchestrator starts the
+  on its task in its own session without switching the user's. A task given by the lead or the orchestrator starts the
   member too, unless it already has a tab open. Each project with a folder has an **orchestrator** session: a
   terminal on main, `AVA_MEMBER_ID=orchestrator` (`Caller::orchestrator`, `bots::ORCHESTRATOR`), Claude in
   `bypassPermissions` or Codex `--full-auto`, told its role (`workforce::ORCHESTRATOR_ROLE`); it no longer opens by itself with the project (removed
   2026-12-12: it left agents to resume in projects the user never opened) and is not resumed after a restart, reads
-  the messages to it and to Hermes in its project, and writes to other boards as the links ("who writes where") allow.
+  the messages to it and to the lead in its project, and writes to other boards as the links ("who writes where") allow.
   A card shows a member **stopped before finishing** when its session ended while its task is still in progress. A member cannot move a task to done
-  unless the project allows it. Messages persist in `Data::workforce.messages`. Hermes says
-  `X-AVA-Member: hermes` and leads with the vault skill `skills/team-lead`. UI: Home › Team (`WorkforceView`: blocked,
+  unless the project allows it. Messages persist in `Data::workforce.messages`. The lead (Home's chat)
+  says `X-AVA-Member: lead`; the vault skill `skills/team-lead` describes its job. UI: Home › Team (`WorkforceView`: blocked,
   at work, bots, activity), the project's Team tab (`TeamView`), a task's Member. Not yet: AVA starting agents on its
   own (headless runs, retries, timeouts), the pixel office, a dedicated dashboard.
 - Profile: the avatar at the bottom of the rail opens the user's page (`ProfileView`, ⇧⌘U); Settings moved to the gear
@@ -138,12 +152,6 @@
   bundled copy in `resources/`); Settings → Commits documents every gitmoji.
 - Memory tab: an Obsidian vault (`memory.vault`) with a folder per project; backed up to a private GitHub repository
   and synced in one click; Claude Code launched in the project gets `--add-dir` on its folder.
-- Hermes has Home tabs of its own (`HermesTabs.tsx`): Chat (`hermes chat` in a PTY through `docker exec -it`, past
-  conversations to resume), Dashboard (its Webapp edge to edge, no bar: `hermes_dashboard_sign_in` fills and sends its
-  sign-in form in the webview, the password going from the container's environment to the page only; browser
-  webviews' labels must start with `browser-`), Automations (its cron jobs), Logs, Memory and Configuration. Without a
-  Hermes in Docker its tabs are hidden; while it starts (`hermes_state`: the Webapp answers 503 `gateway_not_ready`)
-  they are greyed out and show it starting.
 - Integrations (`IntegrationsSettings.tsx`, catalog `src-tauri/src/integrations/catalog.json`, `integrations/`): a
   connection to a service by its API key, never an MCP server by itself. Connected for every project (Settings →
   Integrations → Services, `Data.integrations`) or for one (Settings → project → Integrations, `Project.integrations`).
@@ -159,24 +167,8 @@
   is copied into new sessions. When `.mcp.json` runs a catalog service that is not connected, the MCP view (in More)
   gets a dot and a banner (Connect, or dismiss: `Project.dismissed_integrations`). Disconnecting takes AVA's entries
   out of the projects it stops applying to; Revert keeps them.
-- Hermes gets global integrations from Home → Configuration → Integrations (`integrations/hermes.rs`): per service, its
-  MCP server (`mcp_servers.<id>`, keys as `${env:KEY}`) and "Key in its terminal" (`terminal.env_passthrough`). Keys
-  go to a block of `/opt/data/.env` between `# >>> AVA Code integrations` and `# <<< AVA Code integrations`; a
-  variable of the same name outside it is the user's and keeps the switches off. A key change reaches it; a stopped
-  Hermes gets changes when `hermes_state` sees it running (`Data.hermes_pending`). Once per install
-  (`Data.hermes_migrated`) the `<id>-<project>` servers and `KEY__PROJECT` keys of exp.21–24 are taken out; once
-  (`Data.claude_servers_migrated`) so are the Claude Code user-scope servers they wrote. Railway's key also feeds the
-  Railway tab. Logos from Simple Icons, else the site's icon.
+- Railway's key also feeds the Railway tab. Integration logos from Simple Icons, else the site's icon.
 - Settings has a project picker: any project's settings, integrations and history, not only the open one's.
-- Home → Configuration: optional Hermes Agent in Docker (versioned image, default `v1.0.0`), persona (SOUL.md, editable),
-  conversations, memory, skills to approve, providers (credentials, any provider and model, API keys through stdin),
-  its Webapp full screen (the old dashboard is deprecated: "Set up for AVA" moves a container to the Webapp on the same
-  port 9129, sign-in from the container's environment) and a live Console (`tail -F` of its logs in a PTY; a terminal
-  with an empty project id opens in the home folder). The set-up (`hermes_set_up`, also at install) writes AVA's
-  orchestrator SOUL.md over Hermes's stock one only, and BOOTSTRAP.md once (the first meeting: Hermes asks the user
-  about themselves, saves USER.md entries, deletes the file; Hermes's own profile offer is off), disables unrelated
-  skills, default plugins, kanban and computer use, installs `gh` in the volume and signs it in (`gh auth login --with-token`, in its home and in its terminal's
-  `HERMES_HOME/home`): Hermes keeps secrets such as `GH_TOKEN` out of its tools' environment.
 - Crash protection: running agents are journaled; after a crash AVA offers to resume them with a prompt
   (`sessions.resume.*`).
 - Skeletons and a stale-while-revalidate cache (`lib/cache.ts`) on every slow view.
@@ -302,7 +294,6 @@ the traffic lights sit at (20, 22) in a 44px bar.
 - Link a GitLab account too, with the same picker.
 - Service kinds (web, API, worker, DB) and environments.
 - Project overview page: health of every service at a glance.
-- Hook agents (Hermes, `docker-compose.yml`) to a service.
 
 ## Code tab, palette, appearance (December 2026)
 
@@ -319,5 +310,4 @@ the traffic lights sit at (20, 22) in a 44px bar.
 - **settings.json** in the app data dir holds the settings; AVA reads it again every 2 s while in front, comments
   allowed. Keep-awake and agent settings still live in `ava.json`.
 - The window saves its size and place as it moves (a `tauri dev` rebuild kills the app); the open page is remembered.
-- Next: internal browser and HTML preview server, Discord rich presence (vscord-like), the Hermes orchestrator on Home,
-  the global task-board MCP.
+- Next: internal browser and HTML preview server, Discord rich presence (vscord-like), the global task-board MCP.

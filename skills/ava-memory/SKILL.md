@@ -37,7 +37,7 @@ Write when something would help the next person, or agent, who works on the proj
 
 - No edits to `shared/` or to a project's `MEMORY.md`: the nightly consolidation alone writes them. Propose instead.
   (When AVA runs you as `curator`, you are that consolidation: its prompt says so.)
-- Nothing in `agents/<another-agent>/`, and never `agents/hermes/MEMORY.md` or `USER.md`.
+- Nothing in `agents/<another-agent>/`.
 - No secrets, tokens, keys or personal data in the vault: it is synced to a GitHub repository.
 - No task state (that is the job of AVA's boards), no raw dumps, and not a diary of every step: only what is still worth
   reading in a month.

@@ -17,8 +17,8 @@ boards, the person who just talks to an agent. Modular: no persona wins over the
   per agent. This is where AVA differs from editors and from ticket tools.
 - **The Code tab is a real editor:** good enough that a developer can leave VS Code or Cursor completely.
 - **Agents run on what the user already has:** their own Claude Code or Codex, on their own subscription. Background
-  work (automations, the memory's consolidation, the global chat and orchestrator) runs as headless calls of the agent
-  they picked. Hermes is being replaced by these, then removed.
+  work (automations, the memory's consolidation) runs as headless calls of the agent they picked, and Home's chat is
+  that agent too, leading every project's board and team. Hermes Agent did this before and was removed (2026-12-12).
 - **One memory:** the Obsidian vault, a folder per project, shared by every agent and readable by a person. Agents
   launched by AVA write there, not in their CLI's own memory.
 - **Local first, shared when asked:** data in `ava.json` on the Mac; shared projects through a self-hosted sync
@@ -32,7 +32,6 @@ boards, the person who just talks to an agent. Modular: no persona wins over the
 2. Automations (schedules and events), the vault's consolidation the first one.
 3. A "needs you" inbox across projects.
 4. CI and review feedback sent back to the agent that owns the work.
-5. Hermes removed.
 
 The board "AVA Code" in AVA holds the backlog and its state.
 
