@@ -981,6 +981,7 @@ let sampleShared: SharedState = {
   ],
   link: 'https://sync.halden.dev/join/halden-store',
   warning: null,
+  signIn: null,
   refused: [],
   collectsUsage: true,
 };
@@ -988,6 +989,9 @@ let sampleShared: SharedState = {
 /** The user's requests to join that wait for an owner, and the shared projects joined in this session. */
 let samplePending: PendingJoin[] = [];
 const sampleJoined = new Set<string>();
+/** The sync servers the user is signed in to, and the sign-ins polled once (the next poll signs in). */
+const sampleSyncSessions = new Set<string>(['https://sync.halden.dev']);
+const samplePolled = new Set<string>();
 
 /** A shared project other than Halden Store's: the user alone on it, so the sample team shows only there. */
 function soloShared(project: Project): SharedState {
@@ -1004,6 +1008,7 @@ function soloShared(project: Project): SharedState {
     claims: [],
     link: link ? `${link.server}/join/${link.id}` : '',
     warning: null,
+    signIn: null,
     refused: [],
     collectsUsage: false,
   };
@@ -1721,6 +1726,25 @@ const sampleBackend: Backend = {
     return projectId === 'sample-checkout' ? structuredClone(sampleShared) : soloShared(project);
   },
   sharingServer: async () => 'https://sync.halden.dev',
+  // Signed in to Halden's server already; any other one signs in at the second poll.
+  syncSignIn: async () => {
+    await delay();
+    return { handle: 'sample', userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', interval: 2 };
+  },
+  syncSignInPoll: async (server) => {
+    await delay();
+    if (!samplePolled.has(server)) {
+      samplePolled.add(server);
+      return null;
+    }
+    sampleSyncSessions.add(server.replace(/\/+$/, ''));
+    return 'jules';
+  },
+  syncSession: async (server) => (sampleSyncSessions.has(server.replace(/\/+$/, '')) ? 'jules' : null),
+  syncSignOut: async (server) => {
+    sampleSyncSessions.delete(server.replace(/\/+$/, ''));
+    samplePolled.delete(server);
+  },
   shareProject: async (projectId, server = 'https://sync.halden.dev') => {
     const next = save({ ...find(projectId), shared: { server: server.replace(/\/+$/, ''), id: projectId } });
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));

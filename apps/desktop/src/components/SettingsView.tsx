@@ -98,6 +98,7 @@ import { ShortcutSettings } from './ShortcutSettings';
 import { SimulatorSettings } from './SimulatorSettings';
 import { Skeleton } from './Skeleton';
 import { MODES } from './statusbar/KeepAwakeSegment';
+import { SyncAccountRow, useSyncSession } from './SyncSignIn';
 import { Tabs } from './Tabs';
 import { TerminalSettings } from './TerminalSettings';
 import { Button, IconButton, Input } from './ui';
@@ -1777,6 +1778,12 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
   // What each request is approved as.
   const [approveAs, setApproveAs] = useState<Record<string, SharedRole>>({});
   const local = !project.shared;
+  const syncServer = (project.shared?.server ?? server ?? defaultServer).trim();
+  const [login, setLogin] = useSyncSession(syncServer, shared?.signIn);
+  const signedIn = (next: string | null) => {
+    setLogin(next);
+    refreshShared(project.id);
+  };
   useEffect(() => {
     if (!local) return;
     let alive = true;
@@ -1825,11 +1832,12 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
               onChange={(e) => setServer(e.target.value)}
             />
           </Row>
+          <SyncAccountRow server={url} login={login} onLogin={signedIn} />
         </div>
         <div className="flex items-center gap-3">
           <Button
             variant="secondary"
-            disabled={busy || !url}
+            disabled={busy || !url || !login}
             onClick={() => void act(() => api.shareProject(project.id, url), 'Couldn’t share the project')}
           >
             <Users className="size-4" />
@@ -1866,6 +1874,7 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
             {copied ? 'Copied' : 'Copy'}
           </Button>
         </Row>
+        {project.shared && <SyncAccountRow server={project.shared.server} login={login} onLogin={signedIn} />}
         {shared?.collectsUsage && (
           <Row
             label="Agents’ usage"

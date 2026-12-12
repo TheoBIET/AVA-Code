@@ -1,9 +1,13 @@
 //! AVA's sync server: the boards of shared projects. One server keeps any number of shared projects; each member's AVA
 //! talks to it over HTTP and listens to its changes as server-sent events.
 //!
-//! Identity is GitHub's: every request carries the person's `gh` token, checked against GitHub (and cached for ten
-//! minutes, by its hash), never stored. Owners approve who joins; members and their agents write to the board;
-//! viewers read it. The server is the authority: it stamps every change with its own clock, so the latest write wins
+//! Identity is GitHub's, but the server never sees a person's own GitHub token: members sign in to it with GitHub's
+//! device flow through AVA Code's OAuth App (`read:org` only, [`auth`]), and get the server's own session token, which
+//! every request carries. Owners approve who joins; members and their agents write to the board; viewers read it.
+//!
+//! Older AVAs (0.5) sent the person's whole `gh` token with every request instead. The server still takes one (checked
+//! against GitHub, cached ten minutes by its hash, never stored) while `Access::accept_github_tokens` is on
+//! (`AVA_SYNC_ACCEPT_GH_TOKENS`, on unless set to `0`): turn it off once every member's AVA signs in. The server is the authority: it stamps every change with its own clock, so the latest write wins
 //! field by field, and it hands out claims one agent at a time.
 //!
 //! A new server has no owner: it prints a setup code in its logs, and whoever enters it on the server's page and signs
@@ -12,6 +16,7 @@
 //! all, with no owner.
 
 pub mod admin;
+pub mod auth;
 pub mod console;
 pub mod db;
 pub mod usage;
@@ -60,6 +65,9 @@ pub struct Access {
     pub dev_orgs: HashMap<String, Vec<String>>,
     /// Serve the web console at `/` (when the build carries it, [`web::built`]) instead of the HTML pages.
     pub console: bool,
+    /// Take a person's own GitHub token as a bearer, as AVA 0.5 sends: the transition to sessions. Fixed development
+    /// tokens are taken either way.
+    pub accept_github_tokens: bool,
 }
 
 impl Default for Access {
@@ -70,6 +78,7 @@ impl Default for Access {
             github_web: "https://github.com".into(),
             dev_orgs: HashMap::new(),
             console: false,
+            accept_github_tokens: true,
         }
     }
 }
@@ -308,21 +317,43 @@ impl AppState {
         }
     }
 
-    async fn login(&self, headers: &HeaderMap) -> Result<(String, String), ApiError> {
+    /// Who the request is from: a member's session, else (during the transition, or with development tokens) a token
+    /// GitHub, or the fixed list, says is theirs. Allowed to use the server, checked each time.
+    async fn login(&self, headers: &HeaderMap) -> Result<(String, Proof), ApiError> {
+        let sign_in = |message: &str| ApiError::coded(StatusCode::UNAUTHORIZED, message, "sign-in");
         let token = headers
             .get("authorization")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .map(str::trim)
             .filter(|t| !t.is_empty())
-            .ok_or_else(|| {
-                ApiError::new(
-                    StatusCode::UNAUTHORIZED,
-                    "Sign in to GitHub (gh auth login) to share projects.",
-                )
-            })?
+            .ok_or_else(|| sign_in("Sign in to this sync server to share projects."))?
             .to_owned();
-        let hash: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+        if token.starts_with(auth::SESSION_PREFIX) {
+            let session = admin::hash(&token);
+            let found = self
+                .db
+                .member_session(&session, self.wall())
+                .map_err(ApiError::internal)?
+                .ok_or_else(|| sign_in("Your session on this sync server ended: sign in to it again."))?;
+            auth::renew(self, &session, found.expires);
+            let proof = Proof {
+                github: found.github,
+                session: Some(session),
+            };
+            self.check_allowed(&found.login, &proof.github).await?;
+            return Ok((found.login, proof));
+        }
+        if matches!(self.verifier, Verifier::GitHub(_)) && !self.access.accept_github_tokens {
+            return Err(sign_in(
+                "This sync server no longer takes GitHub tokens: update AVA Code, then sign in to the server.",
+            ));
+        }
+        let proof = Proof {
+            github: token,
+            session: None,
+        };
+        let hash: [u8; 32] = Sha256::digest(proof.github.as_bytes()).into();
         let cached = self
             .seen
             .lock()
@@ -332,22 +363,30 @@ impl AppState {
             .map(|(login, _)| login.clone());
         if let Some(login) = cached {
             // Checked each time: an entry taken off the allowlist counts at once.
-            self.check_allowed(&login, &token).await?;
-            return Ok((login, token));
+            self.check_allowed(&login, &proof.github).await?;
+            return Ok((login, proof));
         }
-        let login = match &self.verifier {
-            Verifier::Fixed(tokens) => tokens.get(&token).cloned(),
-            Verifier::GitHub(client) => github_login(client, &token).await,
-        }
-        .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "GitHub did not accept this token."))?
-        .to_lowercase();
+        let login = self
+            .who(&proof.github)
+            .await
+            .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "GitHub did not accept this token."))?;
         {
             let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
             seen.retain(|_, (_, at)| at.elapsed() < TOKEN_CACHE);
             seen.insert(hash, (login.clone(), Instant::now()));
         }
-        self.check_allowed(&login, &token).await?;
-        Ok((login, token))
+        self.check_allowed(&login, &proof.github).await?;
+        Ok((login, proof))
+    }
+
+    /// Whether an open event stream's caller still may hear it: their session still open, the account still allowed.
+    async fn still_allowed(&self, login: &str, proof: &Proof) -> bool {
+        if let Some(session) = &proof.session
+            && !matches!(self.db.member_session(session, self.wall()), Ok(Some(_)))
+        {
+            return false;
+        }
+        self.check_allowed(login, &proof.github).await.is_ok()
     }
 
     /// Whether the account can push to `owner/name`, which owners see on an access request.
@@ -408,6 +447,16 @@ impl AppState {
         }
         Ok(())
     }
+}
+
+/// What a request proved its account with.
+#[derive(Clone)]
+struct Proof {
+    /// The token GitHub is asked with (organisations, repositories): the person's own (older AVAs, development tokens),
+    /// or the one their sign-in to this server left, `read:org` only, which sees public repositories alone.
+    github: String,
+    /// The hash of the server's session token, when the request carried one.
+    session: Option<String>,
 }
 
 /// GitHub's answer for a repository the account can read.
@@ -553,6 +602,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/projects/{id}/heartbeat", post(heartbeat))
         .route("/projects/{id}/usage", put(report_usage))
         .merge(admin::routes())
+        .merge(auth::routes())
         .merge(console::routes())
         .with_state(state)
 }
@@ -630,7 +680,7 @@ struct RepoQuery {
 /// The shared projects of a repository, with the caller's access to each: `owner`, `member`, `viewer`, `requested`
 /// or `none`. Those with `none` are listed only to people who can read the repository on GitHub.
 async fn find_projects(State(s): Shared, headers: HeaderMap, Query(q): Query<RepoQuery>) -> ApiResult {
-    let (login, token) = s.login(&headers).await?;
+    let (login, proof) = s.login(&headers).await?;
     let mut found = Vec::new();
     for project in s.db.projects_of_repo(&q.repo).map_err(ApiError::internal)? {
         let access = match s.db.role(&project.id, &login).map_err(ApiError::internal)? {
@@ -640,7 +690,7 @@ async fn find_projects(State(s): Shared, headers: HeaderMap, Query(q): Query<Rep
         };
         found.push((project, access));
     }
-    if found.iter().any(|(_, access)| *access == "none") && !s.can_read(&token, &q.repo).await {
+    if found.iter().any(|(_, access)| *access == "none") && !s.can_read(&proof.github, &q.repo).await {
         found.retain(|(_, access)| *access != "none");
     }
     let projects: Vec<Value> = found
@@ -687,11 +737,11 @@ async fn events(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
-    let (login, token) = s.login(&headers).await?;
+    let (login, proof) = s.login(&headers).await?;
     s.role(&id, &login)?;
     let open = (s.channel(&id).subscribe(), s.closing.subscribe(), s.revoked.subscribe());
     let stream = futures::stream::unfold(Some(open), move |open| {
-        let (s, id, login, token) = (s.clone(), id.clone(), login.clone(), token.clone());
+        let (s, id, login, proof) = (s.clone(), id.clone(), login.clone(), proof.clone());
         async move {
             let (mut messages, mut closing, mut revoked) = open?;
             let data = loop {
@@ -704,15 +754,15 @@ async fn events(
                     },
                     // The guard `wait_for` answers is dropped here: held across an await, the stream would not be `Send`.
                     () = async { let _ = closing.wait_for(|closed| *closed).await; } => return None,
-                    // Off the allowlist: the stream ends, and the client's next request hears why.
+                    // Off the allowlist, or signed out: the stream ends, and the client's next request hears why.
                     changed = revoked.changed() => {
-                        if changed.is_err() || s.check_allowed(&login, &token).await.is_err() {
+                        if changed.is_err() || !s.still_allowed(&login, &proof).await {
                             return None;
                         }
                     }
                 }
             };
-            if s.check_allowed(&login, &token).await.is_err() {
+            if !s.still_allowed(&login, &proof).await {
                 return None;
             }
             let member = matches!(s.db.role(&id, &login), Ok(Some(_)));
@@ -755,7 +805,7 @@ async fn settings(
 /// Asks to join. Owners see the request, and whether the account can push to the repository; with auto-accept on,
 /// people who can push join at once, as members.
 async fn request_access(State(s): Shared, headers: HeaderMap, Path(id): Path<String>) -> ApiResult {
-    let (login, token) = s.login(&headers).await?;
+    let (login, proof) = s.login(&headers).await?;
     let Some((info, _)) = s.db.project(&id).map_err(ApiError::internal)? else {
         return Err(ApiError::new(
             StatusCode::NOT_FOUND,
@@ -765,7 +815,7 @@ async fn request_access(State(s): Shared, headers: HeaderMap, Path(id): Path<Str
     if let Some(role) = s.db.role(&id, &login).map_err(ApiError::internal)? {
         return Ok(Json(json!({ "access": role.as_str() })));
     }
-    let can_push = s.can_push(&token, info.repo.as_deref()).await;
+    let can_push = s.can_push(&proof.github, info.repo.as_deref()).await;
     if info.auto_accept && can_push {
         s.db.set_member(&id, &login, Role::Member).map_err(ApiError::internal)?;
         s.audit(&login, "member.auto-joined", Some(&id), "can push to the repository");
@@ -1385,6 +1435,7 @@ mod tests {
             github_web: github_web.into(),
             dev_orgs: HashMap::from([("carol".to_owned(), vec!["Halden".to_owned()])]),
             console: false,
+            accept_github_tokens: true,
         };
         AppState::with_access(Db::open(":memory:").unwrap(), Verifier::Fixed(tokens), access)
     }
@@ -1781,5 +1832,155 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::NO_CONTENT);
         assert!(state.db.usage(&usage::UsageFilter::default()).unwrap().is_empty());
+    }
+
+    /// A closed server Alice owns, its GitHub the fake one (whose sign-ins come back as `token`).
+    async fn owned_with_github(token: &str) -> (Router, Arc<AppState>) {
+        let state = unclaimed(
+            &fake_github(Arc::new(Mutex::new(token.to_owned()))).await,
+            fixed_tokens(),
+        );
+        state.db.claim_server("alice", 1).unwrap();
+        state.setup.lock().unwrap().code = None;
+        (router(state.clone()), state)
+    }
+
+    /// Signs in as a member through the fake GitHub, as `login`: the session token.
+    async fn member_session(app: &Router, login: &str) -> String {
+        let (status, started) = call(app, "POST", "/auth/device", "", Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(started["userCode"], "ABCD-1234");
+        assert_eq!(started["verificationUri"], "https://github.com/login/device");
+        let handle = started["handle"].as_str().unwrap().to_owned();
+        let (status, done) = call(app, "POST", "/auth/poll", "", json!({ "handle": handle })).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(done["status"], "done");
+        assert_eq!(done["login"], login);
+        let (status, _) = call(app, "POST", "/auth/poll", "", json!({ "handle": handle })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "a sign-in answers its session once");
+        done["token"].as_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn a_device_sign_in_gives_a_session_for_the_api_and_events() {
+        let (app, state) = owned_with_github("ta").await;
+        let session = member_session(&app, "alice").await;
+        assert!(session.starts_with(auth::SESSION_PREFIX) && session.len() >= 64);
+        let stored = state
+            .db
+            .conn()
+            .query_row("SELECT token_hash, github FROM member_sessions", [], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            });
+        let (stored_hash, github) = stored.unwrap();
+        assert_eq!(stored_hash, admin::hash(&session), "kept hashed");
+        assert_eq!(github, "ta", "with GitHub's own token, to check organisations");
+
+        let (status, created) = call(&app, "POST", "/projects", &session, json!({ "name": "Store" })).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(created["login"], "alice");
+        let id = created["id"].as_str().unwrap().to_owned();
+        let stream = events_until_end(&app, &id, &session).await;
+        let (status, _) = call(&app, "GET", &format!("/projects/{id}"), &session, Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+
+        // Signing out ends the session, and the event stream it held.
+        let (status, _) = call(&app, "POST", "/auth/signout", &session, Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(stream.await.unwrap().is_some(), "the stream ends");
+        let (status, refused) = call(&app, "GET", &format!("/projects/{id}"), &session, Value::Null).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(refused["code"], "sign-in");
+    }
+
+    #[tokio::test]
+    async fn expired_and_unknown_sessions_are_refused() {
+        let (app, state) = owned_with_github("ta").await;
+        let session = member_session(&app, "alice").await;
+        let hash = admin::hash(&session);
+        state.db.renew_member_session(&hash, 1).unwrap();
+        let (status, refused) = call(&app, "GET", "/projects?repo=-", &session, Value::Null).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(refused["code"], "sign-in");
+        assert!(
+            state.db.member_session(&hash, state.wall()).unwrap().is_none(),
+            "dropped"
+        );
+        let (status, _) = call(&app, "GET", "/projects?repo=-", "avs_made-up", Value::Null).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn a_session_in_use_is_renewed() {
+        let (app, state) = owned_with_github("ta").await;
+        let session = member_session(&app, "alice").await;
+        let hash = admin::hash(&session);
+        let soon = state.wall() + 3600 * 1000;
+        state.db.renew_member_session(&hash, soon).unwrap();
+        let (status, _) = call(&app, "GET", "/projects?repo=-", &session, Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        let expires = state.db.member_session(&hash, state.wall()).unwrap().unwrap().expires;
+        assert!(expires > soon + 80 * 24 * 3600 * 1000, "90 days from its last use");
+    }
+
+    #[tokio::test]
+    async fn a_session_is_still_held_to_the_allowlist() {
+        let (app, state) = owned_with_github("tb").await;
+        let session = member_session(&app, "bob").await;
+        let (status, refused) = call(&app, "GET", "/projects?repo=-", &session, Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "bob is not on the allowlist");
+        assert_eq!(refused["code"], "not-allowed");
+        state.db.allow("bob", "alice", 1).unwrap();
+        let (status, found) = call(&app, "GET", "/projects?repo=-", &session, Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(found["login"], "bob");
+    }
+
+    #[tokio::test]
+    async fn member_and_admin_sign_ins_stay_apart() {
+        let (app, _) = owned_with_github("ta").await;
+        let (_, started) = call(&app, "POST", "/auth/device", "", Value::Null).await;
+        let handle = started["handle"].as_str().unwrap();
+        let (status, headers, _) = browse(&app, "/admin/device", Some(&format!("ava_device={handle}")), None).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(
+            headers.get("location").unwrap(),
+            "/admin",
+            "no admin session from a member's sign-in"
+        );
+        assert!(set_cookie(&headers, "ava_admin").is_none());
+    }
+
+    #[tokio::test]
+    async fn github_tokens_are_refused_once_turned_off() {
+        let access = Access {
+            accept_github_tokens: false,
+            ..Access::default()
+        };
+        let github = AppState::with_access(
+            Db::open(":memory:").unwrap(),
+            Verifier::GitHub(reqwest::Client::new()),
+            access,
+        );
+        let (status, refused) = call(&router(github), "GET", "/projects?repo=-", "gho_someone", Value::Null).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "refused without asking GitHub");
+        assert_eq!(refused["code"], "sign-in");
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap()
+                .contains("no longer takes GitHub tokens")
+        );
+
+        let access = Access {
+            accept_github_tokens: false,
+            ..Access::default()
+        };
+        let dev = router(AppState::with_access(Db::open(":memory:").unwrap(), fixed(), access));
+        let (status, _) = call(&dev, "GET", "/projects?repo=-", "ta", Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "development tokens still work");
+        let (status, missing) = call(&dev, "GET", "/projects?repo=-", "", Value::Null).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(missing["code"], "sign-in");
     }
 }

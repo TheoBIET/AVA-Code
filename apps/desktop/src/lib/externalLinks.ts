@@ -22,7 +22,8 @@ export function isExternal(href: string): boolean {
   return url.protocol === 'http:' || url.protocol === 'https:';
 }
 
-function open(href: string) {
+/** Opens an address in the system browser (a new tab, in the browser preview). */
+export function openExternal(href: string) {
   if (native) void openUrl(href);
   else window.open(href, '_blank', 'noopener');
 }
@@ -35,7 +36,7 @@ export function guardExternalLinks() {
     const href = link?.getAttribute('href');
     if (!href || !isExternal(href)) return;
     event.preventDefault();
-    open(new URL(href, window.location.href).href);
+    openExternal(new URL(href, window.location.href).href);
   };
   // Bubbling, after React's handlers: a component that handled the link has prevented the default by then.
   document.addEventListener('click', onClick);

@@ -7,9 +7,12 @@
 //! overwrites the fields the user has not changed since (a three-way merge), so nobody loses an edit. Offline, or for a
 //! viewer, the shared board is read-only.
 //!
-//! Identity is the person's GitHub account: each request carries the `gh` token (kept in memory a few minutes, never
-//! written anywhere). Comments and activity get real authors: "you" becomes the GitHub login, "agent" the login's
-//! agent, any other name AVA writes ("GitHub", a bot's) one of the login's (`real_authors`).
+//! Identity is the person's GitHub account, but their GitHub token never leaves this Mac: AVA signs in to each sync
+//! server with GitHub's device flow through AVA Code's OAuth App (`read:org` only), and the server answers a session
+//! of its own, which every request carries. Sessions are kept per server in `sync-sessions.json` (readable by the
+//! user alone); a server that answers 401 shows its boards as waiting for a sign-in. Comments and activity get real
+//! authors: "you" becomes the GitHub login, "agent" the login's agent, any other name AVA writes ("GitHub", a bot's)
+//! one of the login's (`real_authors`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -105,6 +108,8 @@ pub struct SharedState {
     pub link: String,
     /// Why the joined project has no folder, when git could not make one.
     pub warning: Option<String>,
+    /// The server to sign in to: it refused the session, or AVA has none for it yet.
+    pub sign_in: Option<String>,
     /// The changes the server refuses, each with why.
     pub refused: Vec<RefusedChange>,
     /// The server keeps its projects' agent usage (numbers only), so AVA reports it. Older servers do not say: no.
@@ -153,12 +158,16 @@ enum Msg {
     Gone(String, String),
     /// The user is no longer a member (removed, or left elsewhere): the project goes, its folder stays.
     Removed(String),
+    /// The server wants a sign-in (no session, or it ended): offline until then, with its address.
+    SignIn(String, String),
 }
 
 static LIVE: OnceLock<Mutex<HashMap<String, Live>>> = OnceLock::new();
-static TOKEN: Mutex<Option<(String, Instant)>> = Mutex::new(None);
-/// A token to use instead of `gh`'s: tests, and trying two people on one Mac against a server with development tokens
-/// (`AVA_SYNC_TOKEN`). In memory only.
+/// The sessions on each sync server, by its address; `SESSIONS_FILE` keeps them between launches.
+static SESSIONS: Mutex<Option<HashMap<String, SyncSession>>> = Mutex::new(None);
+static SESSIONS_FILE: OnceLock<std::path::PathBuf> = OnceLock::new();
+/// A token for servers AVA has no session on: tests, and trying two people on one Mac against a server with
+/// development tokens (`AVA_SYNC_TOKEN`). In memory only.
 static TOKEN_OVERRIDE: Mutex<Option<String>> = Mutex::new(None);
 
 #[cfg(test)]
@@ -172,15 +181,93 @@ fn live() -> std::sync::MutexGuard<'static, HashMap<String, Live>> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
-const SIGN_IN: &str = "Sign in to GitHub (gh auth login) to share projects.";
+const SIGN_IN: &str = "Sign in to the sync server to use its shared boards.";
 
-/// Forgets the cached token: the server refused it.
-fn forget_token() {
-    *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+/// A session on a sync server: what AVA sends it instead of a GitHub token.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SyncSession {
+    pub token: String,
+    /// The GitHub account it is for.
+    pub login: String,
 }
 
-/// The `gh` token, asked again every five minutes; in memory only.
-fn token() -> Result<String> {
+/// A server's address as sessions are kept by: no trailing slash.
+fn server_key(server: &str) -> String {
+    server.trim().trim_end_matches('/').to_owned()
+}
+
+/// Runs `f` on the sessions, read from `sync-sessions.json` the first time.
+fn with_sessions<T>(f: impl FnOnce(&mut HashMap<String, SyncSession>) -> T) -> T {
+    let mut sessions = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let sessions = sessions.get_or_insert_with(|| {
+        SESSIONS_FILE
+            .get()
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    });
+    f(sessions)
+}
+
+/// Writes the sessions to `sync-sessions.json`, readable by the user alone. Without a file (the tests), they stay in
+/// memory.
+fn save_sessions(sessions: &HashMap<String, SyncSession>) {
+    if let Some(path) = SESSIONS_FILE.get()
+        && let Err(e) = write_private(path, &serde_json::to_vec_pretty(sessions).unwrap_or_default())
+    {
+        eprintln!("ava sync: could not save {}: {e}", path.display());
+    }
+}
+
+/// Writes a file only its owner reads (0600): a temporary one, then renamed over, so a crash never leaves half a file.
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(&tmp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, path)
+}
+
+/// The session on `server`, if AVA has one.
+fn session_of(server: &str) -> Option<SyncSession> {
+    with_sessions(|sessions| sessions.get(&server_key(server)).cloned())
+}
+
+fn remember_session(server: &str, session: SyncSession) {
+    with_sessions(|sessions| {
+        sessions.insert(server_key(server), session);
+        save_sessions(sessions);
+    });
+}
+
+/// Forgets the session on `server`; with `token`, only while it is still that one (the server refused it, and a new
+/// sign-in may have replaced it meanwhile).
+fn forget_session(server: &str, token: Option<&str>) {
+    with_sessions(|sessions| {
+        let key = server_key(server);
+        if sessions.get(&key).is_some_and(|s| token.is_none_or(|t| s.token == t)) {
+            sessions.remove(&key);
+            save_sessions(sessions);
+        }
+    });
+}
+
+/// What to send `server`: AVA's session on it. Never the person's GitHub token.
+fn token(server: &str) -> Result<String> {
+    if let Some(session) = session_of(server) {
+        return Ok(session.token);
+    }
     if let Some(token) = TOKEN_OVERRIDE.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         return Ok(token);
     }
@@ -191,15 +278,7 @@ fn token() -> Result<String> {
     {
         return Ok(token.trim().to_owned());
     }
-    let mut cached = TOKEN.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((token, at)) = cached.as_ref()
-        && at.elapsed() < Duration::from_secs(300)
-    {
-        return Ok(token.clone());
-    }
-    let token = crate::github::gh_token().map_err(|_| SIGN_IN.to_owned())?;
-    *cached = Some((token.clone(), Instant::now()));
-    Ok(token)
+    Err(SIGN_IN.to_owned())
 }
 
 struct HttpError {
@@ -215,8 +294,8 @@ impl HttpError {
 
     fn message(&self) -> String {
         match self.body["error"].as_str() {
-            _ if self.status == 401 => SIGN_IN.to_owned(),
             Some(error) => error.to_owned(),
+            None if self.status == 401 => SIGN_IN.to_owned(),
             None if self.status == 0 => "The sync server is out of reach.".to_owned(),
             None => format!("The sync server answered {}.", self.status),
         }
@@ -238,14 +317,14 @@ fn http(
     path: &str,
     body: Option<Value>,
 ) -> std::result::Result<Value, HttpError> {
-    let token = token().map_err(|e| HttpError {
+    let token = token(server).map_err(|e| HttpError {
         status: 401,
         body: json!({ "error": e }),
     })?;
     let url = format!("{}{path}", server.trim_end_matches('/'));
     let mut request = client(Some(Duration::from_secs(20)))
         .request(method, url)
-        .bearer_auth(token);
+        .bearer_auth(&token);
     if let Some(body) = body {
         request = request.json(&body);
     }
@@ -255,7 +334,7 @@ fn http(
     })?;
     let status = response.status().as_u16();
     if status == 401 {
-        forget_token();
+        forget_session(server, Some(&token));
     }
     let body: Value = response.json().unwrap_or(Value::Null);
     if (200..300).contains(&status) {
@@ -287,9 +366,10 @@ pub(crate) fn check_writable(project: &Project) -> Result<()> {
 
 /// Starts the sync thread.
 pub fn start(app: AppHandle) {
+    let _ = SESSIONS_FILE.set(app.store().dir().join("sync-sessions.json"));
     #[cfg(debug_assertions)]
     if std::env::var("AVA_SYNC_TOKEN").is_ok_and(|t| !t.trim().is_empty()) {
-        eprintln!("ava sync: AVA_SYNC_TOKEN is set, the shared boards use it instead of gh's token");
+        eprintln!("ava sync: AVA_SYNC_TOKEN is set, the shared boards use it on servers AVA has no session on");
     }
     let (tx, rx) = mpsc::channel();
     let reporter = app.clone();
@@ -453,7 +533,7 @@ fn listen<H: Host>(app: H, tx: Sender<Msg>, id: String, link: SharedLink) {
         }
         // Subscribe first, then fetch the project: nothing said in between is missed.
         let url = format!("{}/projects/{}/events", link.server.trim_end_matches('/'), link.id);
-        let stream = token().ok().and_then(|token| subscribe(&url, &token));
+        let stream = token(&link.server).ok().and_then(|token| subscribe(&url, &token));
         match http(
             reqwest::Method::GET,
             &link.server,
@@ -467,6 +547,16 @@ fn listen<H: Host>(app: H, tx: Sender<Msg>, id: String, link: SharedLink) {
             Err(e) if e.status == 403 && !e.not_allowed() => {
                 let _ = tx.send(Msg::Removed(id.clone()));
                 break;
+            }
+            // No session, or it ended: tried again as soon as a sign-in gives a new one.
+            Err(e) if e.status == 401 => {
+                let refused = token(&link.server).ok();
+                let _ = tx.send(Msg::SignIn(id.clone(), server_key(&link.server)));
+                let until = Instant::now() + Duration::from_secs(30);
+                while Instant::now() < until && token(&link.server).ok() == refused {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                continue;
             }
             // Closed to this account, or no longer there: asked again every few minutes.
             Err(e) if e.status == 404 || e.not_allowed() => {
@@ -575,7 +665,12 @@ fn changed(app: &impl Host, project_id: &str) {
 
 fn handle(app: &impl Host, msg: Msg) {
     // Whatever the server said may change what there is to send: the next push diffs again.
-    let (Msg::Snapshot(id, _) | Msg::Event(id, _) | Msg::Offline(id, _) | Msg::Gone(id, _) | Msg::Removed(id)) = &msg;
+    let (Msg::Snapshot(id, _)
+    | Msg::Event(id, _)
+    | Msg::Offline(id, _)
+    | Msg::Gone(id, _)
+    | Msg::Removed(id)
+    | Msg::SignIn(id, _)) = &msg;
     if let Some(entry) = live().get_mut(id) {
         entry.pushed = None;
     }
@@ -587,6 +682,8 @@ fn handle(app: &impl Host, msg: Msg) {
             let entry = map.entry(id.clone()).or_default();
             entry.state.online = false;
             entry.state.error = Some(error);
+            // A request went with a session and failed otherwise: the sign-in is done.
+            entry.state.sign_in = None;
             drop(map);
             changed(app, &id);
         }
@@ -600,6 +697,15 @@ fn handle(app: &impl Host, msg: Msg) {
             if removed.is_ok() {
                 app.emit_json("shared-removed", json!(id));
             }
+        }
+        Msg::SignIn(id, server) => {
+            let mut map = live();
+            let entry = map.entry(id.clone()).or_default();
+            entry.state.online = false;
+            entry.state.error = Some(format!("Sign in to {} to sync this board.", host_of(&server)));
+            entry.state.sign_in = Some(server);
+            drop(map);
+            changed(app, &id);
         }
         Msg::Gone(id, error) => {
             let mut map = live();
@@ -696,6 +802,7 @@ fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
         let s = &mut entry.state;
         s.synced = true;
         s.online = true;
+        s.sign_in = None;
         s.login = snapshot["login"].as_str().map(str::to_owned);
         s.role = snapshot["role"].as_str().map(str::to_owned);
         s.auto_accept = snapshot["autoAccept"].as_bool().unwrap_or(false);
@@ -1446,6 +1553,102 @@ pub fn shared_state(store: State<'_, Store>, project_id: String) -> Option<Share
 #[tauri::command]
 pub fn sharing_server(app: AppHandle) -> String {
     app.server()
+}
+
+/// `https://sync.example.com/` → `sync.example.com`.
+fn host_of(server: &str) -> String {
+    let rest = server.split_once("://").map_or(server, |(_, rest)| rest);
+    rest.split('/').next().unwrap_or(rest).to_owned()
+}
+
+/// A sign-in to a sync server under way: the code to enter on GitHub, where, and the server's handle to follow it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncDevice {
+    pub handle: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    /// Seconds between two polls.
+    pub interval: u64,
+}
+
+/// A call to a server's sign-in routes, which take no session.
+fn auth_call(server: &str, path: &str, body: Value) -> Result<Value> {
+    let response = client(Some(Duration::from_secs(20)))
+        .post(format!("{}{path}", server_key(server)))
+        .json(&body)
+        .send()
+        .map_err(|_| "The sync server is out of reach.".to_owned())?;
+    let status = response.status().as_u16();
+    let body: Value = response.json().unwrap_or(Value::Null);
+    if (200..300).contains(&status) {
+        return Ok(body);
+    }
+    Err(HttpError { status, body }.message())
+}
+
+/// Starts signing in to `server`: GitHub's device flow, through the server.
+pub(crate) fn begin_sign_in(server: &str) -> Result<SyncDevice> {
+    let answer = auth_call(server, "/auth/device", json!({}))?;
+    serde_json::from_value(answer).map_err(|_| {
+        "This sync server cannot sign you in: it may be older than this AVA, ask whoever runs it to update it."
+            .to_owned()
+    })
+}
+
+/// Asks `server` how the sign-in went: the login once done (the session is kept), `None` while GitHub waits.
+pub(crate) fn poll_sign_in(server: &str, handle: &str) -> Result<Option<String>> {
+    let answer = auth_call(server, "/auth/poll", json!({ "handle": handle }))?;
+    if answer["status"] != "done" {
+        return Ok(None);
+    }
+    let (Some(token), Some(login)) = (answer["token"].as_str(), answer["login"].as_str()) else {
+        return Err("The sync server answered no session.".to_owned());
+    };
+    remember_session(
+        server,
+        SyncSession {
+            token: token.to_owned(),
+            login: login.to_owned(),
+        },
+    );
+    Ok(Some(login.to_owned()))
+}
+
+#[tauri::command]
+pub async fn sync_sign_in(server: String) -> Result<SyncDevice> {
+    tauri::async_runtime::spawn_blocking(move || begin_sign_in(&server))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// One poll of a sign-in: the login once GitHub approved, `null` while it waits. The boards waiting for this server
+/// reconnect at once.
+#[tauri::command]
+pub async fn sync_sign_in_poll(server: String, handle: String) -> Result<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || poll_sign_in(&server, &handle))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The GitHub account AVA is signed in to `server` as, if any.
+#[tauri::command]
+pub fn sync_session(server: String) -> Option<String> {
+    session_of(&server).map(|s| s.login)
+}
+
+/// Signs out of `server`: the server ends the session, and AVA forgets it either way.
+#[tauri::command]
+pub async fn sync_sign_out(server: String) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if session_of(&server).is_some() {
+            let _ = http(reqwest::Method::POST, &server, "/auth/signout", None);
+        }
+        forget_session(&server, None);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Shares a local project: its board moves to the sync server, with the user as its owner.
@@ -2697,6 +2900,117 @@ mod shared_tests {
             refused.starts_with("Already claimed by codex · bob on feat/x"),
             "{refused}"
         );
+    }
+
+    /// A sync server whose GitHub is a stand-in: every device sign-in comes back as carol's GitHub token, which only
+    /// the server sees. theo's development token (`t1`, the tests' override) is not one it knows.
+    fn signing_server() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            runtime.block_on(async move {
+                use axum::routing::post;
+                let github = axum::Router::new()
+                    .route(
+                        "/login/device/code",
+                        post(|| async {
+                            axum::Json(json!({
+                                "device_code": "dc", "user_code": "WDJB-MJHT",
+                                "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 0
+                            }))
+                        }),
+                    )
+                    .route(
+                        "/login/oauth/access_token",
+                        post(|| async { axum::Json(json!({ "access_token": "gh-carol" })) }),
+                    );
+                let github_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let github_web = format!("http://{}", github_listener.local_addr().unwrap());
+                tokio::spawn(async move { axum::serve(github_listener, github).await.unwrap() });
+                let tokens = HashMap::from([("gh-carol".into(), "carol".into())]);
+                let access = ava_sync::Access {
+                    client_id: "test-client".into(),
+                    github_web,
+                    ..Default::default()
+                };
+                let db = ava_sync::db::Db::open(":memory:").unwrap();
+                let state = ava_sync::AppState::with_access(db, ava_sync::Verifier::Fixed(tokens), access);
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                axum::serve(listener, ava_sync::router(state)).await.unwrap();
+            });
+        });
+        format!("http://{addr}")
+    }
+
+    /// Signs in to the server as the stand-in GitHub's carol: the session's token.
+    fn sign_in(server: &str) -> String {
+        let device = begin_sign_in(server).unwrap();
+        assert_eq!(device.user_code, "WDJB-MJHT");
+        assert_eq!(poll_sign_in(server, &device.handle).unwrap().as_deref(), Some("carol"));
+        let session = session_of(server).unwrap();
+        assert!(
+            session.token.starts_with("avs_"),
+            "the server's own token, not GitHub's"
+        );
+        assert_eq!(sync_session(format!("{server}/")).as_deref(), Some("carol"));
+        session.token
+    }
+
+    #[test]
+    fn a_signed_in_board_syncs_with_its_session() {
+        let server = signing_server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        // Without a session the server refuses AVA (here, the tests' development token it does not know).
+        assert!(share(&host, id.clone(), None).is_err());
+        sign_in(&server);
+        let link = share(&host, id.clone(), None).unwrap().shared.unwrap();
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        assert_eq!(live()[&id].state.login.as_deref(), Some("carol"));
+        let snapshot = http(reqwest::Method::GET, &server, &format!("/projects/{}", link.id), None).ok();
+        assert_eq!(snapshot.unwrap()["members"][0]["login"], "carol");
+    }
+
+    #[test]
+    fn an_ended_session_asks_for_a_sign_in_and_resumes() {
+        let server = signing_server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        let first = sign_in(&server);
+        share(&host, id.clone(), None).unwrap();
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        // The server ends the session (signed out elsewhere, expired): the board waits for a sign-in.
+        client(None)
+            .post(format!("{server}/auth/signout"))
+            .bearer_auth(&first)
+            .send()
+            .unwrap();
+        assert!(pump(&host, &rx, || live()[&id].state.sign_in.as_deref()
+            == Some(server.as_str())));
+        assert!(!live()[&id].state.online);
+        assert!(session_of(&server).is_none(), "the refused session is forgotten");
+        sign_in(&server);
+        assert!(pump(&host, &rx, || live()[&id].state.online));
+        assert_eq!(live()[&id].state.sign_in, None);
+    }
+
+    #[test]
+    fn sessions_are_kept_for_the_user_alone() {
+        let dir = std::env::temp_dir().join(format!("ava-sessions-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("sync-sessions.json");
+        write_private(&path, b"{}").unwrap();
+        write_private(&path, b"{\"a\":1}").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"{\"a\":1}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
