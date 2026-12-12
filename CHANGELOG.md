@@ -20,6 +20,16 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.7 (2026-12-13)
+
+### New
+
+- **Ask aside (`/btw`)**: a question about a session, in a side panel, while its agent keeps working: the answer comes from a read-only run that knows the task, the goal, the diff and the agent's last messages.
+- **A goal per session**: the agent keeps going across turns until the goal is met (Claude Code's own `/goal` when it has it; otherwise AVA asks it to go on, up to a cap); the session shows the goal and its progress.
+- **Sessions don't collide**: each session gets its own ports (`PORT`, `VITE_PORT` and the project's other `*_PORT`) and its own local database, in a `.env.ava` kept out of git and in its terminals, chats and runs.
+- **Re-brief**: after 25 minutes of work without you, a session offers to interrupt and re-brief its agent.
+- **Fewer MCP processes**: the Resources panel shows each agent's MCP servers and their memory; Skills & MCP says how many processes your sessions make and can share a server between sessions (one process, by URL), for those that keep no state per agent.
+
 ## 0.7.0-exp.6 (2026-12-13)
 
 ### New
