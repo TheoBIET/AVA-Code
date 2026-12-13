@@ -40,7 +40,7 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `cursor.rs`: Cursor through `cursor-agent`, `copilot.rs`: GitHub Copilot through its official language server (LSP
   ghost text, ACP for Ctrl+K), `ide.rs`: AVA as Claude Code's IDE (lock file in `~/.claude/ide`, WebSocket MCP:
   open file, selection, diagnostics, ⌥⌘K @-mentions, and `openDiff`: Claude's edits shown as a diff tab to accept or reject;
-  the same tools for Codex and any MCP client at `127.0.0.1:9130/ide`), `imports.rs`: imports that follow moved files, `inbox.rs`: the "needs you" inbox (items derived from events, tasks and messages; snoozes and dismissals stored), `board.rs`: the task boards as an MCP server for agents (`127.0.0.1:9130/mcp`); every request to 9130 carries
+  the same tools for Codex and any MCP client at `127.0.0.1:9130/ide`), `imports.rs`: imports that follow moved files, `inbox.rs`: the "needs you" inbox (items derived from events, tasks and messages; snoozes and dismissals stored), `board.rs`: the task boards as an MCP server for agents (`127.0.0.1:9130/mcp`); `asks/`: the agents' typed asks to the user (`ask_user`, `ask_answer`, `ask_cancel` on the boards' server; questionnaires and canvas reviews answered in the inbox; late answers typed into the asking terminal, `AVA_TERMINAL_ID`); every request to 9130 carries
   AVA's local token (`X-Ava-Token`, kept in `local-token` in the app data dir); an agent sends its project as a
   bearer token (`AVA_PROJECT_ID`, set in AVA's terminals) and writes to that board and the ones linked in Settings;
   the project's orchestrator session runs as `AVA_MEMBER_ID=orchestrator` and starts members (`start_member`, handled

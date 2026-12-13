@@ -4,6 +4,24 @@
 
 ### Latest (December 2026)
 
+- Design v2, phase 2: the inbox asks (2026-12-13; branch `task/design-asks`, built, not yet tried in the real app).
+  Agents ask the user through `ask_user` (kind `questionnaire` or `review`), `ask_answer` and `ask_cancel` on the boards'
+  server (`asks/{model,wait,mcp,deliver,mod}.rs`). The ask waits (600 s by default, 3600 at most); AVA writes one-hour
+  client timeouts into `~/.claude.json` and Codex's `config.toml`. Past the wait the answer is `pending`, and the late
+  answer is typed as a sanitised bracketed paste into the asking terminal only (`AVA_TERMINAL_ID`, `X-Ava-Terminal`),
+  on that terminal's own idle event and only if nothing was typed since. Inbox kind `ask` (`AskCard`,
+  `lib/asks.ts`); a review opens the Design canvas with a `ReviewBar` (`lib/design/reviewAsk.ts`); `skills/ava-design`
+  step 5 asks for reviews. Demo asks are in `sampleData.ts`.
+  **To test in the real app:**
+  - A blocking `ask_user` in Claude Code and in Codex, past 60 s and past 5 min (the timeouts AVA writes).
+  - Esc during the wait (Claude Code), then answering: the answer should arrive typed into the prompt.
+  - The bracketed paste reaching each CLI's prompt (and the 150 ms Enter), in Claude Code and Codex.
+  - The `Stop` / `agent-turn-complete` timing: the paste waits for the terminal's own idle, never mid-turn.
+  - An agent outside AVA: the 50 s cap and `ask_answer`.
+  - The toast for an ask whose terminal is gone: it still says AVA types it into the terminal (needs a backend flag).
+  - A review asked in a service clone or a session opens the right root; a removed section shows "Removed".
+  - Redirect on an ask: the agent gets "skipped" plus the re-brief.
+
 - Design v2, phase 1: the code canvas (2026-12-13; branch `task/design-v2`, built, not yet tried in the real app).
   The Design view is no longer a mock-up editor: it is a canvas of live frames, each one a real page of the project's
   running app (`design/{canvas,edit,layout,open,media,server,proxy,capture,mcp}.rs`, `.ava/design/canvas.json`,
