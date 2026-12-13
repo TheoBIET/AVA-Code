@@ -34,6 +34,7 @@ import type { Agents } from '@/lib/useAgents';
 import { layoutOf, nudgeSlot } from '@/lib/viewLayout';
 
 import { ActivityBadge } from './ActivityBadge';
+import { useTooltip } from './Floating';
 import { unconnected, useIntegrationServers } from './IntegrationServers';
 import { Logo } from './Logo';
 import { type MenuItem, useOverlay } from './Overlay';
@@ -83,54 +84,23 @@ type Props = {
   folded: boolean;
 };
 
-type Tip = { label: string; x: number; y: number; side: 'below' | 'right'; edge?: boolean };
-
 /**
  * Tooltips for the sidebar's icons, drawn on the page itself (the glass is a containing block for anything fixed
- * inside it): below in the full sidebar, to the right in the rail.
+ * inside it): below in the full sidebar, to the right in the rail; flipped and slid to stay inside the window (the
+ * account and the limits sit at the very bottom).
  */
-function useTips(side: Tip['side']) {
-  const [tip, setTip] = useState<Tip | null>(null);
+function useTips(side: 'below' | 'right') {
+  const { tipProps, hide, node } = useTooltip({
+    side: side === 'right' ? 'right' : 'bottom',
+    className: 'px-2.5 py-1.5 font-medium',
+  });
   // Folding or unfolding moves every icon: a tooltip left from before would point at nothing.
   const [lastSide, setLastSide] = useState(side);
   if (side !== lastSide) {
     setLastSide(side);
-    setTip(null);
+    hide();
   }
-  const tipProps = (label: string) => {
-    const show = (el: HTMLElement) => {
-      const box = el.getBoundingClientRect();
-      // Below an icon near the window's edge, the tip starts at the icon instead of centring on it, so it stays in.
-      const edge = side === 'below' && box.left < 72;
-      setTip(
-        side === 'right'
-          ? { label, x: box.right + 10, y: box.top + box.height / 2, side }
-          : { label, x: edge ? box.left : box.left + box.width / 2, y: box.bottom + 8, side, edge },
-      );
-    };
-    return {
-      onMouseEnter: (e: React.MouseEvent<HTMLElement>) => show(e.currentTarget),
-      onMouseLeave: () => setTip(null),
-      onFocus: (e: React.FocusEvent<HTMLElement>) => show(e.currentTarget),
-      onBlur: () => setTip(null),
-    };
-  };
-  const centred = tip?.edge ? '' : '-translate-x-1/2';
-  const node =
-    tip &&
-    createPortal(
-      <div
-        role="tooltip"
-        style={{ left: tip.x, top: tip.y }}
-        className={`glass pointer-events-none fixed z-50 animate-fade rounded-control px-2.5 py-1.5 font-medium whitespace-nowrap glass-strong ${
-          tip.side === 'right' ? '-translate-y-1/2' : centred
-        }`}
-      >
-        {tip.label}
-      </div>,
-      document.body,
-    );
-  return { tipProps, setTip, node };
+  return { tipProps, setTip: (_tip: null) => hide(), node };
 }
 
 /**
@@ -443,7 +413,7 @@ const SWITCHER_IDLE = 4000;
  * switches and folds it back, as do a click elsewhere, Escape, or a few seconds untouched. Enter or Space opens, the
  * arrows move, Enter picks. A dot on its top left says another project needs you, so folding hides nothing.
  */
-function RailSwitcher(props: Props & { tip: (label: string) => object; onTip: (tip: Tip | null) => void }) {
+function RailSwitcher(props: Props & { tip: (label: string) => object; onTip: (tip: null) => void }) {
   const { projects, selectedId, home, settingsOpen, profileOpen, loadingIcons, projectMenu, tip, onTip } = props;
   const { openMenu, menuKey } = useOverlay();
   const activity = useActivity();
@@ -880,7 +850,7 @@ function Projects({
   exclude = null,
 }: Props & {
   tip: (label: string) => object;
-  onTip: (tip: Tip | null) => void;
+  onTip: (tip: null) => void;
   /** A project left out of the list: the one the rail's switcher shows on top. */
   exclude?: string | null;
 }) {
