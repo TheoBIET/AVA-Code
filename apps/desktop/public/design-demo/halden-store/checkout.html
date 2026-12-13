@@ -1,0 +1,94 @@
+<!doctype html>
+<!-- Halden's checkout as it is live today (`/checkout`): a page of the Design view's demo in `pnpm dev:web`. The three
+     variants in `variants/` are the team's proposals to replace it. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Checkout · Halden</title>
+    <link rel="stylesheet" href="/design-demo/halden-store/store.css" />
+  </head>
+  <body>
+    <header class="site-header" data-component="SiteHeader">
+      <a class="logo" href="/design-demo/halden-store/index.html">HALDEN</a>
+      <nav class="site-nav" data-component="SiteNav">
+        <a href="#">Lamps</a><a href="#">Chairs</a><a href="#">Textiles</a><a href="#">Journal</a>
+        <a class="cart-link" href="/design-demo/halden-store/cart.html" data-component="CartLink"
+          >Cart <span class="cart-count">2</span></a
+        >
+      </nav>
+    </header>
+    <main class="page checkout">
+      <form class="checkout-form" data-component="CheckoutForm">
+        <h1>Checkout</h1>
+        <section class="card" data-component="ContactFields">
+          <h2>Contact</h2>
+          <label for="email">Email</label>
+          <input id="email" type="email" placeholder="you@example.com" autocomplete="email" />
+        </section>
+        <section class="card" data-component="AddressFields">
+          <h2>Delivery address</h2>
+          <label for="name">Full name</label>
+          <input id="name" autocomplete="name" />
+          <label for="street">Street and number</label>
+          <input id="street" autocomplete="street-address" />
+          <div class="row">
+            <div>
+              <label for="postcode">Postcode</label>
+              <input id="postcode" autocomplete="postal-code" />
+            </div>
+            <div>
+              <label for="city">City</label>
+              <input id="city" autocomplete="address-level2" />
+            </div>
+          </div>
+        </section>
+        <section class="card" data-component="CardInput">
+          <h2>Payment</h2>
+          <label for="card">Card number</label>
+          <input id="card" inputmode="numeric" placeholder="1234 1234 1234 1234" />
+          <div class="row">
+            <div>
+              <label for="expiry">Expiry</label>
+              <input id="expiry" placeholder="MM / YY" />
+            </div>
+            <div>
+              <label for="cvc">CVC</label>
+              <input id="cvc" placeholder="123" />
+            </div>
+          </div>
+        </section>
+        <button class="button pay current" type="submit" data-testid="pay" data-component="PayButton">
+          Pay 214,00 €
+        </button>
+        <p class="trust" data-component="TrustNote">
+          Payments are processed by Stripe. Your card is never stored on our servers.
+        </p>
+      </form>
+      <aside class="checkout-aside">
+        <section class="card" data-component="OrderSummary">
+          <h2>Your order</h2>
+          <div class="line"><span>Aurora table lamp</span> <span>149,00 €</span></div>
+          <div class="line"><span>Linen shade, sand</span> <span>65,00 €</span></div>
+          <div class="line muted"><span>Shipping</span> <span>Free</span></div>
+          <div class="line total"><span>Total</span> <span>214,00 €</span></div>
+        </section>
+        <section class="card" data-component="CouponField">
+          <label for="coupon">Coupon</label>
+          <div class="coupon">
+            <input id="coupon" placeholder="SPRING25" />
+            <button class="button secondary" type="button">Apply</button>
+          </div>
+        </section>
+      </aside>
+    </main>
+    <footer class="site-footer" data-component="SiteFooter">
+      <span>Halden ApS · Aarhus</span>
+      <span>Delivery in 3–5 working days · 30-day returns</span>
+    </footer>
+    <script>
+      document.querySelector('form').addEventListener('submit', (e) => e.preventDefault());
+    </script>
+    <script type="module" src="/src/frameAgent/main.ts"></script>
+  </body>
+</html>

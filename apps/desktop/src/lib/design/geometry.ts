@@ -100,20 +100,6 @@ export function wheelZoomFactor(deltaY: number, pinch: boolean): number {
   return Math.exp(-delta * (pinch ? 0.01 : 0.003));
 }
 
-/**
- * Where a node dropped at `pointer` goes among `siblings` (their boxes, in order, the dragged ones left out) of a flex
- * frame: the number of siblings whose middle along the main axis lies before the pointer.
- */
-export function reorderIndex(siblings: Rect[], direction: 'row' | 'column', pointer: Point): number {
-  const at = direction === 'row' ? pointer.x : pointer.y;
-  let index = 0;
-  for (const r of siblings) {
-    const middle = direction === 'row' ? r.x + r.width / 2 : r.y + r.height / 2;
-    if (at > middle) index += 1;
-  }
-  return index;
-}
-
 /** An alignment line drawn while dragging: `axis: 'x'` is a vertical line at x = `at`, from y = `from` to `to`. */
 export type Guide = { axis: 'x' | 'y'; at: number; from: number; to: number };
 
@@ -267,4 +253,42 @@ export function resizeRect(rect: Rect, handle: Handle, pointer: Point, keepRatio
     }
   }
   return { x: Math.min(x0, x1), y: Math.min(y0, y1), width: Math.abs(x1 - x0), height: Math.abs(y1 - y0) };
+}
+
+export type AlignEdge = 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom';
+
+/** Where each rectangle goes to line up its `edge` with the same edge of all of them together. */
+export function align(rects: { id: string; rect: Rect }[], edge: AlignEdge): Record<string, Point> {
+  const bounds = unionRect(rects.map((r) => r.rect));
+  const out: Record<string, Point> = {};
+  if (!bounds) return out;
+  for (const { id, rect } of rects) {
+    let { x, y } = rect;
+    if (edge === 'left') x = bounds.x;
+    else if (edge === 'hcenter') x = bounds.x + (bounds.width - rect.width) / 2;
+    else if (edge === 'right') x = bounds.x + bounds.width - rect.width;
+    else if (edge === 'top') y = bounds.y;
+    else if (edge === 'vcenter') y = bounds.y + (bounds.height - rect.height) / 2;
+    else y = bounds.y + bounds.height - rect.height;
+    out[id] = { x, y };
+  }
+  return out;
+}
+
+/** Where each rectangle goes for equal gaps between them along `axis`; the first and the last stay. */
+export function distribute(rects: { id: string; rect: Rect }[], axis: 'x' | 'y'): Record<string, Point> {
+  const out: Record<string, Point> = {};
+  for (const { id, rect } of rects) out[id] = { x: rect.x, y: rect.y };
+  if (rects.length < 3) return out;
+  const size = (r: Rect) => (axis === 'x' ? r.width : r.height);
+  const sorted = [...rects].sort((a, b) => a.rect[axis] - b.rect[axis]);
+  const start = Math.min(...sorted.map((r) => r.rect[axis]));
+  const end = Math.max(...sorted.map((r) => r.rect[axis] + size(r.rect)));
+  const gap = (end - start - sorted.reduce((sum, r) => sum + size(r.rect), 0)) / (sorted.length - 1);
+  let at = start;
+  for (const { id, rect } of sorted) {
+    out[id] = axis === 'x' ? { x: at, y: rect.y } : { x: rect.x, y: at };
+    at += size(rect) + gap;
+  }
+  return out;
 }

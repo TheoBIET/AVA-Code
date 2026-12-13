@@ -7,13 +7,17 @@ use std::sync::{LazyLock, Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
 use base64::Engine as _;
-use serde_json::json;
-use tauri::{AppHandle, Emitter};
+use serde_json::{Value, json};
+use tauri::{AppHandle, Emitter, Manager};
+
+use super::canvas::Canvas;
+use super::open::Canvases;
+use super::server::{self, ServerStatus};
 
 type Result<T> = std::result::Result<T, String>;
 
 /// What a request gets when the UI never answers.
-const NO_ANSWER: &str = "AVA didn't answer: is it open?";
+pub(crate) const NO_ANSWER: &str = "AVA didn't answer: is it open?";
 
 /// A screenshot: the PNG and the node's size in CSS pixels as the UI measured it (the PNG is larger by the pixel ratio).
 #[derive(Debug, Clone, PartialEq)]
@@ -31,19 +35,54 @@ fn pending() -> MutexGuard<'static, Pending> {
     PENDING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Asks the UI for a PNG of `node` in the design file `file` and waits up to `timeout` for it. Call it without the
-/// `Designs` lock held: the UI reads the design while it renders.
-pub fn request(app: &AppHandle, file: &Path, node: &str, timeout: Duration) -> Result<Shot> {
+/// Asks the UI for a PNG of the frame `frame` of the canvas of `root` (of the element at the CSS selector `path` in its
+/// page when given, else its whole viewport) at the pixel `ratio`, and waits up to `timeout` for it. Call it without the
+/// canvas lock held: it reads the canvas to tell the UI the frame's page and size.
+pub fn request(
+    app: &AppHandle,
+    root: &Path,
+    frame: &str,
+    path: Option<&str>,
+    ratio: f64,
+    timeout: Duration,
+) -> Result<Shot> {
+    let canvas = app.state::<Canvases>().open(root).map(|s| s.canvas).ok();
+    let status = server::status(app, root);
     wait(
         |id| {
             app.emit(
                 "ava://design-capture",
-                json!({ "requestId": id, "file": file.to_string_lossy(), "node": node }),
+                payload(id, root, frame, path, ratio, canvas.as_ref(), &status),
             )
             .map_err(|e| e.to_string())
         },
         timeout,
     )
+}
+
+/// The event asking for a capture: what to capture, and what the UI needs to load the frame when it is not on screen
+/// (its page and viewport, null when the canvas has no such frame, and the root's design server).
+fn payload(
+    id: &str,
+    root: &Path,
+    frame: &str,
+    path: Option<&str>,
+    ratio: f64,
+    canvas: Option<&Canvas>,
+    server: &ServerStatus,
+) -> Value {
+    let found = canvas
+        .and_then(|c| c.find_frame(frame))
+        .map(|(_, f)| json!({ "url": f.url, "width": f.width, "height": f.height }));
+    json!({
+        "requestId": id,
+        "root": root.to_string_lossy(),
+        "frameId": frame,
+        "path": path,
+        "ratio": ratio,
+        "frame": found,
+        "server": server,
+    })
 }
 
 /// Registers a capture, lets `emit` ask for it under its request id, and waits up to `timeout` for the answer.
@@ -104,6 +143,41 @@ mod tests {
         .unwrap();
         assert_eq!(png.png, [1, 2, 3]);
         assert_eq!(png.size, Some((390.0, 844.0)));
+    }
+
+    #[test]
+    fn the_request_says_where_the_frame_loads() {
+        let canvas: Canvas = serde_json::from_value(json!({
+            "version": 1,
+            "pages": [{ "id": "p", "name": "Page", "sections": [], "images": [], "frames": [
+                { "id": "b", "name": "B", "url": "/checkout", "x": 0, "y": 0, "width": 390, "height": 844, "z": 1 }
+            ]}]
+        }))
+        .unwrap();
+        let status = ServerStatus {
+            state: server::ServerState::Running,
+            folder: "/work/shop".into(),
+            command: "pnpm dev".into(),
+            upstream: Some("http://localhost:3000".into()),
+            proxy: Some("http://127.0.0.1:5555".into()),
+            terminal: Some(3),
+            log: vec![],
+            error: None,
+            exit_code: None,
+        };
+        let root = Path::new("/work/shop");
+        let p = payload("r1", root, "b", Some("button.pay"), 2.0, Some(&canvas), &status);
+        assert_eq!(p["frameId"], "b");
+        assert_eq!(p["path"], "button.pay");
+        assert_eq!(
+            p["frame"],
+            json!({ "url": "/checkout", "width": 390.0, "height": 844.0 })
+        );
+        assert_eq!(p["server"]["proxy"], "http://127.0.0.1:5555");
+        assert_eq!(p["server"]["state"], "running");
+        let unknown = payload("r2", root, "nope", None, 1.0, Some(&canvas), &status);
+        assert!(unknown["frame"].is_null());
+        assert!(unknown["path"].is_null());
     }
 
     #[test]

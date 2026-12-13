@@ -120,16 +120,10 @@ export type CommandId =
   | 'zoomIn'
   | 'zoomOut'
   | 'zoomReset'
+  | DesignCommandId
   | 'dictate'
   | 'splitRight'
   | 'splitDown'
-  | 'design.undo'
-  | 'design.redo'
-  | 'design.copy'
-  | 'design.paste'
-  | 'design.duplicate'
-  | 'design.wrap'
-  | 'design.newScreen'
   | 'showTests'
   | 'testRunAll'
   | 'testRerunFailed'
@@ -148,6 +142,41 @@ export type CommandId =
   | 'debug.editBreakpoint'
   | 'debug.console'
   | EditorCommandId;
+
+/** The Design view's canvas: its tools, its zoom, Escape, and editing what is selected. */
+export type DesignCommandId =
+  | 'design.tool.move'
+  | 'design.tool.hand'
+  | 'design.tool.frame'
+  | 'design.tool.section'
+  | 'design.tool.comment'
+  | 'design.tool.image'
+  | 'design.zoomActual'
+  | 'design.zoomFit'
+  | 'design.zoomSelection'
+  | 'design.zoomIn'
+  | 'design.zoomOut'
+  | 'design.escape'
+  | 'design.undo'
+  | 'design.redo'
+  | 'design.copy'
+  | 'design.paste'
+  | 'design.pasteInPlace'
+  | 'design.duplicate'
+  | 'design.delete'
+  | 'design.selectAll'
+  | 'design.nudgeLeft'
+  | 'design.nudgeRight'
+  | 'design.nudgeUp'
+  | 'design.nudgeDown'
+  | 'design.nudgeLeftBig'
+  | 'design.nudgeRightBig'
+  | 'design.nudgeUpBig'
+  | 'design.nudgeDownBig'
+  | 'design.shortcuts'
+  | 'design.rename'
+  | 'design.bringToFront'
+  | 'design.sendToBack';
 
 /** Commands that act on the text of the focused editor: CodeMirror runs them (`lib/editorCommands.ts`). */
 export type EditorCommandId =
@@ -248,6 +277,11 @@ export type Command = {
   scope?: 'editor';
   /** Where its default keys apply, as a VS Code `when` clause. */
   when?: string;
+  /**
+   * The key still does its own thing after the command runs: ⌘V on the canvas fires the page's `paste` event, which
+   * carries a pasted image without asking for the clipboard.
+   */
+  native?: boolean;
 };
 
 const PROJECT_SLOTS = [
@@ -299,9 +333,112 @@ const editing = (
   when = 'editorTextFocus',
 ): Command => ({ id, label, group: 'Editing', keys, scope: 'editor', hidden, when });
 
-/** Where the Design view's keys apply: its canvas and layers, or anywhere in the view (undo and redo). */
-const DESIGN = 'designFocus && !inputFocus && !textSelected';
-const DESIGN_VIEW = 'designViewFocus && !inputFocus';
+/**
+ * Where the Design view's keys apply: its canvas and layers, or anywhere in the view (undo and redo). A card or dialog
+ * over the canvas (`data-command-scope="designOverlay"`: the proof, the comment composer and thread, the shortcut sheet)
+ * takes none of them but Escape: a key pressed there never edits what is behind it.
+ */
+export const DESIGN = 'designFocus && !inputFocus && !textSelected';
+export const DESIGN_VIEW = 'designViewFocus && !inputFocus';
+const DESIGN_ESCAPE = '(designFocus || designOverlayFocus) && !inputFocus && !textSelected';
+
+/** The Design view's context keys, from the nearest command scope around the focus and whether it is in the view. */
+export function designScopes(
+  nearest: string | null,
+  inView: boolean,
+): { designFocus: boolean; designViewFocus: boolean; designOverlayFocus: boolean } {
+  const overlay = nearest === 'designOverlay';
+  return { designFocus: nearest === 'design', designViewFocus: inView && !overlay, designOverlayFocus: overlay };
+}
+
+/** The canvas's keys: before the global ones they shadow (the first binding that applies wins), only on the canvas. */
+const DESIGN_COMMANDS: Command[] = [
+  { id: 'design.tool.move', label: 'Design: move tool', group: 'Design', keys: ['v'], when: DESIGN },
+  { id: 'design.tool.hand', label: 'Design: hand tool', group: 'Design', keys: ['h'], when: DESIGN },
+  { id: 'design.tool.frame', label: 'Design: frame tool', group: 'Design', keys: ['f'], when: DESIGN },
+  { id: 'design.tool.section', label: 'Design: section tool', group: 'Design', keys: ['s'], when: DESIGN },
+  { id: 'design.tool.comment', label: 'Design: comment tool', group: 'Design', keys: ['c'], when: DESIGN },
+  { id: 'design.tool.image', label: 'Design: image tool', group: 'Design', keys: ['i'], when: DESIGN },
+  { id: 'design.zoomActual', label: 'Design: zoom to 100 %', group: 'Design', keys: ['shift+0'], when: DESIGN },
+  { id: 'design.zoomFit', label: 'Design: zoom to fit', group: 'Design', keys: ['shift+1'], when: DESIGN },
+  {
+    id: 'design.zoomSelection',
+    label: 'Design: zoom to the selection',
+    group: 'Design',
+    keys: ['shift+2'],
+    when: DESIGN,
+  },
+  {
+    id: 'design.zoomIn',
+    label: 'Design: zoom in',
+    group: 'Design',
+    keys: ['mod+=', 'mod+shift+=', 'mod++', 'mod+shift++'],
+    when: DESIGN,
+  },
+  { id: 'design.zoomOut', label: 'Design: zoom out', group: 'Design', keys: ['mod+-'], when: DESIGN },
+  {
+    id: 'design.escape',
+    label: 'Design: back to the move tool, then deselect',
+    group: 'Design',
+    keys: ['escape'],
+    when: DESIGN_ESCAPE,
+    hidden: true,
+  },
+  { id: 'design.undo', label: 'Design: undo', group: 'Design', keys: ['mod+z'], when: DESIGN_VIEW },
+  { id: 'design.redo', label: 'Design: redo', group: 'Design', keys: ['mod+shift+z'], when: DESIGN_VIEW },
+  { id: 'design.copy', label: 'Design: copy', group: 'Design', keys: ['mod+c'], when: DESIGN },
+  { id: 'design.paste', label: 'Design: paste', group: 'Design', keys: ['mod+v'], when: DESIGN, native: true },
+  {
+    id: 'design.pasteInPlace',
+    label: 'Design: paste in place',
+    group: 'Design',
+    keys: ['mod+shift+v'],
+    when: DESIGN,
+    native: true,
+  },
+  { id: 'design.duplicate', label: 'Design: duplicate', group: 'Design', keys: ['mod+d'], when: DESIGN },
+  { id: 'design.delete', label: 'Design: delete', group: 'Design', keys: ['backspace', 'delete'], when: DESIGN },
+  { id: 'design.selectAll', label: 'Design: select all', group: 'Design', keys: ['mod+a'], when: DESIGN },
+  { id: 'design.rename', label: 'Design: rename', group: 'Design', keys: ['mod+r'], when: DESIGN },
+  { id: 'design.bringToFront', label: 'Design: bring to front', group: 'Design', keys: ['mod+alt+]'], when: DESIGN },
+  { id: 'design.sendToBack', label: 'Design: send to back', group: 'Design', keys: ['mod+alt+['], when: DESIGN },
+  ...nudges(),
+  {
+    id: 'design.shortcuts',
+    label: 'Design: keyboard shortcuts',
+    group: 'Design',
+    keys: ['mod+/', 'shift+/'],
+    when: DESIGN,
+  },
+];
+
+/** The arrows move the selection 1 px, 10 px with ⇧. */
+function nudges(): Command[] {
+  const sides = [
+    ['Left', 'left'],
+    ['Right', 'right'],
+    ['Up', 'up'],
+    ['Down', 'down'],
+  ] as const;
+  return sides.flatMap(([name, key]): Command[] => [
+    {
+      id: `design.nudge${name}`,
+      label: `Design: nudge ${key} 1 px`,
+      group: 'Design',
+      keys: [key],
+      when: DESIGN,
+      hidden: true,
+    },
+    {
+      id: `design.nudge${name}Big`,
+      label: `Design: nudge ${key} 10 px`,
+      group: 'Design',
+      keys: [`shift+${key}`],
+      when: DESIGN,
+      hidden: true,
+    },
+  ]);
+}
 
 const EDITOR_COMMANDS: Command[] = [
   editing('editor.undo', 'Undo', ['mod+z'], true),
@@ -392,6 +529,9 @@ const EDITOR_COMMANDS: Command[] = [
 ];
 
 export const COMMANDS: Command[] = [
+  // First: the canvas's keys shadow global ones (⇧⌘V, ⌘+, ⌘−) on the canvas only, and the first binding that applies
+  // wins.
+  ...DESIGN_COMMANDS,
   { id: 'palette', label: 'Search everything', group: 'General', keys: ['mod+k'], hidden: true },
   { id: 'quickOpen', label: 'Go to file…', group: 'Files', keys: ['mod+p'] },
   { id: 'commands', label: 'Show all commands', group: 'General', keys: ['mod+shift+p'] },
@@ -516,16 +656,6 @@ export const COMMANDS: Command[] = [
     keys: [],
   },
   { id: 'debug.console', label: 'Show or hide the Debug console', group: 'Debug', keys: ['mod+shift+y'] },
-  // The Design view's keys only count inside it (`data-command-scope`, see `contextAt`) and never in a text field, so
-  // ⌘C, ⌘V and ⌘Z keep copy, paste and undo everywhere else. `designFocus` is the canvas and the layers, and gives way
-  // while text is selected; `designViewFocus` is the whole view (undo and redo).
-  { id: 'design.undo', label: 'Design: undo', group: 'Design', keys: ['mod+z'], when: DESIGN_VIEW },
-  { id: 'design.redo', label: 'Design: redo', group: 'Design', keys: ['mod+shift+z'], when: DESIGN_VIEW },
-  { id: 'design.copy', label: 'Design: copy', group: 'Design', keys: ['mod+c'], when: DESIGN },
-  { id: 'design.paste', label: 'Design: paste', group: 'Design', keys: ['mod+v'], when: DESIGN },
-  { id: 'design.duplicate', label: 'Design: duplicate', group: 'Design', keys: ['mod+d'], when: DESIGN },
-  { id: 'design.wrap', label: 'Design: wrap in a frame', group: 'Design', keys: ['mod+alt+g'], when: DESIGN },
-  { id: 'design.newScreen', label: 'Design: new screen', group: 'Design', keys: [], when: DESIGN },
   ...EDITOR_COMMANDS,
 ];
 
@@ -910,8 +1040,10 @@ function contextAt(target: Element | null, editor: EditorTarget | null): WhenCon
     terminalFocus: Boolean(target?.closest('.xterm')),
     terminalTextSelected: false,
     richTextFocus: Boolean(target?.closest('.ProseMirror')),
-    designFocus: Boolean(target?.closest('[data-command-scope="design"]')),
-    designViewFocus: Boolean(target?.closest('[data-command-scope="designView"]')),
+    ...designScopes(
+      target?.closest('[data-command-scope]')?.getAttribute('data-command-scope') ?? null,
+      Boolean(target?.closest('[data-command-scope="designView"]')),
+    ),
     textSelected: hasTextSelected(),
     explorerViewletFocus: Boolean(target?.closest('[data-explorer]')),
     sideBarFocus: Boolean(target?.closest('[data-explorer]')),
@@ -1009,7 +1141,7 @@ export function useShortcuts() {
         return;
       }
       if (binding.command === 'toggleExplorer' && context.richTextFocus) return;
-      if (run(binding, editor)) event.preventDefault();
+      if (run(binding, editor) && !byId.get(binding.command)?.native) event.preventDefault();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);

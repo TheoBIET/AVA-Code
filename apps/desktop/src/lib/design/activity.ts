@@ -1,13 +1,13 @@
 /*
- * Who is drawing where: the agents' batches as they land (`ava://design` with an author that is not the user), kept for
+ * Who is drawing where: the agents' batches as they land (`ava://design-canvas` with an author that is not the user), kept for
  * a few seconds so the canvas can flash what they touched, the screens list can mark the screen being edited and the
  * sidebar can dot the session an agent draws in. One subscription for the whole app, so the sidebar knows even while
  * the Design view is closed.
  */
 import { useMemo, useSyncExternalStore } from 'react';
 
-import { onDesignState } from './events';
-import type { DesignState } from './types';
+import { type DesignChanged, onCanvasState } from './events';
+import type { Canvas } from './types';
 
 /** How long a file, a screen or a session counts as being edited after a batch. */
 export const ACTIVITY_MS = 5000;
@@ -36,9 +36,9 @@ export function authorColor(author: string): string {
   return PALETTE[hash % PALETTE.length] ?? 'var(--color-accent)';
 }
 
-/** The root of the repository a design file is in (`<root>/design/<name>.design.json`); null for any other path. */
+/** The root of the repository a design file is in (`<root>/.ava/design/canvas.json`); null for any other path. */
 export function rootOfFile(file: string): string | null {
-  const match = /^(.*)\/design\/[^/]+\.design\.json$/.exec(file);
+  const match = /^(.*)\/\.ava\/design\/canvas\.json$/.exec(file);
   return match ? (match[1] ?? null) : null;
 }
 
@@ -72,7 +72,7 @@ export function recordActivity(file: string, author: string, touched: string[]) 
 }
 
 /** Feeds a state the backend emitted: only the batches of agents count. */
-export function ingestState(state: DesignState) {
+export function ingestState(state: DesignChanged) {
   if (!state.author || QUIET.has(state.author)) return;
   recordActivity(state.file, state.author, state.touched);
 }
@@ -93,6 +93,30 @@ export function getTouched(file: string): Map<string, Presence> {
   const now = Date.now();
   const out = new Map<string, Presence>();
   for (const [id, p] of files.get(file)?.touched ?? []) if (now - p.at <= ACTIVITY_MS) out.set(id, p);
+  return out;
+}
+
+/** An agent's mark on a frame, and whether its outline still flashes. */
+export type FramePresence = Presence & { flash: boolean };
+
+/**
+ * Who touched each frame: the frames themselves, and the frames of the comments and proofs an agent touched (a reply,
+ * a resolve, a proof), so the outline shows where the agent works. The newest mark wins. `flash` is read now: a
+ * memoised frame re-renders when it turns false, so its outline fades after `FLASH_MS`.
+ */
+export function presenceOnFrames(touched: Map<string, Presence>, canvas: Canvas): Map<string, FramePresence> {
+  const frameOf = new Map<string, string>();
+  for (const page of canvas.pages) for (const f of page.frames) frameOf.set(f.id, f.id);
+  for (const c of canvas.comments) frameOf.set(c.id, c.frame);
+  for (const p of canvas.proofs) frameOf.set(p.id, p.frame);
+  const now = Date.now();
+  const out = new Map<string, FramePresence>();
+  for (const [id, presence] of touched) {
+    const frame = frameOf.get(id);
+    if (frame === undefined) continue;
+    const before = out.get(frame);
+    if (!before || presence.at >= before.at) out.set(frame, { ...presence, flash: now - presence.at < FLASH_MS });
+  }
   return out;
 }
 
@@ -138,4 +162,4 @@ export function useTouched(file: string): Map<string, Presence> {
 }
 
 // The single subscription, started once when the app loads this module.
-onDesignState(ingestState);
+onCanvasState(ingestState);

@@ -317,8 +317,9 @@ pub fn run() {
             board::start(app.handle().clone());
             sync::start(app.handle().clone());
             app.manage(browser::Servers::default());
+            app.manage(design::open::Canvases::default());
+            app.manage(design::server::Servers::default());
             app.manage(watch::Watches::default());
-            app.manage(design::docs::Designs::default());
             app.manage(lsp::Servers::default());
             app.manage(dap::Debugger::default());
             app.manage(copilot::Copilot::default());
@@ -700,22 +701,24 @@ pub fn run() {
             profile::save_home_layout,
             set_unsaved,
             watch::watch_folder,
-            design::design_files,
-            design::design_path,
-            design::design_open,
-            design::design_create,
-            design::design_apply,
-            design::design_undo,
-            design::design_redo,
-            design::design_refresh,
-            design::design_history,
-            design::design_repo_tokens,
-            design::design_code,
             design::design_capture_done,
-            design::design_open_path,
-            design::design_add_asset,
+            design::design_canvas_open,
+            design::design_canvas_apply,
+            design::design_canvas_undo,
+            design::design_canvas_redo,
+            design::design_canvas_refresh,
+            design::design_canvas_history,
+            design::design_frame_add,
+            design::design_media_save,
+            design::design_media_url,
             design::design_pick_image,
-            design::design_asset_url,
+            design::design_asset_from_path,
+            design::design_export_png,
+            design::design_server_config,
+            design::design_server_set_config,
+            design::design_server_start,
+            design::design_server_stop,
+            design::design_server_status,
             format::format_file,
             editorconfig::editor_config,
             lsp::lsp_start,

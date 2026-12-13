@@ -1,0 +1,86 @@
+<!doctype html>
+<!-- Checkout variant C, "Summary first" (`/variants/checkout-c`): what is being bought comes first, with its pictures,
+     then one short form. A variant page of the Design view's demo in `pnpm dev:web`: written to compare designs, never
+     shipped. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Checkout · Variant C · Halden</title>
+    <link rel="stylesheet" href="/design-demo/halden-store/store.css" />
+  </head>
+  <body>
+    <header class="site-header checkout-header" data-component="CheckoutHeader">
+      <a class="logo" href="/design-demo/halden-store/index.html">HALDEN</a>
+      <span class="secure">Secure checkout</span>
+    </header>
+    <main class="page checkout summary-first">
+      <aside class="checkout-aside">
+        <h1>Your order</h1>
+        <section class="card" data-component="OrderSummary">
+          <div class="line">
+            <span class="item"
+              ><span class="thumb small"
+                ><svg viewBox="0 0 100 100" aria-hidden="true">
+                  <path d="M30 18h40l12 34H18z" fill="#f4ead9" stroke="#b88a62" stroke-width="2" />
+                  <rect x="48" y="52" width="4" height="30" fill="#7a5a3e" />
+                  <rect x="34" y="82" width="32" height="5" rx="2.5" fill="#7a5a3e" /></svg></span
+              ><span>Aurora table lamp<br /><span class="muted">Oak · 1 ×</span></span></span
+            ><span>149,00 €</span>
+          </div>
+          <div class="line">
+            <span class="item"
+              ><span class="thumb small"
+                ><svg viewBox="0 0 100 100" aria-hidden="true">
+                  <path d="M28 30h44l14 40H14z" fill="#e7dcc8" stroke="#b88a62" stroke-width="2" /></svg></span
+              ><span>Linen shade, sand<br /><span class="muted">Ø 32 cm · 1 ×</span></span></span
+            ><span>65,00 €</span>
+          </div>
+          <div class="line shipping" data-component="ShippingLine">
+            <span>Shipping · Standard delivery, 3–5 working days</span> <span>Free</span>
+          </div>
+          <div class="line total"><span>Total</span> <span>214,00 €</span></div>
+          <div class="coupon" data-component="CouponField" style="margin-top: 14px">
+            <input id="coupon" placeholder="Coupon code" aria-label="Coupon" />
+            <button class="button secondary" type="button">Apply</button>
+          </div>
+        </section>
+      </aside>
+      <form class="checkout-form" data-component="CheckoutForm">
+        <h1>Details</h1>
+        <section class="card" data-component="ContactFields">
+          <label for="email" style="margin-top: 0">Email</label>
+          <input id="email" type="email" placeholder="you@example.com" autocomplete="email" />
+          <label for="address">Delivery address</label>
+          <input id="address" placeholder="Street, postcode and city" autocomplete="street-address" />
+        </section>
+        <section class="card" data-component="PaymentElement">
+          <h2>Payment</h2>
+          <div class="payment-tabs">
+            <div class="payment-tab on">Card</div>
+            <div class="payment-tab">MobilePay</div>
+            <div class="payment-tab">Klarna</div>
+          </div>
+          <label for="card">Card number</label>
+          <input id="card" inputmode="numeric" placeholder="1234 1234 1234 1234" />
+          <div class="row">
+            <div>
+              <label for="expiry">Expiry</label>
+              <input id="expiry" placeholder="MM / YY" />
+            </div>
+            <div>
+              <label for="cvc">CVC</label>
+              <input id="cvc" placeholder="123" />
+            </div>
+          </div>
+        </section>
+        <button class="button pay" type="submit" data-testid="pay" data-component="PayButton">Pay 214,00 €</button>
+        <p class="trust" data-component="TrustNote">Secured by Stripe · 30-day returns</p>
+      </form>
+    </main>
+    <script>
+      document.querySelector('form').addEventListener('submit', (e) => e.preventDefault());
+    </script>
+    <script type="module" src="/src/frameAgent/main.ts"></script>
+  </body>
+</html>

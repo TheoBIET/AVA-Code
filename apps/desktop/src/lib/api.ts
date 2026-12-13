@@ -3,15 +3,7 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 
 import { browserBackend } from './browserBackend';
 import type { CloudflareBackend } from './cloudflare';
-import type {
-  CaptureSource,
-  Change,
-  CodeFormat,
-  DesignFile,
-  DesignState,
-  HistoryItem,
-  RepoTokens,
-} from './design/types';
+import type { CanvasState, Change, DesignServerConfig, HistoryItem, NewFrame, ServerStatus } from './design/types';
 import type { LintResult } from './diagnostics';
 import type { EditorConfig } from './editorOptions';
 import type { CatalogIntegration } from './integrations';
@@ -2654,40 +2646,39 @@ export type Backend = CloudflareBackend & {
   runAutomationNow: (id: string, taskId: string | null) => Promise<Run>;
   automationTemplates: () => Promise<AutomationTemplate[]>;
   listeningPorts: () => Promise<Port[]>;
-  /** The project's design files (`design/*.design.json`) with their screen counts. */
-  designFiles: (projectId: string) => Promise<DesignFile[]>;
-  /** Opens a design; `file` is project-relative (`design/app.design.json` by default). Fails with "No design yet". */
-  designOpen: (projectId: string, file: string | null) => Promise<DesignState>;
-  /** The absolute path the design file has, or would have, in the view's copy: what events are matched against. */
-  designPath: (projectId: string, file: string | null) => Promise<string>;
-  designCreate: (projectId: string, name: string) => Promise<DesignState>;
-  /**
-   * Applies a batch made by hand, all or nothing. The whole new state also arrives as `ava://design`. `expected` is
-   * the absolute path of the file the view shows: refused (`DESIGN_MOVED`) when the view's copy is another one now.
-   */
-  designApply: (
+  /** The design canvas of the copy the Design view shows (`.ava/design/canvas.json`); a missing file is a blank one. */
+  designCanvasOpen: (projectId: string) => Promise<CanvasState>;
+  /** Applies a batch to the canvas of `root`, which must still be the copy shown. */
+  designCanvasApply: (projectId: string, root: string, label: string, changes: Change[]) => Promise<CanvasState>;
+  designCanvasUndo: (projectId: string, root: string) => Promise<CanvasState>;
+  designCanvasRedo: (projectId: string, root: string) => Promise<CanvasState>;
+  /** Reads the canvas file again, when it changed on disk. */
+  designCanvasRefresh: (projectId: string) => Promise<CanvasState>;
+  designCanvasHistory: (projectId: string) => Promise<HistoryItem[]>;
+  /** Adds a frame and, by default, its twin (the Desktop and Phone pair). */
+  designFrameAdd: (projectId: string, root: string, spec: NewFrame) => Promise<CanvasState>;
+  /** Keeps a capture, a frame's thumbnail or an image asset; answers its path below the root. */
+  designMediaSave: (
     projectId: string,
-    file: string | null,
-    expected: string,
-    label: string,
-    changes: Change[],
-  ) => Promise<DesignState>;
-  designUndo: (projectId: string, file: string | null, expected: string) => Promise<DesignState>;
-  designRedo: (projectId: string, file: string | null, expected: string) => Promise<DesignState>;
-  /** Reads the file again if it changed on disk. */
-  designRefresh: (projectId: string, file: string | null) => Promise<DesignState>;
-  designHistory: (projectId: string, file: string | null) => Promise<HistoryItem[]>;
-  /** The repository's own theme (CSS variables and Tailwind classes). */
-  designRepoTokens: (projectId: string, file: string | null) => Promise<RepoTokens>;
-  designCode: (projectId: string, file: string | null, node: string, format: CodeFormat) => Promise<string>;
-  /** The system's file picker for an image to put in a design; null when cancelled. */
+    kind: 'capture' | 'thumbnail' | 'asset',
+    bytes: Uint8Array,
+    meta: { frame?: string; name?: string; root?: string },
+  ) => Promise<string>;
+  /** An image of the design (`.ava/design/…`) as a `data:` URL. */
+  designMediaUrl: (projectId: string, file: string) => Promise<string>;
+  /** Asks for an image file; its path, or null when cancelled. */
   designPickImage: (projectId: string) => Promise<string | null>;
-  /** Copies an image into `design/assets/` and returns the `src` for an image node. */
-  designAddAsset: (projectId: string, file: string | null, sourcePath: string) => Promise<string>;
-  /** An image of a design as a `data:` URL; `src` is the image node's `src`. */
-  designAssetUrl: (projectId: string, file: string | null, src: string) => Promise<string>;
-  /** A design already open in the backend, by its absolute path, with its repository's theme: what a screenshot renders. */
-  designOpenPath: (file: string) => Promise<CaptureSource>;
+  /** Keeps the image at `path` as an asset; answers its path below the root. */
+  designAssetFromPath: (projectId: string, path: string) => Promise<string>;
+  /** Saves an exported PNG in `~/Downloads`; answers where. */
+  designExportPng: (bytes: Uint8Array, name: string) => Promise<string>;
+  /** How the project's dev server starts: what was saved, else a guess from its scripts. */
+  designServerConfig: (projectId: string) => Promise<DesignServerConfig>;
+  designServerSetConfig: (projectId: string, config: DesignServerConfig) => Promise<void>;
+  /** Starts the design server of the copy shown, in a terminal tab (`design-server-run`). */
+  designServerStart: (projectId: string) => Promise<ServerStatus>;
+  designServerStop: (projectId: string) => Promise<ServerStatus>;
+  designServerStatus: (projectId: string) => Promise<ServerStatus>;
   /** Answers a screenshot the backend asked for (`ava://design-capture`); `width` and `height` are the node's CSS size. */
   designCaptureDone: (
     requestId: string,
@@ -3131,22 +3122,34 @@ const tauriBackend: Backend = {
   automationTemplates: () => invoke('automation_templates'),
   stopAgentProcess: (pid) => invoke('stop_agent_process', { pid }),
   listeningPorts: () => invoke('listening_ports'),
-  designFiles: (projectId) => invoke('design_files', { projectId }),
-  designOpen: (projectId, file) => invoke('design_open', { projectId, file }),
-  designPath: (projectId, file) => invoke('design_path', { projectId, file }),
-  designCreate: (projectId, name) => invoke('design_create', { projectId, name }),
-  designApply: (projectId, file, expected, label, changes) =>
-    invoke('design_apply', { projectId, file, expected, label, changes }),
-  designUndo: (projectId, file, expected) => invoke('design_undo', { projectId, file, expected }),
-  designRedo: (projectId, file, expected) => invoke('design_redo', { projectId, file, expected }),
-  designRefresh: (projectId, file) => invoke('design_refresh', { projectId, file }),
-  designHistory: (projectId, file) => invoke('design_history', { projectId, file }),
-  designRepoTokens: (projectId, file) => invoke('design_repo_tokens', { projectId, file }),
+  designCanvasOpen: (projectId) => invoke('design_canvas_open', { projectId }),
+  designCanvasApply: (projectId, root, label, changes) =>
+    invoke('design_canvas_apply', { projectId, root, label, changes }),
+  designCanvasUndo: (projectId, root) => invoke('design_canvas_undo', { projectId, root }),
+  designCanvasRedo: (projectId, root) => invoke('design_canvas_redo', { projectId, root }),
+  designCanvasRefresh: (projectId) => invoke('design_canvas_refresh', { projectId }),
+  designCanvasHistory: (projectId) => invoke('design_canvas_history', { projectId }),
+  designFrameAdd: (projectId, root, spec) => invoke('design_frame_add', { projectId, root, spec }),
+  // The bytes go as the raw body; what they are, in headers (`design_media_save`).
+  designMediaSave: (projectId, kind, bytes, meta) =>
+    invoke('design_media_save', bytes, {
+      headers: {
+        project: encodeURIComponent(projectId),
+        kind,
+        frame: encodeURIComponent(meta.frame ?? ''),
+        name: encodeURIComponent(meta.name ?? ''),
+        root: encodeURIComponent(meta.root ?? ''),
+      },
+    }),
+  designMediaUrl: (projectId, file) => invoke('design_media_url', { projectId, file }),
   designPickImage: (projectId) => invoke('design_pick_image', { projectId }),
-  designCode: (projectId, file, node, format) => invoke('design_code', { projectId, file, node, format }),
-  designAddAsset: (projectId, file, sourcePath) => invoke('design_add_asset', { projectId, file, sourcePath }),
-  designAssetUrl: (projectId, file, src) => invoke('design_asset_url', { projectId, file, src }),
-  designOpenPath: (file) => invoke('design_open_path', { file }),
+  designAssetFromPath: (projectId, path) => invoke('design_asset_from_path', { projectId, path }),
+  designExportPng: (bytes, name) => invoke('design_export_png', bytes, { headers: { name: encodeURIComponent(name) } }),
+  designServerConfig: (projectId) => invoke('design_server_config', { projectId }),
+  designServerSetConfig: (projectId, config) => invoke('design_server_set_config', { projectId, config }),
+  designServerStart: (projectId) => invoke('design_server_start', { projectId }),
+  designServerStop: (projectId) => invoke('design_server_stop', { projectId }),
+  designServerStatus: (projectId) => invoke('design_server_status', { projectId }),
   designCaptureDone: (requestId, png, error, width, height) =>
     invoke('design_capture_done', { requestId, png, error, width, height }),
   gitHubAccount: () => invoke('github_account'),

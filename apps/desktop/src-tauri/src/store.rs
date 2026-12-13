@@ -189,6 +189,9 @@ pub struct Project {
     /// project has (Railway and Cloudflare show once it has one).
     #[serde(default)]
     pub tab_layout: Option<TabLayout>,
+    /// How the Design view starts the project's dev server; `None` guesses it from the project's scripts.
+    #[serde(default)]
+    pub design_server: Option<crate::design::server::DesignServerConfig>,
     /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
     /// never drops them.
     #[serde(flatten)]
@@ -522,6 +525,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_old_project_without_a_design_server_loads() {
+        let old = r#"{"id":"p","name":"Alpha","createdAt":1}"#;
+        let project: Project = serde_json::from_str(old).unwrap();
+        assert_eq!(project.design_server, None);
+        let new = r#"{"id":"p","name":"A","createdAt":1,"designServer":{"command":"pnpm run dev"}}"#;
+        let project: Project = serde_json::from_str(new).unwrap();
+        assert_eq!(project.design_server.unwrap().command, "pnpm run dev");
+    }
+
+    #[test]
     fn saves_and_reloads() {
         let dir = std::env::temp_dir().join(format!("ava-test-{}", uuid::Uuid::new_v4()));
         let path = dir.join("ava.json");
@@ -560,6 +573,7 @@ mod tests {
                     parent_folder: false,
                     cloudflare_zone_id: None,
                     tab_layout: None,
+                    design_server: None,
                 });
                 Ok(())
             })

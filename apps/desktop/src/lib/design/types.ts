@@ -1,139 +1,233 @@
-/*
- * TypeScript mirrors of the Rust design types (`src-tauri/src/design/`). Fields the backend leaves out when they hold
- * their default are optional here; the backend's `Option` fields in a `Change` arrive as `null`.
- */
+// The canvas and the design server as the backend sends them (`src-tauri/src/design/{canvas,edit,layout,open,server}.rs`):
+// the same camelCase names, an absent `Option` is a missing field.
 
-export type NodeType = 'frame' | 'text' | 'rect' | 'ellipse' | 'image' | 'icon';
-export type SizeMode = 'fixed' | 'hug' | 'fill';
-export type Sizing = { h?: SizeMode; v?: SizeMode };
-export type Stop = { color: string; at: number };
-export type Gradient = { angle: number; stops: Stop[] };
-/** A colour (literal or `var(--token)`) or a gradient. */
-export type Fill = { color?: string; gradient?: Gradient; opacity?: number };
-export type StrokeAlign = 'inside' | 'center' | 'outside';
-export type Stroke = { color: string; width: number; align?: StrokeAlign };
-export type Shadow = { x?: number; y?: number; blur?: number; spread?: number; color: string; inset?: boolean };
-export type Layout = {
-  mode?: 'flex' | 'none';
-  direction?: 'row' | 'column';
-  gap?: number;
-  /** Top, right, bottom, left. */
-  padding?: [number, number, number, number];
-  align?: 'start' | 'center' | 'end' | 'stretch';
-  justify?: 'start' | 'center' | 'end' | 'between';
-  wrap?: boolean;
-};
-export type Font = {
-  family: string;
-  size: number;
-  weight: number;
-  italic?: boolean;
-  lineHeight?: number;
-  letterSpacing?: number;
-};
-export type TextAlign = 'left' | 'center' | 'right';
-export type ImageFit = 'cover' | 'contain' | 'fill';
+/** The canvas colour: AVA's own window colour, a light or dark grey, or a custom `#rrggbb`. */
+export type Background = 'auto' | 'light' | 'dark' | `#${string}`;
 
-export type Node = {
+/** The two greys the canvas offers besides AVA's own colour. */
+export const BACKGROUNDS = { light: '#e7e7ea', dark: '#26272b' } as const;
+
+export type Section = {
   id: string;
-  type: NodeType;
-  name?: string;
-  /** The containing frame; null for a page's top-level nodes. */
-  parent?: string | null;
-  children?: string[];
-  x?: number;
-  y?: number;
-  width?: number;
-  height?: number;
-  sizing?: Sizing;
-  minWidth?: number;
-  maxWidth?: number;
-  minHeight?: number;
-  maxHeight?: number;
-  absolute?: boolean;
-  visible?: boolean;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  hidden?: boolean;
   locked?: boolean;
-  opacity?: number;
-  fills?: Fill[];
-  strokes?: Stroke[];
-  /** Top-left, top-right, bottom-right, bottom-left. */
-  radius?: [number, number, number, number];
-  shadows?: Shadow[];
-  layout?: Layout;
-  text?: string;
-  font?: Font;
-  textAlign?: TextAlign;
-  /** An image's file, relative to the repository, under `design/assets/`. */
-  src?: string;
-  fit?: ImageFit;
-  icon?: string;
-  iconStroke?: number;
 };
 
-export type Page = { id: string; name: string; children: string[] };
-export type TokenMap = Record<string, string>;
-export type Tokens = { light: TokenMap; dark: TokenMap };
-export type Mode = 'light' | 'dark';
-
-export type Doc = {
-  version: number;
-  pages: Page[];
-  nodes: Record<string, Node>;
-  tokens: Tokens;
-  themeFiles?: string[];
+/** A live route of the running app, shown at a viewport size. */
+export type Frame = {
+  id: string;
+  name: string;
+  /** A path of the app: `/checkout?step=2`. */
+  url: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  z: number;
+  section?: string;
+  /** A variant's label: A, B, C. */
+  variant?: string;
+  /** The main frame this one shows at another size (same URL). */
+  twinOf?: string;
+  hidden?: boolean;
+  locked?: boolean;
 };
 
-/** One change; a batch is applied all-or-nothing by the backend. */
-export type Change =
-  | { op: 'add'; node: Node; parent?: string | null; page?: string | null; index?: number | null }
-  | { op: 'set'; id: string; attr: string; value: unknown }
-  | { op: 'remove'; id: string }
-  | { op: 'move'; id: string; parent?: string | null; page?: string | null; index?: number | null }
-  | { op: 'put'; node: Node }
-  | { op: 'delete'; id: string }
-  | { op: 'setPages'; pages: Page[] }
-  | { op: 'setToken'; mode: Mode; name: string; value?: string | null }
-  | { op: 'setThemeFiles'; files: string[] };
-
-/** What the view shows of an open design; also the payload of `ava://design`. */
-export type DesignState = {
-  /** The file's absolute path. */
+export type ImageRef = {
+  id: string;
+  name: string;
+  /** Below the root: `.ava/design/assets/<name>.<ext>`. */
   file: string;
-  /** The file below the root, `design/app.design.json` say. */
-  relative: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  z: number;
+  section?: string;
+  hidden?: boolean;
+  locked?: boolean;
+};
+
+export type Page = { id: string; name: string; sections: Section[]; frames: Frame[]; images: ImageRef[] };
+
+export type AnchorRect = { x: number; y: number; width: number; height: number };
+
+/** What a comment points at in the page: the element's facts, its box in document coordinates. */
+export type Anchor = { path: string; component?: string; owners: string[]; text?: string; rect: AnchorRect };
+
+export type Reply = { id: string; author: string; body: string; at: number };
+
+export type Comment = {
+  id: string;
+  frame: string;
+  anchor?: Anchor;
+  /** Below the root: `.ava/design/captures/<name>.png`. */
+  capture?: string;
+  author: string;
+  body: string;
+  /** Milliseconds since the Unix epoch. */
+  at: number;
+  replies: Reply[];
+  resolved?: boolean;
+};
+
+/** A before/after pair of captures that proves a change. */
+export type Proof = {
+  id: string;
+  frame: string;
+  path?: string;
+  before: string;
+  after?: string;
+  task?: string;
+  comment?: string;
+  author: string;
+  at: number;
+};
+
+export type Canvas = {
+  version: number;
+  background: Background;
+  pages: Page[];
+  /** Section id to the frame picked in it. */
+  picks: Record<string, string>;
+  comments: Comment[];
+  proofs: Proof[];
+};
+
+/** What the UI shows of an open canvas; also the payload of `ava://design-canvas`. */
+export type CanvasState = {
+  root: string;
+  /** The canvas file's absolute path. */
+  file: string;
+  exists: boolean;
+  /** Grows with every change of this root's canvas: an older state than the one shown is stale. */
   revision: number;
-  doc: Doc;
+  canvas: Canvas;
   broken: string | null;
   canUndo: boolean;
   canRedo: boolean;
-  /** Who made the batch that produced this state; null when the file was only opened. */
+  /** Who made the batch that produced this state; null when none did (the canvas was opened). */
   author: string | null;
   label: string | null;
-  /** The nodes that batch added or changed. */
   touched: string[];
 };
 
 export type HistoryItem = { author: string; label: string; at: number; undone: boolean };
-export type DesignFile = { relative: string; screens: number };
 
-/** The repository's own theme: CSS variables, the files read and the Tailwind colour classes. */
-export type RepoTokens = {
-  light: TokenMap;
-  dark: TokenMap;
-  files: string[];
-  classes: Record<string, string>;
+export type SectionPatch = Partial<Pick<Section, 'name' | 'x' | 'y' | 'width' | 'height' | 'hidden' | 'locked'>>;
+
+/** `null` clears `section` or `variant`; an absent field is left alone. */
+export type FramePatch = Partial<
+  Pick<Frame, 'name' | 'url' | 'x' | 'y' | 'width' | 'height' | 'z' | 'hidden' | 'locked'> & {
+    section: string | null;
+    variant: string | null;
+  }
+>;
+
+export type ImagePatch = Partial<
+  Pick<ImageRef, 'name' | 'x' | 'y' | 'width' | 'height' | 'z' | 'hidden' | 'locked'> & { section: string | null }
+>;
+
+/** One edit of a batch; a batch applies all-or-nothing. */
+export type Change =
+  | { op: 'addPage'; page: Page }
+  | { op: 'updatePage'; id: string; name: string }
+  | { op: 'removePage'; id: string }
+  | { op: 'addSection'; page: string; section: Section }
+  | { op: 'updateSection'; id: string; set: SectionPatch }
+  | { op: 'removeSection'; id: string }
+  | { op: 'addFrame'; page: string; frame: Frame }
+  | { op: 'updateFrame'; id: string; set: FramePatch }
+  | { op: 'removeFrame'; id: string }
+  | { op: 'addImage'; page: string; image: ImageRef }
+  | { op: 'updateImage'; id: string; set: ImagePatch }
+  | { op: 'removeImage'; id: string }
+  | { op: 'setPick'; section: string; frame: string | null }
+  | { op: 'addComment'; comment: Comment }
+  | { op: 'replyComment'; id: string; reply: Reply }
+  | { op: 'resolveComment'; id: string; resolved: boolean }
+  | { op: 'removeComment'; id: string }
+  | { op: 'addProof'; proof: Proof }
+  | { op: 'updateProof'; id: string; after: string | null; task: string | null }
+  | { op: 'setBackground'; background: Background };
+
+export type PresetId = 'desktop' | 'laptop' | 'tablet' | 'phone';
+
+export const PRESETS: Record<PresetId, { name: string; width: number; height: number }> = {
+  desktop: { name: 'Desktop', width: 1440, height: 900 },
+  laptop: { name: 'Laptop', width: 1280, height: 800 },
+  tablet: { name: 'Tablet', width: 834, height: 1194 },
+  phone: { name: 'Phone', width: 390, height: 844 },
 };
 
-/** A design and its repository's theme, what the screenshot of a node is rendered from. */
-export type CaptureSource = { state: DesignState; repoTokens: RepoTokens };
+export const DEFAULT_PRESET: PresetId = 'desktop';
 
-/** What the backend asks of the UI for a screenshot (`ava://design-capture`). */
-export type CaptureRequest = { requestId: string; file: string; node: string };
+/** A frame to add (`design_frame_add`): only the URL is needed; the rest defaults to the Desktop and Phone pair. */
+export type NewFrame = {
+  page?: string | null;
+  name?: string | null;
+  url: string;
+  preset?: PresetId | null;
+  width?: number | null;
+  height?: number | null;
+  section?: string | null;
+  variant?: string | null;
+  /** The twin's preset, or `'none'`; absent picks one from the width. */
+  twin?: PresetId | 'none' | null;
+  x?: number | null;
+  y?: number | null;
+};
 
-export type CodeFormat = 'react' | 'html';
+export type ServerState = 'stopped' | 'starting' | 'running' | 'exited';
 
-/** The error `designOpen` fails with when the file does not exist. */
-export const NO_DESIGN_YET = 'No design yet';
+/** A design server: the project's dev server run in a session terminal, framed through AVA's proxy. */
+export type ServerStatus = {
+  state: ServerState;
+  /** The folder it serves (a session's worktree, or the main copy). */
+  folder: string;
+  command: string;
+  /** Where the dev server answers: `http://localhost:3000`. */
+  upstream: string | null;
+  /** Where frames load it: the proxy's `http://127.0.0.1:<port>`; it changes when the server restarts. */
+  proxy: string | null;
+  terminal: number | null;
+  /** The last 40 lines of its output. */
+  log: string[];
+  error: string | null;
+  exitCode: number | null;
+};
 
-/** The error a hand edit fails with when the view's copy of the project moved since the design was opened. */
-export const DESIGN_MOVED = 'The design changed under you — reopen it.';
+/** How the project's dev server starts, kept in `ava.json`. */
+export type DesignServerConfig = {
+  command: string;
+  /** The folder it runs in, below the session's; empty is the folder itself. */
+  dir: string;
+  /** Where it answers, when its log does not say. */
+  url?: string | null;
+};
+
+/** The frame a capture asks for, as the backend's canvas has it: the page and the viewport to load it at. */
+export type CaptureFrame = { url: string; width: number; height: number };
+
+/**
+ * A screenshot the backend asks for (`ava://design-capture`): of the element at the CSS `path` of a frame (null: the
+ * whole viewport), with the frame (null when the canvas has none of that id) and the root's design server, for loading
+ * it offscreen when it is not live on the canvas.
+ */
+export type CaptureRequest = {
+  requestId: string;
+  root: string;
+  frameId: string;
+  path: string | null;
+  ratio: number;
+  frame?: CaptureFrame | null;
+  server?: ServerStatus | null;
+};
+
+/** The backend asks the UI to run the design server in a terminal tab (`design-server-run`). */
+export type ServerRun = { projectId: string; folder: string; command: string; dir: string; action: 'start' };

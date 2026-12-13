@@ -41,6 +41,9 @@ import {
   subscribeDebug,
 } from '@/lib/debug';
 import { editBreakpointAtCursor, toggleBreakpointAtCursor } from '@/lib/debugEditor';
+import { type Ask, onAsks, takeAsks } from '@/lib/design/asks';
+import { onServerRuns, takeServerLogs, takeServerRuns } from '@/lib/design/serverRuns';
+import type { ServerRun } from '@/lib/design/types';
 import { watchFolder } from '@/lib/folderWatch';
 import { type Handover, onHandovers, takeHandovers } from '@/lib/limits';
 import { type MemberRun, onRuns, ORCHESTRATOR, takeRuns } from '@/lib/memberRuns';
@@ -487,6 +490,55 @@ export function ProjectView({
     };
     drain();
     return onHandovers(drain);
+  }, [project.id]);
+
+  // The design server's terminal (lib/design/serverRuns.ts): in the folder it serves, said outright so a session
+  // switch in between changes nothing; the user stays where they are.
+  const serverRunRef = useRef<(run: ServerRun) => void>(() => {});
+  serverRunRef.current = (run) => {
+    const dir = run.dir ? `${run.folder}/${run.dir}` : run.folder;
+    editorState.openTerminal(['sh', '-c', run.command], 'Dev server', dir, null, run.folder, null, null, null, true);
+  };
+  // "Logs" in the Design view's server bar: the server's terminal tab, in the Code tab.
+  const serverLogRef = useRef<(folder: string) => void>(() => {});
+  serverLogRef.current = (folder) => {
+    const tab = editorState.tabs.find((t) => t.kind === 'terminal' && t.designServer && t.workspace === folder);
+    if (!tab) {
+      notify.info('The dev server’s terminal is closed');
+      return;
+    }
+    editorState.setActive(tab.path);
+    onTab('code');
+  };
+  // An agent asked from the canvas (lib/design/asks.ts): the session's agent with the prompt, in the Code tab.
+  const askRef = useRef<(ask: Ask) => void>(() => {});
+  askRef.current = (ask) => {
+    const kind = agentSetting === 'none' ? 'claude' : agentSetting;
+    const args = [...agentArgs(kind, kind === 'claude' ? claudeMode : codexMode), ask.prompt];
+    const launch = kind === 'claude' ? claudeLaunch(args) : { args, conversation: null };
+    editorState.openTerminal(
+      launch.args,
+      `${AGENT_NAMES[kind]} · ${ask.title}`,
+      ask.folder,
+      kind,
+      ask.folder,
+      launch.conversation,
+    );
+    onTab('code');
+  };
+  useEffect(() => {
+    const drain = () => {
+      for (const run of takeServerRuns(project.id)) serverRunRef.current(run);
+      for (const folder of takeServerLogs(project.id)) serverLogRef.current(folder);
+      for (const ask of takeAsks(project.id)) askRef.current(ask);
+    };
+    drain();
+    const offRuns = onServerRuns(drain);
+    const offAsks = onAsks(drain);
+    return () => {
+      offRuns();
+      offAsks();
+    };
   }, [project.id]);
 
   // The agents at work, written down so a crash or a restart can resume them.
@@ -973,7 +1025,15 @@ export function ProjectView({
             {tab === 'design' && (
               // Keyed by the copy it shows: picking another session or repository opens the design there afresh.
               <ErrorBoundary key={`${project.workspace ?? ''}|${project.repoFocus ?? ''}`} label="The design">
-                <DesignView project={project} actions={actions} visible={active} />
+                <DesignView
+                  project={project}
+                  actions={actions}
+                  visible={active}
+                  onBrowse={(url, title) => {
+                    editorState.openBrowser(url, title);
+                    onTab('code');
+                  }}
+                />
               </ErrorBoundary>
             )}
             {tab === 'memory' && (

@@ -23,7 +23,8 @@
     ".github/**",
     ".superpowers/**",
     "docs/**",
-    "tmp/**"
+    "tmp/**",
+    "apps/desktop/src-tauri/resources/frame-agent.js"
   ],
   "rules": {
     "for-direction": "error",

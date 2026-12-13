@@ -2,9 +2,9 @@ import type { IconProps } from '@getnothing/icons';
 import { Icon, type IconName } from '@getnothing/icons/dynamic';
 import { Component, type ReactNode, useEffect, useState } from 'react';
 
-import { iconComponent } from '@/lib/design/iconNames';
-import { own } from '@/lib/design/own';
+import { iconComponent } from '@/lib/iconNames';
 import { getnothingName, loadIconNames, loadLucideIcons } from '@/lib/iconSet';
+import { own } from '@/lib/own';
 
 function useLoaded<T>(load: (() => Promise<T>) | null): T | null {
   const [value, setValue] = useState<T | null>(null);

@@ -38,8 +38,13 @@ export const notify = {
       duration: 8000,
     });
   },
-  success(title: string, detail?: string, { id }: Options = {}) {
-    return toast.success(title, { id, description: detail });
+  /** `action` adds a button: "Show in Finder" for a file just saved. */
+  success(
+    title: string,
+    detail?: string,
+    { id, action }: Options & { action?: { label: string; onClick: () => void } } = {},
+  ) {
+    return toast.success(title, { id, description: detail, action });
   },
   info(title: string, detail?: string, { id }: Options = {}) {
     return toast.info(title, { id, description: detail });

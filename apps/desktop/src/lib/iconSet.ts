@@ -1,8 +1,8 @@
 import type { IconName } from '@getnothing/icons/dynamic';
 import type { LucideIcon } from 'lucide-react';
 
-import { iconName } from './design/iconNames';
-import { own } from './design/own';
+import { iconName } from './iconNames';
+import { own } from './own';
 
 /*
  * The icon sets an icon picked by name comes from (a design's icon node, a project's or a service's symbol), loaded

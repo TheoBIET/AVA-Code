@@ -595,29 +595,15 @@ fn answer(request: &Value, app: &AppHandle, caller: &Caller) -> Option<Value> {
                 of the work, which tasks there are, who holds each one and what the team says to each other. The \
                 user reads the same board and messages in AVA.",
         }),
-        "tools/list" => {
-            let mut all = tools();
-            // A team member sees its own work; setting up teams and bots is for the lead and the user's agents.
-            let member = caller.member_id().is_some();
-            if !member {
-                all.extend(crate::delegations::tools());
-            }
-            all.extend(
-                crate::workforce::tools()
-                    .into_iter()
-                    .filter(|t| !member || crate::workforce::MEMBER_TOOLS.contains(&t["name"].as_str().unwrap_or(""))),
-            );
-            all.extend(crate::design::mcp::tools());
-            json!({ "tools": all })
-        }
+        "tools/list" => json!({ "tools": listed(caller) }),
         "tools/call" => {
             let name = request
                 .pointer("/params/name")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let args = request.pointer("/params/arguments").cloned().unwrap_or(json!({}));
-            // The design tools answer with content blocks of their own (a screenshot is an image).
-            let content = if name.starts_with("design_") {
+            // The design tools answer with content blocks of their own (a capture is an image).
+            let content = if name.starts_with(DESIGN_PREFIX) {
                 crate::design::mcp::call(name, &args, app, caller)
             } else {
                 call(name, &args, app, caller).map(|text| vec![json!({ "type": "text", "text": text })])
@@ -636,6 +622,26 @@ fn answer(request: &Value, app: &AppHandle, caller: &Caller) -> Option<Value> {
         }
     };
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+}
+
+/// The tools whose calls go to the Design view's canvas (`design::mcp`).
+const DESIGN_PREFIX: &str = "design_";
+
+/// The tools the caller sees: a team member sees its own work (setting up teams and bots is for the lead and the user's
+/// agents); everyone sees the canvas's, whose writes follow the boards' rules.
+fn listed(caller: &Caller) -> Vec<Value> {
+    let mut all = tools();
+    let member = caller.member_id().is_some();
+    if !member {
+        all.extend(crate::delegations::tools());
+    }
+    all.extend(
+        crate::workforce::tools()
+            .into_iter()
+            .filter(|t| !member || crate::workforce::MEMBER_TOOLS.contains(&t["name"].as_str().unwrap_or(""))),
+    );
+    all.extend(crate::design::mcp::tools());
+    all
 }
 
 const STATUSES: [&str; 8] = [
@@ -1524,6 +1530,34 @@ mod tests {
         head(&format!(
             "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:9130\r\nAuthorization: Bearer p1\r\n{token}Content-Length: 2\r\n\r\n{{}}"
         ))
+    }
+
+    #[test]
+    fn lists_the_design_tools_and_routes_them_by_prefix() {
+        for caller in [
+            Caller::default(),
+            Caller {
+                project: Some("p1".into()),
+                member: Some("m1".into()),
+                ..Default::default()
+            },
+        ] {
+            let all = listed(&caller);
+            let names: Vec<&str> = all.iter().filter_map(|t| t["name"].as_str()).collect();
+            let unique: std::collections::BTreeSet<&str> = names.iter().copied().collect();
+            assert_eq!(unique.len(), names.len(), "no tool is listed twice: {names:?}");
+            let design: Vec<&str> = names.iter().copied().filter(|n| n.starts_with(DESIGN_PREFIX)).collect();
+            assert_eq!(design.len(), 16, "{design:?}");
+            assert!(design.contains(&"design_frame_add") && design.contains(&"design_capture"));
+        }
+        // Only the canvas's tools go to design::mcp: no other tool starts with its prefix.
+        let others = tools()
+            .into_iter()
+            .chain(crate::delegations::tools())
+            .chain(crate::workforce::tools());
+        for tool in others {
+            assert!(!tool["name"].as_str().unwrap().starts_with(DESIGN_PREFIX), "{tool}");
+        }
     }
 
     #[test]

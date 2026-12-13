@@ -6,6 +6,7 @@ import {
   commandFor,
   commandShortcut,
   conflictsOf,
+  designScopes,
   normalizeKey,
   shortcutLabel,
 } from './commands';
@@ -27,6 +28,18 @@ function press(key: string, mods: { meta?: boolean; ctrl?: boolean; alt?: boolea
     altKey: mods.alt ?? false,
     shiftKey: mods.shift ?? false,
   };
+}
+
+/** A key press written as a chord: `mod+=`, `shift+1`, `v`. */
+function chord(keys: string) {
+  const parts = keys.split('+');
+  const key = keys.endsWith('++') ? '+' : (parts.pop() ?? '');
+  return press(key, {
+    meta: parts.includes('mod'),
+    ctrl: parts.includes('ctrl'),
+    alt: parts.includes('alt'),
+    shift: parts.includes('shift'),
+  });
 }
 
 const keysOf = (id: string) => COMMANDS.find((c) => c.id === id)?.keys ?? [];
@@ -139,19 +152,6 @@ describe('commandFor', () => {
     expect(commandFor(press('d', { meta: true }), { editorTextFocus: true }, true)).toBe('editor.addNextOccurrence');
   });
 
-  it('keeps the Design view’s keys to its canvas, away from text', () => {
-    const copy = press('c', { meta: true });
-    expect(commandFor(copy)).toBeNull();
-    expect(commandFor(copy, { designFocus: true })).toBe('design.copy');
-    expect(commandFor(copy, { designFocus: true, inputFocus: true })).toBeNull();
-    expect(commandFor(copy, { designFocus: true, textSelected: true })).toBeNull();
-    // Undo and redo hold in the whole view, its panels too, but not in its fields.
-    expect(commandFor(press('z', { meta: true }), { designViewFocus: true })).toBe('design.undo');
-    expect(commandFor(press('z', { meta: true }), { designViewFocus: true, inputFocus: true })).toBeNull();
-    // In an editor, ⌘D stays the editor's.
-    expect(commandFor(press('d', { meta: true }), { editorTextFocus: true }, true)).toBe('editor.addNextOccurrence');
-  });
-
   it('lets the last entry win, VS Code’s ids too', () => {
     applyKeybindings([
       { key: 'mod+shift+y', command: 'palette' },
@@ -164,6 +164,129 @@ describe('commandFor', () => {
     applyKeybindings([{ key: 'mod+alt+j', command: 'palette' }]);
     // ⌥J types ∆ on a Mac keyboard: the code still says J.
     expect(commandFor({ ...press('j', { meta: true, alt: true }), key: '∆' })).toBe('palette');
+  });
+});
+
+describe('the Design view’s keys', () => {
+  it('a card or dialog over the canvas takes no canvas key but Escape', () => {
+    // A button of the proof dialog, the comment composer or a thread: inside the canvas, in a scope of their own.
+    const over = designScopes('designOverlay', true);
+    expect(over).toEqual({ designFocus: false, designViewFocus: false, designOverlayFocus: true });
+    for (const keys of ['backspace', 'delete', 'left', 'mod+a', 'v', 'h', 'mod+z', 'mod+d', 'mod+c']) {
+      expect(commandFor(chord(keys), over)).toBeNull();
+    }
+    expect(commandFor(chord('escape'), over)).toBe('design.escape');
+    // The canvas and its panels keep them.
+    const canvas = designScopes('design', true);
+    expect(canvas).toEqual({ designFocus: true, designViewFocus: true, designOverlayFocus: false });
+    expect(commandFor(chord('backspace'), canvas)).toBe('design.delete');
+    // Elsewhere in the view: undo and redo only.
+    expect(designScopes('designView', true)).toEqual({
+      designFocus: false,
+      designViewFocus: true,
+      designOverlayFocus: false,
+    });
+    expect(designScopes(null, false)).toEqual({
+      designFocus: false,
+      designViewFocus: false,
+      designOverlayFocus: false,
+    });
+  });
+
+  it('design keys win on the canvas and change nothing elsewhere', () => {
+    const on = { designFocus: true, designViewFocus: true };
+    expect(commandFor(chord('mod+='), on)).toBe('design.zoomIn');
+    expect(commandFor(chord('mod+='), {})).toBe('zoomIn');
+    expect(commandFor(chord('shift+1'), on)).toBe('design.zoomFit');
+    expect(commandFor(chord('v'), on)).toBe('design.tool.move');
+    expect(commandFor(chord('v'), { ...on, inputFocus: true })).toBeNull();
+    expect(commandFor(chord('v'), {})).toBeNull();
+  });
+
+  it('gives every tool and zoom its key on the canvas only', () => {
+    const on = { designFocus: true, designViewFocus: true };
+    const expected: [string, string][] = [
+      ['h', 'design.tool.hand'],
+      ['f', 'design.tool.frame'],
+      ['s', 'design.tool.section'],
+      ['c', 'design.tool.comment'],
+      ['i', 'design.tool.image'],
+      ['shift+0', 'design.zoomActual'],
+      ['shift+2', 'design.zoomSelection'],
+      ['mod+-', 'design.zoomOut'],
+      ['mod+shift+=', 'design.zoomIn'],
+      ['escape', 'design.escape'],
+    ];
+    for (const [keys, id] of expected) {
+      expect(commandFor(chord(keys), on)).toBe(id);
+      expect(commandFor(chord(keys), {})).not.toBe(id);
+    }
+    expect(commandFor(chord('mod+-'), {})).toBe('zoomOut');
+  });
+
+  it('design.paste wins on the canvas, mod+shift+v elsewhere is unchanged', () => {
+    expect(commandFor(chord('mod+shift+v'), { designFocus: true })).toBe('design.pasteInPlace');
+    expect(commandFor(chord('mod+shift+v'), {})).not.toBe('design.pasteInPlace');
+    expect(commandFor(chord('mod+shift+v'), {})).toBe('markdownPreview');
+    expect(commandFor(chord('mod+v'), { designFocus: true })).toBe('design.paste');
+    expect(commandFor(chord('mod+v'), {})).toBeNull();
+  });
+
+  it('renames and restacks on the canvas only', () => {
+    const on = { designFocus: true, designViewFocus: true };
+    expect(commandFor(chord('mod+r'), on)).toBe('design.rename');
+    expect(commandFor(chord('mod+alt+]'), on)).toBe('design.bringToFront');
+    expect(commandFor(chord('mod+alt+['), on)).toBe('design.sendToBack');
+    // The physical keys on a Mac, where ⌥ changes the character.
+    expect(commandFor({ ...press('‘', { meta: true, alt: true }), code: 'BracketRight' }, on)).toBe(
+      'design.bringToFront',
+    );
+    expect(commandFor(chord('mod+r'), { ...on, inputFocus: true })).toBeNull();
+  });
+
+  it('mod+alt+] is free outside the canvas', () => {
+    expect(commandFor(chord('mod+alt+]'), {})).toBeNull();
+    expect(commandFor(chord('mod+alt+['), {})).toBeNull();
+    expect(commandFor(chord('mod+r'), {})).toBeNull();
+    // The editor's fold keys are unchanged.
+    expect(commandFor(chord('mod+alt+]'), { editorTextFocus: true }, true)).toBe('editor.unfold');
+  });
+
+  it('arrows nudge only on the canvas', () => {
+    const on = { designFocus: true, designViewFocus: true };
+    expect(commandFor(press('ArrowLeft'), {})).toBeNull();
+    expect(commandFor(chord('left'), {})).toBeNull();
+    expect(commandFor(press('ArrowLeft'), on)).toBe('design.nudgeLeft');
+    expect(commandFor(press('ArrowDown', { shift: true }), on)).toBe('design.nudgeDownBig');
+    expect(commandFor(press('ArrowLeft'), { ...on, inputFocus: true })).toBeNull();
+  });
+
+  it('gives the editing keys to the canvas only, and leaves copy to selected text', () => {
+    const on = { designFocus: true, designViewFocus: true };
+    const expected: [string, string][] = [
+      ['mod+c', 'design.copy'],
+      ['mod+d', 'design.duplicate'],
+      ['mod+a', 'design.selectAll'],
+      ['backspace', 'design.delete'],
+      ['delete', 'design.delete'],
+      ['mod+/', 'design.shortcuts'],
+      ['shift+/', 'design.shortcuts'],
+      ['mod+z', 'design.undo'],
+      ['mod+shift+z', 'design.redo'],
+    ];
+    for (const [keys, id] of expected) {
+      expect(commandFor(chord(keys), on)).toBe(id);
+      expect(commandFor(chord(keys), {})).toBeNull();
+    }
+    // Text selected in the view: ⌘C is the browser's.
+    expect(commandFor(chord('mod+c'), { ...on, textSelected: true })).toBeNull();
+    // Undo and redo work anywhere in the view, but not in its fields.
+    expect(commandFor(chord('mod+z'), { designViewFocus: true })).toBe('design.undo');
+    expect(commandFor(chord('mod+z'), { designViewFocus: true, inputFocus: true })).toBeNull();
+    // ? typed as ⇧/ opens the sheet.
+    expect(commandFor(press('?', { shift: true }), on)).toBe('design.shortcuts');
+    // In an editor, its own keys still win.
+    expect(commandFor(chord('mod+d'), { editorTextFocus: true }, true)).toBe('editor.addNextOccurrence');
   });
 });
 

@@ -102,7 +102,7 @@ type TipOptions = { side?: Side; align?: Align; className?: string; delay?: numb
  * They show on hover (after `delay`) and on keyboard focus.
  */
 export function useTooltip({ side = 'bottom', align = 'center', className, delay = 0 }: TipOptions = {}) {
-  const [tip, setTip] = useState<{ label: string; anchor: Rect } | null>(null);
+  const [tip, setTip] = useState<{ label: ReactNode; anchor: Rect } | null>(null);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
@@ -110,13 +110,13 @@ export function useTooltip({ side = 'bottom', align = 'center', className, delay
     window.clearTimeout(timer.current);
     setTip(null);
   };
-  const show = (label: string, el: HTMLElement, wait: number) => {
+  const show = (label: ReactNode, el: HTMLElement, wait: number) => {
     window.clearTimeout(timer.current);
     const open = () => setTip({ label, anchor: rectOf(el) });
     if (wait > 0) timer.current = window.setTimeout(open, wait);
     else open();
   };
-  const tipProps = (label: string) => ({
+  const tipProps = (label: ReactNode) => ({
     onMouseEnter: (e: MouseEvent<HTMLElement>) => show(label, e.currentTarget, delay),
     onMouseLeave: hide,
     onFocus: (e: FocusEvent<HTMLElement>) => {

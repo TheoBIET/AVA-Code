@@ -1432,6 +1432,7 @@ export function CodeView({
                 agent={tab.agent ?? null}
                 member={tab.member ?? null}
                 account={tab.account ?? null}
+                designServer={tab.designServer ?? false}
                 workspace={tab.workspace ?? project.path ?? null}
                 visible={shown}
                 onTitle={(title) => editor.describe(tab.path, { title })}

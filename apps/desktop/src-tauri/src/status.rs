@@ -612,6 +612,55 @@ pub async fn listening_ports() -> Result<Vec<Port>> {
         .map_err(|e| e.to_string())
 }
 
+/// The ports of `ports` that processes started under `folder` listen on, lowest first.
+pub(crate) fn ports_under(ports: &[Port], folder: &Path) -> Vec<u16> {
+    let mut found: Vec<u16> = ports
+        .iter()
+        .filter(|p| p.cwd.as_deref().is_some_and(|cwd| Path::new(cwd).starts_with(folder)))
+        .map(|p| p.port)
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
+/// The ports listening under `folder` right now.
+pub(crate) fn listening_under(folder: &Path) -> Vec<u16> {
+    ports_under(&scan_ports(), folder)
+}
+
+/// The working folders of the processes listening on `port` right now (those that could be read).
+pub(crate) fn listener_cwds(port: u16) -> Vec<String> {
+    scan_ports()
+        .into_iter()
+        .filter(|p| p.port == port)
+        .filter_map(|p| p.cwd)
+        .collect()
+}
+
+/// Whether a process started in `cwd` is positively another of your dev servers, not one of `folder`'s: it runs from
+/// a folder of yours, outside `folder`. Port forwarders (Docker, OrbStack, ssh) run from `/` or system folders.
+pub(crate) fn is_other_dev_server(cwd: &str, folder: &Path) -> bool {
+    is_users_folder(cwd) && !Path::new(cwd).starts_with(folder)
+}
+
+/// What listens on `port` right now, said for a person: the program, its pid and the folder it was started in.
+pub(crate) fn who_listens(port: u16) -> Option<String> {
+    scan_ports().into_iter().find(|p| p.port == port).map(|p| describe(&p))
+}
+
+fn describe(port: &Port) -> String {
+    let mut out = format!("{} (pid {})", port.name, port.pid);
+    if let Some(cwd) = &port.folder {
+        let home = agents::home();
+        let shown = Path::new(cwd)
+            .strip_prefix(&home)
+            .map_or_else(|_| cwd.clone(), |rest| format!("~/{}", rest.display()));
+        out.push_str(&format!(" in {shown}"));
+    }
+    out
+}
+
 fn scan_ports() -> Vec<Port> {
     let Some(output) = run(
         Command::new(LSOF).args(["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]),
@@ -817,6 +866,26 @@ fn cwds(pids: &[u32]) -> HashMap<u32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ports_under_keeps_the_folder_s_own_processes() {
+        let port = |port, cwd: &str| Port {
+            port,
+            pid: u32::from(port),
+            name: "node".into(),
+            address: "*".into(),
+            cwd: Some(cwd.into()),
+            folder: None,
+            external: false,
+        };
+        let ports = [
+            port(5173, "/work/app/apps/web"),
+            port(3000, "/work/other"),
+            port(4000, "/work/app"),
+        ];
+        assert_eq!(ports_under(&ports, Path::new("/work/app")), vec![4000, 5173]);
+        assert!(ports_under(&ports, Path::new("/work/app2")).is_empty());
+    }
 
     /// Run by hand on a Mac with Kilo installed: `cargo test finds_kilo -- --ignored --nocapture`.
     #[test]

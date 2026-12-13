@@ -473,8 +473,8 @@ fn read_inputs(root: &Path) -> (Vec<NamedText>, Option<NamedText>) {
     (env, compose)
 }
 
-/// `.env.ava` in `.git/info/exclude` of the repository (shared by its worktrees), once.
-fn exclude(worktree: &Path) {
+/// `entry` in `.git/info/exclude` of the repository (shared by its worktrees), once.
+pub(crate) fn exclude_entry(worktree: &Path, entry: &str) {
     let Ok(common) = crate::sessions::git(worktree, &["rev-parse", "--git-common-dir"]) else {
         return;
     };
@@ -486,14 +486,17 @@ fn exclude(worktree: &Path) {
     };
     let file = common.join("info").join("exclude");
     let text = std::fs::read_to_string(&file).unwrap_or_default();
-    if text.lines().any(|l| l.trim() == FILE || l.trim() == format!("/{FILE}")) {
+    if text
+        .lines()
+        .any(|l| l.trim() == entry || l.trim() == format!("/{entry}"))
+    {
         return;
     }
     let _ = std::fs::create_dir_all(common.join("info"));
     let joined = if text.is_empty() || text.ends_with('\n') {
-        format!("{text}{FILE}\n")
+        format!("{text}{entry}\n")
     } else {
-        format!("{text}\n{FILE}\n")
+        format!("{text}\n{entry}\n")
     };
     let _ = std::fs::write(&file, joined);
 }
@@ -551,7 +554,7 @@ pub(crate) fn prepare(store: &Store, session_path: &str) -> Result<Isolation> {
     if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
         std::fs::write(&file, text).map_err(|e| format!("Could not write {FILE}: {e}"))?;
     }
-    exclude(root);
+    exclude_entry(root, FILE);
     isolation.file = file.to_string_lossy().into_owned();
     Ok(isolation)
 }

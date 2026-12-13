@@ -1,110 +1,69 @@
 ---
 name: ava-design
-description: Draw app screens, mockups and prototypes (maquettes) in the project's Design view of AVA Code, through the design_* tools of the ava-boards MCP server. Use when the user asks to design, mock up or prototype a screen, to redraw an existing screen, or to turn a design into code.
+description: Design UI as variants on AVA Code's code canvas - real pages of the app, 3 per surface, shown as live frames the user picks from - then build the pick and prove it with before/after captures. Use for any design question, a page change, a new component, or "make it look like", in a project AVA Code manages, through the design_* tools of the ava-boards MCP server.
 ---
 
-# The project's designs
+# Design on the code canvas
 
-AVA Code's Design view is a canvas of real HTML/CSS screens that you and the user edit together: what you draw
-appears live, outlined with a tag that names you, and the user can undo your batches. The `design_*` tools of the `ava-boards` MCP server
-are how you draw. Without them, skip this skill. Never write a `.design.json` by hand: AVA owns the file and the user's
-undo history.
+AVA's Design view is a canvas of live frames: each one shows a real page of the project's running app. You do not draw
+mockups. You write the design as real pages, with the app's own components and fake data, and place them on the canvas
+for the user to compare. Without the `design_*` tools, skip this skill.
 
-## Tools
+## When
 
-- `design_list_files`, `design_get` (`node`, `depth`): what exists. Without `node`, the pages and their screens.
-- `design_tokens`: the theme's tokens, `{ name, light, dark, source: repo|file, class }`.
-- `design_add` (`nodes`, `parent`, `page`, `index`): adds whole subtrees. Without `parent` each node is a new screen.
-- `design_update` (`updates: [{ id, set: { attribute: value } }]`, null clears), `design_move` (`id`, `parent`, `page`,
-  `index`), `design_remove` (`ids`): one batch each, which the user sees and can undo.
-- `design_add_image` (`path` in the home folder, or `url`, `name`): returns the `src` for an image node.
-- `design_set_tokens` (`mode`: light|dark, `tokens`: `{ name: value }`, null removes): the design file's own tokens.
-- `design_screenshot` (`node`): a PNG of what AVA renders. `design_code` (`node`, `format`: react|html): the node as code.
-- `design_create_file` (`name`): a new `design/<name>.design.json`. `design_add` makes `design/app.design.json` on its
-  own; every tool takes `file` and `project` too, which you rarely need.
+A design question ("how should the checkout look?"), a change to a page, a new component, "make it look like this".
+Skip it for a one-line copy or colour fix: make it, then prove it (step 8).
 
-## Nodes
+## The loop
 
-`type` is `frame`, `text`, `rect`, `ellipse`, `image` or `icon`. Only frames have `children`. Fields, all optional but
-`type`: `name`, `width`, `height`, `sizing: { h, v }` (`fixed`, `hug` or `fill`), `layout: { mode: flex|none,
-direction: row|column, gap, padding: [t,r,b,l], align: start|center|end|stretch, justify: start|center|end|between, wrap }`,
-`fills: [{ color }]` (or `gradient`), `strokes: [{ color, width, align }]`, `radius: [tl,tr,br,bl]`, `shadows: [{ x, y,
-blur, spread, color }]`, `opacity`, `text`, `font: { family, size, weight }`, `textAlign`, `src`, `fit`
-(cover|contain|fill), `icon` (a `@getnothing/icons` name, Phosphor's, e.g. `magnifying-glass`). A child of a flex frame flows; `absolute: true` with `x`
-and `y` places it by hand (or use `layout.mode: none`). Prefer flex to absolute positions: it is what the code gets.
-Also: `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `visible`, `locked`, `iconStroke` (the icon's weight: 1 light, 1.5 regular, 2 bold), `font.italic`,
-`font.lineHeight`, `font.letterSpacing`, a shadow's `inset`, a fill's `opacity`. `design_update` refuses an unknown
-attribute and lists the known ones.
+1. **Server.** `design_server_status`. If it is `stopped` or `exited`, `design_server_start`, then
+   `design_server_status` until `running`. If it fails or a frame stays blank, read its `log`, fix the cause (missing
+   install, port, wrong dev command) and start again. If the dev command is wrong, tell the user: it is set in the
+   Design view.
+2. **3 variants per surface.** One surface is one screen or component. Write 3 different ideas, not 3 tweaks, as real
+   pages on the session's branch, named by idea: "A · Showcase", "B · Grid", "C · Steps". Use the app's real components,
+   tokens and fake data. Never merge variants: they stay on the session's branch and are deleted before it is merged
+   (step 9). `design_references` lists the images the user dropped on the canvas (moodboards, screenshots): read them
+   first.
+3. **Place them.** `design_section_add` once per surface, then `design_frame_add` per variant with `url` (the
+   variant page's path), `section`, `variant` (A, B, C) and `name`. The default is a Desktop 1440×900 frame with its Phone 390×844 twin: keep it, so
+   every variant shows at both sizes. `design_frames` shows what is on the canvas; `design_frame_update` and
+   `design_frame_remove` change it. Never write `.ava/design/canvas.json` by hand.
+4. **Check.** `design_capture` every frame you add or change, and look at it. Fix overflow, crowding, contrast and
+   broken layouts before you say it is ready.
+5. **Ask the user to pick.** Tell them in chat which section is ready and to star the variant they want. (A review in
+   the inbox comes later.) Read `design_picks`; a `null` frame means no pick yet: wait, do not choose for them.
+6. **Iterate on comments.** `design_comments` gives the open ones, each with its element (CSS path, component, text)
+   and a capture. Change the variants, `design_capture` again, answer with `design_comment_reply` (what you changed),
+   then `design_comment_resolve`. Ask for a new pick when the variants changed a lot.
+7. **Build the pick.** Put the picked variant into the real page with the real data: same components, no variant
+   routes left behind. If the user mixes variants ("card = D with A's header"), build the combination as a new variant
+   on the canvas, capture it, and ask again. If the request is unambiguous, build the mix directly.
+8. **Prove it.** No UI work is finished without tangible proof. Before the change, `design_proof` with the `frame` (and
+   `path` for one element); after it, `design_proof` with that `proof` and the `task` (the board task) so the
+   captures are attached to it. For a comment, give `comment`: one call after the fix completes the proof. Look at both
+   images.
+9. **Clean up.** Delete the variant pages and their frames (`design_frame_remove`, `design_section_remove`) before the
+   branch is merged.
 
-## Draw well
+## Where variant pages go
 
-1. Read `design_tokens` first. Colours, radii and fonts are `var(--name)` (`var(--primary)`, `var(--border)`), never
-   hex, so the screen follows the repository's theme, light and dark.
-2. Redrawing an app that exists: read its pages and components first, then draw what they render, with its real
-   texts, spacing and tokens. Do not invent a different look.
-3. A new screen has a size: 390×844 for a phone, 1440×900 for a desktop app. Others: 834×1194 tablet, 412×915 Android.
-4. Build a whole screen in one `design_add`, children nested, so it arrives and undoes as one batch. Refine with
-   `design_update`.
-5. Name nodes like components: `Header`, `PrimaryButton`, `ProjectCard`, not `Frame 12`.
-6. After each screen, `design_screenshot` it, look, and fix what is wrong (overflow, crowding, wrong contrast) before
-   saying it is done.
-7. Real copy, not lorem ipsum; use icons rather than image placeholders.
+Pick by the project's stack. `<surface>-<letter>` is `checkout-a`, `checkout-b`:
 
-```json
-{
-  "nodes": [
-    {
-      "type": "frame",
-      "name": "LoginScreen",
-      "width": 390,
-      "height": 844,
-      "sizing": { "h": "fixed", "v": "fixed" },
-      "layout": { "direction": "column", "gap": 24, "padding": [64, 24, 24, 24], "justify": "center" },
-      "fills": [{ "color": "var(--background)" }],
-      "children": [
-        {
-          "type": "text",
-          "name": "Title",
-          "text": "Welcome back",
-          "font": { "family": "var(--font-sans)", "size": 28, "weight": 600 },
-          "fills": [{ "color": "var(--foreground)" }]
-        },
-        {
-          "type": "frame",
-          "name": "PrimaryButton",
-          "sizing": { "h": "fill", "v": "hug" },
-          "layout": {
-            "direction": "row",
-            "padding": [12, 16, 12, 16],
-            "align": "center",
-            "justify": "center",
-            "gap": 8
-          },
-          "fills": [{ "color": "var(--primary)" }],
-          "radius": [10, 10, 10, 10],
-          "children": [
-            {
-              "type": "icon",
-              "icon": "log-in",
-              "width": 16,
-              "height": 16,
-              "fills": [{ "color": "var(--primary-foreground)" }]
-            },
-            {
-              "type": "text",
-              "text": "Sign in",
-              "font": { "family": "var(--font-sans)", "size": 15, "weight": 500 },
-              "fills": [{ "color": "var(--primary-foreground)" }]
-            }
-          ]
-        }
-      ]
-    }
-  ]
-}
-```
+- **Next, app router:** `app/(ava)/variants/<surface>-<letter>/page.tsx`, served at `/variants/<surface>-<letter>`.
+- **Next, pages router:** `pages/ava/variants/<surface>-<letter>.tsx`, served at `/ava/variants/<surface>-<letter>`.
+- **Vite React:** a component under `src/ava/variants/` and a route `/ava/variants/<surface>-<letter>` in the app's
+  router.
+- **Anything else:** a route your router serves, at `/ava/variants/<surface>-<letter>`.
 
-## To code
+The frame's `url` is that path (`/ava/variants/checkout-a`). A variant may also be the real page behind a flag
+(`/checkout?variant=b`) when the change is small.
 
-When asked to implement a screen, call `design_code` on it as the starting point (React with Tailwind classes of the
-repository's tokens, or HTML), then adapt it to the repository's own components and conventions instead of pasting it.
+## Rules
+
+- 3 variants per surface, as real pages: never static images, never one lone option for a design question.
+- Real components and fake data, in the app's own tokens (see `DESIGN.md` and the theme when the project has them).
+- Re-capture after every change before calling a frame fine.
+- The user chooses with the star; you build what is picked. Answer every comment with `design_comment_reply`, and
+  resolve it only once it is handled.
+- Never merge variants into main.

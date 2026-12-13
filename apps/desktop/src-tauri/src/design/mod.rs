@@ -1,213 +1,237 @@
-//! The Design view's backend: design documents (`design/*.design.json` in a project's repository) that agents edit
-//! through MCP tools and the user edits by hand.
+//! The Design view's backend: the code canvas (its model, its file with the history, captures and assets).
 
+pub mod canvas;
 pub mod capture;
-pub mod change;
-pub mod codegen;
-pub mod diff;
-pub mod docs;
+pub mod edit;
+pub mod layout;
 pub mod mcp;
-pub mod model;
-pub mod tokens;
+pub mod media;
+pub mod open;
+pub mod proxy;
+pub mod server;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 
-use crate::github::blocking;
 use crate::store::Store;
-use change::Change;
-use docs::{DesignFile, DesignState, Designs, HistoryItem, file_path, ui_root};
+use canvas::Canvas;
+use edit::Change;
+use layout::{NewFrame, frame_changes};
+use open::{CanvasState, Canvases, HistoryItem, ui_root};
 
 type Result<T> = std::result::Result<T, String>;
 
-/// The author of the batches made by hand in the Design view.
-const YOU: &str = "you";
-
-// The commands are async and do their file work on a blocking thread, so the main thread never waits on the disk or
-// on the `Designs` lock (an agent's batch may hold it).
-
-/// The design file the view means: `file` (`design/<name>.design.json`) in the view's copy of the project.
-fn view_file(store: &Store, project_id: &str, file: Option<&str>) -> Result<PathBuf> {
-    file_path(&ui_root(store, project_id)?, file)
+/// Lets go of what the design holds for `folder` and below, which is going away (a session removed, a project deleted):
+/// its servers stop, and its open canvases are forgotten so that a folder made later at the same path starts fresh.
+pub fn forget_folder(app: &AppHandle, folder: &Path) {
+    server::stop_folder(app, folder);
+    tauri::Manager::state::<Canvases>(app).forget(folder);
 }
 
-/// What a hand edit gets when the view's copy of the project moved (a session or a repository was picked) since the
-/// view opened its design.
-const MOVED: &str = "The design changed under you — reopen it.";
-
-/// `path`, the file the view's copy holds now, when it is the one the view shows (`expected`, an absolute path);
-/// refused otherwise, so an edit never lands in a copy the user cannot see.
-fn expected_file(path: PathBuf, expected: &str) -> Result<PathBuf> {
-    if path.as_path() == std::path::Path::new(expected) {
-        Ok(path)
+/// The root the UI shows, which must still be the one the project's design lives in.
+fn shown_root(store: &Store, project_id: &str, root: &str) -> Result<PathBuf> {
+    let current = ui_root(store, project_id)?;
+    if current == Path::new(root) {
+        Ok(current)
     } else {
-        Err(MOVED.into())
+        Err("The design changed under you — reopen it.".into())
     }
 }
 
-/// Runs `f` with the open designs on a blocking thread.
-async fn with_designs<T: Send + 'static>(
-    app: AppHandle,
-    f: impl FnOnce(&AppHandle, &Designs) -> Result<T> + Send + 'static,
-) -> Result<T> {
-    blocking(move || f(&app, &app.state::<Designs>())).await
+#[tauri::command]
+pub fn design_canvas_open(
+    store: State<'_, Store>,
+    canvases: State<'_, Canvases>,
+    project_id: String,
+) -> Result<CanvasState> {
+    canvases.open(&ui_root(&store, &project_id)?)
 }
 
-/// The project's design files in the view's copy, sorted, each with its screen count.
 #[tauri::command]
-pub async fn design_files(store: State<'_, Store>, project_id: String) -> Result<Vec<DesignFile>> {
-    let root = ui_root(&store, &project_id)?;
-    blocking(move || Ok(docs::list(&root))).await
-}
-
-/// The absolute path the design file `file` has, or would have, in the view's copy: what the view matches the
-/// `ava://design` events and the folder watcher's changes against, before the file exists too.
-#[tauri::command]
-pub fn design_path(store: State<'_, Store>, project_id: String, file: Option<String>) -> Result<String> {
-    Ok(view_file(&store, &project_id, file.as_deref())?
-        .to_string_lossy()
-        .into_owned())
-}
-
-/// Opens a design file (`design/app.design.json` when `file` is omitted); `Err("No design yet")` when it is missing.
-#[tauri::command]
-pub async fn design_open(
+pub fn design_canvas_apply(
     app: AppHandle,
     store: State<'_, Store>,
+    canvases: State<'_, Canvases>,
     project_id: String,
-    file: Option<String>,
-) -> Result<DesignState> {
-    let path = view_file(&store, &project_id, file.as_deref())?;
-    with_designs(app, move |_, designs| designs.open(&path)).await
-}
-
-/// Creates `design/<slug of name>.design.json`, blank, and opens it; refused when it exists.
-#[tauri::command]
-pub async fn design_create(
-    app: AppHandle,
-    store: State<'_, Store>,
-    project_id: String,
-    name: String,
-) -> Result<DesignState> {
-    let slug = crate::projects::slug(&name);
-    if slug.is_empty() {
-        return Err("Name the design.".into());
-    }
-    let path = view_file(&store, &project_id, Some(&format!("design/{slug}.design.json")))?;
-    with_designs(app, move |_, designs| designs.create(&path)).await
-}
-
-/// Applies a batch made by hand. `expected` is the absolute path of the file the view shows: the batch is refused when
-/// the view's copy is another one now.
-#[tauri::command]
-pub async fn design_apply(
-    app: AppHandle,
-    store: State<'_, Store>,
-    project_id: String,
-    file: Option<String>,
-    expected: String,
+    root: String,
     label: String,
     changes: Vec<Change>,
-) -> Result<DesignState> {
-    let path = expected_file(view_file(&store, &project_id, file.as_deref())?, &expected)?;
-    with_designs(app, move |app, designs| {
-        designs.apply(Some(app), &path, YOU, &label, changes)
-    })
-    .await
+) -> Result<CanvasState> {
+    let root = shown_root(&store, &project_id, &root)?;
+    canvases.apply(Some(&app), &root, "you", &label, changes)
 }
 
-/// Undoes the file's last batch, whoever made it; `expected` as for `design_apply`.
 #[tauri::command]
-pub async fn design_undo(
+pub fn design_canvas_undo(
     app: AppHandle,
     store: State<'_, Store>,
+    canvases: State<'_, Canvases>,
     project_id: String,
-    file: Option<String>,
-    expected: String,
-) -> Result<DesignState> {
-    let path = expected_file(view_file(&store, &project_id, file.as_deref())?, &expected)?;
-    with_designs(app, move |app, designs| designs.undo(Some(app), &path)).await
+    root: String,
+) -> Result<CanvasState> {
+    canvases.undo(Some(&app), &shown_root(&store, &project_id, &root)?, "you")
 }
 
-/// Redoes the file's first undone batch; `expected` as for `design_apply`.
 #[tauri::command]
-pub async fn design_redo(
+pub fn design_canvas_redo(
     app: AppHandle,
     store: State<'_, Store>,
+    canvases: State<'_, Canvases>,
     project_id: String,
-    file: Option<String>,
-    expected: String,
-) -> Result<DesignState> {
-    let path = expected_file(view_file(&store, &project_id, file.as_deref())?, &expected)?;
-    with_designs(app, move |app, designs| designs.redo(Some(app), &path)).await
+    root: String,
+) -> Result<CanvasState> {
+    canvases.redo(Some(&app), &shown_root(&store, &project_id, &root)?, "you")
 }
 
-/// Reads the file again if it changed on disk.
+/// Reads the file again, for when the UI suspects it changed on disk.
 #[tauri::command]
-pub async fn design_refresh(
+pub fn design_canvas_refresh(
     app: AppHandle,
     store: State<'_, Store>,
+    canvases: State<'_, Canvases>,
     project_id: String,
-    file: Option<String>,
-) -> Result<DesignState> {
-    let path = view_file(&store, &project_id, file.as_deref())?;
-    with_designs(app, move |app, designs| designs.refresh(Some(app), &path)).await
+) -> Result<CanvasState> {
+    canvases.refresh(Some(&app), &ui_root(&store, &project_id)?)
 }
 
-/// The file's history, oldest first, after reading it again if it changed on disk.
 #[tauri::command]
-pub async fn design_history(
-    app: AppHandle,
+pub fn design_canvas_history(
     store: State<'_, Store>,
+    canvases: State<'_, Canvases>,
     project_id: String,
-    file: Option<String>,
 ) -> Result<Vec<HistoryItem>> {
-    let path = view_file(&store, &project_id, file.as_deref())?;
-    with_designs(app, move |app, designs| {
-        designs.refresh(Some(app), &path)?;
-        Ok(designs.history(&path))
-    })
-    .await
+    Ok(canvases.history(&ui_root(&store, &project_id)?))
 }
 
-/// The repository's own theme (CSS variables of its stylesheets) for the design `file`: the files the design names, or
-/// the ones found in the project when it names none (or does not exist yet).
+/// Adds a frame (and its twin) from the toolbar; no arguments but the URL gives the default desktop and phone pair.
 #[tauri::command]
-pub async fn design_repo_tokens(
+pub fn design_frame_add(
+    app: AppHandle,
+    store: State<'_, Store>,
+    canvases: State<'_, Canvases>,
+    project_id: String,
+    root: String,
+    spec: NewFrame,
+) -> Result<CanvasState> {
+    let root = shown_root(&store, &project_id, &root)?;
+    let canvas: Canvas = canvases.open(&root)?.canvas;
+    let (changes, ids) = frame_changes(&canvas, &spec, &mut || {
+        uuid::Uuid::new_v4().simple().to_string()[..8].to_owned()
+    })?;
+    let label = match ids.len() {
+        1 => "Add a frame",
+        _ => "Add frames",
+    };
+    canvases.apply(Some(&app), &root, "you", label, changes)
+}
+
+/// The text of a request header, percent-decoded (the UI sends it through `encodeURIComponent`).
+fn header(request: &tauri::ipc::Request<'_>, name: &str) -> String {
+    request
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(crate::terminal::urlencoding_decode)
+        .unwrap_or_default()
+}
+
+/// Keeps what the UI rendered: a capture, a frame's thumbnail or an image asset, sent as the request's raw body with
+/// the headers `project`, `kind` (`capture`, `thumbnail` or `asset`), `frame`, `name` and `root` (the copy it was
+/// taken of: refused when the view moved to another one since). Answers the path below the root.
+#[tauri::command]
+pub fn design_media_save(request: tauri::ipc::Request<'_>, store: State<'_, Store>) -> Result<String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected the file's bytes.".into());
+    };
+    let project = header(&request, "project");
+    let root = match header(&request, "root") {
+        asked if asked.is_empty() => ui_root(&store, &project)?,
+        asked => shown_root(&store, &project, &asked)?,
+    };
+    let (frame, name) = (header(&request, "frame"), header(&request, "name"));
+    match header(&request, "kind").as_str() {
+        "capture" => media::save_capture(&root, bytes, &name),
+        "thumbnail" => media::save_thumbnail(&root, &frame, bytes),
+        "asset" => media::save_asset(&root, bytes, &name),
+        other => Err(format!("Unknown kind {other:?}.")),
+    }
+}
+
+/// An image of the design as a `data:` URL.
+#[tauri::command]
+pub fn design_media_url(store: State<'_, Store>, project_id: String, file: String) -> Result<String> {
+    media::data_url(&ui_root(&store, &project_id)?, &file)
+}
+
+/// Asks for an image file in a native dialog; answers its path, or nothing when cancelled.
+#[tauri::command]
+pub fn design_pick_image(store: State<'_, Store>, project_id: String) -> Result<Option<String>> {
+    let root = ui_root(&store, &project_id)?;
+    Ok(crate::folders::choose_image(&root))
+}
+
+/// Keeps the image at `path` (below the home folder) as an asset; answers its path below the root.
+#[tauri::command]
+pub fn design_asset_from_path(store: State<'_, Store>, project_id: String, path: String) -> Result<String> {
+    media::asset_from_path(&ui_root(&store, &project_id)?, Path::new(&path), &crate::agents::home())
+}
+
+/// Saves an exported PNG (the raw body, header `name`) in `~/Downloads`; answers where.
+#[tauri::command]
+pub fn design_export_png(request: tauri::ipc::Request<'_>) -> Result<String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected the image's bytes.".into());
+    };
+    let downloads = crate::agents::home().join("Downloads");
+    media::export_png(bytes, &header(&request, "name"), &downloads).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// How the project's dev server starts: what was saved, else a guess from its scripts, else nothing yet.
+#[tauri::command]
+pub fn design_server_config(store: State<'_, Store>, project_id: String) -> Result<server::DesignServerConfig> {
+    let root = ui_root(&store, &project_id)?;
+    Ok(server::config_for(&store, &project_id, &root).unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn design_server_set_config(
+    store: State<'_, Store>,
+    project_id: String,
+    config: server::DesignServerConfig,
+) -> Result<()> {
+    store.write(|d| {
+        let project = d
+            .projects
+            .iter_mut()
+            .find(|p| p.id == project_id)
+            .ok_or("Unknown project.")?;
+        project.design_server = Some(config);
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn design_server_start(
     app: AppHandle,
     store: State<'_, Store>,
     project_id: String,
-    file: Option<String>,
-) -> Result<tokens::RepoTokens> {
-    let root = ui_root(&store, &project_id)?;
-    let path = file_path(&root, file.as_deref())?;
-    with_designs(app, move |_, designs| {
-        let theme_files = designs.open(&path).map(|s| s.doc.theme_files).unwrap_or_default();
-        Ok(tokens::read_repo_tokens(&root, &theme_files))
-    })
-    .await
+) -> Result<server::ServerStatus> {
+    server::start(&app, &project_id, &ui_root(&store, &project_id)?)
 }
 
-/// A node of the design as code: React + Tailwind or HTML. `node` is the node's id, a screen or anything inside one;
-/// the code uses the repository's own Tailwind colour classes where the design's tokens map to them.
 #[tauri::command]
-pub async fn design_code(
+pub fn design_server_stop(app: AppHandle, store: State<'_, Store>, project_id: String) -> Result<server::ServerStatus> {
+    Ok(server::stop(&app, &ui_root(&store, &project_id)?))
+}
+
+#[tauri::command]
+pub fn design_server_status(
     app: AppHandle,
     store: State<'_, Store>,
     project_id: String,
-    file: Option<String>,
-    node: String,
-    format: codegen::Format,
-) -> Result<String> {
-    let root = ui_root(&store, &project_id)?;
-    let path = file_path(&root, file.as_deref())?;
-    with_designs(app, move |_, designs| {
-        let doc = designs.open(&path)?.doc;
-        let repo = tokens::read_repo_tokens(&root, &doc.theme_files);
-        codegen::generate(&doc, &node, &repo, format)
-    })
-    .await
+) -> Result<server::ServerStatus> {
+    Ok(server::status(&app, &ui_root(&store, &project_id)?))
 }
 
 /// The UI's answer to a screenshot an agent asked for (`ava://design-capture`): the PNG as base64, or why it could not
@@ -221,191 +245,4 @@ pub fn design_capture_done(
     height: Option<f64>,
 ) -> Result<()> {
     capture::done(&request_id, png, error, width, height)
-}
-
-/// What the UI needs to render a node for a screenshot: the open design and the repository's theme it names.
-#[derive(Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CaptureSource {
-    pub state: DesignState,
-    pub repo_tokens: tokens::RepoTokens,
-}
-
-/// The repository root of a design file: `<root>/design/<name>.design.json`.
-fn root_of_file(file: &std::path::Path) -> Result<&std::path::Path> {
-    file.parent()
-        .and_then(std::path::Path::parent)
-        .ok_or_else(|| "That design isn't in a design/ folder.".to_owned())
-}
-
-/// The design at `path` and its repository's theme, when it is one of the open designs.
-fn capture_source(designs: &Designs, path: &std::path::Path) -> Result<CaptureSource> {
-    if !designs.is_open(path) {
-        return Err("That design isn't open.".into());
-    }
-    let state = designs.open(path)?;
-    let repo_tokens = tokens::read_repo_tokens(root_of_file(path)?, &state.doc.theme_files);
-    Ok(CaptureSource { state, repo_tokens })
-}
-
-/// The design file at an absolute path, for a screenshot an agent asked for. Only designs already open in `Designs`
-/// (the backend asked about one, so it is) can be read this way.
-#[tauri::command]
-pub async fn design_open_path(app: AppHandle, file: String) -> Result<CaptureSource> {
-    with_designs(app, move |_, designs| {
-        capture_source(designs, std::path::Path::new(&file))
-    })
-    .await
-}
-
-/// The system's file picker for an image to put in a design, opened in the view's copy of the project; `None` when
-/// cancelled.
-#[tauri::command]
-pub async fn design_pick_image(store: State<'_, Store>, project_id: String) -> Result<Option<String>> {
-    let start = ui_root(&store, &project_id).unwrap_or_else(|_| crate::folders::default_root());
-    blocking(move || Ok(crate::folders::choose_image(&start))).await
-}
-
-/// Copies an image the user picked (`source_path`) into `design/assets/` of the view's copy and returns the `src` to
-/// give an image node. `file` is the design it is for.
-#[tauri::command]
-pub async fn design_add_asset(
-    store: State<'_, Store>,
-    project_id: String,
-    file: Option<String>,
-    source_path: String,
-) -> Result<String> {
-    let root = ui_root(&store, &project_id)?;
-    file_path(&root, file.as_deref())?;
-    blocking(move || mcp::add_asset(&root, std::path::Path::new(&source_path), None, None)).await
-}
-
-/// The largest image `design_asset_url` reads, as in `mcp::add_asset`.
-const MAX_ASSET_BYTES: u64 = 10 * 1024 * 1024;
-
-/// The MIME type of an image file by its extension.
-fn asset_mime(ext: &str) -> Option<&'static str> {
-    Some(match ext.to_ascii_lowercase().as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "svg" => "image/svg+xml",
-        _ => return None,
-    })
-}
-
-/// An image of the design (`src` under `design/assets/` of `root`) as a `data:` URL. Refuses anything outside that
-/// folder, a missing file, a file that is not an image and one over 10 MB.
-fn asset_data_url(root: &std::path::Path, src: &str) -> Result<String> {
-    use base64::Engine;
-    if !src.starts_with("design/assets/") || src.split(['/', '\\']).any(|part| part == "..") {
-        return Err("An image must live under design/assets/.".into());
-    }
-    let path = root.join(src);
-    let mime = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .and_then(asset_mime)
-        .ok_or_else(|| format!("{src} is not an image (png, jpg, gif, webp or svg)."))?;
-    let meta = std::fs::metadata(&path).map_err(|_| format!("{src} does not exist."))?;
-    if !meta.is_file() {
-        return Err(format!("{src} is not a file."));
-    }
-    if meta.len() > MAX_ASSET_BYTES {
-        return Err(format!("{src} is larger than 10 MB."));
-    }
-    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-    Ok(format!(
-        "data:{mime};base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    ))
-}
-
-/// An image node's file as a `data:` URL the webview can show (the app has no asset protocol). `src` is the node's
-/// `src`, below the root of the view's copy; `file` is the design it belongs to. With an empty `project_id`, `file` is
-/// the absolute path of an open design instead (screenshots).
-#[tauri::command]
-pub async fn design_asset_url(
-    app: AppHandle,
-    store: State<'_, Store>,
-    project_id: String,
-    file: Option<String>,
-    src: String,
-) -> Result<String> {
-    // A screenshot is rendered without a project: it names the design by its absolute path, which must be an open one.
-    if project_id.is_empty() {
-        let path = PathBuf::from(file.ok_or("That design isn't open.")?);
-        return with_designs(app, move |_, designs| {
-            if !designs.is_open(&path) {
-                return Err("That design isn't open.".into());
-            }
-            asset_data_url(root_of_file(&path)?, &src)
-        })
-        .await;
-    }
-    let root = ui_root(&store, &project_id)?;
-    file_path(&root, file.as_deref())?;
-    blocking(move || asset_data_url(&root, &src)).await
-}
-
-#[cfg(test)]
-mod asset_tests {
-    use super::*;
-
-    #[test]
-    fn asset_url_refuses_paths_outside_assets() {
-        let root = std::env::temp_dir();
-        assert!(asset_data_url(&root, "../x.png").is_err());
-        assert!(asset_data_url(&root, "design/assets/../../x.png").is_err());
-        assert!(asset_data_url(&root, "other/x.png").is_err());
-    }
-
-    #[test]
-    fn asset_url_encodes_an_image() {
-        let dir = std::env::temp_dir().join(format!("ava-asset-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("design/assets")).unwrap();
-        std::fs::write(dir.join("design/assets/a.png"), [1u8, 2, 3]).unwrap();
-        assert_eq!(
-            asset_data_url(&dir, "design/assets/a.png").unwrap(),
-            "data:image/png;base64,AQID"
-        );
-        assert!(asset_data_url(&dir, "design/assets/a.txt").is_err());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-#[cfg(test)]
-mod expected_tests {
-    use super::*;
-
-    #[test]
-    fn a_hand_edit_refuses_another_copy_of_the_design() {
-        let a = PathBuf::from("/a/design/app.design.json");
-        assert_eq!(expected_file(a.clone(), "/a/design/app.design.json").unwrap(), a);
-        assert_eq!(
-            expected_file(a.clone(), "/b/design/app.design.json").unwrap_err(),
-            "The design changed under you — reopen it."
-        );
-        assert_eq!(
-            expected_file(a, "").unwrap_err(),
-            "The design changed under you — reopen it."
-        );
-    }
-}
-
-#[cfg(test)]
-mod capture_tests {
-    use super::*;
-
-    #[test]
-    fn capture_source_refuses_a_design_that_is_not_open() {
-        let designs = Designs::default();
-        let path = std::env::temp_dir().join("nowhere/design/x.design.json");
-        assert_eq!(capture_source(&designs, &path).unwrap_err(), "That design isn't open.");
-        assert_eq!(
-            root_of_file(&path).unwrap(),
-            std::env::temp_dir().join("nowhere").as_path()
-        );
-    }
 }

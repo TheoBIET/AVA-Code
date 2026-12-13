@@ -1,0 +1,311 @@
+// The postMessage protocol between the design canvas and the frame agent, the script the proxy injects into every
+// page. Both sides validate every inbound message by hand: a page can post anything, to anyone.
+
+export const PROTOCOL = 'ava-frame/1';
+export const FRAME_NAME_PREFIX = 'ava-frame:';
+
+export type FrameRect = { x: number; y: number; width: number; height: number };
+
+export type ElementFacts = {
+  path: string;
+  tag: string;
+  component: string | null;
+  owners: string[];
+  source: string | null;
+  text: string | null;
+  /** Relative to the frame's viewport. */
+  rect: FrameRect;
+  /** Relative to the document. */
+  docRect: FrameRect;
+  classes: string[];
+  layout: {
+    display: string;
+    position: string;
+    flexDirection: string;
+    gap: string;
+    padding: string;
+    margin: string;
+    gridTemplateColumns: string;
+    justifyContent: string;
+    alignItems: string;
+  };
+  attributes: Record<string, string>;
+};
+
+export type CaptureTarget = { kind: 'frame' } | { kind: 'element'; path: string };
+
+export type CanvasMessage = { protocol: typeof PROTOCOL; frameId: string } & (
+  | { type: 'hover'; x: number; y: number }
+  | { type: 'clearHover' }
+  | { type: 'select'; x: number; y: number; additive: boolean }
+  | { type: 'selectPath'; path: string }
+  | { type: 'clearSelection' }
+  | { type: 'zoom'; zoom: number }
+  | { type: 'mode'; mode: 'select' | 'interact' | 'comment' }
+  | { type: 'track'; anchors: { id: string; path: string }[] }
+  | { type: 'capture'; requestId: string; target: CaptureTarget; ratio: number }
+);
+
+export type FrameMessage = { protocol: typeof PROTOCOL; frameId: string } & (
+  | { type: 'ready'; url: string; title: string; react: boolean }
+  /** Said instead of `ready` by the proxy's "The dev server isn't answering" page. */
+  | { type: 'down' }
+  | { type: 'hovered'; facts: ElementFacts | null }
+  | { type: 'selected'; facts: ElementFacts | null; additive: boolean }
+  | { type: 'scroll'; x: number; y: number }
+  | { type: 'anchors'; rects: Record<string, FrameRect | null> }
+  | { type: 'navigated'; url: string }
+  | { type: 'error'; message: string }
+  | { type: 'captured'; requestId: string; png: string; width: number; height: number }
+  | { type: 'captureFailed'; requestId: string; reason: string }
+  | { type: 'key'; key: 'Escape' }
+);
+
+type Obj = Record<string, unknown>;
+
+const MAX_OWNERS = 6;
+const MAX_ANCHORS = 500;
+const MAX_ATTRIBUTES = 64;
+const MAX_ATTRIBUTE_VALUE = 1000;
+const MAX_TEXT = 2000;
+const MAX_PNG = 25_000_000;
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isObj(value: unknown): value is Obj {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+const isNum = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const isStr = (value: unknown): value is string => typeof value === 'string';
+const isBool = (value: unknown): value is boolean => typeof value === 'boolean';
+
+// Each reader returns a fresh, clean value or undefined when the input is not acceptable. Nothing from the page is
+// handed on as is: only known fields are copied.
+
+function readStrings(value: unknown, max: number): string[] | undefined {
+  if (!Array.isArray(value) || value.length > max) return undefined;
+  const out: string[] = [];
+  for (const item of value) {
+    if (!isStr(item)) return undefined;
+    out.push(item);
+  }
+  return out;
+}
+
+function readRect(value: unknown): FrameRect | undefined {
+  if (!isObj(value) || !isNum(value.x) || !isNum(value.y) || !isNum(value.width) || !isNum(value.height)) {
+    return undefined;
+  }
+  return { x: value.x, y: value.y, width: value.width, height: value.height };
+}
+
+function readLayout(value: unknown): ElementFacts['layout'] | undefined {
+  if (!isObj(value)) return undefined;
+  const { display, position, flexDirection, gap, padding, margin, gridTemplateColumns, justifyContent, alignItems } =
+    value;
+  if (
+    !isStr(display) ||
+    !isStr(position) ||
+    !isStr(flexDirection) ||
+    !isStr(gap) ||
+    !isStr(padding) ||
+    !isStr(margin) ||
+    !isStr(gridTemplateColumns) ||
+    !isStr(justifyContent) ||
+    !isStr(alignItems)
+  ) {
+    return undefined;
+  }
+  return { display, position, flexDirection, gap, padding, margin, gridTemplateColumns, justifyContent, alignItems };
+}
+
+function readAttributes(value: unknown): Record<string, string> | undefined {
+  if (!isObj(value)) return undefined;
+  const keys = Object.keys(value);
+  if (keys.length > MAX_ATTRIBUTES) return undefined;
+  const out: Record<string, string> = Object.create(null);
+  for (const key of keys) {
+    const item = value[key];
+    if (!isStr(item) || item.length > MAX_ATTRIBUTE_VALUE) return undefined;
+    if (!UNSAFE_KEYS.has(key)) out[key] = item;
+  }
+  return out;
+}
+
+function readFacts(value: unknown): ElementFacts | undefined {
+  if (!isObj(value)) return undefined;
+  const owners = readStrings(value.owners, MAX_OWNERS);
+  const classes = readStrings(value.classes, 200);
+  const rect = readRect(value.rect);
+  const docRect = readRect(value.docRect);
+  const layout = readLayout(value.layout);
+  const attributes = readAttributes(value.attributes);
+  const { path, tag, component, source, text } = value;
+  if (!owners || !classes || !rect || !docRect || !layout || !attributes) return undefined;
+  if (!isStr(path) || !isStr(tag)) return undefined;
+  if (component !== null && !isStr(component)) return undefined;
+  if (source !== null && !isStr(source)) return undefined;
+  if (text !== null && (!isStr(text) || text.length > MAX_TEXT)) return undefined;
+  return { path, tag, component, owners, source, text, rect, docRect, classes, layout, attributes };
+}
+
+/** `undefined` for an invalid value, `null` for an absent one, facts otherwise. */
+function readFactsOrNull(value: unknown): ElementFacts | null | undefined {
+  return value === null ? null : readFacts(value);
+}
+
+function readAnchors(value: unknown): { id: string; path: string }[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_ANCHORS) return undefined;
+  const out: { id: string; path: string }[] = [];
+  for (const item of value) {
+    if (!isObj(item) || !isStr(item.id) || !isStr(item.path)) return undefined;
+    out.push({ id: item.id, path: item.path });
+  }
+  return out;
+}
+
+function readRects(value: unknown): Record<string, FrameRect | null> | undefined {
+  if (!isObj(value)) return undefined;
+  const keys = Object.keys(value);
+  if (keys.length > MAX_ANCHORS) return undefined;
+  const out: Record<string, FrameRect | null> = Object.create(null);
+  for (const key of keys) {
+    const item = value[key];
+    const rect = item === null ? null : readRect(item);
+    if (rect === undefined) return undefined;
+    if (!UNSAFE_KEYS.has(key)) out[key] = rect;
+  }
+  return out;
+}
+
+function readTarget(value: unknown): CaptureTarget | undefined {
+  if (!isObj(value)) return undefined;
+  if (value.kind === 'frame') return { kind: 'frame' };
+  if (value.kind === 'element' && isStr(value.path)) return { kind: 'element', path: value.path };
+  return undefined;
+}
+
+function envelope(data: unknown): { protocol: typeof PROTOCOL; frameId: string; m: Obj } | null {
+  if (!isObj(data) || data.protocol !== PROTOCOL || !isStr(data.frameId) || data.frameId === '') return null;
+  return { protocol: PROTOCOL, frameId: data.frameId, m: data };
+}
+
+function parseFrame(e: { protocol: typeof PROTOCOL; frameId: string; m: Obj }): FrameMessage | null {
+  const { protocol, frameId, m } = e;
+  switch (m.type) {
+    case 'ready':
+      if (isStr(m.url) && isStr(m.title) && isBool(m.react)) {
+        return { protocol, frameId, type: 'ready', url: m.url, title: m.title, react: m.react };
+      }
+      return null;
+    case 'down':
+      return { protocol, frameId, type: 'down' };
+    case 'hovered': {
+      const facts = readFactsOrNull(m.facts);
+      return facts === undefined ? null : { protocol, frameId, type: 'hovered', facts };
+    }
+    case 'selected': {
+      const facts = readFactsOrNull(m.facts);
+      return facts === undefined || !isBool(m.additive)
+        ? null
+        : { protocol, frameId, type: 'selected', facts, additive: m.additive };
+    }
+    case 'scroll':
+      return isNum(m.x) && isNum(m.y) ? { protocol, frameId, type: 'scroll', x: m.x, y: m.y } : null;
+    case 'anchors': {
+      const rects = readRects(m.rects);
+      return rects ? { protocol, frameId, type: 'anchors', rects } : null;
+    }
+    case 'navigated':
+      return isStr(m.url) ? { protocol, frameId, type: 'navigated', url: m.url } : null;
+    case 'error':
+      return isStr(m.message) ? { protocol, frameId, type: 'error', message: m.message } : null;
+    case 'captured':
+      if (isStr(m.requestId) && isStr(m.png) && m.png.length <= MAX_PNG && isNum(m.width) && isNum(m.height)) {
+        return {
+          protocol,
+          frameId,
+          type: 'captured',
+          requestId: m.requestId,
+          png: m.png,
+          width: m.width,
+          height: m.height,
+        };
+      }
+      return null;
+    case 'captureFailed':
+      return isStr(m.requestId) && isStr(m.reason)
+        ? { protocol, frameId, type: 'captureFailed', requestId: m.requestId, reason: m.reason }
+        : null;
+    case 'key':
+      return m.key === 'Escape' ? { protocol, frameId, type: 'key', key: 'Escape' } : null;
+    default:
+      return null;
+  }
+}
+
+function parseCanvas(e: { protocol: typeof PROTOCOL; frameId: string; m: Obj }): CanvasMessage | null {
+  const { protocol, frameId, m } = e;
+  switch (m.type) {
+    case 'hover':
+      return isNum(m.x) && isNum(m.y) ? { protocol, frameId, type: 'hover', x: m.x, y: m.y } : null;
+    case 'clearHover':
+      return { protocol, frameId, type: 'clearHover' };
+    case 'clearSelection':
+      return { protocol, frameId, type: 'clearSelection' };
+    case 'select':
+      return isNum(m.x) && isNum(m.y) && isBool(m.additive)
+        ? { protocol, frameId, type: 'select', x: m.x, y: m.y, additive: m.additive }
+        : null;
+    case 'selectPath':
+      return isStr(m.path) ? { protocol, frameId, type: 'selectPath', path: m.path } : null;
+    case 'zoom':
+      return isNum(m.zoom) && m.zoom > 0 ? { protocol, frameId, type: 'zoom', zoom: m.zoom } : null;
+    case 'mode':
+      return m.mode === 'select' || m.mode === 'interact' || m.mode === 'comment'
+        ? { protocol, frameId, type: 'mode', mode: m.mode }
+        : null;
+    case 'track': {
+      const anchors = readAnchors(m.anchors);
+      return anchors ? { protocol, frameId, type: 'track', anchors } : null;
+    }
+    case 'capture': {
+      const target = readTarget(m.target);
+      return isStr(m.requestId) && target && isNum(m.ratio) && m.ratio > 0
+        ? { protocol, frameId, type: 'capture', requestId: m.requestId, target, ratio: m.ratio }
+        : null;
+    }
+    default:
+      return null;
+  }
+}
+
+/** A message from a frame agent, rebuilt from its known fields, or null for anything else. */
+export function parseFrameMessage(data: unknown): FrameMessage | null {
+  try {
+    const e = envelope(data);
+    return e ? parseFrame(e) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A message from the canvas to a frame agent, rebuilt from its known fields, or null for anything else. */
+export function parseCanvasMessage(data: unknown): CanvasMessage | null {
+  try {
+    const e = envelope(data);
+    return e ? parseCanvas(e) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The name an iframe carries so a frame agent knows which frame it is in. */
+export function frameName(frameId: string): string {
+  return FRAME_NAME_PREFIX + frameId;
+}
+
+export function frameIdFromName(name: string): string | null {
+  if (!name.startsWith(FRAME_NAME_PREFIX)) return null;
+  const id = name.slice(FRAME_NAME_PREFIX.length);
+  return id === '' ? null : id;
+}

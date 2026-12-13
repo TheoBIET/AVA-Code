@@ -1,0 +1,145 @@
+<!doctype html>
+<!-- Checkout variant B, "Steps" (`/variants/checkout-b`, `?step=1|2|3`): contact, delivery and payment one after the
+     other, the steps done folded to a line; Apple Pay sits under the card form. A variant page of the Design view's
+     demo in `pnpm dev:web`: written to compare designs, never shipped. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Checkout · Variant B · Halden</title>
+    <link rel="stylesheet" href="/design-demo/halden-store/store.css" />
+  </head>
+  <body>
+    <header class="site-header checkout-header" data-component="CheckoutHeader">
+      <a class="logo" href="/design-demo/halden-store/index.html">HALDEN</a>
+      <span class="secure">Secure checkout</span>
+    </header>
+    <main class="page checkout">
+      <form class="checkout-form" data-component="CheckoutSteps">
+        <h1>Checkout</h1>
+        <ol class="steps" data-component="StepIndicator">
+          <li data-step="1"><span class="n">1</span><span class="label">Contact</span></li>
+          <li data-step="2"><span class="n">2</span><span class="label">Delivery</span></li>
+          <li data-step="3"><span class="n">3</span><span class="label">Payment</span></li>
+        </ol>
+
+        <section class="card" data-step="1" data-component="ContactStep">
+          <div class="step-done">
+            <div>
+              <h2>Contact</h2>
+              <div class="what">ella.sorensen@example.com</div>
+            </div>
+            <a href="?step=1">Change</a>
+          </div>
+          <div class="step-form">
+            <h2>Contact</h2>
+            <label for="email">Email</label>
+            <input id="email" type="email" value="ella.sorensen@example.com" autocomplete="email" />
+            <a class="button block" href="?step=2" style="margin-top: 16px">Continue to delivery</a>
+          </div>
+        </section>
+
+        <section class="card" data-step="2" data-component="DeliveryStep">
+          <div class="step-done">
+            <div>
+              <h2>Delivery</h2>
+              <div class="what">Standard, free · Nørregade 12, 8000 Aarhus</div>
+            </div>
+            <a href="?step=2">Change</a>
+          </div>
+          <div class="step-form">
+            <h2>Delivery</h2>
+            <label for="street">Street and number</label>
+            <input id="street" value="Nørregade 12" autocomplete="street-address" />
+            <div class="row">
+              <div>
+                <label for="postcode">Postcode</label>
+                <input id="postcode" value="8000" autocomplete="postal-code" />
+              </div>
+              <div>
+                <label for="city">City</label>
+                <input id="city" value="Aarhus" autocomplete="address-level2" />
+              </div>
+            </div>
+            <div class="choice on" data-component="DeliveryOption">
+              <span>Standard · 3–5 working days</span><strong>Free</strong>
+            </div>
+            <div class="choice" data-component="DeliveryOption">
+              <span>Express · next day</span><strong>9,00 €</strong>
+            </div>
+            <a class="button block" href="?step=3" style="margin-top: 16px">Continue to payment</a>
+          </div>
+          <div class="step-later"><h2 class="muted" style="margin: 0">Delivery</h2></div>
+        </section>
+
+        <section class="card" data-step="3" data-component="PaymentStep">
+          <div class="step-form">
+            <h2>Payment</h2>
+            <div class="payment-element" data-component="PaymentElement">
+              <div class="payment-tabs">
+                <div class="payment-tab on">Card</div>
+                <div class="payment-tab">MobilePay</div>
+                <div class="payment-tab">Klarna</div>
+              </div>
+              <label for="card">Card number</label>
+              <input id="card" inputmode="numeric" placeholder="1234 1234 1234 1234" />
+              <div class="row">
+                <div>
+                  <label for="expiry">Expiry</label>
+                  <input id="expiry" placeholder="MM / YY" />
+                </div>
+                <div>
+                  <label for="cvc">CVC</label>
+                  <input id="cvc" placeholder="123" />
+                </div>
+              </div>
+            </div>
+            <button
+              class="button pay"
+              type="submit"
+              data-testid="pay"
+              data-component="PayButton"
+              style="margin-top: 18px"
+            >
+              Pay 214,00 €
+            </button>
+            <div class="divider">or</div>
+            <button class="wallet apple button block" type="button" data-component="WalletButton">Apple Pay</button>
+          </div>
+          <div class="step-later"><h2 class="muted" style="margin: 0">Payment</h2></div>
+        </section>
+        <p class="trust" data-component="TrustNote">Secured by Stripe · 30-day returns</p>
+      </form>
+      <aside class="checkout-aside">
+        <section class="card" data-component="OrderSummary">
+          <h2>Your order</h2>
+          <div class="line"><span>Aurora table lamp</span> <span>149,00 €</span></div>
+          <div class="line"><span>Linen shade, sand</span> <span>65,00 €</span></div>
+          <div class="line muted"><span>Shipping</span> <span>Free</span></div>
+          <div class="line total"><span>Total</span> <span>214,00 €</span></div>
+        </section>
+      </aside>
+    </main>
+    <script>
+      // The step in the address (the payment by default): the ones before are done, the ones after still to come.
+      const step = Math.min(3, Math.max(1, Number(new URLSearchParams(location.search).get('step')) || 3));
+      for (const li of document.querySelectorAll('.steps li')) {
+        const n = Number(li.dataset.step);
+        li.className = n < step ? 'done' : n === step ? 'on' : '';
+      }
+      for (const card of document.querySelectorAll('section[data-step]')) {
+        const n = Number(card.dataset.step);
+        for (const [part, shown] of [
+          ['.step-done', n < step],
+          ['.step-form', n === step],
+          ['.step-later', n > step],
+        ]) {
+          const el = card.querySelector(part);
+          if (el) el.hidden = !shown;
+        }
+      }
+      document.querySelector('form').addEventListener('submit', (e) => e.preventDefault());
+    </script>
+    <script type="module" src="/src/frameAgent/main.ts"></script>
+  </body>
+</html>

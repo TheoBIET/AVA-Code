@@ -79,6 +79,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             parent_folder: false,
             cloudflare_zone_id: None,
             tab_layout: None,
+            design_server: None,
         };
         let id = project.id.clone();
         d.projects.push(project);
@@ -160,7 +161,22 @@ pub fn update_project(store: State<'_, Store>, id: String, name: String, descrip
 }
 
 #[tauri::command]
-pub fn delete_project(store: State<'_, Store>, id: String) -> Result<()> {
+pub fn delete_project(app: tauri::AppHandle, store: State<'_, Store>, id: String) -> Result<()> {
+    // Its design servers stop and its canvases are forgotten: its main folder and every session's.
+    let folders = store.read(|d| {
+        d.projects.iter().find(|p| p.id == id).map(|p| {
+            let mut folders: Vec<std::path::PathBuf> = crate::repos::roots(p.path.as_deref(), &p.services)
+                .into_iter()
+                .map(|r| r.path)
+                .collect();
+            folders.extend(p.path.as_deref().map(std::path::PathBuf::from));
+            folders.extend(p.sessions.iter().map(|s| std::path::PathBuf::from(&s.path)));
+            folders
+        })
+    });
+    for folder in folders.unwrap_or_default() {
+        crate::design::forget_folder(&app, &folder);
+    }
     store.write(|d| {
         let before = d.projects.len();
         d.projects.retain(|p| p.id != id);

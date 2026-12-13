@@ -184,6 +184,7 @@ export function TerminalPane({
   agent,
   member = null,
   account = null,
+  designServer = false,
   tab,
   dir,
   workspace,
@@ -200,6 +201,8 @@ export function TerminalPane({
   member?: string | null;
   /** The agent's account, when not the project's or the active one. */
   account?: string | null;
+  /** The design server's terminal: the backend reads its output for the server's URL and its end. */
+  designServer?: boolean;
   /** The tab's key, to find its process (stopTerminal). */
   tab?: string;
   dir: string | null;
@@ -462,6 +465,7 @@ export function TerminalPane({
         member,
         decided.ticket,
         account,
+        designServer,
       ).then(
         (opened) => {
           if (run.closed) void terminalClose(opened);
