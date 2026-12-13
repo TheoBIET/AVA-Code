@@ -126,6 +126,30 @@ pub const BRANCH_VARIABLE: &str = "AVA_BRANCH";
 pub const MEMBER_VARIABLE: &str = "AVA_MEMBER_ID";
 /// The header that says which team member calls (`bots::Member::id`), or `lead` or `orchestrator`.
 pub const MEMBER_HEADER: &str = "X-AVA-Member";
+/// The header that names the AVA terminal an agent runs in: where a late answer to its ask is typed.
+pub const TERMINAL_HEADER: &str = "X-Ava-Terminal";
+/// The header that says how long the client waits for a tool call, in seconds: `ask_user` answers before that.
+pub const ASK_WAIT_HEADER: &str = "X-Ava-Ask-Wait";
+// The configs AVA writes for the boards send these (next task).
+/// The environment variable that carries the terminal's tag (`<run nonce>-<pty id>`) in AVA's terminals.
+#[allow(dead_code)]
+pub const TERMINAL_VARIABLE: &str = "AVA_TERMINAL_ID";
+/// What the clients AVA sets up say they wait (`X-Ava-Ask-Wait`), in seconds.
+#[allow(dead_code)]
+pub const CLIENT_WAIT_SECS: u64 = 3600;
+/// Their own timeout for a tool call, in seconds: a minute more, so the server always answers first.
+#[allow(dead_code)]
+pub const CLIENT_TIMEOUT_SECS: u64 = 3660;
+
+/// Whether `value` has the shape of a terminal's tag: 8 lowercase hex digits (the run's nonce), a dash, the PTY's id.
+pub(crate) fn terminal_tag_shape(value: &str) -> bool {
+    value.split_once('-').is_some_and(|(nonce, id)| {
+        nonce.len() == 8
+            && nonce.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            && (1..=9).contains(&id.len())
+            && id.bytes().all(|b| b.is_ascii_digit())
+    })
+}
 
 /// Who calls the server: the project an agent was launched in (bearer token) and the team member it runs as, or
 /// the lead (Home's chat). Both are empty for an agent started outside AVA.
@@ -137,6 +161,10 @@ pub struct Caller {
     pub agent: Option<String>,
     /// The git branch it started on (`AVA_BRANCH`): its claims on a shared board.
     pub branch: Option<String>,
+    /// The AVA terminal it runs in (`AVA_TERMINAL_ID`, `<run nonce>-<pty id>`): where a late answer to its ask is typed.
+    pub terminal: Option<String>,
+    /// How long its client waits for a tool call, in seconds (`X-Ava-Ask-Wait`): absent for a client AVA did not set up.
+    pub ask_wait: Option<u64>,
 }
 
 impl Caller {
@@ -482,6 +510,14 @@ fn read_head(reader: &mut impl BufRead) -> Option<Head> {
         };
         let value = value.trim();
         let given = || Some(value.to_owned()).filter(|v| !v.is_empty());
+        if name.eq_ignore_ascii_case(TERMINAL_HEADER) {
+            head.caller.terminal = Some(value.to_owned()).filter(|v| terminal_tag_shape(v));
+            continue;
+        }
+        if name.eq_ignore_ascii_case(ASK_WAIT_HEADER) {
+            head.caller.ask_wait = value.parse().ok();
+            continue;
+        }
         match name.to_ascii_lowercase().as_str() {
             "content-length" => head.length = value.parse().unwrap_or(0),
             "host" => head.host = value.to_owned(),
@@ -554,11 +590,34 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
     let answered = if editor {
         crate::ide::mcp_answer(&request, app)
     } else {
-        answer(&request, app, caller)
+        // `ask_user` waits for the user: it stops when the client hangs up.
+        let gone = || client_gone(&stream);
+        answer(&request, app, caller, &gone)
     };
     match answered {
         Some(answer) => reply(&mut stream, "200 OK", Some(answer)),
         None => reply(&mut stream, "202 Accepted", None),
+    }
+}
+
+/// Whether the client hung up: a peek that reads the end of the stream, or fails for another reason than "nothing yet".
+/// It peeks through a clone with a short read timeout, which bears on reads only: the socket stays blocking, so a large
+/// reply written after it goes out whole. (The body was read already: nothing else reads from this socket.)
+fn client_gone(stream: &TcpStream) -> bool {
+    let Ok(probe) = stream.try_clone() else {
+        return true;
+    };
+    if probe.set_read_timeout(Some(Duration::from_millis(1))).is_err() {
+        return false;
+    }
+    let mut byte = [0u8; 1];
+    match probe.peek(&mut byte) {
+        Ok(0) => true,
+        Ok(_) => false,
+        Err(e) => !matches!(
+            e.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted
+        ),
     }
 }
 
@@ -583,7 +642,13 @@ fn actor_of(agent: Option<&str>) -> String {
     }
 }
 
-fn answer(request: &Value, app: &AppHandle, caller: &Caller) -> Option<Value> {
+/// What every client is told at `initialize` (Claude Code shows it to the model).
+const INSTRUCTIONS: &str = "The task boards of the projects in AVA Code and their teams of agents: the shared state of \
+    the work, which tasks there are, who holds each one and what the team says to each other. The user reads the same \
+    board and messages in AVA. When you would ask the user to choose, call ask_user: they answer from AVA's inbox.";
+
+/// `gone` says whether the client hung up, for the calls that wait.
+fn answer(request: &Value, app: &AppHandle, caller: &Caller, gone: &dyn Fn() -> bool) -> Option<Value> {
     let id = request.get("id")?.clone();
     let method = request.get("method").and_then(Value::as_str).unwrap_or_default();
     let result = match method {
@@ -591,9 +656,7 @@ fn answer(request: &Value, app: &AppHandle, caller: &Caller) -> Option<Value> {
             "protocolVersion": request.pointer("/params/protocolVersion").cloned().unwrap_or(json!("2025-03-26")),
             "capabilities": { "tools": { "listChanged": false } },
             "serverInfo": { "name": "ava-code-boards", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "The task boards of the projects in AVA Code and their teams of agents: the shared state \
-                of the work, which tasks there are, who holds each one and what the team says to each other. The \
-                user reads the same board and messages in AVA.",
+            "instructions": INSTRUCTIONS,
         }),
         "tools/list" => json!({ "tools": listed(caller) }),
         "tools/call" => {
@@ -602,11 +665,13 @@ fn answer(request: &Value, app: &AppHandle, caller: &Caller) -> Option<Value> {
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let args = request.pointer("/params/arguments").cloned().unwrap_or(json!({}));
-            // The design tools answer with content blocks of their own (a capture is an image).
-            let content = if name.starts_with(DESIGN_PREFIX) {
-                crate::design::mcp::call(name, &args, app, caller)
-            } else {
-                call(name, &args, app, caller).map(|text| vec![json!({ "type": "text", "text": text })])
+            // The design tools and the asks answer with content blocks of their own (a capture is an image).
+            let content = match route(name) {
+                Route::Design => crate::design::mcp::call(name, &args, app, caller),
+                Route::Asks => crate::asks::mcp::call(name, &args, app, caller, gone),
+                Route::Boards => {
+                    call(name, &args, app, caller).map(|text| vec![json!({ "type": "text", "text": text })])
+                }
             };
             match content {
                 Ok(blocks) => json!({ "content": blocks }),
@@ -626,9 +691,29 @@ fn answer(request: &Value, app: &AppHandle, caller: &Caller) -> Option<Value> {
 
 /// The tools whose calls go to the Design view's canvas (`design::mcp`).
 const DESIGN_PREFIX: &str = "design_";
+/// The tools whose calls go to the asks (`asks::mcp`).
+const ASK_PREFIX: &str = "ask_";
+
+/// Which module answers a tool.
+#[derive(Debug, PartialEq, Eq)]
+enum Route {
+    Boards,
+    Design,
+    Asks,
+}
+
+fn route(name: &str) -> Route {
+    if name.starts_with(DESIGN_PREFIX) {
+        Route::Design
+    } else if name.starts_with(ASK_PREFIX) {
+        Route::Asks
+    } else {
+        Route::Boards
+    }
+}
 
 /// The tools the caller sees: a team member sees its own work (setting up teams and bots is for the lead and the user's
-/// agents); everyone sees the canvas's, whose writes follow the boards' rules.
+/// agents); everyone sees the canvas's and the asks', whose writes follow the boards' rules.
 fn listed(caller: &Caller) -> Vec<Value> {
     let mut all = tools();
     let member = caller.member_id().is_some();
@@ -641,6 +726,7 @@ fn listed(caller: &Caller) -> Vec<Value> {
             .filter(|t| !member || crate::workforce::MEMBER_TOOLS.contains(&t["name"].as_str().unwrap_or(""))),
     );
     all.extend(crate::design::mcp::tools());
+    all.extend(crate::asks::mcp::tools());
     all
 }
 
@@ -1558,6 +1644,136 @@ mod tests {
         for tool in others {
             assert!(!tool["name"].as_str().unwrap().starts_with(DESIGN_PREFIX), "{tool}");
         }
+    }
+
+    #[test]
+    fn lists_the_ask_tools_and_routes_them_by_prefix() {
+        for caller in [
+            Caller::default(),
+            Caller {
+                project: Some("p1".into()),
+                member: Some("m1".into()),
+                ..Default::default()
+            },
+        ] {
+            let names: Vec<String> = listed(&caller)
+                .iter()
+                .filter_map(|t| t["name"].as_str().map(str::to_owned))
+                .collect();
+            let asks: Vec<&str> = names
+                .iter()
+                .map(String::as_str)
+                .filter(|n| n.starts_with(ASK_PREFIX))
+                .collect();
+            assert_eq!(asks, ["ask_user", "ask_answer", "ask_cancel"], "{names:?}");
+        }
+        // Only the asks go to asks::mcp: no other tool starts with its prefix.
+        let others = tools()
+            .into_iter()
+            .chain(crate::delegations::tools())
+            .chain(crate::workforce::tools())
+            .chain(crate::design::mcp::tools());
+        for tool in others {
+            let name = tool["name"].as_str().unwrap();
+            assert!(!name.starts_with(ASK_PREFIX), "{tool}");
+            assert_ne!(route(name), Route::Asks, "{name}");
+        }
+        assert_eq!(route("ask_user"), Route::Asks);
+        assert_eq!(route("ask_cancel"), Route::Asks);
+        assert_eq!(route("design_frames"), Route::Design);
+        assert_eq!(route("list_tasks"), Route::Boards);
+        assert!(
+            INSTRUCTIONS
+                .contains("When you would ask the user to choose, call ask_user: they answer from AVA's inbox.")
+        );
+    }
+
+    #[test]
+    fn reads_the_terminal_and_the_wait_headers() {
+        let with = |headers: &str| {
+            head(&format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:9130\r\n{headers}Content-Length: 2\r\n\r\n{{}}"
+            ))
+            .caller
+        };
+        let caller = with("X-Ava-Terminal: 0a1b2c3d-7\r\nX-Ava-Ask-Wait: 3600\r\n");
+        assert_eq!(caller.terminal.as_deref(), Some("0a1b2c3d-7"));
+        assert_eq!(caller.ask_wait, Some(3600));
+        assert_eq!(
+            with("x-ava-terminal: ffffffff-123456789\r\n").terminal.as_deref(),
+            Some("ffffffff-123456789")
+        );
+        for bad in [
+            "../x",
+            "",
+            "0A1B2C3D-7",
+            "0a1b2c3-7",
+            "0a1b2c3d-",
+            "0a1b2c3d-1234567890",
+            "0a1b2c3d-7 x",
+        ] {
+            assert_eq!(with(&format!("X-Ava-Terminal: {bad}\r\n")).terminal, None, "{bad:?}");
+        }
+        for bad in ["", "-1", "1.5", "soon"] {
+            assert_eq!(with(&format!("X-Ava-Ask-Wait: {bad}\r\n")).ask_wait, None, "{bad:?}");
+        }
+        assert_eq!(with("").terminal, None);
+        assert_eq!(with("").ask_wait, None);
+    }
+
+    /// A connected pair on loopback: the client's end and the server's.
+    fn pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        (client, server)
+    }
+
+    #[test]
+    fn client_gone_sees_a_closed_peer() {
+        let (client, server) = pair();
+        assert!(!client_gone(&server));
+        assert!(!client_gone(&server), "looking does not change it");
+        drop(client);
+        let started = std::time::Instant::now();
+        while !client_gone(&server) {
+            assert!(
+                started.elapsed() < Duration::from_secs(1),
+                "the peer closed a second ago"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_large_reply_arrives_whole_after_waiting() {
+        let (mut client, server) = pair();
+        // Six captures' worth of base64: far more than the socket's buffers hold.
+        let big = json!({ "result": { "content": [{ "type": "image", "data": "A".repeat(2_000_000) }] } });
+        let expected = big.to_string();
+        let writer = std::thread::spawn(move || {
+            let mut server = server;
+            let waits = crate::asks::wait::AskWaits::default();
+            let gone = || client_gone(&server);
+            let end = waits.wait_for(
+                Duration::from_millis(80),
+                Duration::from_millis(10),
+                &mut || false,
+                &gone,
+            );
+            assert_eq!(end, crate::asks::wait::WaitEnd::Timeout);
+            reply(&mut server, "200 OK", Some(big));
+        });
+        // The client reads late, so the writer fills the buffers and has to block.
+        std::thread::sleep(Duration::from_millis(300));
+        let mut answer = Vec::new();
+        client.read_to_end(&mut answer).unwrap();
+        writer.join().unwrap();
+        let answer = String::from_utf8(answer).unwrap();
+        let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+        assert!(head.contains(&format!("Content-Length: {}", expected.len())), "{head}");
+        assert_eq!(body.len(), expected.len());
+        assert_eq!(body, expected);
     }
 
     #[test]

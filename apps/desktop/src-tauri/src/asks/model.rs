@@ -27,6 +27,8 @@ pub const MAX_CONTEXT: usize = 4000;
 pub const MAX_PROMPT: usize = 2000;
 pub const MAX_OTHER: usize = 2000;
 pub const MAX_NOTE: usize = 10_000;
+/// Why the agent withdrew its ask (`ask_cancel`).
+pub const MAX_REASON: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +63,9 @@ pub struct Ask {
     pub returned_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered: Option<Delivery>,
+    /// Why the agent withdrew it, when it said (`ask_cancel`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -74,6 +79,9 @@ pub enum AskBody {
         page: String,
         /// Section ids.
         sections: Vec<String>,
+        /// The sections' names when the ask was made, in the same order: a refusal names a section that is gone.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        section_names: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
     },
@@ -215,6 +223,8 @@ pub enum Reply {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Origin {
     pub project_id: String,
+    /// What the user calls the project: refusals name it.
+    pub project_name: String,
     pub folder: String,
     pub branch: String,
     pub member_id: Option<String>,
@@ -391,9 +401,19 @@ fn parse_review(args: &Value, canvas: Option<&Canvas>, folder: &str) -> Result<(
     let keys: Vec<String> = match review.get("sections") {
         Some(Value::Array(a)) => a
             .iter()
-            .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
-            .filter(|s| !s.is_empty())
-            .collect(),
+            .enumerate()
+            .map(|(i, v)| match v.as_str().map(str::trim) {
+                Some("") => Err(format!(
+                    "`review.sections` entry {} is blank: give a section id or name.",
+                    i + 1
+                )),
+                Some(s) => Ok(s.to_string()),
+                None => Err(format!(
+                    "`review.sections` holds section ids or names as text: entry {} is {v}.",
+                    i + 1
+                )),
+            })
+            .collect::<Result<_, _>>()?,
         _ => vec![],
     };
     if keys.is_empty() || keys.len() > MAX_SECTIONS {
@@ -453,6 +473,7 @@ fn parse_review(args: &Value, canvas: Option<&Canvas>, folder: &str) -> Result<(
         AskBody::Review {
             page: page.id.clone(),
             sections: ids,
+            section_names: names.clone(),
             prompt,
         },
         format!("Review {}", names.join(" · ")),
@@ -475,7 +496,7 @@ pub fn new_ask(
     if open_in_project >= MAX_OPEN {
         return Err(format!(
             "You have {MAX_OPEN} open asks in {}: wait for the answers, or ask_cancel some.",
-            origin.project_id
+            origin.project_name
         ));
     }
     let title = opt_text(args, "title", "`title`", MAX_TITLE)?;
@@ -506,6 +527,7 @@ pub fn new_ask(
         answer: None,
         returned_at: None,
         delivered: None,
+        reason: None,
     })
 }
 
@@ -577,6 +599,7 @@ fn note_of(note: Option<String>) -> Result<Option<String>, String> {
 fn settle_review(
     page: &str,
     sections: &[String],
+    names: &[String],
     comment_ids: &[String],
     canvas: Option<&Canvas>,
     root: &Path,
@@ -588,9 +611,10 @@ fn settle_review(
     };
     let page = canvas.pages.iter().find(|p| p.id == page);
     let mut picks = Vec::new();
-    for id in sections {
-        let p = page.ok_or_else(|| gone(id))?;
-        let name = section_name(p, id).ok_or_else(|| gone(id))?;
+    for (i, id) in sections.iter().enumerate() {
+        let known = names.get(i).unwrap_or(id);
+        let p = page.ok_or_else(|| gone(known))?;
+        let name = section_name(p, id).ok_or_else(|| gone(known))?;
         let frame = canvas
             .picks
             .get(id)
@@ -645,9 +669,17 @@ pub fn settle(ask: &mut Ask, reply: Reply, canvas: Option<&Canvas>, root: &Path,
             }
             Answer::Questionnaire { answers, note }
         }
-        (AskBody::Review { page, sections, .. }, Reply::Review { comments, note }) => {
+        (
+            AskBody::Review {
+                page,
+                sections,
+                section_names,
+                ..
+            },
+            Reply::Review { comments, note },
+        ) => {
             let note = note_of(note)?;
-            let (picks, comments) = settle_review(page, sections, &comments, canvas, root, &ask.folder)?;
+            let (picks, comments) = settle_review(page, sections, section_names, &comments, canvas, root, &ask.folder)?;
             if note.is_none() && comments.is_empty() && picks.iter().all(|p| p.frame.is_none()) {
                 return Err("A review reply is empty: pick a frame, add a comment or write a note.".into());
             }
@@ -693,6 +725,11 @@ pub fn answer_json(ask: &Ask) -> Value {
     };
     out.insert("status".into(), json!(status));
     out.insert("id".into(), json!(ask.id));
+    if ask.status == AskStatus::Cancelled
+        && let Some(reason) = &ask.reason
+    {
+        out.insert("reason".into(), json!(reason));
+    }
     if ask.status == AskStatus::Open || ask.status == AskStatus::Cancelled {
         return Value::Object(out);
     }
@@ -810,7 +847,10 @@ pub fn summary(ask: &Ask) -> String {
                 )
             }
         },
-        (AskStatus::Cancelled, _) => "Withdrawn by the agent".into(),
+        (AskStatus::Cancelled, _) => match &ask.reason {
+            Some(reason) => format!("Withdrawn by the agent: {reason}"),
+            None => "Withdrawn by the agent".into(),
+        },
         (AskStatus::Skipped, _) => "Skipped".into(),
         (_, Some(Answer::Questionnaire { answers, .. })) => {
             let given: Vec<String> = answers
@@ -873,6 +913,7 @@ mod tests {
     fn origin() -> Origin {
         Origin {
             project_id: "proj".into(),
+            project_name: "Halden Store".into(),
             folder: "/r".into(),
             branch: "main".into(),
             member_id: None,
@@ -997,7 +1038,8 @@ mod tests {
     fn the_twenty_first_open_ask_is_refused() {
         let args = q(json!([{ "label": "A" }, { "label": "B" }]));
         let e = new_ask("ask-x".into(), &args, origin(), None, 20, 1).unwrap_err();
-        assert!(e.contains("20 open asks"), "{e}");
+        assert!(e.contains("20 open asks in Halden Store:"), "{e}");
+        assert!(!e.contains("proj"), "the project by its name, not its id: {e}");
         assert!(e.contains("ask_cancel"));
         assert!(new_ask("ask-x".into(), &args, origin(), None, 19, 1).is_ok());
     }
@@ -1016,13 +1058,20 @@ mod tests {
             )
         };
         let ask = ok(json!(["Checkout · 3 variants"])).unwrap();
-        let AskBody::Review { page, sections, prompt } = &ask.body else {
+        let AskBody::Review {
+            page,
+            sections,
+            section_names,
+            prompt,
+        } = &ask.body
+        else {
             panic!()
         };
         assert_eq!(
             (page.as_str(), sections.as_slice(), prompt),
             ("p1", &["sec-a".to_string()][..], &None)
         );
+        assert_eq!(section_names, &["Checkout · 3 variants".to_string()]);
         assert_eq!(ask.title, "Review Checkout · 3 variants");
         let two = ok(json!(["sec-a", "Receipt"])).unwrap();
         assert_eq!(two.title, "Review Checkout · 3 variants · Receipt");
@@ -1034,6 +1083,19 @@ mod tests {
         assert!(ok(json!(["Empty"])).unwrap_err().contains("has no frames"));
         assert!(ok(json!(["Nope"])).unwrap_err().contains("design_frames"));
         assert!(ok(json!([])).is_err());
+        // Entries that are not section ids or names are refused, not dropped.
+        let e = ok(json!(["sec-a", 3])).unwrap_err();
+        assert!(
+            e.contains("review.sections") && e.contains("entry 2") && e.contains('3'),
+            "{e}"
+        );
+        let e = ok(json!(["sec-a", "  "])).unwrap_err();
+        assert!(
+            e.contains("review.sections") && e.contains("entry 2") && e.contains("blank"),
+            "{e}"
+        );
+        let e = ok(json!([null])).unwrap_err();
+        assert!(e.contains("entry 1"), "{e}");
         let no_canvas = new_ask(
             "a".into(),
             &json!({ "kind": "review", "review": { "sections": ["sec-a"] } }),
@@ -1249,8 +1311,23 @@ mod tests {
             note: Some("x".into()),
         };
         let e = settle(&mut ask, reply, Some(&c), Path::new("/r"), 9).unwrap_err();
-        assert!(e.contains("sec-a") && e.contains("isn't on the canvas anymore"), "{e}");
+        // Named as it was when the ask was made: the section is gone, and its name with it.
+        assert!(
+            e.contains("\"Checkout · 3 variants\"") && e.contains("isn't on the canvas anymore"),
+            "{e}"
+        );
         assert_eq!(ask.status, AskStatus::Open);
+        // An ask stored before the names were kept still names the section, by its id.
+        let mut old = review();
+        if let AskBody::Review { section_names, .. } = &mut old.body {
+            section_names.clear();
+        }
+        let reply = Reply::Review {
+            comments: vec![],
+            note: Some("x".into()),
+        };
+        let e = settle(&mut old, reply, Some(&c), Path::new("/r"), 9).unwrap_err();
+        assert!(e.contains("\"sec-a\""), "{e}");
     }
 
     #[test]
@@ -1282,6 +1359,12 @@ mod tests {
         let mut gone = questionnaire();
         cancel(&mut gone, 5).unwrap();
         assert_eq!(answer_json(&gone), json!({ "status": "cancelled", "id": "ask-1" }));
+        gone.reason = Some("Decided myself".into());
+        assert_eq!(
+            answer_json(&gone),
+            json!({ "status": "cancelled", "id": "ask-1", "reason": "Decided myself" })
+        );
+        assert_eq!(summary(&gone), "Withdrawn by the agent: Decided myself");
         let mut r = review();
         settle(
             &mut r,

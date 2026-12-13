@@ -319,6 +319,7 @@ pub fn run() {
             sync::start(app.handle().clone());
             app.manage(browser::Servers::default());
             app.manage(design::open::Canvases::default());
+            app.manage(asks::wait::AskWaits::default());
             app.manage(design::server::Servers::default());
             app.manage(watch::Watches::default());
             app.manage(lsp::Servers::default());
