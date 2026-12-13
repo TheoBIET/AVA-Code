@@ -1176,12 +1176,10 @@ pub fn chat_open(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    for (variable, value) in launch.env.iter().chain(&crate::isolation::env_for(&store, &cwd)) {
-        match value {
-            Some(value) => command.env(variable, value),
-            None => command.env_remove(variable),
-        };
-    }
+    crate::terminal::apply_env(
+        &mut command,
+        launch.env.iter().chain(&crate::isolation::env_for(&store, &cwd)),
+    );
     let mut child = command
         .spawn()
         .map_err(|e| format!("Could not start {}: {e}", agent.name()))?;

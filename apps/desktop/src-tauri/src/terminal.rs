@@ -257,6 +257,34 @@ fn ambient_env(
     env
 }
 
+/// Codex's `notify` (events.rs), for an agent terminal: Codex posts no other event, so without it AVA never sees its
+/// turn end, and a late answer to its ask is never typed. A team member's launch has it already. A chat or a headless
+/// run gets none: no answer is typed into them, and their turn ends would drive the folder's goal and inbox.
+fn codex_notify_for(kind: crate::agents::AgentKind, seat: crate::asks::Seat, launch: &[String]) -> Vec<String> {
+    let given = launch.iter().any(|a| a.starts_with("notify="));
+    if kind == crate::agents::AgentKind::Codex && seat == crate::asks::Seat::Terminal && !given {
+        vec!["-c".into(), crate::events::codex_notify()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Applies an agent's environment to a process AVA starts without a terminal (a chat, a headless run): never a terminal
+/// tag, not even one AVA itself inherited, then `env`'s changes.
+pub(crate) fn apply_env<'a>(
+    process: &mut std::process::Command,
+    env: impl IntoIterator<Item = &'a crate::agents::EnvChange>,
+) {
+    for (variable, value) in env {
+        match value {
+            Some(value) => process.env(variable, value),
+            None => process.env_remove(variable),
+        };
+    }
+    // Last, so nothing above sets it back.
+    process.env_remove(crate::board::TERMINAL_VARIABLE);
+}
+
 /// The arguments of an agent's command line, in the order they have always had.
 fn assemble_args(
     kind: crate::agents::AgentKind,
@@ -371,6 +399,7 @@ pub(crate) fn agent_command_as(
     {
         codex.extend(crate::integrations::servers::codex_args(&project));
     }
+    codex.extend(codex_notify_for(kind, seat, &launch_args));
     // With a vault, the vault is the agent's only memory: its built-in one is off for this launch.
     if settings.is_some_and(|s| crate::memory::vault(&s.0).is_some()) {
         crate::memory::own_memory_off(kind, &mut env, &mut codex);
@@ -765,7 +794,10 @@ pub fn terminal_close(terminals: State<'_, Terminals>, id: u32) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Terminals, assemble_args, is_input, keep, parse_tag, quote, run_nonce, tag_of, urlencoding_decode};
+    use super::{
+        Terminals, apply_env, assemble_args, codex_notify_for, is_input, keep, parse_tag, quote, run_nonce, tag_of,
+        urlencoding_decode,
+    };
 
     #[test]
     fn a_tag_names_a_terminal_of_this_run_only() {
@@ -881,6 +913,70 @@ mod tests {
             assemble_args(Cursor, v(&["-c"]), "{}".into(), v(&[]), v(&["p"]), v(&[])),
             v(&["p"])
         );
+    }
+
+    #[test]
+    fn a_plain_codex_terminal_tells_ava_its_turn_ended() {
+        use crate::agents::AgentKind::{Claude, Codex};
+        use crate::asks::Seat;
+        let notify = crate::events::codex_notify();
+        let count = |args: &[String]| args.iter().filter(|a| a.starts_with("notify=")).count();
+        // A plain Codex terminal (no team member): its command line carries `-c notify=…`.
+        let mut codex = vec!["-c".to_owned(), "x".to_owned()];
+        codex.extend(codex_notify_for(Codex, Seat::Terminal, &[]));
+        let args = assemble_args(Codex, codex, "{}".into(), vec![], vec![], vec![]);
+        assert_eq!(args, ["-c", "x", "-c", notify.as_str()]);
+        // A team member's launch has it already: not twice.
+        let member = vec!["-c".to_owned(), notify.clone()];
+        let extra = codex_notify_for(Codex, Seat::Terminal, &member);
+        assert_eq!(
+            count(&assemble_args(Codex, extra, "{}".into(), member, vec![], vec![])),
+            1
+        );
+        // No chat, no headless run, no other agent.
+        assert!(codex_notify_for(Codex, Seat::Chat, &[]).is_empty());
+        assert!(codex_notify_for(Codex, Seat::Run, &[]).is_empty());
+        assert!(codex_notify_for(Claude, Seat::Terminal, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_chat_or_a_run_never_has_a_terminal_tag() {
+        let mut process = std::process::Command::new("true");
+        process.env(crate::board::TERMINAL_VARIABLE, "0a1b2c3d-7");
+        let env = vec![
+            ("AVA_PROJECT_ID".to_owned(), Some("p1".to_owned())),
+            ("GONE".to_owned(), None),
+        ];
+        apply_env(&mut process, &env);
+        let envs: Vec<(String, Option<String>)> = process
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert!(
+            envs.contains(&(crate::board::TERMINAL_VARIABLE.to_owned(), None)),
+            "{envs:?}"
+        );
+        assert!(envs.contains(&("AVA_PROJECT_ID".to_owned(), Some("p1".to_owned()))));
+        assert!(envs.contains(&("GONE".to_owned(), None)));
+        // Even when the environment given would set one.
+        let mut process = std::process::Command::new("true");
+        apply_env(
+            &mut process,
+            &[(
+                crate::board::TERMINAL_VARIABLE.to_owned(),
+                Some("0a1b2c3d-7".to_owned()),
+            )],
+        );
+        let tag = process
+            .get_envs()
+            .find(|(k, _)| *k == std::ffi::OsStr::new(crate::board::TERMINAL_VARIABLE))
+            .map(|(_, v)| v.is_some());
+        assert_eq!(tag, Some(false));
     }
 
     #[test]

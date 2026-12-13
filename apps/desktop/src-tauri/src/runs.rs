@@ -1130,12 +1130,7 @@ fn execute(
         .stderr(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut process, 0);
-    for (variable, value) in &command.env {
-        match value {
-            Some(value) => process.env(variable, value),
-            None => process.env_remove(variable),
-        };
-    }
+    crate::terminal::apply_env(&mut process, &command.env);
     let mut child = match process.spawn() {
         Ok(child) => child,
         Err(e) => {
