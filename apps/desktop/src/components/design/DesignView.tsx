@@ -1,28 +1,62 @@
-import { PenTool } from 'lucide-react';
+import { PenNibIcon } from '@getnothing/icons';
 
 import type { Project } from '@/lib/api';
+import { useCanvas, useServer } from '@/lib/design/useCanvas';
 import type { ProjectActions } from '@/lib/useProjects';
 
+import { Canvas } from './Canvas';
+
 /** The view's message when there is no canvas to show. */
-function Notice({ title }: { title: string }) {
+function Notice({ title, detail }: { title: string; detail?: string }) {
   return (
     <div className="grid flex-1 place-items-center p-8">
       <div className="flex max-w-sm flex-col items-center gap-2 text-center">
-        <PenTool className="size-6 text-faint" />
+        <PenNibIcon className="size-6 text-faint" variant="regular" />
         <p className="font-medium">{title}</p>
+        {detail && <p className="text-muted">{detail}</p>}
       </div>
     </div>
   );
 }
 
-/** A project's design canvas; v2 is being built (Task 10), so for now it only says so. */
-export function DesignView({ visible }: { project: Project; actions: ProjectActions; visible: boolean }) {
+/**
+ * A project's design canvas: live pages of the app in frames, for the copy shown (the open session's worktree, else
+ * the project's folder). The canvas and the design server come from the backend (`useCanvas`, `useServer`).
+ */
+export function DesignView({ project, visible }: { project: Project; actions: ProjectActions; visible: boolean }) {
+  const { state, error, apply, addFrame } = useCanvas(project.id);
+  const server = useServer(project.id);
+  let body;
+  if (error) body = <Notice title="The design couldn’t be opened." detail={error} />;
+  else if (!state) body = <div className="flex-1" />;
+  else
+    body = (
+      <>
+        {state.broken && (
+          <p role="alert" className="rounded-control bg-danger/10 px-3 py-2 text-[13px] text-danger">
+            The canvas file couldn’t be read: {state.broken}
+          </p>
+        )}
+        <Canvas
+          projectId={project.id}
+          state={state}
+          server={server.status}
+          config={server.config}
+          visible={visible}
+          apply={apply}
+          addFrame={addFrame}
+          onStart={server.start}
+          onStop={server.stop}
+          onSaveConfig={server.setConfig}
+        />
+      </>
+    );
   return (
     <div
       data-command-scope="designView"
       className={`min-h-0 flex-1 flex-col gap-2 pr-2 pb-2 ${visible ? 'flex animate-enter' : 'hidden'}`}
     >
-      <Notice title="The design canvas is being rebuilt." />
+      {body}
     </div>
   );
 }

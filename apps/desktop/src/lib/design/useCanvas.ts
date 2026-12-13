@@ -135,46 +135,61 @@ export function useServer(projectId: string, copy?: unknown) {
   const [config, setConfigState] = useState<DesignServerConfig | null>(null);
   // The folder whose server is shown: events of other folders' servers are not this view's.
   const folder = useRef<string | null>(null);
-
-  const take = useCallback((next: ServerStatus) => {
-    folder.current = next.folder;
-    setStatus(next);
-  }, []);
+  // Bumped when the project or the copy changes: a reply to a request made before is another view's.
+  const epoch = useRef(0);
 
   useEffect(() => {
-    let live = true;
+    epoch.current += 1;
+    const mine = epoch.current;
+    const live = () => epoch.current === mine;
+    folder.current = null;
+    setStatus(null);
+    setConfigState(null);
     void api.designServerStatus(projectId).then(
-      (next) => live && take(next),
+      (next) => {
+        if (!live()) return;
+        folder.current = next.folder;
+        setStatus(next);
+      },
       () => {},
     );
     void api.designServerConfig(projectId).then(
-      (next) => live && setConfigState(next),
+      (next) => live() && setConfigState(next),
       () => {},
     );
     const off = onServerStatus((next) => {
-      if (live && next.folder === folder.current) setStatus(next);
+      if (live() && next.folder === folder.current) setStatus(next);
     });
     return () => {
-      live = false;
+      // Late replies of this project are dropped from here on.
+      epoch.current += 1;
       off();
     };
-  }, [projectId, copy, take]);
+  }, [projectId, copy]);
 
-  const start = useCallback(
-    () =>
-      void api.designServerStart(projectId).then(take, (e: unknown) => notify.error('Couldn’t start the server', e)),
-    [projectId, take],
-  );
-  const stop = useCallback(
-    () => void api.designServerStop(projectId).then(take, (e: unknown) => notify.error('Couldn’t stop the server', e)),
-    [projectId, take],
-  );
+  /** Runs `request` and takes its status unless the view moved on in between. */
+  const ask = useCallback((request: Promise<ServerStatus>, failure: string) => {
+    const mine = epoch.current;
+    request.then(
+      (next) => {
+        if (epoch.current !== mine) return;
+        folder.current = next.folder;
+        setStatus(next);
+      },
+      (e: unknown) => epoch.current === mine && notify.error(failure, e),
+    );
+  }, []);
+
+  const start = useCallback(() => ask(api.designServerStart(projectId), 'Couldn’t start the server'), [ask, projectId]);
+  const stop = useCallback(() => ask(api.designServerStop(projectId), 'Couldn’t stop the server'), [ask, projectId]);
   const setConfig = useCallback(
-    (next: DesignServerConfig) =>
+    (next: DesignServerConfig) => {
+      const mine = epoch.current;
       void api.designServerSetConfig(projectId, next).then(
-        () => setConfigState(next),
-        (e: unknown) => notify.error('Couldn’t save the command', e),
-      ),
+        () => epoch.current === mine && setConfigState(next),
+        (e: unknown) => epoch.current === mine && notify.error('Couldn’t save the command', e),
+      );
+    },
     [projectId],
   );
 

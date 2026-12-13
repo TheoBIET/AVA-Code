@@ -1,0 +1,420 @@
+import { ArrowCounterClockwiseIcon, StarIcon } from '@getnothing/icons';
+import { memo, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+
+import { api } from '@/lib/api';
+import { authorColor, FLASH_MS, type Presence } from '@/lib/design/activity';
+import { type CanvasInk, frameBadge, frameSize, leftMessage, thumbPath } from '@/lib/design/canvasView';
+import { base64ToBytes, captureFrame } from '@/lib/design/captures';
+import type { FrameStatus } from '@/lib/design/frameStatus';
+import { type Camera, rectToScreen } from '@/lib/design/geometry';
+import { putMedia, useMediaUrl } from '@/lib/design/media';
+import { frameName } from '@/lib/design/protocol';
+import type { Frame, ServerStatus } from '@/lib/design/types';
+
+import { Button } from '../ui';
+import { useFrameBridge } from './useFrameBridge';
+
+/** How long a frame stays loaded once it is no longer wanted live (panning past it does not reload it). */
+const IDLE_MS = 1500;
+/** How long its last capture may take before the page is let go without one. */
+const THUMB_MS = 8000;
+/** A frame smaller than this on screen shows no notice over it, only its dot. */
+const NOTICE_MIN = { width: 180, height: 110 };
+
+type Props = {
+  frame: Frame;
+  projectId: string;
+  root: string;
+  /** Where its page loads from (`frameSrc`); null while the server does not run. */
+  src: string | null;
+  /** The origin its frame agent speaks from (`frameOrigin`). */
+  origin: string | null;
+  /** Whether it should hold a live page (`pickLive`); otherwise it shows its last capture. */
+  live: boolean;
+  /** The pointer goes to the page instead of the canvas. */
+  interact: boolean;
+  camera: Camera;
+  picked: boolean;
+  server: ServerStatus | null;
+  /** The canvas's screen-space layer, where the title row and notices are drawn at a constant size. */
+  overlay: HTMLElement | null;
+  ink: CanvasInk;
+  /** An agent's batch touched it a moment ago. */
+  touched: Presence | null;
+  onRestart: () => void;
+  /** Escape pressed inside the page (interact mode). */
+  onEscape: () => void;
+};
+
+/**
+ * A frame of the canvas: its box (always white, the browser's default, whatever the canvas colour) at its viewport
+ * size in the world, holding a live iframe of the app's page or its last capture, under a transparent shield that
+ * takes the pointer unless the canvas is in interact mode. Its title row and notices go to the canvas's screen-space
+ * layer, so they read the same at any zoom. A frame that stops being wanted live is captured to its thumbnail first.
+ */
+export function FrameView(props: Props) {
+  const { frame, projectId, root, src, origin, live, camera, overlay } = props;
+  const iframe = useRef<HTMLIFrameElement>(null);
+  const [mounted, setMounted] = useState(live && src !== null);
+  const loaded = mounted ? src : null;
+  const bridge = useFrameBridge(frame.id, iframe, origin, { src: loaded, url: frame.url, root });
+  const statusRef = useRef(bridge.status);
+  statusRef.current = bridge.status;
+  const thumb = useMediaUrl(projectId, root, thumbPath(frame.id));
+
+  // Live when wanted; let go a little after it is not, with a capture of what it showed.
+  useEffect(() => {
+    if (src === null) {
+      setMounted(false);
+      return;
+    }
+    if (live) {
+      setMounted(true);
+      return;
+    }
+    if (!mounted) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        if (statusRef.current.kind === 'live') {
+          try {
+            const shot = await captureFrame(bridge, { kind: 'frame' }, 1, THUMB_MS);
+            const file = await api.designMediaSave(projectId, 'thumbnail', base64ToBytes(shot.png), {
+              frame: frame.id,
+            });
+            putMedia(projectId, root, file, `data:image/png;base64,${shot.png}`);
+          } catch {
+            // No capture: the frame shows the previous one, or its name.
+          }
+        }
+        if (!cancelled) setMounted(false);
+      })();
+    }, IDLE_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [live, src, mounted, bridge, projectId, root, frame.id]);
+
+  // The agent draws its boxes 1 px wide at any zoom.
+  const zoom = camera.zoom;
+  const ready = bridge.status.kind === 'live';
+  useEffect(() => {
+    if (ready) bridge.send({ type: 'zoom', zoom });
+  }, [ready, zoom, bridge]);
+
+  // Escape inside the page is meant for the canvas.
+  const onEscape = useRef(props.onEscape);
+  onEscape.current = props.onEscape;
+  useEffect(
+    () =>
+      bridge.on((message) => {
+        if (message.type === 'key') onEscape.current();
+      }),
+    [bridge],
+  );
+
+  // Where a page that left the app went, when the browser says.
+  const [leftHost, setLeftHost] = useState<string | null>(null);
+  const left = bridge.status.kind === 'left';
+  useEffect(() => {
+    if (!left) return;
+    try {
+      setLeftHost(iframe.current?.contentWindow?.location.host || null);
+    } catch {
+      // Another site's page: its address is not ours to read.
+      setLeftHost(null);
+    }
+  }, [left]);
+
+  const back = () => {
+    const el = iframe.current;
+    if (el && loaded) el.src = loaded;
+  };
+
+  return (
+    <>
+      <FrameBody frame={frame} src={loaded} iframe={iframe} thumb={thumb ?? null} shield={!props.interact} />
+      {overlay &&
+        createPortal(
+          <FrameChrome
+            {...props}
+            status={loaded ? bridge.status : null}
+            thumbnail={!loaded}
+            leftHost={leftHost}
+            onBack={back}
+          />,
+          overlay,
+        )}
+    </>
+  );
+}
+
+/** The frame in the world: its white box, the page or its capture, and the shield. Kept still while the camera moves. */
+const FrameBody = memo(function FrameBody({
+  frame,
+  src,
+  iframe,
+  thumb,
+  shield,
+}: {
+  frame: Frame;
+  src: string | null;
+  iframe: RefObject<HTMLIFrameElement | null>;
+  thumb: string | null;
+  shield: boolean;
+}) {
+  return (
+    <div
+      data-frame-id={frame.id}
+      className="absolute overflow-hidden"
+      style={{
+        left: frame.x,
+        top: frame.y,
+        width: frame.width,
+        height: frame.height,
+        zIndex: frame.z,
+        // The browser's own default under the page, never the canvas's colour.
+        background: '#ffffff',
+        boxShadow: '0 0 0 1px rgb(0 0 0 / 0.08), 0 2px 12px rgb(0 0 0 / 0.08)',
+      }}
+    >
+      {src ? (
+        <iframe
+          ref={iframe}
+          name={frameName(frame.id)}
+          src={src}
+          title={frame.name}
+          allow="clipboard-read; clipboard-write"
+          className="block border-0"
+          style={{ width: frame.width, height: frame.height }}
+        />
+      ) : (
+        <Capture frame={frame} thumb={thumb} />
+      )}
+      {shield && <div aria-hidden className="absolute inset-0" />}
+    </div>
+  );
+});
+
+/** A frame without its page: its last capture, or its name on a quiet ground at the frame's own scale. */
+function Capture({ frame, thumb }: { frame: Frame; thumb: string | null }) {
+  if (thumb) {
+    return <img src={thumb} alt="" draggable={false} className="block size-full object-cover object-top-left" />;
+  }
+  return (
+    <div
+      className="grid size-full place-items-center"
+      style={{ background: '#f4f4f6', color: '#8a8b93', fontFamily: 'system-ui, sans-serif' }}
+    >
+      <div className="flex flex-col items-center" style={{ gap: frame.width / 60 }}>
+        <span style={{ fontSize: Math.max(18, frame.width / 22), fontWeight: 600, color: '#5c5d66' }}>
+          {frame.name}
+        </span>
+        <span style={{ fontSize: Math.max(13, frame.width / 48) }}>{frame.url}</span>
+      </div>
+    </div>
+  );
+}
+
+const DOT: Record<FrameStatus['kind'], string> = {
+  live: 'bg-success',
+  loading: 'bg-faint',
+  left: 'bg-warning',
+  error: 'bg-danger',
+};
+
+const DOT_LABEL: Record<FrameStatus['kind'], string> = {
+  live: 'Live',
+  loading: 'Loading',
+  left: 'Left the app',
+  error: 'Error',
+};
+
+/** The frame's title row above it and the notice over it, in screen pixels. */
+function FrameChrome({
+  frame,
+  camera,
+  picked,
+  ink,
+  touched,
+  server,
+  status,
+  thumbnail,
+  leftHost,
+  onBack,
+  onRestart,
+}: Props & { status: FrameStatus | null; thumbnail: boolean; leftHost: string | null; onBack: () => void }) {
+  const r = rectToScreen(frame, camera);
+  const roomy = r.width >= 260;
+  const dot = status ? DOT[status.kind] : '';
+  const dotLabel = status ? DOT_LABEL[status.kind] : 'Last capture';
+  const notice = r.width >= NOTICE_MIN.width && r.height >= NOTICE_MIN.height;
+  return (
+    <>
+      <div
+        className="absolute flex items-center gap-1.5 text-[11px] leading-4 whitespace-nowrap"
+        style={{ left: r.x, top: r.y - 22, width: Math.max(r.width, 40), color: ink.muted }}
+      >
+        <span
+          role="img"
+          aria-label={dotLabel}
+          title={dotLabel}
+          className={`size-1.5 shrink-0 rounded-full ${dot}`}
+          style={status ? undefined : { boxShadow: `inset 0 0 0 1px ${ink.muted}` }}
+        />
+        <span className="min-w-0 truncate font-medium" style={{ color: ink.text }}>
+          {frame.name}
+        </span>
+        {picked && (
+          <span role="img" aria-label="Picked for its section" title="Picked for its section" className="shrink-0">
+            <StarIcon variant="fill" className="size-3 text-accent" />
+          </span>
+        )}
+        {roomy && (
+          <span
+            className="shrink-0 rounded-chip px-1 leading-[15px]"
+            style={{ boxShadow: `inset 0 0 0 1px ${ink.line}`, color: frame.variant ? ink.text : ink.muted }}
+          >
+            {frameBadge(frame)}
+          </span>
+        )}
+        {r.width >= 380 && <span className="num ml-auto shrink-0 pl-2">{frameSize(frame)}</span>}
+      </div>
+      {touched && <Touched rect={r} presence={touched} />}
+      {notice && (
+        <FrameNotice
+          rect={r}
+          frame={frame}
+          server={server}
+          status={status}
+          thumbnail={thumbnail}
+          leftHost={leftHost}
+          onBack={onBack}
+          onRestart={onRestart}
+        />
+      )}
+    </>
+  );
+}
+
+/** An agent's batch touched the frame: its outline in the author's colour for a moment, with the name. */
+function Touched({
+  rect,
+  presence,
+}: {
+  rect: { x: number; y: number; width: number; height: number };
+  presence: Presence;
+}) {
+  const color = authorColor(presence.author);
+  return (
+    <div
+      className="absolute rounded-[2px] transition-opacity duration-300"
+      style={{
+        left: rect.x,
+        top: rect.y,
+        width: rect.width,
+        height: rect.height,
+        outline: `2px solid ${color}`,
+        outlineOffset: 1,
+        opacity: Date.now() - presence.at < FLASH_MS ? 1 : 0,
+      }}
+    >
+      <span
+        className="absolute right-0 bottom-full mb-1 rounded-[3px] px-1 text-[10px] leading-4 whitespace-nowrap text-on-accent"
+        style={{ background: color }}
+      >
+        {presence.author}
+      </span>
+    </div>
+  );
+}
+
+/** What keeps the frame from showing its page: it left the app, the server is down or not running. */
+function FrameNotice({
+  rect,
+  frame,
+  server,
+  status,
+  thumbnail,
+  leftHost,
+  onBack,
+  onRestart,
+}: {
+  rect: { x: number; y: number; width: number; height: number };
+  frame: Frame;
+  server: ServerStatus | null;
+  status: FrameStatus | null;
+  thumbnail: boolean;
+  leftHost: string | null;
+  onBack: () => void;
+  onRestart: () => void;
+}) {
+  const exited = server?.state === 'exited';
+  // Without its page (the server is not up), a frame only says so in a line: the server bar has the details.
+  if (thumbnail) {
+    if (!exited && server?.state !== 'starting') return null;
+    return (
+      <div
+        role="status"
+        className="absolute flex h-7 max-w-[calc(100%-16px)] -translate-x-1/2 animate-fade items-center gap-2 rounded-full bg-panel pr-1 pl-3 text-[12px] whitespace-nowrap text-foreground shadow-[inset_0_0_0_1px_var(--color-border-strong),0_4px_12px_rgb(0_0_0/0.14)]"
+        style={{ left: rect.x + rect.width / 2, top: rect.y + 12 }}
+      >
+        <span className={`size-1.5 shrink-0 rounded-full ${exited ? 'bg-danger' : 'bg-warning'}`} />
+        <span className="truncate">{exited ? 'The dev server stopped' : 'Starting the dev server…'}</span>
+        {exited ? (
+          <button
+            type="button"
+            onClick={onRestart}
+            className="pointer-events-auto h-5 shrink-0 rounded-full px-2 font-medium text-accent-text hover:bg-hover"
+          >
+            Restart
+          </button>
+        ) : (
+          <span className="w-2" />
+        )}
+      </div>
+    );
+  }
+  let body: ReactNode = null;
+  if (status?.kind === 'left') {
+    body = (
+      <>
+        <p className="font-medium">{leftMessage(leftHost)}</p>
+        <Button className="pointer-events-auto mt-2" onClick={onBack}>
+          <ArrowCounterClockwiseIcon />
+          Back to {frame.url}
+        </Button>
+      </>
+    );
+  } else if (status?.kind === 'error') {
+    body = (
+      <>
+        <p className="font-medium">{status.message}</p>
+        {exited && server.log.length > 0 && (
+          <pre className="mt-1.5 max-h-24 max-w-full overflow-hidden font-mono text-[11px] leading-4 whitespace-pre-wrap text-muted">
+            {server.log.slice(-3).join('\n')}
+          </pre>
+        )}
+        {exited && (
+          <Button className="pointer-events-auto mt-2" onClick={onRestart}>
+            <ArrowCounterClockwiseIcon />
+            Restart
+          </Button>
+        )}
+      </>
+    );
+  }
+  if (!body) return null;
+  const width = Math.min(rect.width - 24, 360);
+  return (
+    <div
+      role="status"
+      className="absolute flex max-h-[calc(100%-24px)] animate-fade flex-col items-start overflow-hidden rounded-plate bg-panel p-3 text-[13px] text-foreground shadow-[inset_0_0_0_1px_var(--color-border-strong),0_8px_24px_rgb(0_0_0/0.18)]"
+      style={{ left: rect.x + (rect.width - width) / 2, top: rect.y + Math.min(48, rect.height / 4), width }}
+    >
+      {body}
+    </div>
+  );
+}

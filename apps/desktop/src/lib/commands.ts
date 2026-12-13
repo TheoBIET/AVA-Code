@@ -118,6 +118,7 @@ export type CommandId =
   | 'zoomIn'
   | 'zoomOut'
   | 'zoomReset'
+  | DesignCommandId
   | 'dictate'
   | 'splitRight'
   | 'splitDown'
@@ -127,6 +128,21 @@ export type CommandId =
   | 'testRunFile'
   | 'testRunAtCursor'
   | EditorCommandId;
+
+/** The Design view's canvas: its tools, its zoom and Escape. */
+export type DesignCommandId =
+  | 'design.tool.move'
+  | 'design.tool.hand'
+  | 'design.tool.frame'
+  | 'design.tool.section'
+  | 'design.tool.comment'
+  | 'design.tool.image'
+  | 'design.zoomActual'
+  | 'design.zoomFit'
+  | 'design.zoomSelection'
+  | 'design.zoomIn'
+  | 'design.zoomOut'
+  | 'design.escape';
 
 /** Commands that act on the text of the focused editor: CodeMirror runs them (`lib/editorCommands.ts`). */
 export type EditorCommandId =
@@ -280,6 +296,41 @@ const editing = (
 /** Where the Design view's keys apply: its canvas and layers, or anywhere in the view (undo and redo). */
 export const DESIGN = 'designFocus && !inputFocus && !textSelected';
 export const DESIGN_VIEW = 'designViewFocus && !inputFocus';
+
+/** The canvas's keys: before the global ones they shadow (the first binding that applies wins), only on the canvas. */
+const DESIGN_COMMANDS: Command[] = [
+  { id: 'design.tool.move', label: 'Design: move tool', group: 'Design', keys: ['v'], when: DESIGN },
+  { id: 'design.tool.hand', label: 'Design: hand tool', group: 'Design', keys: ['h'], when: DESIGN },
+  { id: 'design.tool.frame', label: 'Design: frame tool', group: 'Design', keys: ['f'], when: DESIGN },
+  { id: 'design.tool.section', label: 'Design: section tool', group: 'Design', keys: ['s'], when: DESIGN },
+  { id: 'design.tool.comment', label: 'Design: comment tool', group: 'Design', keys: ['c'], when: DESIGN },
+  { id: 'design.tool.image', label: 'Design: image tool', group: 'Design', keys: ['i'], when: DESIGN },
+  { id: 'design.zoomActual', label: 'Design: zoom to 100 %', group: 'Design', keys: ['shift+0'], when: DESIGN },
+  { id: 'design.zoomFit', label: 'Design: zoom to fit', group: 'Design', keys: ['shift+1'], when: DESIGN },
+  {
+    id: 'design.zoomSelection',
+    label: 'Design: zoom to the selection',
+    group: 'Design',
+    keys: ['shift+2'],
+    when: DESIGN,
+  },
+  {
+    id: 'design.zoomIn',
+    label: 'Design: zoom in',
+    group: 'Design',
+    keys: ['mod+=', 'mod+shift+=', 'mod++', 'mod+shift++'],
+    when: DESIGN,
+  },
+  { id: 'design.zoomOut', label: 'Design: zoom out', group: 'Design', keys: ['mod+-'], when: DESIGN },
+  {
+    id: 'design.escape',
+    label: 'Design: back to the move tool',
+    group: 'Design',
+    keys: ['escape'],
+    when: DESIGN,
+    hidden: true,
+  },
+];
 
 const EDITOR_COMMANDS: Command[] = [
   editing('editor.undo', 'Undo', ['mod+z'], true),
@@ -464,6 +515,7 @@ export const COMMANDS: Command[] = [
   { id: 'closeEditor', label: 'Close tab', group: 'Editor', keys: ['mod+w'] },
   { id: 'nextEditor', label: 'Next file', group: 'Editor', keys: ['ctrl+tab', 'mod+alt+pagedown'] },
   { id: 'previousEditor', label: 'Previous file', group: 'Editor', keys: ['ctrl+shift+tab', 'mod+alt+pageup'] },
+  ...DESIGN_COMMANDS,
   { id: 'zoomIn', label: 'Zoom in', group: 'Appearance', keys: ['mod+=', 'mod+shift+=', 'mod++', 'mod+shift++'] },
   { id: 'zoomOut', label: 'Zoom out', group: 'Appearance', keys: ['mod+-'] },
   { id: 'zoomReset', label: 'Reset zoom', group: 'Appearance', keys: ['mod+0'] },

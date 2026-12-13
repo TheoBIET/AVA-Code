@@ -21,3 +21,18 @@ export function onServerRuns(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
+
+const logs = new Map<string, string[]>();
+
+/** "Logs" in the server bar: the project's view shows the terminal of the server of `folder`. */
+export function showServerLog(projectId: string, folder: string) {
+  logs.set(projectId, [...(logs.get(projectId) ?? []), folder]);
+  for (const listener of listeners) listener();
+}
+
+/** The folders whose server's terminal was asked for, taken. */
+export function takeServerLogs(projectId: string): string[] {
+  const list = logs.get(projectId) ?? [];
+  logs.delete(projectId);
+  return list;
+}

@@ -1,0 +1,107 @@
+import { CheckIcon } from '@getnothing/icons';
+import { type ReactNode, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+
+import type { IconComponent } from '@/lib/icons';
+import type { Rect } from '@/lib/placement';
+
+import { useFloating } from '../Floating';
+
+/**
+ * A menu of the canvas's toolbar: glass, above its button (it sits at the bottom of the canvas), kept in the window,
+ * portalled out of the toolbar's glass. A press outside it (but on its button, which toggles it) or Escape closes it.
+ */
+export function Popover({
+  anchor,
+  button,
+  label,
+  onClose,
+  children,
+  className = 'min-w-52',
+}: {
+  anchor: Rect;
+  /** The button that opens it: a press there is the button's own. */
+  button: HTMLElement | null;
+  label: string;
+  onClose: () => void;
+  children: ReactNode;
+  className?: string;
+}) {
+  const { ref, style } = useFloating<HTMLDivElement>(anchor, { side: 'top', align: 'center', offset: 8 });
+  useEffect(() => {
+    const outside = (e: PointerEvent) => {
+      if (!(e.target instanceof Node)) return;
+      if (ref.current?.contains(e.target) || button?.contains(e.target)) return;
+      onClose();
+    };
+    // Before the window's shortcuts: Escape closes the menu and does nothing else.
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', escape, true);
+    };
+  }, [onClose, button, ref]);
+  return createPortal(
+    <div
+      ref={ref}
+      role="menu"
+      aria-label={label}
+      style={style}
+      className={`glass fixed z-[70] flex origin-bottom animate-lift flex-col rounded-plate p-[5px] text-[13px] glass-strong ${className}`}
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
+/** A row of a toolbar menu, Orca-sized like the app's context menus: a mark, the label, a hint, a key or a tick. */
+export function MenuRow({
+  label,
+  hint,
+  icon: Icon,
+  mark,
+  shortcut,
+  checked,
+  onSelect,
+}: {
+  label: string;
+  hint?: string;
+  icon?: IconComponent;
+  mark?: ReactNode;
+  shortcut?: string;
+  /** Shows a tick when true; undefined leaves no room for one. */
+  checked?: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role={checked === undefined ? 'menuitem' : 'menuitemradio'}
+      aria-checked={checked}
+      onClick={onSelect}
+      className="flex h-[30px] w-full items-center gap-2.5 rounded-[7px] px-2 text-left transition-colors duration-[120ms] outline-none hover:bg-hover focus-visible:bg-hover"
+    >
+      {mark ?? (Icon && <Icon className="size-4 shrink-0 text-muted" variant="regular" />)}
+      <span className="flex min-w-0 flex-1 items-baseline gap-2">
+        <span className="truncate">{label}</span>
+        {hint && <span className="truncate text-xs text-faint">{hint}</span>}
+      </span>
+      {shortcut && <span className="ml-4 shrink-0 text-xs tracking-wider text-faint">{shortcut}</span>}
+      {checked !== undefined && (
+        <CheckIcon className={`size-3.5 shrink-0 text-accent-text ${checked ? '' : 'invisible'}`} variant="bold" />
+      )}
+    </button>
+  );
+}
+
+export function MenuSeparator() {
+  return <div role="separator" className="mx-1.5 my-1 h-px bg-border" />;
+}

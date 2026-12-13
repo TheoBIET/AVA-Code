@@ -25,11 +25,12 @@ import { setBranchStatus } from '@/lib/branchStatus';
 import { browserHomePage } from '@/lib/browserNav';
 import { ActiveProject, commandShortcut, useCommand, useOpenFileRequest, VIEW_SLOTS } from '@/lib/commands';
 import { type Ask, onAsks, takeAsks } from '@/lib/design/asks';
-import { onServerRuns, takeServerRuns } from '@/lib/design/serverRuns';
+import { onServerRuns, takeServerLogs, takeServerRuns } from '@/lib/design/serverRuns';
 import type { ServerRun } from '@/lib/design/types';
 import { watchFolder } from '@/lib/folderWatch';
 import { type Handover, onHandovers, takeHandovers } from '@/lib/limits';
 import { type MemberRun, onRuns, ORCHESTRATOR, takeRuns } from '@/lib/memberRuns';
+import { notify } from '@/lib/notify';
 import { reportActivity } from '@/lib/presence';
 import { useProjectRequest } from '@/lib/projectRequest';
 import {
@@ -480,6 +481,17 @@ export function ProjectView({
     const dir = run.dir ? `${run.folder}/${run.dir}` : run.folder;
     editorState.openTerminal(['sh', '-c', run.command], 'Dev server', dir, null, run.folder, null, null, null, true);
   };
+  // "Logs" in the Design view's server bar: the server's terminal tab, in the Code tab.
+  const serverLogRef = useRef<(folder: string) => void>(() => {});
+  serverLogRef.current = (folder) => {
+    const tab = editorState.tabs.find((t) => t.kind === 'terminal' && t.designServer && t.workspace === folder);
+    if (!tab) {
+      notify.info('The dev server’s terminal is closed');
+      return;
+    }
+    editorState.setActive(tab.path);
+    onTab('code');
+  };
   // An agent asked from the canvas (lib/design/asks.ts): the session's agent with the prompt, in the Code tab.
   const askRef = useRef<(ask: Ask) => void>(() => {});
   askRef.current = (ask) => {
@@ -499,6 +511,7 @@ export function ProjectView({
   useEffect(() => {
     const drain = () => {
       for (const run of takeServerRuns(project.id)) serverRunRef.current(run);
+      for (const folder of takeServerLogs(project.id)) serverLogRef.current(folder);
       for (const ask of takeAsks(project.id)) askRef.current(ask);
     };
     drain();

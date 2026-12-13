@@ -1,0 +1,76 @@
+import { afterEach, describe, expect, test, vi } from 'vitest';
+
+import { type Bridge, base64ToBytes, captureFrame } from './captures';
+import { type FrameMessage, PROTOCOL } from './protocol';
+
+/** A bridge whose frame answers each capture with `answer` (or never, for null). */
+function fakeBridge(answer: ((requestId: string) => FrameMessage) | null) {
+  const listeners = new Set<(m: FrameMessage) => void>();
+  const sent: unknown[] = [];
+  const bridge: Bridge = {
+    send(message) {
+      sent.push(message);
+      if (message.type === 'capture' && answer) {
+        const reply = answer(message.requestId);
+        queueMicrotask(() => {
+          for (const l of listeners) l(reply);
+        });
+      }
+    },
+    on(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  return { bridge, sent, listeners };
+}
+
+const env = { protocol: PROTOCOL, frameId: 'f1' } as const;
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('captureFrame', () => {
+  test('captureFrame resolves with the png and rejects with the agent’s reason', async () => {
+    const ok = fakeBridge((requestId) => ({
+      ...env,
+      type: 'captured',
+      requestId,
+      png: 'AAAA',
+      width: 390,
+      height: 844,
+    }));
+    await expect(captureFrame(ok.bridge, { kind: 'frame' }, 1)).resolves.toEqual({
+      png: 'AAAA',
+      width: 390,
+      height: 844,
+    });
+    expect(ok.sent[0]).toMatchObject({ type: 'capture', target: { kind: 'frame' }, ratio: 1 });
+    expect(ok.listeners.size).toBe(0);
+
+    const failed = fakeBridge((requestId) => ({ ...env, type: 'captureFailed', requestId, reason: 'Hidden.' }));
+    await expect(captureFrame(failed.bridge, { kind: 'element', path: 'p' }, 2)).rejects.toThrow('Hidden.');
+  });
+
+  test('captureFrame ignores other requests’ answers and gives up after the timeout', async () => {
+    vi.useFakeTimers();
+    const other = fakeBridge(() => ({
+      ...env,
+      type: 'captured',
+      requestId: 'someone-else',
+      png: 'B',
+      width: 1,
+      height: 1,
+    }));
+    const pending = captureFrame(other.bridge, { kind: 'frame' }, 1, 500);
+    const check = expect(pending).rejects.toThrow(/^The frame didn’t answer in /);
+    await vi.advanceTimersByTimeAsync(600);
+    await check;
+    expect(other.listeners.size).toBe(0);
+  });
+});
+
+test('base64ToBytes decodes a PNG’s base64', () => {
+  expect([...base64ToBytes('iVBORw==')]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+});

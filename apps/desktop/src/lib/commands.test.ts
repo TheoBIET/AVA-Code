@@ -29,6 +29,18 @@ function press(key: string, mods: { meta?: boolean; ctrl?: boolean; alt?: boolea
   };
 }
 
+/** A key press written as a chord: `mod+=`, `shift+1`, `v`. */
+function chord(keys: string) {
+  const parts = keys.split('+');
+  const key = keys.endsWith('++') ? '+' : (parts.pop() ?? '');
+  return press(key, {
+    meta: parts.includes('mod'),
+    ctrl: parts.includes('ctrl'),
+    alt: parts.includes('alt'),
+    shift: parts.includes('shift'),
+  });
+}
+
 const keysOf = (id: string) => COMMANDS.find((c) => c.id === id)?.keys ?? [];
 
 afterEach(() => {
@@ -150,6 +162,39 @@ describe('commandFor', () => {
     applyKeybindings([{ key: 'mod+alt+j', command: 'palette' }]);
     // ⌥J types ∆ on a Mac keyboard: the code still says J.
     expect(commandFor({ ...press('j', { meta: true, alt: true }), key: '∆' })).toBe('palette');
+  });
+});
+
+describe('the Design view’s keys', () => {
+  it('design keys win on the canvas and change nothing elsewhere', () => {
+    const on = { designFocus: true, designViewFocus: true };
+    expect(commandFor(chord('mod+='), on)).toBe('design.zoomIn');
+    expect(commandFor(chord('mod+='), {})).toBe('zoomIn');
+    expect(commandFor(chord('shift+1'), on)).toBe('design.zoomFit');
+    expect(commandFor(chord('v'), on)).toBe('design.tool.move');
+    expect(commandFor(chord('v'), { ...on, inputFocus: true })).toBeNull();
+    expect(commandFor(chord('v'), {})).toBeNull();
+  });
+
+  it('gives every tool and zoom its key on the canvas only', () => {
+    const on = { designFocus: true, designViewFocus: true };
+    const expected: [string, string][] = [
+      ['h', 'design.tool.hand'],
+      ['f', 'design.tool.frame'],
+      ['s', 'design.tool.section'],
+      ['c', 'design.tool.comment'],
+      ['i', 'design.tool.image'],
+      ['shift+0', 'design.zoomActual'],
+      ['shift+2', 'design.zoomSelection'],
+      ['mod+-', 'design.zoomOut'],
+      ['mod+shift+=', 'design.zoomIn'],
+      ['escape', 'design.escape'],
+    ];
+    for (const [keys, id] of expected) {
+      expect(commandFor(chord(keys), on)).toBe(id);
+      expect(commandFor(chord(keys), {})).not.toBe(id);
+    }
+    expect(commandFor(chord('mod+-'), {})).toBe('zoomOut');
   });
 });
 
