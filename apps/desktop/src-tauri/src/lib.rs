@@ -5,6 +5,7 @@ mod ai;
 mod annotate;
 mod app_icon;
 mod aside;
+mod asks;
 mod assignees;
 mod automation_templates;
 mod automations;

@@ -68,6 +68,9 @@ pub struct Data {
     /// The Code tab's breakpoints, by project id (`dap_config.rs`): this Mac's, not the shared boards'.
     #[serde(default)]
     pub breakpoints: std::collections::BTreeMap<String, Vec<crate::dap_config::Breakpoint>>,
+    /// The asks agents put to the user (`asks/`), open and settled: this Mac's, not the shared boards'.
+    #[serde(default)]
+    pub asks: Vec<crate::asks::model::Ask>,
     /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
     /// never drops them.
     #[serde(flatten)]
