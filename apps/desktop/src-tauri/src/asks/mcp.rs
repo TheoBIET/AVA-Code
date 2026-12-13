@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::model::{self, Ask, AskStatus, DeliveredBy, Delivery, Origin};
+use super::model::{self, Ask, AskStatus, Asker, DeliveredBy, Delivery, Origin};
 use super::wait::{AskWaits, WaitEnd};
 use crate::board::Caller;
 use crate::design::canvas::Canvas;
@@ -80,11 +80,10 @@ pub fn run(name: &str, args: &Value, ctx: &Ctx) -> Result<Vec<Value>> {
     if !(args.is_object() || args.is_null()) {
         return Err("The arguments are an object.".into());
     }
-    let project = project_of(args, ctx)?;
     match name {
-        "ask_user" => ask_user(args, ctx, &project),
-        "ask_answer" => ask_answer(args, ctx, &project),
-        _ => ask_cancel(args, ctx, &project),
+        "ask_user" => ask_user(args, ctx, &project_of(args, ctx)?),
+        "ask_answer" => ask_answer(args, ctx),
+        _ => ask_cancel(args, ctx),
     }
 }
 
@@ -109,6 +108,23 @@ fn project_of(args: &Value, ctx: &Ctx) -> Result<String> {
     }
 }
 
+/// Who the caller is, as an ask keeps it: the project AVA launched it in, the lead, or an agent from outside AVA. A
+/// team member that names no project is none of them: it could never read its answer, so it may not ask.
+fn asker_of(caller: &Caller) -> Result<Asker> {
+    if caller.lead() {
+        return Ok(Asker::Lead);
+    }
+    match (&caller.project, &caller.member) {
+        (Some(id), _) => Ok(Asker::Project { id: id.clone() }),
+        (None, None) => Ok(Asker::Outside),
+        (None, Some(_)) => Err(
+            "AVA can't tell who you are: you run as a team member but name no project, so you could \
+                                never read the answer. Start the agent from its project in AVA."
+                .into(),
+        ),
+    }
+}
+
 /// Whether the caller may ask in `project`: the boards' rules.
 fn may_change(ctx: &Ctx, project: &str) -> Result<()> {
     ctx.store
@@ -130,6 +146,7 @@ fn new_id() -> String {
 fn ask_user(args: &Value, ctx: &Ctx, project: &str) -> Result<Vec<Value>> {
     let caller = ctx.caller;
     let limit = effective_wait(args.get("wait_seconds"), caller.ask_wait)?;
+    let asked_by = asker_of(caller)?;
     may_change(ctx, project)?;
     // The caller's branch names a session of its own project only.
     let branch = caller
@@ -164,6 +181,7 @@ fn ask_user(args: &Value, ctx: &Ctx, project: &str) -> Result<Vec<Value>> {
             .and_then(|kind| serde_json::from_value(Value::String(kind.to_owned())).ok()),
         terminal: caller.terminal.clone(),
         task_id,
+        asked_by,
     };
     let now = (ctx.now)();
     let ask = ctx.store.write(|d| {
@@ -199,9 +217,13 @@ fn wait(ctx: &Ctx, id: &str, limit: Duration) -> WaitEnd {
 
 /// The ask `id` as the call gives it back, `by` this call: a settled answer is marked delivered (once); an open ask a
 /// blocking call lets go of is marked returned, so the answer can be typed into its terminal later.
+/// A client that left as the answer came (Esc a moment after the user sent it) gets nothing: the answer is not marked
+/// delivered, the call counts as returned, and the answer is typed into its terminal (or read with `ask_answer`).
 fn finish(ctx: &Ctx, id: &str, by: DeliveredBy) -> Result<Vec<Value>> {
+    let left = (ctx.gone)();
     let due = |a: &Ask| match a.status {
         AskStatus::Open => by == DeliveredBy::Call && a.returned_at.is_none(),
+        AskStatus::Answered | AskStatus::Skipped if left => a.delivered.is_none() && a.returned_at.is_none(),
         AskStatus::Answered | AskStatus::Skipped => a.delivered.is_none(),
         AskStatus::Cancelled => false,
     };
@@ -215,7 +237,7 @@ fn finish(ctx: &Ctx, id: &str, by: DeliveredBy) -> Result<Vec<Value>> {
         let ask = ctx.store.write(|d| {
             let a = d.asks.iter_mut().find(|a| a.id == id).ok_or_else(gone)?;
             if due(a) {
-                if a.status == AskStatus::Open {
+                if a.status == AskStatus::Open || left {
                     a.returned_at = Some(now);
                 } else {
                     a.delivered = Some(Delivery { by, at: now });
@@ -224,6 +246,12 @@ fn finish(ctx: &Ctx, id: &str, by: DeliveredBy) -> Result<Vec<Value>> {
             Ok(a.clone())
         })?;
         changed(ctx);
+        if left
+            && ask.status != AskStatus::Open
+            && let Some(app) = ctx.app
+        {
+            super::deliver::try_deliver(app, id);
+        }
         ask
     } else {
         current
@@ -250,28 +278,54 @@ fn say(text: String) -> Value {
     json!({ "type": "text", "text": text })
 }
 
-/// The ask `id` of `project`, for a caller that may `verb` it (`read`, `withdraw`): an agent of the project itself, never
-/// one of a linked project or from outside AVA, whatever the boards allow them.
-fn find(args: &Value, ctx: &Ctx, project: &str, verb: &str) -> Result<String> {
+/// The ask `id`, for the caller that made it, which may `verb` it (`read`, `withdraw`): whichever project it asked in
+/// (a linked one, or any for the lead and agents outside AVA). The `project` argument, when given, narrows the search.
+fn find(args: &Value, ctx: &Ctx, verb: &str) -> Result<String> {
     let id = text(args, "id")?.ok_or("Give the ask's `id`, as ask_user answered it.")?;
-    let caller = ctx.caller;
+    let me = asker_of(ctx.caller)?;
+    let scope = match text(args, "project")? {
+        Some(_) => Some(project_of(args, ctx)?),
+        None => None,
+    };
     ctx.store.read(|d| {
-        let name_of = |id: &str| d.projects.iter().find(|p| p.id == id).map(|p| p.name.clone());
-        let target = name_of(project).unwrap_or_else(|| project.to_owned());
-        if caller.project.as_deref() != Some(project) {
-            return Err(match caller.project.as_deref().and_then(name_of) {
-                Some(from) => format!("You work in {from}: you may {verb} its asks, not {target}'s."),
-                None => format!("Only {target}'s own agents, launched from it in AVA, may {verb} its asks."),
+        let name_of = |p: &str| {
+            d.projects
+                .iter()
+                .find(|x| x.id == p)
+                .map_or_else(|| p.to_owned(), |x| x.name.clone())
+        };
+        let found = d
+            .asks
+            .iter()
+            .find(|a| a.id == id && scope.as_ref().is_none_or(|p| &a.project_id == p));
+        let Some(ask) = found else {
+            return Err(match scope.as_deref().or(ctx.caller.project.as_deref()) {
+                Some(p) => format!("There is no ask {id} in {}.", name_of(p)),
+                None => format!("There is no ask {id}."),
             });
+        };
+        let owner = model::asker(ask);
+        if owner == me {
+            return Ok(id.to_owned());
         }
-        if !d.asks.iter().any(|a| a.id == id && a.project_id == project) {
-            return Err(format!("There is no ask {id} in {target}."));
-        }
-        Ok(id.to_owned())
+        let whose = match &owner {
+            Asker::Project { id } => format!("{}'s agents", name_of(id)),
+            Asker::Lead => "the lead".into(),
+            Asker::Outside => "agents started outside AVA".into(),
+        };
+        Err(match &me {
+            Asker::Project { id: from } => {
+                format!(
+                    "You work in {}: only {whose}, which asked it, may {verb} the ask {id}.",
+                    name_of(from)
+                )
+            }
+            _ => format!("Only {whose}, which asked it, may {verb} the ask {id}."),
+        })
     })
 }
 
-fn ask_answer(args: &Value, ctx: &Ctx, project: &str) -> Result<Vec<Value>> {
+fn ask_answer(args: &Value, ctx: &Ctx) -> Result<Vec<Value>> {
     // A poll unless the agent asks to wait.
     let requested = args
         .get("wait_seconds")
@@ -279,17 +333,17 @@ fn ask_answer(args: &Value, ctx: &Ctx, project: &str) -> Result<Vec<Value>> {
         .unwrap_or(&json!(0))
         .clone();
     let limit = effective_wait(Some(&requested), ctx.caller.ask_wait)?;
-    let id = find(args, ctx, project, "read")?;
+    let id = find(args, ctx, "read")?;
     if !limit.is_zero() {
         wait(ctx, &id, limit);
     }
     finish(ctx, &id, DeliveredBy::Tool)
 }
 
-fn ask_cancel(args: &Value, ctx: &Ctx, project: &str) -> Result<Vec<Value>> {
+fn ask_cancel(args: &Value, ctx: &Ctx) -> Result<Vec<Value>> {
     // A withdrawal is a write: a disabled team member's is refused, as on the boards.
     ctx.store.read(|d| crate::board::check_member(d, ctx.caller))?;
-    let id = find(args, ctx, project, "withdraw")?;
+    let id = find(args, ctx, "withdraw")?;
     let reason = text(args, "reason")?.map(str::to_owned);
     if let Some(r) = &reason
         && r.chars().count() > model::MAX_REASON
@@ -396,7 +450,8 @@ pub fn tools() -> Vec<Value> {
             "name": "ask_answer",
             "description": "The answer to one of your asks: `answered` with the answers (a review's picks, comments with \
                 their anchors and captures, and note; the captures also as images), `skipped` (decide yourself and say \
-                what you chose), `cancelled`, or `pending`. `wait_seconds` (0 by default) waits for it like ask_user.",
+                what you chose; when it has a `note`, follow the note), `cancelled`, or `pending`. `wait_seconds` (0 \
+                by default) waits for it like ask_user.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -768,9 +823,12 @@ mod tests {
         let id = v["id"].as_str().unwrap().to_owned();
         answer(&env, &id, "Store credit");
 
-        // p1's agent finds no such ask in its project, and may not read it by naming p2.
+        // p1's agent may not read it, by its id alone or naming p2.
         let e = with(&env, &claude(), |c| run("ask_answer", &json!({ "id": id }), c)).unwrap_err();
-        assert_eq!(e, format!("There is no ask {id} in Halden."));
+        assert_eq!(
+            e,
+            format!("You work in Halden: only Other's agents, which asked it, may read the ask {id}.")
+        );
         let e = with(&env, &claude(), |c| {
             run("ask_answer", &json!({ "id": id, "project": "p2" }), c)
         })
@@ -826,6 +884,130 @@ mod tests {
         // Its own agent reads it.
         let v = json_of(&with(&env, &theirs, |c| run("ask_answer", &json!({ "id": id }), c)).unwrap());
         assert_eq!(v["status"], "answered");
+    }
+
+    /// The user answers (or the agent withdraws) only through the caller that asked: the lead, an agent outside AVA, a
+    /// project's agent asking into a linked project. Each reads its late answer and withdraws its ask with no
+    /// `project` argument; the others may not.
+    #[test]
+    fn the_caller_that_asked_reads_and_withdraws_its_ask() {
+        let env = env("asker");
+        add_other(&env);
+        env.store
+            .write(|d| {
+                d.settings.board_access.links.push(crate::board::BoardLink {
+                    from: "p1".into(),
+                    to: "p2".into(),
+                });
+                Ok(())
+            })
+            .unwrap();
+        let lead = Caller {
+            member: Some(crate::bots::LEAD.into()),
+            ..Default::default()
+        };
+        let outside = Caller::default();
+        let linked = claude();
+        let into = |project: &str| {
+            let mut args = questionnaire(0);
+            args["project"] = json!(project);
+            args
+        };
+        for (caller, project, who) in [
+            (&lead, "Halden", "the lead"),
+            (&outside, "Halden", "agents started outside AVA"),
+            (&linked, "Other", "Halden's agents"),
+        ] {
+            // Asked, then read once the user answers.
+            let v = json_of(&with(&env, caller, |c| run("ask_user", &into(project), c)).unwrap());
+            assert_eq!(v["delivery"], "ask_answer", "{who}: {v}");
+            let id = v["id"].as_str().unwrap().to_owned();
+            answer(&env, &id, "Store credit");
+            let v = json_of(&with(&env, caller, |c| run("ask_answer", &json!({ "id": id }), c)).unwrap());
+            assert_eq!(v["status"], "answered", "{who}: {v}");
+            assert_eq!(ask_of(&env, &id).delivered.map(|d| d.by), Some(DeliveredBy::Tool));
+
+            // Asked again, then withdrawn; meanwhile another caller may neither read nor withdraw it.
+            let v = json_of(&with(&env, caller, |c| run("ask_user", &into(project), c)).unwrap());
+            let id = v["id"].as_str().unwrap().to_owned();
+            let stranger = Caller {
+                project: Some("p2".into()),
+                ..claude()
+            };
+            for other in [&lead, &outside, &linked, &stranger]
+                .into_iter()
+                .filter(|c| **c != *caller)
+            {
+                let e = with(&env, other, |c| run("ask_answer", &json!({ "id": id }), c)).unwrap_err();
+                assert!(e.contains(who) && e.contains("read"), "{who}: {e}");
+                let e = with(&env, other, |c| run("ask_cancel", &json!({ "id": id }), c)).unwrap_err();
+                assert!(e.contains(who) && e.contains("withdraw"), "{who}: {e}");
+            }
+            assert_eq!(ask_of(&env, &id).status, AskStatus::Open);
+            with(&env, caller, |c| run("ask_cancel", &json!({ "id": id }), c)).unwrap();
+            assert_eq!(ask_of(&env, &id).status, AskStatus::Cancelled, "{who}");
+        }
+
+        // A team member that names no project can't be known again: it may not ask.
+        let nameless = Caller {
+            member: Some("m1".into()),
+            ..Default::default()
+        };
+        let e = with(&env, &nameless, |c| run("ask_user", &into("Halden"), c)).unwrap_err();
+        assert!(e.contains("can't tell who you are"), "{e}");
+        let e = with(&env, &nameless, |c| run("ask_answer", &json!({ "id": "ask-x" }), c)).unwrap_err();
+        assert!(e.contains("can't tell who you are"), "{e}");
+        // An unknown id, with or without a project.
+        let e = with(&env, &lead, |c| run("ask_answer", &json!({ "id": "ask-nope" }), c)).unwrap_err();
+        assert_eq!(e, "There is no ask ask-nope.");
+        let e = with(&env, &lead, |c| {
+            run("ask_answer", &json!({ "id": "ask-nope", "project": "Other" }), c)
+        })
+        .unwrap_err();
+        assert_eq!(e, "There is no ask ask-nope in Other.");
+    }
+
+    /// The user answers just as the client leaves: the answer is not marked delivered to the dead call, which counts
+    /// as returned, so the late path (the terminal, ask_answer) takes it.
+    #[test]
+    fn an_answer_to_a_client_that_left_is_not_marked_delivered() {
+        let env = env("left");
+        let caller = Caller {
+            terminal: Some("0a1b2c3d-7".into()),
+            ..claude()
+        };
+        let held = |env: &Env| {
+            let v = json_of(&with(env, &caller, |c| run("ask_user", &questionnaire(0), c)).unwrap());
+            let id = v["id"].as_str().unwrap().to_owned();
+            // Still held by its call, as when the answer comes within the wait.
+            env.store
+                .write(|d| {
+                    d.asks.iter_mut().find(|a| a.id == id).unwrap().returned_at = None;
+                    Ok(())
+                })
+                .unwrap();
+            answer(env, &id, "Store credit");
+            id
+        };
+        let id = held(&env);
+        env.gone.store(true, Ordering::SeqCst);
+        let v = json_of(&with(&env, &caller, |c| finish(c, &id, DeliveredBy::Call)).unwrap());
+        assert_eq!(v["status"], "answered");
+        let ask = ask_of(&env, &id);
+        assert_eq!(ask.delivered, None, "nobody read it");
+        assert!(ask.returned_at.is_some(), "the late path takes it");
+        // Its own agent reads it later.
+        env.gone.store(false, Ordering::SeqCst);
+        let v = json_of(&with(&env, &caller, |c| run("ask_answer", &json!({ "id": id }), c)).unwrap());
+        assert_eq!(v["status"], "answered");
+        assert_eq!(ask_of(&env, &id).delivered.map(|d| d.by), Some(DeliveredBy::Tool));
+
+        // A client still there gets it.
+        let id = held(&env);
+        with(&env, &caller, |c| finish(c, &id, DeliveredBy::Call)).unwrap();
+        let ask = ask_of(&env, &id);
+        assert_eq!(ask.delivered.map(|d| d.by), Some(DeliveredBy::Call));
+        assert_eq!(ask.returned_at, None);
     }
 
     #[test]

@@ -63,6 +63,41 @@ pub struct Ask {
     /// Why the agent withdrew it, when it said (`ask_cancel`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Who asked, as `ask_answer` and `ask_cancel` know the caller again. An ask from before it was kept is its
+    /// project's agents' ([`asker`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_by: Option<Asker>,
+}
+
+/// Who made an ask: the one caller that may read its answer (`ask_answer`) and withdraw it (`ask_cancel`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Asker {
+    /// An agent AVA launched in the project `id` (its bearer token), whichever project it asked in.
+    Project { id: String },
+    /// The lead: the user's agent in Home's chat.
+    Lead,
+    /// An agent started outside AVA.
+    Outside,
+}
+
+/// Who made `ask`: its own record, else (an ask kept before AVA recorded it) its project's agents.
+pub fn asker(ask: &Ask) -> Asker {
+    ask.asked_by.clone().unwrap_or_else(|| Asker::Project {
+        id: ask.project_id.clone(),
+    })
+}
+
+/// The asks of `ava.json`, each that reads: one of a kind a newer AVA added is left out rather than stopping the
+/// store from loading (stable and experimental share the file).
+pub fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Ask>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Array(items) => items
+            .into_iter()
+            .filter_map(|v| serde_json::from_value(v).ok())
+            .collect(),
+        _ => Vec::new(),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -182,6 +217,17 @@ pub struct ReviewComment {
     /// Absolute path of the screenshot taken with the comment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capture: Option<String>,
+    /// The thread's replies, oldest first: a review sends an agent's comment the user replied to with its replies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<ThreadReply>,
+}
+
+/// A reply in a review comment's thread, as the agent reads it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadReply {
+    pub author: String,
+    pub body: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -228,6 +274,7 @@ pub struct Origin {
     pub agent: Option<AgentKind>,
     pub terminal: Option<String>,
     pub task_id: Option<String>,
+    pub asked_by: Asker,
 }
 
 fn count(s: &str) -> usize {
@@ -492,7 +539,8 @@ pub fn new_ask(
     }
     if open_in_project >= MAX_OPEN {
         return Err(format!(
-            "You have {MAX_OPEN} open asks in {}: wait for the answers, or ask_cancel some.",
+            "You have {MAX_OPEN} open asks in {}: wait for the answers, or ask_cancel some; the user can skip them in \
+             AVA's inbox.",
             origin.project_name
         ));
     }
@@ -525,6 +573,7 @@ pub fn new_ask(
         returned_at: None,
         delivered: None,
         reason: None,
+        asked_by: Some(origin.asked_by),
     })
 }
 
@@ -649,6 +698,14 @@ fn settle_review(
             anchor: c.anchor.clone(),
             body: c.body.clone(),
             capture: c.capture.as_ref().map(|p| root.join(p).to_string_lossy().into_owned()),
+            replies: c
+                .replies
+                .iter()
+                .map(|r| ThreadReply {
+                    author: r.author.clone(),
+                    body: r.body.clone(),
+                })
+                .collect(),
         });
     }
     Ok((picks, comments))
@@ -917,6 +974,7 @@ mod tests {
             agent: Some(AgentKind::Claude),
             terminal: Some("ab12cd34-7".into()),
             task_id: None,
+            asked_by: Asker::Project { id: "proj".into() },
         }
     }
 
@@ -945,7 +1003,10 @@ mod tests {
             "picks": { "sec-a": "f-b" },
             "comments": [
                 { "id": "c1", "frame": "f-b", "body": "Too tight", "capture": ".ava/design/captures/c1.png" },
-                { "id": "c2", "frame": "f-a", "body": "Wrong copy" }
+                { "id": "c2", "frame": "f-a", "body": "Wrong copy" },
+                { "id": "c3", "frame": "f-a", "author": "Claude", "body": "Is the copy final?", "replies": [
+                    { "id": "r1", "author": "you", "body": "No: Finance rewrites it.", "at": 30 }
+                ] }
             ]
         }))
         .unwrap()
@@ -1038,6 +1099,7 @@ mod tests {
         assert!(e.contains("20 open asks in Halden Store:"), "{e}");
         assert!(!e.contains("proj"), "the project by its name, not its id: {e}");
         assert!(e.contains("ask_cancel"));
+        assert!(e.contains("the user can skip them in AVA's inbox"), "{e}");
         assert!(new_ask("ask-x".into(), &args, origin(), None, 19, 1).is_ok());
     }
 
@@ -1243,6 +1305,30 @@ mod tests {
         assert_eq!(comments[0].capture.as_deref(), Some("/r/.ava/design/captures/c1.png"));
         assert_eq!(capture_files(&ask), vec!["/r/.ava/design/captures/c1.png".to_string()]);
         assert_eq!(ask.settled_at, Some(9));
+        assert!(comments[0].replies.is_empty());
+        assert!(
+            !answer_json(&ask)["comments"][0]
+                .as_object()
+                .unwrap()
+                .contains_key("replies")
+        );
+    }
+
+    /// An agent's comment the user replied to goes with its replies: the user's words are in them.
+    #[test]
+    fn a_review_sends_a_thread_you_replied_to_with_its_replies() {
+        let mut ask = review();
+        let reply = Reply::Review {
+            comments: vec!["c3".into()],
+            note: None,
+        };
+        settle(&mut ask, reply, Some(&canvas()), Path::new("/r"), 9).unwrap();
+        let v = answer_json(&ask);
+        assert_eq!(v["comments"][0]["body"], "Is the copy final?");
+        assert_eq!(
+            v["comments"][0]["replies"],
+            json!([{ "author": "you", "body": "No: Finance rewrites it." }])
+        );
     }
 
     #[test]
@@ -1531,5 +1617,95 @@ mod tests {
     fn an_old_file_without_asks_loads() {
         let d: Data = serde_json::from_str("{}").unwrap();
         assert!(d.asks.is_empty());
+    }
+
+    #[test]
+    fn an_ask_of_a_kind_this_build_does_not_know_is_left_out_not_fatal() {
+        let ask = |id: &str, kind: &str| {
+            json!({
+                "id": id, "projectId": "p1", "folder": "/r", "at": 1, "title": "T",
+                "body": { "kind": kind, "questions": [{
+                    "id": "q1", "text": "Q?", "options": [{ "label": "A" }, { "label": "B" }]
+                }] },
+                "status": "open"
+            })
+        };
+        let mut future = ask("ask-2", "questionnaire");
+        future["status"] = json!("deferred");
+        let d: Data = serde_json::from_value(json!({
+            "asks": [ask("ask-1", "questionnaire"), ask("ask-3", "poll"), future]
+        }))
+        .unwrap();
+        let ids: Vec<&str> = d.asks.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["ask-1"]);
+        let d: Data = serde_json::from_value(json!({ "asks": null })).unwrap();
+        assert!(d.asks.is_empty());
+    }
+
+    #[test]
+    fn an_ask_says_who_asked_and_an_old_one_is_its_projects() {
+        let args = q(json!([{ "label": "A" }, { "label": "B" }]));
+        let lead = Origin {
+            asked_by: Asker::Lead,
+            ..origin()
+        };
+        let ask = new_ask("ask-x".into(), &args, lead, None, 0, 1).unwrap();
+        assert_eq!(asker(&ask), Asker::Lead);
+        let v = serde_json::to_value(&ask).unwrap();
+        assert_eq!(v["askedBy"], json!({ "kind": "lead" }));
+        let mut old = v.clone();
+        old.as_object_mut().unwrap().remove("askedBy");
+        let old: Ask = serde_json::from_value(old).unwrap();
+        assert_eq!(asker(&old), Asker::Project { id: "proj".into() });
+        let linked = Asker::Project { id: "p2".into() };
+        assert_eq!(
+            serde_json::to_value(&linked).unwrap(),
+            json!({ "kind": "project", "id": "p2" })
+        );
+    }
+
+    /// The sentences the browser backend repeats (`questionnaireRefusal` in `lib/asks.ts`, tested with the same ones).
+    #[test]
+    fn a_questionnaire_reply_is_refused_with_the_sentences_the_ui_mirrors() {
+        let refusal = |answers: Vec<(&str, Vec<&str>, Option<&str>)>, note: Option<&str>| {
+            let reply = Reply::Questionnaire {
+                answers: answers
+                    .into_iter()
+                    .map(|(q, choices, other)| QuestionAnswer {
+                        question: q.into(),
+                        choices: choices.into_iter().map(String::from).collect(),
+                        other: other.map(String::from),
+                    })
+                    .collect(),
+                note: note.map(String::from),
+            };
+            settle(&mut questionnaire(), reply, None, Path::new("/r"), 2).err()
+        };
+        let q1 = "Where does a partial refund go?";
+        assert_eq!(
+            refusal(vec![(q1, vec!["Original card", "Store credit"], None)], None).as_deref(),
+            Some("\"Where does a partial refund go?\" takes one option or an answer of your own, not both or several.")
+        );
+        assert_eq!(
+            refusal(vec![(q1, vec!["Store credit"], Some("Cash"))], None).as_deref(),
+            Some("\"Where does a partial refund go?\" takes one option or an answer of your own, not both or several.")
+        );
+        assert_eq!(
+            refusal(vec![(q1, vec!["Cash"], None)], None).as_deref(),
+            Some("\"Cash\" isn't an option of \"Where does a partial refund go?\": pick one of its labels.")
+        );
+        assert_eq!(
+            refusal(vec![("nope", vec![], None)], None).as_deref(),
+            Some("\"nope\" isn't a question of this ask.")
+        );
+        assert_eq!(
+            refusal(vec![(q1, vec![], Some("  "))], None).as_deref(),
+            Some("Give at least one answer or write a note before sending.")
+        );
+        assert_eq!(refusal(vec![], Some("Ask Finance")), None);
+        assert_eq!(
+            refusal(vec![("ship", vec!["Never", "Pro rata"], Some("Half"))], None),
+            None
+        );
     }
 }

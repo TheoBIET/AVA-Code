@@ -179,31 +179,26 @@ pub fn on_turn_end(app: &AppHandle, terminal: Option<&str>) -> bool {
     ids.iter().any(|id| deliver_in(app, &store, &list, id))
 }
 
-/// At launch no call holds an ask: the open ones count as returned, so their answers take the late path; old settled
-/// ones are pruned.
+/// At launch no call holds an ask: the open ones count as returned, so their answers take the late path, and they
+/// forget their terminal (its tag is the last run's, no terminal of this one has it), so their answers are read with
+/// `ask_answer` and the inbox says so; old settled ones are pruned.
 pub fn on_start(store: &Store) {
     returned_at_start(store, crate::projects::now());
 }
 
 fn returned_at_start(store: &Store, now: u64) {
+    let stale_open = |a: &Ask| a.status == AskStatus::Open && (a.returned_at.is_none() || a.terminal.is_some());
     let stale = store.read(|d| {
-        let held = d
-            .asks
-            .iter()
-            .any(|a| a.status == AskStatus::Open && a.returned_at.is_none());
         let mut pruned = d.asks.clone();
         model::prune(&mut pruned, now);
-        held || pruned.len() != d.asks.len()
+        d.asks.iter().any(stale_open) || pruned.len() != d.asks.len()
     });
     if stale {
         let _ = store.write(|d| {
             model::prune(&mut d.asks, now);
-            for ask in d
-                .asks
-                .iter_mut()
-                .filter(|a| a.status == AskStatus::Open && a.returned_at.is_none())
-            {
-                ask.returned_at = Some(now);
+            for ask in d.asks.iter_mut().filter(|a| stale_open(a)) {
+                ask.returned_at.get_or_insert(now);
+                ask.terminal = None;
             }
             Ok(())
         });
@@ -544,12 +539,27 @@ mod tests {
         let open = ask_in(&reloaded, "ask-open");
         assert_eq!(open.status, AskStatus::Open);
         assert_eq!(open.returned_at, Some(5000));
+        assert_eq!(
+            open.terminal, None,
+            "the last run's terminal is no terminal of this one"
+        );
+        assert_eq!(model::pending_json(&open)["delivery"], "ask_answer");
         assert_eq!(ask_in(&reloaded, "ask-answered"), undelivered, "untouched");
         // Saved: a second launch keeps the first time.
         drop(reloaded);
         let again = Store::open(dir.join("ava.json")).unwrap();
         returned_at_start(&again, 9000);
         assert_eq!(ask_in(&again, "ask-open").returned_at, Some(5000));
+        // An open ask its call had already let go of keeps that time, and forgets its terminal too.
+        let mut returned = answered("ask-returned", Some(150));
+        returned.status = AskStatus::Open;
+        returned.answer = None;
+        returned.settled_at = None;
+        let (store, dir2) = store_of("restart-returned", &[returned]);
+        returned_at_start(&store, 9000);
+        let ask = ask_in(&store, "ask-returned");
+        assert_eq!((ask.returned_at, ask.terminal), (Some(150), None));
+        std::fs::remove_dir_all(dir2).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
