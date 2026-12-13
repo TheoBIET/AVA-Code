@@ -8,6 +8,7 @@ import {
   duplicateOffset,
   isHidden,
   isLocked,
+  isSelectable,
   itemsLabel,
   marqueeSelect,
   measureTargets,
@@ -83,6 +84,20 @@ describe('selecting', () => {
     expect(isHidden(hidden, { section: 's1' })).toBe(true);
     // Neither s1 nor its three items, nor the hidden image: s2, b and the locked frame.
     expect(snapTargets(hidden, new Set()).length).toBe(3);
+  });
+
+  test('a locked or hidden main locks or hides its twins: they cannot be selected, moved or deleted alone', () => {
+    const locked: Page = { ...page, frames: page.frames.map((f) => (f.id === 'a' ? { ...f, locked: true } : f)) };
+    const twin = locked.frames.find((f) => f.id === 'a-phone');
+    expect(twin && isLocked(locked, twin)).toBe(true);
+    expect(twin && isSelectable(locked, twin)).toBe(false);
+    expect(marqueeSelect(locked, { x: 1000, y: 100, width: 2500, height: 100 })).toEqual(['b', 'img']);
+    expect(moveChanges(locked, picks, { 'a-phone': { x: 10, y: 0 } })).toEqual([]);
+    // Deleting the twin leaves the locked main (and so the twin) alone.
+    expect(deleteChanges(locked, ['a-phone'])).toEqual([]);
+    const hidden: Page = { ...page, frames: page.frames.map((f) => (f.id === 'a' ? { ...f, hidden: true } : f)) };
+    const ghost = hidden.frames.find((f) => f.id === 'a-phone');
+    expect(ghost && isHidden(hidden, ghost)).toBe(true);
   });
 
   test('shift-click toggles, select all takes the top-level items', () => {

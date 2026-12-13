@@ -36,6 +36,18 @@ describe('interact mode', () => {
     expect(interacting(run([z({ key: 'x' })]))).toBe(false);
   });
 
+  test('Z is the physical key: KeyZ codes count whatever the layout', () => {
+    expect(interacting(run([z({ key: 'KeyZ' })]))).toBe(true);
+    expect(interacting(run([z({ key: 'KeyZ' }), { type: 'keyup', key: 'KeyZ' }]))).toBe(false);
+    expect(interacting(run([z({ key: 'KeyW' })]))).toBe(false);
+    expect(interacting(run([z({ key: 'KeyZ' }), { type: 'keyup', key: 'MetaLeft' }]))).toBe(false);
+  });
+
+  test('letting go of ⌘ ends a hold (the Mac sends no keyup for Z while ⌘ is down)', () => {
+    expect(interacting(run([z(), { type: 'keyup', key: 'Meta' }]))).toBe(false);
+    expect(interacting(run([{ type: 'toggle' }, { type: 'keyup', key: 'Meta' }]))).toBe(true);
+  });
+
   test('Escape leaves it, held or sticky', () => {
     expect(run([{ type: 'toggle' }, { type: 'escape' }])).toEqual(INTERACT_OFF);
     expect(run([z(), { type: 'escape' }])).toEqual(INTERACT_OFF);

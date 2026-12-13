@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { type CommandId, isTextField, useCommand } from '@/lib/commands';
 import { copyItems, pasteItems, readItems } from '@/lib/design/clipboard';
@@ -6,6 +6,7 @@ import type { RunEdit } from '@/lib/design/editQueue';
 import type { Point } from '@/lib/design/geometry';
 import { isImageFile } from '@/lib/design/images';
 import { backChanges, frontChanges } from '@/lib/design/layers';
+import { PasteGate } from '@/lib/design/pasteGate';
 import {
   copyChanges,
   deleteChanges,
@@ -130,37 +131,29 @@ export function useCanvasCommands(o: CanvasCommandsOptions) {
 
   // ⌘V lets the page's `paste` event through (the command is `native`): it carries a pasted image or text without
   // asking for the clipboard. A paste from the menu has no such event, so the clipboard is read after a moment.
-  const waiting = useRef<{ inPlace: boolean; timer: number } | null>(null);
-  const paste = (inPlace: boolean) => {
-    if (waiting.current) window.clearTimeout(waiting.current.timer);
-    const timer = window.setTimeout(() => {
-      waiting.current = null;
-      void readClipboard().then((pasted) => place(pasted, inPlace));
-    }, PASTE_WAIT_MS);
-    waiting.current = { inPlace, timer };
-  };
+  const gate = useMemo(() => new PasteGate(PASTE_WAIT_MS), []);
+  const paste = (inPlace: boolean) =>
+    gate.arm(inPlace, (asked) => void readClipboard().then((pasted) => place(pasted, asked)));
   const onPaste = useCallback(
     (e: ClipboardEvent) => {
       if (!latest.current.visible) return;
       const at = document.activeElement;
       if (!at?.closest('[data-command-scope="design"]') || isTextField(at)) return;
       e.preventDefault();
-      const inPlace = waiting.current?.inPlace ?? false;
-      if (waiting.current) window.clearTimeout(waiting.current.timer);
-      waiting.current = null;
+      const inPlace = gate.take();
       const images = [...(e.clipboardData?.files ?? [])].filter(isImageFile);
       const text = e.clipboardData?.getData('text/plain') ?? '';
       void place({ text: text || null, images }, inPlace);
     },
-    [place],
+    [place, gate],
   );
   useEffect(() => {
     document.addEventListener('paste', onPaste);
     return () => {
       document.removeEventListener('paste', onPaste);
-      if (waiting.current) window.clearTimeout(waiting.current.timer);
+      gate.dispose();
     };
-  }, [onPaste]);
+  }, [onPaste, gate]);
 
   /** Runs one of the canvas's editing commands on the selection: from its key, or from the canvas menu. */
   const perform = (id: CommandId) => {

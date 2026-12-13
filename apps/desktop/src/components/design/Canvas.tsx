@@ -30,7 +30,14 @@ import {
 } from '@/lib/design/geometry';
 import type { Placed } from '@/lib/design/images';
 import { INTERACT_OFF, type InteractEvent, interacting, interactNext } from '@/lib/design/interact';
-import { flagChanges, newPageName, renameChange, renameValue, reorderChanges } from '@/lib/design/layers';
+import {
+  flagChanges,
+  newPageName,
+  renameChange,
+  renameValue,
+  reorderAfterChanges,
+  reorderChanges,
+} from '@/lib/design/layers';
 import { pickLive } from '@/lib/design/liveFrames';
 import { planMounts } from '@/lib/design/mounts';
 import {
@@ -112,18 +119,10 @@ const CANVAS_COMMANDS: CommandId[] = [...TOOL_COMMANDS.keys(), ...ZOOM_COMMANDS.
 /** What the pointer is doing between its press and its release. */
 type Drag = { kind: 'pan'; from: Point; camera: Camera } | { kind: 'draw'; tool: 'frame' | 'section'; from: Point };
 
-/**
- * A section's name sits 20 px above it, and 18 px above the title rows (22 px above a frame) of the frames on it (by
- * place: a frame put in another section from the layers may still sit here).
- */
+/** A section's name sits 20 px above it, and 18 px above its first frame's title row (22 px above the frame). */
 function sectionLabelTop(section: Section, frames: Frame[], camera: Camera): number {
   const top = section.y * camera.zoom + camera.y - 20;
-  const on = (f: Frame) =>
-    f.x < section.x + section.width &&
-    f.x + f.width > section.x &&
-    f.y < section.y + section.height &&
-    f.y + f.height > section.y;
-  const titles = frames.filter(on).map((f) => f.y * camera.zoom + camera.y - 22 - 18);
+  const titles = frames.filter((f) => f.section === section.id).map((f) => f.y * camera.zoom + camera.y - 22 - 18);
   return Math.min(top, ...titles);
 }
 
@@ -558,10 +557,11 @@ export function Canvas({
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const field = e.target instanceof Element && isTextField(e.target);
-    if (e.key.toLowerCase() === 'z') {
+    // By the physical key, so Z holds on any layout (and ⌘Z, undo, keeps its own key).
+    if (e.code === 'KeyZ') {
       interactWith({
         type: 'keydown',
-        key: e.key,
+        key: e.code,
         modifier: e.metaKey || e.ctrlKey || e.altKey,
         field,
         repeat: e.repeat,
@@ -578,7 +578,7 @@ export function Canvas({
   const held = interactState.held;
   useEffect(() => {
     if (!held) return;
-    const onKeyUp = (e: KeyboardEvent) => interactWith({ type: 'keyup', key: e.key });
+    const onKeyUp = (e: KeyboardEvent) => interactWith({ type: 'keyup', key: e.code });
     const onBlur = () =>
       window.setTimeout(() => {
         const at = document.activeElement;
@@ -676,7 +676,11 @@ export function Canvas({
       return { mounted, retiring };
     });
   }, []);
-  const leaveInteract = useCallback(() => interactWith({ type: 'escape' }), [interactWith]);
+  // Escape in a page leaves interact mode: the keys come back to the canvas, out of the page's iframe.
+  const leaveInteract = useCallback(() => {
+    interactWith({ type: 'escape' });
+    box.current?.focus({ preventScroll: true });
+  }, [interactWith]);
   const onRenameItem = useCallback((id: string, value: string | null) => finishRename(id, value), [finishRename]);
   const origin = frameOrigin(server);
   const picks = useMemo(() => new Set(Object.values(canvas.picks)), [canvas.picks]);
@@ -737,9 +741,12 @@ export function Canvas({
     const verb = verbs[flag][found.item[flag] ? 1 : 0];
     void run(`${verb} ${found.item.name}`, (p) => flagChanges(p, id, flag));
   };
-  const reorder = (id: string, before: string | null) => {
+  const reorder = (id: string, to: { before: string | null } | { after: string }) => {
     const found = page ? itemOf(page, id) : null;
-    if (found) void run(`Move ${found.item.name} in the layers`, (p, picks) => reorderChanges(p, id, before, picks));
+    if (!found) return;
+    void run(`Move ${found.item.name} in the layers`, (p, picks) =>
+      'after' in to ? reorderAfterChanges(p, id, to.after, picks) : reorderChanges(p, id, to.before, picks),
+    );
   };
   const addPage = () => {
     const id = newId();

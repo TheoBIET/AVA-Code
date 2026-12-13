@@ -9,6 +9,7 @@ import {
   newPageName,
   renameChange,
   renameValue,
+  reorderAfterChanges,
   reorderChanges,
 } from './layers';
 import type { Change, Frame, ImageRef, Page } from './types';
@@ -82,6 +83,22 @@ function applied(p: Page, changes: Change[]): Page {
   return next;
 }
 
+const boxOf = (p: Page, id: string) => {
+  const item = [...p.sections, ...p.frames, ...p.images].find((i) => i.id === id);
+  if (!item) throw new Error(`no ${id}`);
+  return item;
+};
+const holds = (p: Page, section: string, id: string) => {
+  const s = boxOf(p, section);
+  const i = boxOf(p, id);
+  return i.x >= s.x && i.y >= s.y && i.x + i.width <= s.x + s.width && i.y + i.height <= s.y + s.height;
+};
+const inAnySection = (p: Page, id: string) => {
+  const i = boxOf(p, id);
+  const mid = { x: i.x + i.width / 2, y: i.y + i.height / 2 };
+  return p.sections.some((s) => mid.x >= s.x && mid.x <= s.x + s.width && mid.y >= s.y && mid.y <= s.y + s.height);
+};
+
 const zOf = (p: Page, id: string) => [...p.frames, ...p.images].find((i) => i.id === id)?.z ?? Number.NaN;
 
 describe('layerRows', () => {
@@ -131,6 +148,42 @@ describe('reorderChanges', () => {
     expect(next.frames.find((f) => f.id === 'c')?.section).toBe('s1');
     expect(next.frames.find((f) => f.id === 'c2')?.section).toBe('s1');
     expect(layerRows(next).map((r) => r.id)).toEqual(['s1', 'c', 'c2', 'b', 'i1', 'a', 'a2', 's2', 'i2']);
+  });
+
+  test('a group moved into a section from the layers lands in its box, right of its frames; the section grows', () => {
+    const next = applied(page, reorderChanges(page, 'c', 's1'));
+    const c = boxOf(next, 'c');
+    const c2 = boxOf(next, 'c2');
+    expect(holds(next, 's1', 'c')).toBe(true);
+    expect(holds(next, 's1', 'c2')).toBe(true);
+    // Right of the section's frames (they end at 1440), past them by the duplicate gap.
+    expect(c.x).toBe(1520);
+    expect(c.y).toBe(0);
+    // The twin keeps its place beside its main.
+    expect(c2.x - c.x).toBe(0);
+    // s2 is small: a frame put in it makes it grow around it.
+    const into = applied(page, reorderChanges(page, 'b', 's2'));
+    expect(holds(into, 's2', 'b')).toBe(true);
+    expect(boxOf(into, 's2').width).toBeGreaterThan(1000);
+  });
+
+  test('a group moved to the loose list from a section lands outside every section', () => {
+    const next = applied(page, reorderChanges(page, 'b', 'c'));
+    expect(inAnySection(next, 'b')).toBe(false);
+    // Already where it belongs: it stays put.
+    const stay = reorderChanges(page, 'a', 'b');
+    expect(stay.some((c) => c.op === 'updateFrame' && c.set.x !== undefined)).toBe(false);
+  });
+
+  test('reorderAfterChanges puts a row last in the list of the row it follows', () => {
+    const next = applied(page, reorderAfterChanges(page, 'c', 'a'));
+    expect(next.frames.find((f) => f.id === 'c')?.section).toBe('s1');
+    expect(
+      layerRows(next)
+        .map((r) => r.id)
+        .slice(0, 7),
+    ).toEqual(['s1', 'b', 'i1', 'a', 'a2', 'c', 'c2']);
+    expect(reorderAfterChanges(page, 'a', 'a2')).toEqual([]);
   });
 
   test('to the end of the list: loose, below the other loose items', () => {
@@ -212,6 +265,15 @@ describe('flags and pages', () => {
     const locked: Page = { ...page, frames: [frame('a', { locked: true })] };
     expect(flagChanges(locked, 'a', 'locked')).toEqual([{ op: 'updateFrame', id: 'a', set: { locked: false } }]);
     expect(flagChanges(page, 'nope', 'locked')).toEqual([]);
+    // A frame's twins go with it, from the main or from a twin.
+    expect(flagChanges(page, 'a', 'locked')).toEqual([
+      { op: 'updateFrame', id: 'a', set: { locked: true } },
+      { op: 'updateFrame', id: 'a2', set: { locked: true } },
+    ]);
+    expect(flagChanges(page, 'a2', 'hidden')).toEqual([
+      { op: 'updateFrame', id: 'a', set: { hidden: true } },
+      { op: 'updateFrame', id: 'a2', set: { hidden: true } },
+    ]);
   });
 
   test('newPageName counts up past the names taken', () => {

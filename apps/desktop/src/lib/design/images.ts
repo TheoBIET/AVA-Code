@@ -39,7 +39,8 @@ export function imageName(file: string | null, pasted = false): string {
   const base = file?.split('/').pop() ?? '';
   const dot = base.lastIndexOf('.');
   const name = (dot > 0 ? base.slice(0, dot) : base).trim();
-  if (pasted || !name) return 'Pasted image';
+  // A screenshot pasted from the clipboard comes as a generic "image.png"; a file copied in Finder keeps its name.
+  if (!name || (pasted && name.toLowerCase() === 'image')) return 'Pasted image';
   return [...name].slice(0, MAX_NAME).join('');
 }
 
@@ -51,7 +52,7 @@ const inside = (p: Point, r: { x: number; y: number; width: number; height: numb
 
 /**
  * The batch that puts `images` on the page: the first centred on `at` (world coordinates), the others in a row to its
- * right, all above everything; an image whose middle lands in a visible section joins it. `ids` are the new images.
+ * right, all above everything; an image whose middle lands in a visible, unlocked section joins it. `ids` are the new images.
  */
 export function placeImages(
   page: Page,
@@ -69,7 +70,7 @@ export function placeImages(
     const y = Math.round(at.y - height / 2);
     left = x + width + GAP;
     const middle = { x: x + width / 2, y: y + height / 2 };
-    const section = [...page.sections].reverse().find((s) => !s.hidden && inside(middle, s));
+    const section = [...page.sections].reverse().find((s) => !s.hidden && !s.locked && inside(middle, s));
     const image: ImageRef = { id: newId(), name: placed.name, file: placed.file, x, y, width, height, z: ++z };
     if (section) image.section = section.id;
     changes.push({ op: 'addImage', page: page.id, image });

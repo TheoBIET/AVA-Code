@@ -27,6 +27,8 @@ describe('image references', () => {
     expect(imageName('moodboard.final.png')).toBe('moodboard.final');
     expect(imageName('/Users/me/Desktop/Hero shot.JPG')).toBe('Hero shot');
     expect(imageName('image.png', true)).toBe('Pasted image');
+    // A file copied in Finder and pasted keeps its own name.
+    expect(imageName('Hero shot.png', true)).toBe('Hero shot');
     expect(imageName(null)).toBe('Pasted image');
     expect(imageName('')).toBe('Pasted image');
     expect([...imageName(`${'x'.repeat(200)}.png`)].length).toBe(120);
@@ -83,6 +85,18 @@ describe('image references', () => {
         },
       },
     ]);
+  });
+
+  test('a locked section takes no image', () => {
+    const locked: Page = { ...page, sections: page.sections.map((s) => ({ ...s, locked: true })) };
+    const { changes } = placeImages(
+      locked,
+      [{ file: '.ava/design/assets/1.png', name: 'one', width: 100, height: 100 }],
+      { x: 1000, y: 1000 },
+      newId,
+    );
+    const [add] = changes;
+    expect(add?.op === 'addImage' && add.image.section).toBeUndefined();
   });
 
   test('outside any section an image is loose', () => {

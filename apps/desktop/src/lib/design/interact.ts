@@ -13,7 +13,10 @@ export type InteractState = {
 
 export type InteractEvent =
   | { type: 'toggle' }
-  /** A key pressed on the canvas; `modifier` is ⌘, ⌃ or ⌥ held, `field` a text field focused. */
+  /**
+   * A key pressed on the canvas (`key` is its code, `KeyZ`, or its letter); `modifier` is ⌘, ⌃ or ⌥ held, `field` a
+   * text field focused.
+   */
   | { type: 'keydown'; key: string; modifier: boolean; field: boolean; repeat: boolean }
   | { type: 'keyup'; key: string }
   | { type: 'escape' }
@@ -24,7 +27,10 @@ export const INTERACT_OFF: InteractState = { sticky: false, held: false };
 
 export const interacting = (s: InteractState) => s.sticky || s.held;
 
-const isZ = (key: string) => key.toLowerCase() === 'z';
+/** Z by its physical key (`KeyZ`, whatever the layout) or, for a plain key, by its letter. */
+const isZ = (key: string) => key === 'KeyZ' || key.toLowerCase() === 'z';
+/** ⌘ let go: macOS sends no keyup for a letter released while ⌘ is down, so this ends a hold too. */
+const isMeta = (key: string) => key === 'Meta' || key === 'MetaLeft' || key === 'MetaRight';
 
 /** The state after `event`; the same object when nothing changes. */
 export function interactNext(s: InteractState, event: InteractEvent): InteractState {
@@ -37,7 +43,7 @@ export function interactNext(s: InteractState, event: InteractEvent): InteractSt
       if (isZ(event.key) && !event.modifier && !event.field && !event.repeat) next = { ...s, held: true };
       break;
     case 'keyup':
-      if (isZ(event.key)) next = { ...s, held: false };
+      if (isZ(event.key) || isMeta(event.key)) next = { ...s, held: false };
       break;
     case 'escape':
       next = INTERACT_OFF;

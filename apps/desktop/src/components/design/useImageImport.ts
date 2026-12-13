@@ -61,6 +61,14 @@ export function useImageImport({
         if (files.length > 0) notify.error('Only images go on the canvas', 'PNG, JPEG, GIF, WebP or SVG files.');
         return [];
       }
+      const skipped = files.filter((f) => !isImageFile(f));
+      if (skipped.length > 0) {
+        const first = skipped[0]?.name ?? '';
+        notify.info(
+          skipped.length === 1 ? `Skipped ${first || 'a file'}` : `Skipped ${skipped.length} files`,
+          'Only images go on the canvas: PNG, JPEG, GIF, WebP or SVG.',
+        );
+      }
       const results = await Promise.allSettled(
         images.map(async (file): Promise<Placed> => {
           if (file.size > IMAGE_MAX_BYTES) throw new Error(`${file.name || 'The image'} is over 20 MB.`);

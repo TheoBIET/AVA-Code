@@ -34,7 +34,7 @@ export const FRAME_MAX = 4096;
 /** Sections and images. */
 const ITEM_MAX = 20000;
 /** The space a duplicate keeps from what is beside it. */
-const DUPLICATE_GAP = 80;
+export const DUPLICATE_GAP = 80;
 
 const rectOf = (r: Rect): Rect => ({ x: r.x, y: r.y, width: r.width, height: r.height });
 const centre = (r: Rect): Point => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
@@ -56,15 +56,27 @@ export function itemOf(page: Page, id: string): Item | null {
   return null;
 }
 
-type Flagged = { hidden?: boolean; locked?: boolean; section?: string };
+type Flagged = { hidden?: boolean; locked?: boolean; section?: string; twinOf?: string };
 
 /** The section an item sits in, when it is on the page. */
 const sectionOf = (page: Page, item: Flagged) =>
   item.section === undefined ? undefined : page.sections.find((s) => s.id === item.section);
 
-/** Whether an item is out of sight: hidden itself, or in a hidden section. Hidden items are not drawn. */
+/** A twin's main frame on the page: its eye and lock are the whole group's. */
+const mainOf = (page: Page, item: Flagged) =>
+  item.twinOf === undefined ? undefined : page.frames.find((f) => f.id === item.twinOf);
+
+/**
+ * Whether an item is out of sight: hidden itself, in a hidden section, or the twin of a hidden main (twins go with
+ * their main). Hidden items are not drawn.
+ */
 export function isHidden(page: Page, item: Flagged): boolean {
-  return item.hidden === true || sectionOf(page, item)?.hidden === true;
+  const main = mainOf(page, item);
+  return (
+    item.hidden === true ||
+    sectionOf(page, item)?.hidden === true ||
+    (main !== undefined && (main.hidden === true || sectionOf(page, main)?.hidden === true))
+  );
 }
 
 /**
@@ -72,7 +84,18 @@ export function isHidden(page: Page, item: Flagged): boolean {
  * are still drawn and snapped to (they are part of the layout).
  */
 export function isLocked(page: Page, item: Flagged): boolean {
-  return item.locked === true || sectionOf(page, item)?.locked === true;
+  const main = mainOf(page, item);
+  return (
+    item.locked === true ||
+    sectionOf(page, item)?.locked === true ||
+    (main !== undefined && (main.locked === true || sectionOf(page, main)?.locked === true))
+  );
+}
+
+/** Whether the item `id` is locked (itself, its section or its main). */
+function lockedId(page: Page, id: string): boolean {
+  const found = itemOf(page, id);
+  return found !== null && isLocked(page, found.item);
 }
 
 /** Whether a click or a marquee may take an item: shown and not locked. */
@@ -170,7 +193,8 @@ export function moveChanges(
   { rehome = true }: { rehome?: boolean } = {},
 ): Change[] {
   const delta = new Map<string, Point>();
-  for (const [id, by] of Object.entries(moves)) {
+  // A locked item is not moved (what a moving section carries goes along, as in Figma).
+  for (const [id, by] of Object.entries(moves).filter(([id]) => !lockedId(page, id))) {
     for (const moved of movingIds(page, [id])) if (!delta.has(moved)) delta.set(moved, by);
   }
   const at = <T extends Rect & { id: string }>(item: T): T => {
@@ -397,7 +421,12 @@ export function resizeChanges(page: Page, boxes: Record<string, Rect>): Change[]
  * and images. Rust drops their picks, comments and proofs.
  */
 export function deleteChanges(page: Page, ids: string[]): Change[] {
-  const gone = new Set(movingIds(page, ids));
+  const gone = new Set(
+    movingIds(
+      page,
+      ids.filter((id) => !lockedId(page, id)),
+    ),
+  );
   return [
     ...page.frames
       .filter((f) => gone.has(f.id) && (f.twinOf === undefined || !gone.has(f.twinOf)))
@@ -416,14 +445,19 @@ export function duplicateOffset(page: Page, ids: string[]): Point {
   const bounds = unionRect([...page.sections, ...page.frames, ...page.images].filter((i) => moving.has(i.id)));
   if (!bounds) return { x: 0, y: 0 };
   const obstacles = [...page.frames, ...page.images].filter((i) => !isHidden(page, i) && !moving.has(i.id));
-  let x = bounds.x + bounds.width + DUPLICATE_GAP;
+  return { x: freeX({ ...bounds, x: bounds.x + bounds.width + DUPLICATE_GAP }, obstacles) - bounds.x, y: 0 };
+}
+
+/** The first x from `box.x` rightwards where `box` overlaps none of `obstacles`, keeping the duplicate gap. */
+export function freeX(box: Rect, obstacles: Rect[]): number {
+  let { x } = box;
   for (let tries = 0; tries <= obstacles.length; tries++) {
-    const at = { ...bounds, x };
+    const at = { ...box, x };
     const hit = obstacles.filter((o) => intersects(at, o));
     if (hit.length === 0) break;
     x = Math.max(...hit.map((o) => o.x + o.width)) + DUPLICATE_GAP;
   }
-  return { x: x - bounds.x, y: 0 };
+  return x;
 }
 
 /**

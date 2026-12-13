@@ -30,7 +30,7 @@ const KIND_ICON: Record<LayerRow['kind'], IconComponent> = {
 };
 
 /** Where a dragged row would land: before a row (a line above it), into a section (on top of it), or at the end. */
-type DropAt = { before: string } | { into: string } | { end: true };
+type DropAt = { before: string } | { after: string } | { into: string } | { end: true };
 
 const ICON_BUTTON =
   'grid size-5 shrink-0 place-items-center rounded-[5px] text-faint transition-colors duration-100 hover:bg-hover hover:text-foreground outline-none focus-visible:outline-2 focus-visible:outline-accent';
@@ -51,7 +51,8 @@ export type LayersPanelProps = {
   onRenameDone: (id: string, value: string | null) => void;
   onToggle: (id: string, flag: 'hidden' | 'locked') => void;
   /** A row dropped before another (null: at the end of the list; a section's id: on top of it). */
-  onReorder: (id: string, before: string | null) => void;
+  /** A row dropped before a row (null: at the end of the list), on a section's row, or after the last row of a list. */
+  onReorder: (id: string, to: { before: string | null } | { after: string }) => void;
   onMenu: (e: MouseEvent, id: string) => void;
 };
 
@@ -69,7 +70,10 @@ export function LayersPanel(props: LayersPanelProps) {
   const [renamingPage, setRenamingPage] = useState<string | null>(null);
   const { tipProps, node } = useTooltip({ side: 'bottom', delay: 350 });
 
-  /** Where a drag over `row` lands: the upper half before it; the lower half before the next row of its list. */
+  /**
+   * Where a drag over `row` lands: the upper half before it; the lower half before the next row of its list, or after
+   * it when it is the last one there.
+   */
   const dropAt = (e: DragEvent<HTMLElement>, index: number): DropAt | null => {
     const row = rows[index];
     if (!row || drag === null) return null;
@@ -81,14 +85,14 @@ export function LayersPanel(props: LayersPanelProps) {
     const depth = rows[rows.findIndex((r) => r.id === main)]?.depth ?? row.depth;
     const next = rows.slice(index + 1).find((r) => r.twinOf !== main);
     if (next && next.kind !== 'section' && next.twinOf === null && next.depth === depth) return { before: next.id };
-    return { before: main };
+    return { after: main };
   };
 
   const dropOn = (at: DropAt) => {
     if (drag === null) return;
-    if ('end' in at) onReorder(drag, null);
-    else if ('into' in at) onReorder(drag, at.into);
-    else onReorder(drag, at.before);
+    if ('end' in at) onReorder(drag, { before: null });
+    else if ('into' in at) onReorder(drag, { before: at.into });
+    else onReorder(drag, at);
   };
 
   const endDrag = () => {
@@ -198,6 +202,12 @@ export function LayersPanel(props: LayersPanelProps) {
           const isSelected = selected.includes(row.id);
           const draggable = row.kind !== 'section' && row.twinOf === null && renaming !== row.id;
           const lineHere = drop !== null && 'before' in drop && drop.before === row.id;
+          // After a group: under its last row (the main or its last twin).
+          const lineBelow =
+            drop !== null &&
+            'after' in drop &&
+            (row.id === drop.after || row.twinOf === drop.after) &&
+            rows[index + 1]?.twinOf !== drop.after;
           const into = drop !== null && 'into' in drop && drop.into === row.id;
           let tone = 'text-muted group-hover:text-foreground';
           if (dimmed(row)) tone = 'text-faint';
@@ -244,6 +254,13 @@ export function LayersPanel(props: LayersPanelProps) {
                   aria-hidden
                   className="pointer-events-none absolute -top-px right-1 h-0.5 rounded-full bg-accent"
                   style={{ left: 6 + row.depth * 14 }}
+                />
+              )}
+              {lineBelow && (
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute right-1 -bottom-px h-0.5 rounded-full bg-accent"
+                  style={{ left: 6 + (row.twinOf === null ? row.depth : row.depth - 1) * 14 }}
                 />
               )}
               <Icon
