@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Task } from '@/lib/api';
 import { useMediaUrl } from '@/lib/design/media';
 import type { Proof } from '@/lib/design/types';
+import { trapTab } from '@/lib/focusTrap';
 
 import { Button, IconButton, Select } from '../ui';
 
@@ -111,9 +112,16 @@ export function ProofView({
     return () => document.removeEventListener('keydown', escape, true);
   }, [onClose]);
 
+  // The dialog takes the focus as it opens (the canvas's keys then stay out of it) and keeps Tab inside.
+  const dialog = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    dialog.current?.focus({ preventScroll: true });
+  }, []);
+
   return (
     <div
       data-canvas-ui
+      data-command-scope="designOverlay"
       className="absolute inset-0 z-40 grid animate-fade place-items-center bg-black/30 p-6 backdrop-blur-[4px]"
       onPointerDown={(e) => {
         e.stopPropagation();
@@ -121,10 +129,13 @@ export function ProofView({
       }}
     >
       <div
+        ref={dialog}
         role="dialog"
         aria-modal="true"
         aria-label={`Proof of ${label}`}
-        className="glass relative flex max-h-full w-full max-w-[1100px] animate-sheet flex-col overflow-hidden rounded-sheet glass-strong"
+        tabIndex={-1}
+        onKeyDown={(e) => trapTab(e, dialog.current)}
+        className="glass relative flex max-h-full w-full max-w-[1100px] animate-sheet flex-col overflow-hidden rounded-sheet outline-none glass-strong"
       >
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-2 pl-5">
           <h2 className="min-w-0 flex-1 truncate font-semibold" title={label}>

@@ -105,6 +105,7 @@ export function ShortcutSheet({ onClose }: { onClose: () => void }) {
       role="dialog"
       aria-label="Keyboard shortcuts"
       data-canvas-ui
+      data-command-scope="designOverlay"
       className="glass absolute top-[calc(50%-22px)] left-1/2 z-30 flex max-h-[calc(100%-112px)] w-[min(720px,calc(100%-32px))] -translate-x-1/2 -translate-y-1/2 animate-lift flex-col overflow-hidden rounded-glass text-[13px] glass-strong"
       onPointerDown={(e) => e.stopPropagation()}
     >

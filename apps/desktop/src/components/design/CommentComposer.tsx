@@ -49,6 +49,7 @@ export function CanvasCard({
       role="dialog"
       aria-label={label}
       data-canvas-ui
+      data-command-scope="designOverlay"
       className="glass pointer-events-auto absolute z-30 flex animate-lift flex-col overflow-hidden rounded-glass text-[13px] glass-strong"
       style={{
         left,

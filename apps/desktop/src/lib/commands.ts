@@ -318,9 +318,23 @@ const editing = (
   when = 'editorTextFocus',
 ): Command => ({ id, label, group: 'Editing', keys, scope: 'editor', hidden, when });
 
-/** Where the Design view's keys apply: its canvas and layers, or anywhere in the view (undo and redo). */
+/**
+ * Where the Design view's keys apply: its canvas and layers, or anywhere in the view (undo and redo). A card or dialog
+ * over the canvas (`data-command-scope="designOverlay"`: the proof, the comment composer and thread, the shortcut sheet)
+ * takes none of them but Escape: a key pressed there never edits what is behind it.
+ */
 export const DESIGN = 'designFocus && !inputFocus && !textSelected';
 export const DESIGN_VIEW = 'designViewFocus && !inputFocus';
+const DESIGN_ESCAPE = '(designFocus || designOverlayFocus) && !inputFocus && !textSelected';
+
+/** The Design view's context keys, from the nearest command scope around the focus and whether it is in the view. */
+export function designScopes(
+  nearest: string | null,
+  inView: boolean,
+): { designFocus: boolean; designViewFocus: boolean; designOverlayFocus: boolean } {
+  const overlay = nearest === 'designOverlay';
+  return { designFocus: nearest === 'design', designViewFocus: inView && !overlay, designOverlayFocus: overlay };
+}
 
 /** The canvas's keys: before the global ones they shadow (the first binding that applies wins), only on the canvas. */
 const DESIGN_COMMANDS: Command[] = [
@@ -352,7 +366,7 @@ const DESIGN_COMMANDS: Command[] = [
     label: 'Design: back to the move tool, then deselect',
     group: 'Design',
     keys: ['escape'],
-    when: DESIGN,
+    when: DESIGN_ESCAPE,
     hidden: true,
   },
   { id: 'design.undo', label: 'Design: undo', group: 'Design', keys: ['mod+z'], when: DESIGN_VIEW },
@@ -983,8 +997,10 @@ function contextAt(target: Element | null, editor: EditorTarget | null): WhenCon
     terminalFocus: Boolean(target?.closest('.xterm')),
     terminalTextSelected: false,
     richTextFocus: Boolean(target?.closest('.ProseMirror')),
-    designFocus: Boolean(target?.closest('[data-command-scope="design"]')),
-    designViewFocus: Boolean(target?.closest('[data-command-scope="designView"]')),
+    ...designScopes(
+      target?.closest('[data-command-scope]')?.getAttribute('data-command-scope') ?? null,
+      Boolean(target?.closest('[data-command-scope="designView"]')),
+    ),
     textSelected: hasTextSelected(),
     explorerViewletFocus: Boolean(target?.closest('[data-explorer]')),
     sideBarFocus: Boolean(target?.closest('[data-explorer]')),

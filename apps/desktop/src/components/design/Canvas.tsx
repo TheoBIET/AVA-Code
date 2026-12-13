@@ -371,10 +371,16 @@ export function Canvas({
   }, []);
   useEffect(() => () => cancelAnimationFrame(raf.current), []);
 
-  // The Design view shown: keys go to the canvas.
+  // The Design view shown: keys go to the canvas. Hidden (another tab or project), what floats over it closes: the
+  // proof and the shortcut sheet listen to Escape in the whole window.
+  const { setProof: closeProofOf } = review;
   useEffect(() => {
     if (visible) box.current?.focus({ preventScroll: true });
-  }, [visible]);
+    else {
+      setSheet(false);
+      closeProofOf(null);
+    }
+  }, [visible, closeProofOf]);
 
   // A kept colour ends its preview.
   useEffect(() => {
@@ -678,6 +684,8 @@ export function Canvas({
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    // A card or dialog over the canvas keeps its keys (Z does not toggle interact mode behind it).
+    if (e.target instanceof Element && e.target.closest('[data-command-scope="designOverlay"]')) return;
     const field = e.target instanceof Element && isTextField(e.target);
     // By the physical key, so Z holds on any layout (and ⌘Z, undo, keeps its own key).
     if (e.code === 'KeyZ') {

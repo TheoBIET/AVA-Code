@@ -6,6 +6,7 @@ import {
   commandFor,
   commandShortcut,
   conflictsOf,
+  designScopes,
   normalizeKey,
   shortcutLabel,
 } from './commands';
@@ -166,6 +167,31 @@ describe('commandFor', () => {
 });
 
 describe('the Design view’s keys', () => {
+  it('a card or dialog over the canvas takes no canvas key but Escape', () => {
+    // A button of the proof dialog, the comment composer or a thread: inside the canvas, in a scope of their own.
+    const over = designScopes('designOverlay', true);
+    expect(over).toEqual({ designFocus: false, designViewFocus: false, designOverlayFocus: true });
+    for (const keys of ['backspace', 'delete', 'left', 'mod+a', 'v', 'h', 'mod+z', 'mod+d', 'mod+c']) {
+      expect(commandFor(chord(keys), over)).toBeNull();
+    }
+    expect(commandFor(chord('escape'), over)).toBe('design.escape');
+    // The canvas and its panels keep them.
+    const canvas = designScopes('design', true);
+    expect(canvas).toEqual({ designFocus: true, designViewFocus: true, designOverlayFocus: false });
+    expect(commandFor(chord('backspace'), canvas)).toBe('design.delete');
+    // Elsewhere in the view: undo and redo only.
+    expect(designScopes('designView', true)).toEqual({
+      designFocus: false,
+      designViewFocus: true,
+      designOverlayFocus: false,
+    });
+    expect(designScopes(null, false)).toEqual({
+      designFocus: false,
+      designViewFocus: false,
+      designOverlayFocus: false,
+    });
+  });
+
   it('design keys win on the canvas and change nothing elsewhere', () => {
     const on = { designFocus: true, designViewFocus: true };
     expect(commandFor(chord('mod+='), on)).toBe('design.zoomIn');

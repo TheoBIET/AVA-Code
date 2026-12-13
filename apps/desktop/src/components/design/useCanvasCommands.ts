@@ -138,7 +138,8 @@ export function useCanvasCommands(o: CanvasCommandsOptions) {
     (e: ClipboardEvent) => {
       if (!latest.current.visible) return;
       const at = document.activeElement;
-      if (!at?.closest('[data-command-scope="design"]') || isTextField(at)) return;
+      const scope = at?.closest('[data-command-scope]')?.getAttribute('data-command-scope');
+      if (scope !== 'design' || isTextField(at)) return;
       e.preventDefault();
       const inPlace = gate.take();
       const images = [...(e.clipboardData?.files ?? [])].filter(isImageFile);
