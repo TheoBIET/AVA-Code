@@ -1036,6 +1036,7 @@ fn attempt_once(
         args,
         ticket,
         spec.account.as_deref(),
+        crate::asks::Seat::Run,
     );
     let mut command = match command {
         Ok(command) => command,

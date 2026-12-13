@@ -22,6 +22,10 @@ type Result<T> = std::result::Result<T, String>;
 
 /// What a tool's output may weigh in a chat (and in its transcript).
 const OUTPUT_CAP: usize = 4 * 1024;
+/// Why a chat's Claude Code may not use its own question form: the question goes to AVA's inbox through `ask_user`.
+const ASK_INSTEAD: &str = "AVA doesn't draw this form in a chat: ask with ask_user on the ava-boards MCP server instead \
+                           (2–4 options per question); the user answers from AVA's inbox. If it answers status \
+                           pending, read the answer later with ask_answer and its id.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -350,11 +354,16 @@ fn parse_claude(line: &str) -> Vec<Incoming> {
         }
         let tool = text_of(body.get("tool_name")).unwrap_or_default();
         let tool_use_id = text_of(body.get("tool_use_id")).unwrap_or_default();
-        // Forms AVA does not draw yet: the agent asks in the conversation instead.
+        // Forms AVA does not draw in a chat: a question goes to the inbox through ask_user, a plan into the conversation.
         if tool == "AskUserQuestion" || tool == "ExitPlanMode" {
+            let message = if tool == "AskUserQuestion" {
+                ASK_INSTEAD
+            } else {
+                "Ask the user in the chat instead."
+            };
             return vec![Incoming::Write(claude_decision(
                 request,
-                json!({"behavior": "deny", "message": "Ask the user in the chat instead.", "toolUseID": tool_use_id}),
+                json!({"behavior": "deny", "message": message, "toolUseID": tool_use_id}),
             ))];
         }
         let input = body.get("input").cloned().unwrap_or(Value::Null);
@@ -1156,6 +1165,7 @@ pub fn chat_open(
         extra.clone(),
         ticket,
         account.as_deref(),
+        crate::asks::Seat::Chat,
     )?;
     let mut command = Command::new(&launch.program);
     command
@@ -1981,6 +1991,16 @@ mod tests {
             panic!("a denial");
         };
         assert_eq!(line.pointer("/response/response/behavior"), Some(&json!("deny")));
+        assert_eq!(line.pointer("/response/response/message"), Some(&json!(ASK_INSTEAD)));
+        assert!(ASK_INSTEAD.contains("ask_user"), "{ASK_INSTEAD}");
+        let plan = r#"{"type":"control_request","request_id":"r4","request":{"subtype":"can_use_tool","tool_name":"ExitPlanMode","input":{},"tool_use_id":"tu"}}"#;
+        let [Incoming::Write(line)] = &parse_claude(plan)[..] else {
+            panic!("a denial");
+        };
+        assert_eq!(
+            line.pointer("/response/response/message"),
+            Some(&json!("Ask the user in the chat instead."))
+        );
     }
 
     #[test]

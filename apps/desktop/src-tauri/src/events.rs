@@ -394,18 +394,32 @@ pub(crate) fn posted(app: &AppHandle, body: &Value, project: Option<&str>, membe
             ..Default::default()
         },
     );
-    // A turn ended: a session's goal takes its step (goals.rs), with what the agent said last.
+    // A turn ended: a late answer to an ask is typed (asks/deliver.rs), else a session's goal takes its step
+    // (goals.rs), with what the agent said last.
     if turn_ended && let Some(cwd) = cwd {
-        let said = body
-            .get("last-assistant-message")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .or_else(|| {
-                body.get("transcript_path")
+        turn_end(
+            || crate::asks::deliver::on_turn_end(app, &cwd),
+            || {
+                let said = body
+                    .get("last-assistant-message")
                     .and_then(Value::as_str)
-                    .and_then(|path| crate::goals::last_claude_message(std::path::Path::new(path)))
-            });
-        crate::goals::on_turn_end(app, project, &cwd, said.as_deref());
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        body.get("transcript_path")
+                            .and_then(Value::as_str)
+                            .and_then(|path| crate::goals::last_claude_message(std::path::Path::new(path)))
+                    });
+                crate::goals::on_turn_end(app, project, &cwd, said.as_deref());
+            },
+        );
+    }
+}
+
+/// What an agent's idle sets off: the answer to its ask first; the goal's next prompt only when no answer was typed,
+/// so two texts never land in one prompt (the goal goes on at the next idle).
+fn turn_end(deliver: impl FnOnce() -> bool, goal: impl FnOnce()) {
+    if !deliver() {
+        goal();
     }
 }
 
@@ -461,6 +475,28 @@ pub(crate) fn codex_notify() -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_answer_typed_at_an_idle_holds_the_goal_back_to_the_next() {
+        use std::cell::Cell;
+        let goal = Cell::new(0);
+        // An answer was typed: the goal's prompt waits.
+        turn_end(|| true, || goal.set(goal.get() + 1));
+        assert_eq!(goal.get(), 0);
+        // The next idle, nothing to type: the goal takes its step.
+        turn_end(|| false, || goal.set(goal.get() + 1));
+        assert_eq!(goal.get(), 1);
+        // The answer is always looked at first.
+        let order = std::cell::RefCell::new(Vec::new());
+        turn_end(
+            || {
+                order.borrow_mut().push("deliver");
+                false
+            },
+            || order.borrow_mut().push("goal"),
+        );
+        assert_eq!(*order.borrow(), ["deliver", "goal"]);
+    }
 
     fn event(id: u64, at: u64, member: &str, kind: &str, cwd: &str) -> AgentEvent {
         AgentEvent {

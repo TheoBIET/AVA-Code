@@ -300,6 +300,8 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             launch_canvas(app, &dir.join("settings.json"));
             let store = store::Store::open(dir.join("ava.json"))?;
+            // No call holds an ask after a restart: the open ones take the late path.
+            asks::deliver::on_start(&store);
             let settings = user_settings::SettingsPath(dir.join("settings.json"));
             // Keep awake, quota tracking and agent accounts live in settings.json: moved there once, then read.
             let keep_awake = user_settings::migrate(&settings, &store);
@@ -384,6 +386,8 @@ pub fn run() {
             inbox::inbox_wake,
             inbox::inbox_dismiss,
             inbox::inbox_alert,
+            asks::asks_reply,
+            asks::asks_skip,
             ci::ci_status,
             ci::ci_refresh,
             pulls::pull_view,

@@ -1,9 +1,6 @@
 //! The ask model: what an agent asks the user (a questionnaire or a design review), the rules a new ask and its answer
 //! follow, and how an answer is read back (to the blocking call, to `ask_answer`, to a terminal). Pure: no I/O.
 
-// Its callers (the MCP tools, the inbox, the delivery) arrive with the next tasks.
-#![allow(dead_code)]
-
 use crate::agents::AgentKind;
 use crate::design::canvas::{Anchor, Canvas, Page};
 use serde::{Deserialize, Serialize};

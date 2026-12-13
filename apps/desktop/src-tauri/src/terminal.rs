@@ -78,7 +78,6 @@ impl Terminals {
     }
 
     /// The open terminal a tag names (`AVA_TERMINAL_ID`, as an ask keeps it): one of this run's, still open.
-    #[allow(dead_code)] // The late answers are typed through it (next task).
     pub(crate) fn by_tag(&self, tag: &str) -> Option<u32> {
         let id = parse_tag(tag, run_nonce())?;
         let open = self.open.lock().unwrap_or_else(|e| e.into_inner());
@@ -225,7 +224,7 @@ fn assemble_args(
 /// An agent's program, arguments (`command` being the ones after AVA's own) and environment, for the project (a team
 /// `member` runs on its own runtime, as itself), on `account` (an account id of the agent) rather than the project's
 /// or the active one. Every agent start comes here, so the watchdog's gate is here too: `ticket` is the one
-/// `watchdog_admit` gave.
+/// `watchdog_admit` gave. `seat` says where it runs (a terminal, a chat, a headless run): what it is told about asking.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn agent_command_as(
     app: &AppHandle,
@@ -236,6 +235,7 @@ pub(crate) fn agent_command_as(
     command: Vec<String>,
     ticket: Option<u64>,
     account: Option<&str>,
+    seat: crate::asks::Seat,
 ) -> Result<AgentCommand> {
     // The project's orchestrator session is no team member: the project's agent, told it leads the board and team. Nor
     // is the lead: the user's agent in Home's chat, across every project.
@@ -286,7 +286,7 @@ pub(crate) fn agent_command_as(
         d.projects
             .iter()
             .find(|p| p.id == project_id)
-            .map(|p| crate::sessions::agent_rules(p.path.as_deref(), &p.name))
+            .map(|p| crate::sessions::agent_rules(p.path.as_deref(), &p.name, seat))
     });
     if let Some(rule) = rule {
         // An agent takes one system prompt (Claude Code's `--append-system-prompt`, Codex's developer instructions):
@@ -434,6 +434,7 @@ pub fn terminal_open(
             command.clone().unwrap_or_default(),
             ticket,
             account.as_deref(),
+            crate::asks::Seat::Terminal,
         )?),
     };
     let agent = agent_cmd.as_ref().map(|c| c.kind);
