@@ -20,6 +20,19 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.12 (2026-12-13)
+
+### New
+
+- **Agents ask you in the inbox**: when an agent needs a decision, it asks through AVA instead of the chat. Its questions show in the inbox with their options, the one it recommends, your own answer with "Other…", and a note. Answer in a few clicks and send with ⌘↵, or skip it to let the agent decide. A Redirect on a question skips it with your note, which the agent follows.
+- **Answers reach the agent where it waits**: an agent still waiting gets your answer at once. One that ended its turn gets it typed into its own terminal as soon as it is idle and you have not typed there, or reads it when it asks AVA. Works for Claude Code and Codex, in AVA's terminals, the chat and outside AVA.
+- **Design: review an agent's variants**: when an agent asks for a review, "Open review" takes you to the Design view on its sections. A bar at the top shows what it asks, your star per section and your comments; add a note and send the review. A section removed since says so before you send.
+- **The `ava-design` skill asks for reviews**: agents now ask you to pick between the three variants through the inbox, and follow your answer, your comments and your note.
+
+### Improved
+
+- **Codex keeps your own `notify`**: AVA's terminals now run your `notify` command from Codex's settings alongside AVA's own.
+
 ## 0.7.0-exp.11 (2026-12-13)
 
 ### Breaking
