@@ -475,7 +475,13 @@ pub(crate) fn claude_settings() -> String {
 
 /// Codex's `notify`, as a `-c` value: its JSON comes as the last argument, posted to AVA.
 pub(crate) fn codex_notify() -> String {
-    let script = format!(
+    codex_notify_then(None)
+}
+
+/// [`codex_notify`], then the account's own `notify` command (`own`, from its `config.toml`, which `-c notify=…`
+/// replaces for the launch) with the same JSON as its last argument, so the user's keeps working.
+pub(crate) fn codex_notify_then(own: Option<&[String]>) -> String {
+    let mut script = format!(
         "curl -s -m 2 -o /dev/null -X POST -H 'Content-Type: application/json' \
          -H \"Authorization: Bearer ${{{project}:-}}\" -H \"X-AVA-Member: ${{AVA_MEMBER_ID:-}}\" \
          -H \"{header}: ${{{token}:-}}\" -H \"{terminal}: ${{{tag}:-}}\" \
@@ -487,8 +493,24 @@ pub(crate) fn codex_notify() -> String {
         tag = crate::board::TERMINAL_VARIABLE,
         port = crate::board::PORT
     );
+    if let Some(own) = own.filter(|words| !words.is_empty()) {
+        let words: Vec<String> = own.iter().map(|w| format!("'{}'", w.replace('\'', r"'\''"))).collect();
+        script.push_str(&format!("; {} \"$1\"", words.join(" ")));
+    }
     let quoted = serde_json::to_string(&script).unwrap_or_default();
     format!("notify=[\"sh\", \"-c\", {quoted}, \"ava-notify\"]")
+}
+
+/// The `notify` command an account's Codex `config.toml` sets (its text), if any: not AVA's own.
+pub(crate) fn own_codex_notify(config: &str) -> Option<Vec<String>> {
+    let table: toml::Table = config.parse().ok()?;
+    let words = table
+        .get("notify")?
+        .as_array()?
+        .iter()
+        .map(|w| w.as_str().map(str::to_owned))
+        .collect::<Option<Vec<String>>>()?;
+    (!words.is_empty() && !words.iter().any(|w| w == "ava-notify")).then_some(words)
 }
 
 #[cfg(test)]
@@ -600,6 +622,58 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(next.id, 2, "ids go on after a restart");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn codex_notify_runs_the_accounts_own_notify_with_the_same_payload() {
+        // The account's own notify, read from its config.toml; AVA's own, or none, is no notify of the user's.
+        let own =
+            own_codex_notify("model = \"o3\"\nnotify = [\"/bin/sh\", \"-c\", \"printf %s \\\"$1\\\" > \\\"$0\\\"\"]\n");
+        assert_eq!(
+            own.as_deref(),
+            Some(&["/bin/sh".to_owned(), "-c".into(), "printf %s \"$1\" > \"$0\"".into()][..])
+        );
+        assert_eq!(own_codex_notify("model = \"o3\"\n"), None);
+        assert_eq!(own_codex_notify("notify = []\n"), None);
+        assert_eq!(own_codex_notify(&format!("{}\n", codex_notify())), None);
+        assert_eq!(codex_notify_then(None), codex_notify());
+
+        // Run as Codex runs it (the JSON last), with a curl that does nothing: the user's command gets the same JSON.
+        let dir = std::env::temp_dir().join(format!("ava-notify-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let curl = dir.join("curl");
+        std::fs::write(&curl, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&curl, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let out = dir.join("it's out.json");
+        let run = |notify: String| {
+            let table: toml::Table = notify.parse().unwrap();
+            let argv: Vec<String> = table["notify"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| w.as_str().unwrap().to_owned())
+                .collect();
+            let status = std::process::Command::new(&argv[0])
+                .args(&argv[1..])
+                .arg(r#"{"type":"agent-turn-complete"}"#)
+                // The fake curl first: no post ever leaves (AVA may be running on its port).
+                .env("PATH", format!("{}:/bin", dir.display()))
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        let mut own = own.unwrap();
+        own.push(out.to_string_lossy().into_owned());
+        run(codex_notify_then(Some(&own)));
+        assert_eq!(
+            std::fs::read_to_string(&out).unwrap(),
+            r#"{"type":"agent-turn-complete"}"#
+        );
+        // Without one of the user's, AVA's alone.
+        std::fs::remove_file(&out).unwrap();
+        run(codex_notify());
+        assert!(!out.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

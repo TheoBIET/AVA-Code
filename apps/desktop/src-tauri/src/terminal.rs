@@ -259,14 +259,38 @@ fn ambient_env(
 
 /// Codex's `notify` (events.rs), for an agent terminal: Codex posts no other event, so without it AVA never sees its
 /// turn end, and a late answer to its ask is never typed. A team member's launch has it already. A chat or a headless
-/// run gets none: no answer is typed into them, and their turn ends would drive the folder's goal and inbox.
-fn codex_notify_for(kind: crate::agents::AgentKind, seat: crate::asks::Seat, launch: &[String]) -> Vec<String> {
+/// run gets none: no answer is typed into them, and their turn ends would drive the folder's goal and inbox. `own` is
+/// the account's own `notify` (its `config.toml`), which `-c notify=…` replaces: AVA's runs it after its own.
+fn codex_notify_for(
+    kind: crate::agents::AgentKind,
+    seat: crate::asks::Seat,
+    launch: &[String],
+    own: Option<&[String]>,
+) -> Vec<String> {
     let given = launch.iter().any(|a| a.starts_with("notify="));
     if kind == crate::agents::AgentKind::Codex && seat == crate::asks::Seat::Terminal && !given {
-        vec!["-c".into(), crate::events::codex_notify()]
+        vec!["-c".into(), crate::events::codex_notify_then(own)]
     } else {
         Vec::new()
     }
+}
+
+/// A team member's launch with AVA's `notify` running the account's own after it (see [`codex_notify_for`]).
+fn chain_own_notify(launch: &mut [String], own: Option<&[String]>) {
+    if own.is_none() {
+        return;
+    }
+    let plain = crate::events::codex_notify();
+    for arg in launch.iter_mut().filter(|a| **a == plain) {
+        *arg = crate::events::codex_notify_then(own);
+    }
+}
+
+/// The `notify` the Codex account in `home` (`CODEX_HOME`, else `~/.codex`) sets in its `config.toml`, if any.
+fn own_codex_notify(home: Option<&std::path::Path>) -> Option<Vec<String>> {
+    let config = home.map_or_else(|| crate::agents::home().join(".codex"), std::path::Path::to_path_buf);
+    let text = std::fs::read_to_string(config.join("config.toml")).ok()?;
+    crate::events::own_codex_notify(&text)
 }
 
 /// Applies an agent's environment to a process AVA starts without a terminal (a chat, a headless run): never a terminal
@@ -399,7 +423,11 @@ pub(crate) fn agent_command_as(
     {
         codex.extend(crate::integrations::servers::codex_args(&project));
     }
-    codex.extend(codex_notify_for(kind, seat, &launch_args));
+    let own_notify = (kind == crate::agents::AgentKind::Codex)
+        .then(|| own_codex_notify(home.as_deref()))
+        .flatten();
+    chain_own_notify(&mut launch_args, own_notify.as_deref());
+    codex.extend(codex_notify_for(kind, seat, &launch_args, own_notify.as_deref()));
     // With a vault, the vault is the agent's only memory: its built-in one is off for this launch.
     if settings.is_some_and(|s| crate::memory::vault(&s.0).is_some()) {
         crate::memory::own_memory_off(kind, &mut env, &mut codex);
@@ -795,8 +823,8 @@ pub fn terminal_close(terminals: State<'_, Terminals>, id: u32) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Terminals, apply_env, assemble_args, codex_notify_for, is_input, keep, parse_tag, quote, run_nonce, tag_of,
-        urlencoding_decode,
+        Terminals, apply_env, assemble_args, chain_own_notify, codex_notify_for, is_input, keep, own_codex_notify,
+        parse_tag, quote, run_nonce, tag_of, urlencoding_decode,
     };
 
     #[test]
@@ -923,20 +951,58 @@ mod tests {
         let count = |args: &[String]| args.iter().filter(|a| a.starts_with("notify=")).count();
         // A plain Codex terminal (no team member): its command line carries `-c notify=…`.
         let mut codex = vec!["-c".to_owned(), "x".to_owned()];
-        codex.extend(codex_notify_for(Codex, Seat::Terminal, &[]));
+        codex.extend(codex_notify_for(Codex, Seat::Terminal, &[], None));
         let args = assemble_args(Codex, codex, "{}".into(), vec![], vec![], vec![]);
         assert_eq!(args, ["-c", "x", "-c", notify.as_str()]);
         // A team member's launch has it already: not twice.
         let member = vec!["-c".to_owned(), notify.clone()];
-        let extra = codex_notify_for(Codex, Seat::Terminal, &member);
+        let extra = codex_notify_for(Codex, Seat::Terminal, &member, None);
         assert_eq!(
             count(&assemble_args(Codex, extra, "{}".into(), member, vec![], vec![])),
             1
         );
         // No chat, no headless run, no other agent.
-        assert!(codex_notify_for(Codex, Seat::Chat, &[]).is_empty());
-        assert!(codex_notify_for(Codex, Seat::Run, &[]).is_empty());
-        assert!(codex_notify_for(Claude, Seat::Terminal, &[]).is_empty());
+        assert!(codex_notify_for(Codex, Seat::Chat, &[], None).is_empty());
+        assert!(codex_notify_for(Codex, Seat::Run, &[], None).is_empty());
+        assert!(codex_notify_for(Claude, Seat::Terminal, &[], None).is_empty());
+    }
+
+    #[test]
+    fn a_codex_terminal_keeps_the_accounts_own_notify() {
+        use crate::agents::AgentKind::Codex;
+        use crate::asks::Seat;
+        let dir = std::env::temp_dir().join(format!("ava-own-notify-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // An account without one: AVA's notify alone.
+        std::fs::write(dir.join("config.toml"), "model = \"o3\"\n").unwrap();
+        let own = own_codex_notify(Some(&dir));
+        assert_eq!(own, None);
+        assert_eq!(
+            codex_notify_for(Codex, Seat::Terminal, &[], own.as_deref()),
+            ["-c".to_owned(), crate::events::codex_notify()]
+        );
+        // An account with one: AVA's runs it too, for a plain terminal and a team member's launch.
+        std::fs::write(dir.join("config.toml"), "notify = [\"notify-send\", \"--app\"]\n").unwrap();
+        let own = own_codex_notify(Some(&dir));
+        assert_eq!(
+            own.as_deref(),
+            Some(&["notify-send".to_owned(), "--app".to_owned()][..])
+        );
+        let chained = crate::events::codex_notify_then(own.as_deref());
+        assert!(chained.contains("'notify-send' '--app' \\\"$1\\\""), "{chained}");
+        assert_eq!(
+            codex_notify_for(Codex, Seat::Terminal, &[], own.as_deref()),
+            ["-c".to_owned(), chained.clone()]
+        );
+        let mut member = vec![
+            "-c".to_owned(),
+            crate::events::codex_notify(),
+            "--model".into(),
+            "m".into(),
+        ];
+        chain_own_notify(&mut member, own.as_deref());
+        assert_eq!(member, ["-c".to_owned(), chained, "--model".into(), "m".into()]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
