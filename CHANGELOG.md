@@ -20,6 +20,21 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.11 (2026-12-13)
+
+### Breaking
+
+- **Design is now a canvas of your real app**: the mock-up editor (`design/*.design.json`, drawn shapes, tokens and code export) is gone. Old `.design.json` files stay in your repository but no longer open. The Design view now shows live pages of the session's own app, so what you review is the code itself.
+
+### New
+
+- **Design: live frames of your app**: start the session's dev server from the Design view (its terminal opens as a tab) and place frames of any page, at Desktop 1440 × 900 with a Phone 390 × 844 twin by default, or any preset or size. Hot reload keeps them live; frames off screen show their last capture.
+- **Design: sections and variants**: group frames into sections, label them A, B and C, and star the one you pick. Agents write three variants of each screen as real pages on the session's branch, never merged.
+- **Design: comment on any element**: hover and click inside a frame to select an element (its component, size, classes and layout), press C to comment on it with a capture, reply and resolve. Pins follow the element as the page scrolls.
+- **Design: before and after**: capture an element before and after a change, side by side at the same scale, and attach the proof to a board task.
+- **Design: the canvas works like Figma**: drag and drop or paste images, copy and paste frames, rename layers in place, nudge with the arrows, smart guides, a bottom toolbar with tooltips and keys, a shortcut sheet (?), an interact mode to click through the real page, PNG export at 1× and 2×, and a canvas background of your choice (light grey, dark grey or any colour) to judge dark designs.
+- **Design: agents at work**: agents place frames, capture them to check their work, read your comments and picks, reply, and attach proofs through the `design_*` tools; their name and an outline show on what they touch. The `ava-design` skill teaches them the three-variants workflow.
+
 ## 0.7.0-exp.10 (2026-12-13)
 
 ### New
