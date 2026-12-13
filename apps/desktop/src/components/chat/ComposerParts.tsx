@@ -7,6 +7,7 @@ import type { IconComponent } from '@/lib/icons';
 import { keyLabel } from '@/lib/platform';
 import { CLAUDE_MODES, CODEX_MODES } from '@/lib/sessionAgent';
 
+import { useKeepInside } from '../Floating';
 import { IconButton } from '../ui';
 
 /** A choice of the composer's pickers: its label, a line under it, and a mark when it is the current one. */
@@ -30,6 +31,7 @@ export function ComposerMenu({
 }) {
   const [open, setOpen] = useState(false);
   const host = useRef<HTMLDivElement>(null);
+  const menu = useKeepInside<HTMLDivElement>(open);
   useEffect(() => {
     if (!open) return;
     const onDown = (event: PointerEvent) => {
@@ -53,6 +55,7 @@ export function ComposerMenu({
       {button(() => setOpen(!open), open)}
       {open && (
         <div
+          ref={menu}
           role="menu"
           style={{ width }}
           className={`absolute bottom-full z-30 mb-2.5 max-h-[60vh] animate-lift overflow-y-auto rounded-plate bg-panel p-[5px] shadow-[inset_0_0_0_1px_var(--color-border-strong),0_18px_40px_-14px_var(--ava-glass-depth)] ${

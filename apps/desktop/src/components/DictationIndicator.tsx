@@ -16,6 +16,7 @@ export function DictationIndicator() {
   return (
     <div
       role="status"
+      data-covers-browser
       className="pointer-events-none fixed bottom-10 left-1/2 z-50 flex -translate-x-1/2 animate-pop items-center gap-2 rounded-full border border-border-strong bg-panel px-3.5 py-2 text-[13px] text-foreground shadow-[0_8px_24px_rgb(0_0_0/0.25)]"
     >
       {dictation.phase === 'listening' && (

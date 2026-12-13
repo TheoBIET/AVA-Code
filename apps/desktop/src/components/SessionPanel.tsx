@@ -130,6 +130,7 @@ function SessionPanel({
   const name = session?.name ?? baseName(path);
   return (
     <aside
+      data-covers-browser
       aria-label={`Session ${name}`}
       className="glass fixed top-[60px] right-3 bottom-10 z-40 flex w-[380px] max-w-[calc(100vw-24px)] animate-lift flex-col rounded-glass glass-strong"
     >

@@ -1,15 +1,51 @@
 import { CheckCircleIcon, CircleNotchIcon, InfoIcon, WarningCircleIcon, WarningIcon, XIcon } from '@getnothing/icons';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Toaster as Sonner } from 'sonner';
+
+import { TOAST_OFFSET, browserRects, onBrowserRects, toastCorner, watchCovers } from '@/lib/browserCovers';
+
+/** Sonner's toast width, and the height of a stack of one toast before any shows. */
+const WIDTH = 356;
+const ONE_TOAST = 64;
+
+/** The window's size, followed through resizes (`useSyncExternalStore`). */
+const onResize = (listener: () => void) => {
+  window.addEventListener('resize', listener);
+  return () => window.removeEventListener('resize', listener);
+};
+const windowSize = () => `${window.innerWidth}x${window.innerHeight}`;
+
+/** The height the toasts take now, from the top of the highest to the bottom of the lowest, in steps of 8 px. */
+function stackHeight(): number {
+  const boxes = [...document.querySelectorAll('[data-sonner-toast]')].map((el) => el.getBoundingClientRect());
+  if (boxes.length === 0) return ONE_TOAST;
+  const height = Math.max(...boxes.map((b) => b.bottom)) - Math.min(...boxes.map((b) => b.top));
+  return Math.max(ONE_TOAST, Math.ceil(height / 8) * 8);
+}
 
 /**
  * The app's one toaster (`lib/notify.ts` fills it): bottom right, above the status bar, in the panel's colours, so it
  * follows the theme. Compact: an icon of its kind, a title, one line of detail and an optional action.
+ *
+ * The built-in browser's views are native, drawn above the page: when one fills the bottom right corner, the toasts
+ * move to the first corner it leaves free, rather than hide the page each time one comes.
  */
 export function Toaster() {
+  const views = useSyncExternalStore(onBrowserRects, browserRects);
+  const [width, height] = useSyncExternalStore(onResize, windowSize).split('x').map(Number);
+  // The stack's real height, measured as toasts come and go; only while a browser view shows, the one time it counts.
+  const [stack, setStack] = useState(ONE_TOAST);
+  const watching = views.length > 0;
+  useEffect(() => {
+    if (!watching) return undefined;
+    setStack(stackHeight());
+    return watchCovers(() => setStack(stackHeight()));
+  }, [watching]);
+  const corner = toastCorner({ width: WIDTH, height: stack }, { width: width ?? 0, height: height ?? 0 }, views);
   return (
     <Sonner
-      position="bottom-right"
-      offset={{ bottom: 40, right: 16 }}
+      position={corner}
+      offset={TOAST_OFFSET}
       gap={8}
       visibleToasts={4}
       closeButton

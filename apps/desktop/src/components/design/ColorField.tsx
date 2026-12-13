@@ -4,6 +4,7 @@ import { colorFromInput, colorTokens, pickerHex, tokenOf } from '@/lib/design/pr
 import { resolveValue, type TokenSet } from '@/lib/design/tokens';
 import type { Mode } from '@/lib/design/types';
 
+import { useKeepInside } from '../Floating';
 import { Input } from '../ui';
 import { useOutside } from './props/Fields';
 
@@ -32,6 +33,7 @@ export function ColorField({
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
+  const menu = useKeepInside<HTMLDivElement>(open);
   useOutside(box, open, () => setOpen(false));
 
   const resolved = value === undefined || mixed ? null : resolveValue(value, tokens, mode);
@@ -88,6 +90,7 @@ export function ColorField({
       />
       {open && (
         <div
+          ref={menu}
           role="listbox"
           aria-label="Colour tokens"
           className="absolute top-8 left-0 z-20 flex max-h-56 w-56 flex-col overflow-y-auto rounded-control bg-raised p-1 shadow-[inset_0_0_0_1px_var(--color-border-strong),0_6px_20px_var(--ava-sel-drop)]"

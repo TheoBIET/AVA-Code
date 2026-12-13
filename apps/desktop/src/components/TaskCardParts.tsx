@@ -32,6 +32,7 @@ import { useBots, useMemberStates } from '@/lib/workforce';
 
 import { AgentMark } from './AgentMark';
 import { assigneeItems, useEveryone } from './Assignees';
+import { useKeepInside } from './Floating';
 import { ContinueOnButton } from './LimitHandover';
 import { type MenuItem, useOverlay } from './Overlay';
 import { useProjectEvents, useSessionsWithAgent } from './room/useRoomAgents';
@@ -293,6 +294,7 @@ export function CardFieldsButton({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const panel = useKeepInside<HTMLDivElement>(open);
   useEffect(() => {
     if (!open) return undefined;
     const outside = (e: globalThis.MouseEvent) => {
@@ -325,6 +327,7 @@ export function CardFieldsButton({
       </button>
       {open && (
         <div
+          ref={panel}
           role="dialog"
           aria-label="Card fields"
           className="glass absolute top-full right-0 z-30 mt-1.5 flex w-56 origin-top-right animate-lift flex-col rounded-plate p-[5px] text-[13px] glass-strong"

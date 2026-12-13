@@ -79,6 +79,7 @@ export function SessionNudge({ project }: { project: Project }) {
   return (
     <div
       role="status"
+      data-covers-browser
       className="glass fixed right-4 bottom-10 z-40 flex w-[340px] animate-lift flex-col gap-2.5 rounded-glass p-3.5 glass-strong"
     >
       <div className="flex items-start gap-2.5">
