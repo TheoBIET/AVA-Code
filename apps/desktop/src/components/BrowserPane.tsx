@@ -20,6 +20,7 @@ import { pageScale, useSettingValue } from '@/lib/appearance';
 import { coverRects, covered, setBrowserRect, watchCovers } from '@/lib/browserCovers';
 import { resolveBrowserUrl, searchEngineId } from '@/lib/browserNav';
 import { commandShortcut, useCommand } from '@/lib/commands';
+import { latestWins } from '@/lib/latestWins';
 import {
   type Bounds,
   browserBounds,
@@ -55,18 +56,51 @@ function frameSource(url: string): string {
 
 /** The longest wait for the page's picture before the view hides all the same (a placeholder then stands in). */
 const SNAPSHOT_WAIT = 250;
+/** How long something must stay over the view before it hides: a menu flashed open and shut leaves the page be. */
+const COVER_DELAY = 100;
+
+/** Each tab's picture being taken: a second one waits for it rather than start another. */
+const snapshots = new Map<string, Promise<string | null>>();
 
 /** The page's picture, decoded before it shows: no blank frame between the view hiding and the picture. */
-async function pageSnapshot(label: string): Promise<string | null> {
-  const timeout = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), SNAPSHOT_WAIT));
-  const image = await Promise.race([browserSnapshot(label).catch(() => null), timeout]);
-  if (!image) return null;
-  const img = new Image();
-  img.src = image;
-  return img.decode().then(
-    () => image,
-    () => null,
-  );
+function pageSnapshot(label: string, width: number): Promise<string | null> {
+  const pending = snapshots.get(label);
+  if (pending) return pending;
+  const take = async () => {
+    const timeout = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), SNAPSHOT_WAIT));
+    const image = await Promise.race([browserSnapshot(label, width).catch(() => null), timeout]);
+    if (!image) return null;
+    const img = new Image();
+    img.src = image;
+    return img.decode().then(
+      () => image,
+      () => null,
+    );
+  };
+  const promise = take().finally(() => snapshots.delete(label));
+  snapshots.set(label, promise);
+  return promise;
+}
+
+type Placement = { box: Bounds | null; shown: boolean; ready: Promise<unknown> };
+
+/**
+ * Each tab's view moved, shown and hidden one call after the other, the latest wanted last (`latestWins`): a hide
+ * still asking who has the keyboard never lands after the show that followed it. Hiding resolves to whether the page
+ * had the keyboard.
+ */
+const placers = new Map<string, (placement: Placement) => Promise<boolean | null>>();
+function placerOf(label: string) {
+  let placer = placers.get(label);
+  if (!placer) {
+    placer = latestWins(
+      ({ box, shown, ready }: Placement) =>
+        ready.then(() => browserBounds(label, box ?? { x: 0, y: 0, width: 1, height: 1 }, shown)),
+      (a, b) => a.shown === b.shown && JSON.stringify(a.box) === JSON.stringify(b.box),
+    );
+    placers.set(label, placer);
+  }
+  return placer;
 }
 
 /**
@@ -167,7 +201,14 @@ export function BrowserPane({
 
   // Closing the tab closes the view.
   // After a view still opening has opened, or it would be left behind with no tab.
-  useEffect(() => () => void (opened.current ?? Promise.resolve()).then(() => browserClose(label)), [label]);
+  useEffect(
+    () => () =>
+      void (opened.current ?? Promise.resolve()).then(() => {
+        placers.delete(label);
+        return browserClose(label);
+      }),
+    [label],
+  );
 
   // Keeps the view over the pane: opened the first time it shows, then moved, resized, hidden. While something AVA
   // draws covers it (a menu, a dialog, the palette, a toast: `lib/browserCovers.ts`), the view hides, its picture
@@ -175,11 +216,14 @@ export function BrowserPane({
   // view hides it: a menu elsewhere in the window leaves the page alone.
   useEffect(() => {
     if (!native) return;
-    let last = '';
+    const want = placerOf(label);
     // Each cover gets a number: a picture arriving after its cover has gone is dropped.
     let cover = 0;
     let coveredNow = false;
     let hadKeyboard = false;
+    // Since when something has been over the view, and the check once it has stayed long enough.
+    let overSince: number | null = null;
+    let settle: number | undefined;
     const rect = () => {
       const r = host.current?.getBoundingClientRect();
       return r && r.width >= 2 && r.height >= 2 ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
@@ -189,14 +233,8 @@ export function BrowserPane({
       return { x: r.left * scale, y: r.top * scale, width: r.width * scale, height: r.height * scale };
     };
     /** Moves, shows or hides the view; hiding resolves to whether the page had the keyboard. */
-    const place = (box: Bounds | null, shown: boolean): Promise<boolean> => {
-      const key = JSON.stringify([box, shown]);
-      if (key === last || !opened.current) return Promise.resolve(false);
-      last = key;
-      return opened.current
-        .then(() => browserBounds(label, box ?? { x: 0, y: 0, width: 1, height: 1 }, shown))
-        .catch(() => false);
-    };
+    const place = (box: Bounds | null, shown: boolean): Promise<boolean> =>
+      opened.current ? want({ box, shown, ready: opened.current }).then((had) => had === true) : Promise.resolve(false);
     /** The cover has gone: the view comes back, then the keyboard if the page had it and nothing took it since. */
     const uncover = (box: Bounds | null) => {
       cover += 1;
@@ -217,6 +255,14 @@ export function BrowserPane({
       setBrowserRect(label, r);
       const box = r && scaled(r);
       const over = r !== null && covered(r, coverRects(host.current));
+      if (!over) {
+        overSince = null;
+        window.clearTimeout(settle);
+      } else if (overSince === null) {
+        overSince = performance.now();
+        settle = window.setTimeout(sync, COVER_DELAY);
+      }
+      const settled = overSince !== null && performance.now() - overSince >= COVER_DELAY;
       if (!r || !box) {
         if (coveredNow) uncover(null);
         else void place(null, false);
@@ -228,14 +274,14 @@ export function BrowserPane({
         opened.current = browserOpen(label, url, box, radius === undefined ? undefined : radius * pageScale()).catch(
           (e: unknown) => setError(String(e)),
         );
-        last = JSON.stringify([box, true]);
+        void want({ box, shown: true, ready: Promise.resolve() });
         return;
       }
-      if (over && !coveredNow) {
+      if (settled && !coveredNow) {
         coveredNow = true;
         cover += 1;
         const mine = cover;
-        void pageSnapshot(label).then((image) => {
+        void pageSnapshot(label, r.width * pageScale()).then((image) => {
           if (mine !== cover) return;
           setStand({ image });
           // Hidden once the picture is in place: the next frame has painted it.
@@ -252,8 +298,9 @@ export function BrowserPane({
         uncover(box);
         return;
       }
-      // Covered and waiting for the picture, or hidden behind it: nothing moves until it uncovers.
-      if (coveredNow) return;
+      // Covered and waiting for the picture, or hidden behind it: nothing moves until it uncovers. Over it for less
+      // than COVER_DELAY: the view stays as it is.
+      if (coveredNow || over) return;
       void place(box, true);
     };
     sync();
@@ -264,13 +311,13 @@ export function BrowserPane({
     window.addEventListener('resize', sync);
     return () => {
       if (timer !== null) window.clearInterval(timer);
+      window.clearTimeout(settle);
       stopWatching?.();
       window.removeEventListener('resize', sync);
       setBrowserRect(label, null);
       cover += 1;
       setStand(null);
-      if (opened.current)
-        void opened.current.then(() => browserBounds(label, { x: 0, y: 0, width: 1, height: 1 }, false));
+      void place(null, false);
     };
     // The first address only: later ones navigate.
     // oxlint-disable-next-line react-hooks/exhaustive-deps

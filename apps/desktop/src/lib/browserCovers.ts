@@ -13,16 +13,17 @@
 
 import { type Rect, type Size, intersects } from './placement';
 
-/** What floats over the page and must stay visible: dialogs, menus, lists that drop down, tooltips, toasts. */
+/**
+ * What floats over the page and must stay visible: dialogs, menus, lists that drop down (the editor's completions
+ * among them), toasts. Not tooltips: they place themselves off the views (`lib/placement.ts`), and when no side is
+ * free they overlap the page rather than hide it.
+ */
 export const COVERS = [
   '[role="dialog"]',
   '[role="alertdialog"]',
   '[role="menu"]',
   '[role="listbox"]',
-  '[role="tooltip"]',
   '[data-sonner-toast]',
-  // The Code tab's own: hover info, problems, completions.
-  '.cm-tooltip',
   '[data-covers-browser]',
 ].join(', ');
 
@@ -92,7 +93,8 @@ export function watchCovers(listener: () => void): () => void {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['role', 'data-covers-browser', 'style'],
+      // Not `style`: what moves is followed by the panes' own tick; what comes and goes is a child added or removed.
+      attributeFilter: ['role', 'data-covers-browser'],
     });
   }
   return () => {

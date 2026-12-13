@@ -119,8 +119,9 @@ export async function browserOpen(label: string, url: string, bounds: Bounds, ra
 export const browserBounds = (label: string, bounds: Bounds, visible: boolean) =>
   invoke<boolean>('browser_bounds', { label, ...bounds, visible });
 /** A still picture of the page as it shows (a `data:` address), shown in its place while something covers it. */
-export const browserSnapshot = (label: string) =>
-  native ? invoke<string | null>('browser_snapshot', { label }) : Promise.resolve(null);
+/** `width`: the view's width in points, the picture's width (at the screen's scale). */
+export const browserSnapshot = (label: string, width: number) =>
+  native ? invoke<string | null>('browser_snapshot', { label, width }) : Promise.resolve(null);
 export type BrowserAction = 'back' | 'forward' | 'reload' | 'stop' | 'devtools' | 'focus' | 'navigate';
 export const browserGo = (label: string, action: BrowserAction, url?: string) =>
   invoke<void>('browser_go', { label, action, url: url ?? null });

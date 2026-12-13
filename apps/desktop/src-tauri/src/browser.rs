@@ -172,34 +172,6 @@ fn round_corners<R: tauri::Runtime>(view: &tauri::Webview<R>, radius: f64) {
 #[cfg(not(target_os = "macos"))]
 fn round_corners<R: tauri::Runtime>(_view: &tauri::Webview<R>, _radius: f64) {}
 
-/// The Web Inspector in a window of its own rather than docked in AVA's: docked, it would sit beside the native view,
-/// outside the bounds AVA keeps, and stay on screen while the view hides under a menu or a dialog.
-#[cfg(target_os = "macos")]
-fn detach_devtools<R: tauri::Runtime>(view: &tauri::Webview<R>) {
-    use objc2::msg_send;
-    use objc2::runtime::{AnyObject, Bool, Sel};
-    let _ = view.with_webview(move |platform| {
-        // SAFETY: `_inspector` is what wry's `open_devtools` itself calls; `detach` is sent only when it answers it.
-        unsafe {
-            let Some(view) = platform.inner().cast::<AnyObject>().as_ref() else {
-                return;
-            };
-            let inspector: *mut AnyObject = msg_send![view, _inspector];
-            let Some(inspector) = inspector.as_ref() else {
-                return;
-            };
-            let detach = Sel::register(c"detach");
-            let answers: Bool = msg_send![inspector, respondsToSelector: detach];
-            if answers.as_bool() {
-                let _: () = msg_send![inspector, detach];
-            }
-        }
-    });
-}
-
-#[cfg(not(target_os = "macos"))]
-fn detach_devtools<R: tauri::Runtime>(_view: &tauri::Webview<R>) {}
-
 /// Moves and resizes a browser tab, and shows or hides it. Hiding answers whether the page had the keyboard: the
 /// keyboard then goes back to AVA's own page (a dialog opened over the browser gets the keys), and the page can ask for
 /// it back with `browser_go`'s `focus` once the dialog has closed.
@@ -276,25 +248,39 @@ async fn has_keyboard<R: tauri::Runtime>(_view: &tauri::Webview<R>) -> bool {
 
 /// A still picture of the page as it shows, a JPEG as a `data:` address, or null when the system gives none in time.
 /// The page shows it in the view's place while something AVA draws (a menu, a dialog) is over it: the native view,
-/// drawn above AVA's page, is hidden meanwhile.
+/// drawn above AVA's page, is hidden meanwhile. `width` is the view's width in points: the picture is taken at that
+/// width (at the screen's scale), never larger.
 #[tauri::command]
-pub async fn browser_snapshot(app: AppHandle, label: String) -> Result<Option<String>> {
+pub async fn browser_snapshot(app: AppHandle, label: String, width: f64) -> Result<Option<String>> {
     use base64::Engine;
     let view = webview(&app, &label)?;
+    #[cfg(debug_assertions)]
+    let started = std::time::Instant::now();
     let (send, receive) = tokio::sync::oneshot::channel::<Option<Vec<u8>>>();
-    snapshot(&view, send);
-    match tokio::time::timeout(std::time::Duration::from_millis(400), receive).await {
-        Ok(Ok(Some(jpeg))) => Ok(Some(format!(
-            "data:image/jpeg;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(jpeg)
-        ))),
-        _ => Ok(None),
-    }
+    snapshot(&view, width, send);
+    let jpeg = match tokio::time::timeout(std::time::Duration::from_millis(400), receive).await {
+        Ok(Ok(Some(jpeg))) => jpeg,
+        _ => return Ok(None),
+    };
+    #[cfg(debug_assertions)]
+    eprintln!(
+        "browser snapshot of {label}: {} ms, {} KB",
+        started.elapsed().as_millis(),
+        jpeg.len() / 1024
+    );
+    Ok(Some(format!(
+        "data:image/jpeg;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(jpeg)
+    )))
 }
 
 /// WKWebView's `takeSnapshotWithConfiguration:completionHandler:`, its image then encoded as a JPEG.
 #[cfg(target_os = "macos")]
-fn snapshot<R: tauri::Runtime>(view: &tauri::Webview<R>, send: tokio::sync::oneshot::Sender<Option<Vec<u8>>>) {
+fn snapshot<R: tauri::Runtime>(
+    view: &tauri::Webview<R>,
+    width: f64,
+    send: tokio::sync::oneshot::Sender<Option<Vec<u8>>>,
+) {
     use block2::RcBlock;
     use objc2::msg_send;
     use objc2::rc::Retained;
@@ -310,9 +296,10 @@ fn snapshot<R: tauri::Runtime>(view: &tauri::Webview<R>, send: tokio::sync::ones
                     let _ = send.send(jpeg);
                 }
             };
-            let (Some(view), Some(class)) = (
+            let (Some(view), Some(class), Some(number)) = (
                 platform.inner().cast::<AnyObject>().as_ref(),
                 AnyClass::get(c"WKSnapshotConfiguration"),
+                AnyClass::get(c"NSNumber"),
             ) else {
                 reply(None);
                 return;
@@ -321,43 +308,133 @@ fn snapshot<R: tauri::Runtime>(view: &tauri::Webview<R>, send: tokio::sync::ones
             if let Some(config) = config.as_deref() {
                 // What is on screen now: no waiting for the next paint.
                 let _: () = msg_send![config, setAfterScreenUpdates: Bool::NO];
+                if width > 0.0 {
+                    let points: *mut AnyObject = msg_send![number, numberWithDouble: width];
+                    let _: () = msg_send![config, setSnapshotWidth: points];
+                }
             }
             let done = RcBlock::new(move |image: *mut AnyObject, _error: *mut AnyObject| {
-                reply(image.as_ref().and_then(|image| jpeg(image)));
+                reply(image.as_ref().and_then(|image| image_io::jpeg(image)));
             });
             let _: () = msg_send![view, takeSnapshotWithConfiguration: config.as_deref(), completionHandler: &*done];
         }
     });
 }
 
-/// An NSImage as JPEG bytes.
+#[cfg(not(target_os = "macos"))]
+fn snapshot<R: tauri::Runtime>(
+    _view: &tauri::Webview<R>,
+    _width: f64,
+    send: tokio::sync::oneshot::Sender<Option<Vec<u8>>>,
+) {
+    let _ = send.send(None);
+}
+
+/// An NSImage to JPEG through its CGImage and ImageIO: no TIFF in between.
 #[cfg(target_os = "macos")]
-unsafe fn jpeg(image: &objc2::runtime::AnyObject) -> Option<Vec<u8>> {
+mod image_io {
+    use std::ffi::c_void;
+
+    use objc2::encode::{Encode, Encoding, RefEncode};
     use objc2::msg_send;
     use objc2::runtime::{AnyClass, AnyObject};
     use objc2_foundation::NSString;
 
-    objc2::rc::autoreleasepool(|_| unsafe {
-        let tiff: *mut AnyObject = msg_send![image, TIFFRepresentation];
-        let tiff = tiff.as_ref()?;
-        let rep: *mut AnyObject = msg_send![AnyClass::get(c"NSBitmapImageRep")?, imageRepWithData: tiff];
-        let rep = rep.as_ref()?;
-        let factor: *mut AnyObject = msg_send![AnyClass::get(c"NSNumber")?, numberWithDouble: 0.8_f64];
-        let key = NSString::from_str("NSImageCompressionFactor");
-        let properties: *mut AnyObject =
-            msg_send![AnyClass::get(c"NSDictionary")?, dictionaryWithObject: factor, forKey: &*key];
-        // NSBitmapImageFileTypeJPEG.
-        let data: *mut AnyObject = msg_send![rep, representationUsingType: 3_usize, properties: properties];
-        let data = data.as_ref()?;
-        let length: usize = msg_send![data, length];
-        let bytes: *const std::ffi::c_void = msg_send![data, bytes];
-        (!bytes.is_null() && length > 0).then(|| std::slice::from_raw_parts(bytes.cast::<u8>(), length).to_vec())
-    })
-}
+    /// Core Graphics' image, only ever behind a pointer.
+    #[repr(C)]
+    pub struct CGImage {
+        _private: [u8; 0],
+    }
+    // SAFETY: an opaque struct, encoded as `^{CGImage=}`, as AppKit declares it.
+    unsafe impl RefEncode for CGImage {
+        const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGImage", &[]));
+    }
 
-#[cfg(not(target_os = "macos"))]
-fn snapshot<R: tauri::Runtime>(_view: &tauri::Webview<R>, send: tokio::sync::oneshot::Sender<Option<Vec<u8>>>) {
-    let _ = send.send(None);
+    #[repr(C)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+    #[repr(C)]
+    struct CGSize {
+        width: f64,
+        height: f64,
+    }
+    #[repr(C)]
+    struct CGRect {
+        origin: CGPoint,
+        size: CGSize,
+    }
+    // SAFETY: the layout and encoding of Core Graphics' CGRect on 64-bit platforms.
+    unsafe impl Encode for CGRect {
+        const ENCODING: Encoding = Encoding::Struct(
+            "CGRect",
+            &[
+                Encoding::Struct("CGPoint", &[Encoding::Double, Encoding::Double]),
+                Encoding::Struct("CGSize", &[Encoding::Double, Encoding::Double]),
+            ],
+        );
+    }
+    // SAFETY: as above, behind a pointer.
+    unsafe impl RefEncode for CGRect {
+        const ENCODING_REF: Encoding = Encoding::Pointer(&Self::ENCODING);
+    }
+
+    #[link(name = "ImageIO", kind = "framework")]
+    unsafe extern "C" {
+        fn CGImageDestinationCreateWithData(
+            data: *mut c_void,
+            kind: *const c_void,
+            count: usize,
+            options: *const c_void,
+        ) -> *mut c_void;
+        fn CGImageDestinationAddImage(destination: *mut c_void, image: *mut CGImage, properties: *const c_void);
+        fn CGImageDestinationFinalize(destination: *mut c_void) -> bool;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(object: *const c_void);
+    }
+
+    /// # Safety
+    /// On the main thread, with `image` an NSImage.
+    pub unsafe fn jpeg(image: &AnyObject) -> Option<Vec<u8>> {
+        objc2::rc::autoreleasepool(|_| unsafe {
+            let nothing: *const CGRect = std::ptr::null();
+            let none: *mut AnyObject = std::ptr::null_mut();
+            let cg: *mut CGImage = msg_send![image, CGImageForProposedRect: nothing, context: none, hints: none];
+            if cg.is_null() {
+                return None;
+            }
+            // NSMutableData, NSString and NSDictionary are the CF types ImageIO takes (toll-free bridged).
+            let data: *mut AnyObject = msg_send![AnyClass::get(c"NSMutableData")?, data];
+            let data = data.as_ref()?;
+            let kind = NSString::from_str("public.jpeg");
+            let quality: *mut AnyObject = msg_send![AnyClass::get(c"NSNumber")?, numberWithDouble: 0.8_f64];
+            let key = NSString::from_str("kCGImageDestinationLossyCompressionQuality");
+            let options: *mut AnyObject =
+                msg_send![AnyClass::get(c"NSDictionary")?, dictionaryWithObject: quality, forKey: &*key];
+            let destination = CGImageDestinationCreateWithData(
+                std::ptr::from_ref(data).cast_mut().cast(),
+                std::ptr::from_ref(&*kind).cast(),
+                1,
+                std::ptr::null(),
+            );
+            if destination.is_null() {
+                return None;
+            }
+            CGImageDestinationAddImage(destination, cg, options.cast_const().cast());
+            let written = CGImageDestinationFinalize(destination);
+            CFRelease(destination.cast_const());
+            if !written {
+                return None;
+            }
+            let length: usize = msg_send![data, length];
+            let bytes: *const c_void = msg_send![data, bytes];
+            (!bytes.is_null() && length > 0).then(|| std::slice::from_raw_parts(bytes.cast::<u8>(), length).to_vec())
+        })
+    }
 }
 
 /// Back, forward, reload, stop, devtools, the keyboard back to the page, or going to an address.
@@ -371,7 +448,6 @@ pub fn browser_go(app: AppHandle, label: String, action: String, url: Option<Str
         "stop" => view.eval("window.stop()"),
         "devtools" => {
             view.open_devtools();
-            detach_devtools(&view);
             Ok(())
         }
         "focus" => view.set_focus(),
