@@ -19,6 +19,9 @@ const GROUPS: { title: string; ids: (id: string) => boolean }[] = [
         'design.duplicate',
         'design.delete',
         'design.selectAll',
+        'design.rename',
+        'design.bringToFront',
+        'design.sendToBack',
         'design.escape',
         'design.shortcuts',
       ].includes(id),
@@ -31,7 +34,8 @@ const GESTURES: { label: string; keys: string }[] = [
   { label: 'Copy while dragging', keys: '⌥ + drag' },
   { label: 'Keep the ratio while resizing', keys: '⇧ + drag a handle' },
   { label: 'Add to or take from the selection', keys: '⇧ + click' },
-  { label: 'Use the page for a moment', keys: 'Hold Z' },
+  { label: 'Use the pages for a moment', keys: 'Hold Z' },
+  { label: 'Rename a frame or a section', keys: 'Double-click its name' },
 ];
 
 /** "Design: zoom in" as the sheet writes it: "Zoom in". */

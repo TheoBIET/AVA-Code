@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { type CommandId, useCommand } from '@/lib/commands';
+import { api } from '@/lib/api';
+import { type CommandId, isTextField, useCommand } from '@/lib/commands';
 import { authorColor, useTouched } from '@/lib/design/activity';
+import { menuEntries } from '@/lib/design/canvasMenu';
 import {
   canvasColor,
   canvasInk,
@@ -26,15 +28,23 @@ import {
   wheelZoomFactor,
   zoomAt,
 } from '@/lib/design/geometry';
+import type { Placed } from '@/lib/design/images';
+import { INTERACT_OFF, type InteractEvent, interacting, interactNext } from '@/lib/design/interact';
+import { flagChanges, newPageName, renameChange, renameValue, reorderChanges } from '@/lib/design/layers';
 import { pickLive } from '@/lib/design/liveFrames';
 import { planMounts } from '@/lib/design/mounts';
 import {
   alignChanges,
   distributeChanges,
+  isHidden,
+  isLocked,
+  isSelectable,
+  itemOf,
   itemsLabel,
   pruneIds,
   type Selection,
   selectionBounds,
+  toggleId,
 } from '@/lib/design/selection';
 import { groupOf, withTwins } from '@/lib/design/twins';
 import type {
@@ -51,21 +61,27 @@ import type {
   ServerStatus,
 } from '@/lib/design/types';
 import { DEFAULT_PRESET } from '@/lib/design/types';
+import { notify } from '@/lib/notify';
 
+import { type MenuItem, useOverlay } from '../Overlay';
+import { canvasMenuItems } from './CanvasMenu';
 import { CanvasToolbar, type Tool, type ZoomAction } from './CanvasToolbar';
 import { EmptyCanvas } from './EmptyCanvas';
 import { FrameView } from './FrameView';
 import { Guides } from './Guides';
 import { ImageRefView } from './ImageRefView';
+import { LayersPanel } from './LayersPanel';
 import { SectionView } from './SectionView';
 import { AlignStrip, SelectionView } from './SelectionView';
 import { ServerBar } from './ServerBar';
 import { ShortcutSheet } from './ShortcutSheet';
 import { useCanvasCommands } from './useCanvasCommands';
 import { useCanvasInput } from './useCanvasInput';
+import { useImageImport } from './useImageImport';
 
-/** Each root's camera, kept for the session so coming back shows the same place. */
+/** Each page's camera (by root and page), kept for the session so coming back shows the same place. */
 const cameras = new Map<string, Camera>();
+const cameraKey = (root: string, page: string | undefined) => `${root}\n${page ?? ''}`;
 
 /** How far a press moves before it is a drag, in pixels. */
 const DRAG_SLOP = 3;
@@ -96,10 +112,18 @@ const CANVAS_COMMANDS: CommandId[] = [...TOOL_COMMANDS.keys(), ...ZOOM_COMMANDS.
 /** What the pointer is doing between its press and its release. */
 type Drag = { kind: 'pan'; from: Point; camera: Camera } | { kind: 'draw'; tool: 'frame' | 'section'; from: Point };
 
-/** A section's name sits 20 px above it, and 18 px above its first frame's title row (22 px above the frame). */
+/**
+ * A section's name sits 20 px above it, and 18 px above the title rows (22 px above a frame) of the frames on it (by
+ * place: a frame put in another section from the layers may still sit here).
+ */
 function sectionLabelTop(section: Section, frames: Frame[], camera: Camera): number {
   const top = section.y * camera.zoom + camera.y - 20;
-  const titles = frames.filter((f) => f.section === section.id).map((f) => f.y * camera.zoom + camera.y - 22 - 18);
+  const on = (f: Frame) =>
+    f.x < section.x + section.width &&
+    f.x + f.width > section.x &&
+    f.y < section.y + section.height &&
+    f.y + f.height > section.y;
+  const titles = frames.filter(on).map((f) => f.y * camera.zoom + camera.y - 22 - 18);
   return Math.min(top, ...titles);
 }
 
@@ -146,12 +170,33 @@ export function Canvas({
   const { root, canvas } = state;
   const box = useRef<HTMLDivElement>(null);
   const [overlay, setOverlay] = useState<HTMLDivElement | null>(null);
-  const [camera, setCamera] = useState<Camera>(() => cameras.get(root) ?? { x: 0, y: 0, zoom: 1 });
+  // The page shown: the one picked in the layers panel, else the first (a removed page falls back to it).
+  const [pageId, setPageId] = useState<string | null>(null);
+  const page = canvas.pages.find((p) => p.id === pageId) ?? canvas.pages[0];
+  const camKey = cameraKey(root, page?.id);
+  const [camera, setCamera] = useState<Camera>(() => cameras.get(camKey) ?? { x: 0, y: 0, zoom: 1 });
   const cameraRef = useRef(camera);
-  const needsFit = useRef(!cameras.has(root));
+  const needsFit = useRef(!cameras.has(camKey));
+  // Another page: its own camera, or all of it in view the first time.
+  const [cameraFor, setCameraFor] = useState(camKey);
+  if (cameraFor !== camKey) {
+    setCameraFor(camKey);
+    const saved = cameras.get(camKey);
+    needsFit.current = !saved;
+    if (saved) setCamera(saved);
+  }
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [tool, setTool] = useState<Tool>('move');
-  const [interact, setInteract] = useState(false);
+  const [interactState, setInteractState] = useState(INTERACT_OFF);
+  const interact = interacting(interactState);
+  const interactWith = useCallback((event: InteractEvent) => setInteractState((s) => interactNext(s, event)), []);
+  // The rename field open, on the canvas (a frame's title, a section's label) or in the layers panel.
+  const [renaming, setRenaming] = useState<{ id: string; place: 'canvas' | 'layers' } | null>(null);
+  // The I tool's image, picked and kept, waiting for a click to place it.
+  const [pendingImage, setPendingImage] = useState<Placed | null>(null);
+  // Image files dragged over the canvas.
+  const [dropping, setDropping] = useState(false);
+  const { openMenu, confirm } = useOverlay();
   const [framePreset, setFramePreset] = useState<PresetId>(DEFAULT_PRESET);
   const [space, setSpace] = useState(false);
   const [panning, setPanning] = useState(false);
@@ -164,12 +209,17 @@ export function Canvas({
   // The running scale of a WebKit pinch, between its gesturestart and gestureend.
   const gesture = useRef<number | null>(null);
 
-  // Task 12 adds the pages panel; until then the first page is shown.
-  const page = canvas.pages[0];
   const [selection, setSelection] = useState<Selection>({ page: '', ids: [] });
-  // What is selected and still there (an undo or an agent may have taken it away).
+  // What is selected and still there and free (an undo or an agent may have taken it away, the eye or the lock
+  // taken it out of reach).
   const selected = useMemo(
-    () => (page && selection.page === page.id ? pruneIds(page, selection.ids) : []),
+    () =>
+      page && selection.page === page.id
+        ? pruneIds(page, selection.ids).filter((id) => {
+            const found = itemOf(page, id);
+            return found !== null && isSelectable(page, found.item);
+          })
+        : [],
     [page, selection],
   );
   const select = useCallback((ids: string[]) => setSelection({ page: page?.id ?? '', ids }), [page?.id]);
@@ -177,19 +227,53 @@ export function Canvas({
   const stateRef = useRef(state);
   stateRef.current = state;
   const queue = useMemo(() => new EditQueue(apply, () => stateRef.current), [apply]);
-  const pageId = page?.id;
+  const shownPage = page?.id;
   const run = useCallback<RunEdit>(
     (label, build) =>
       queue.run(label, (s) => {
-        const p = s.canvas.pages.find((x) => x.id === pageId) ?? s.canvas.pages[0];
+        const p = s.canvas.pages.find((x) => x.id === shownPage) ?? s.canvas.pages[0];
         return p ? build(p, s.canvas.picks) : [];
       }),
-    [queue, pageId],
+    [queue, shownPage],
   );
   const [sheet, setSheet] = useState(false);
   const closeSheet = useCallback(() => setSheet(false), []);
   const input = useCanvasInput({ page, camera, selected, select, run, newId });
-  useCanvasCommands({
+  const imports = useImageImport({ projectId, root, run, select, newId });
+
+  /** Opens the rename field of `id`: on the canvas when its title is in view (a frame, a section), else in the layers. */
+  const startRename = useCallback(
+    (id: string, place?: 'canvas' | 'layers') => {
+      if (!page) return;
+      const found = itemOf(page, id);
+      if (!found) return;
+      let where = place;
+      if (!where) {
+        const r = rectToScreen(found.item, cameraRef.current);
+        const onScreen = r.x + r.width > 0 && r.x < viewport.width && r.y > 24 && r.y < viewport.height;
+        where = found.kind !== 'image' && onScreen && !isLocked(page, found.item) ? 'canvas' : 'layers';
+      }
+      setRenaming({ id, place: where });
+    },
+    [page, viewport],
+  );
+  /** A rename field closed: the new name kept (one undo step), unless it was cancelled or is the same. */
+  const finishRename = useCallback(
+    (id: string, value: string | null) => {
+      setRenaming(null);
+      box.current?.focus({ preventScroll: true });
+      if (value === null) return;
+      void run('Rename', (p) => {
+        const found = itemOf(p, id);
+        const name = found ? renameValue(value, found.item.name) : null;
+        const change = name === null ? null : renameChange(p, id, name);
+        return change ? [change] : [];
+      });
+    },
+    [run],
+  );
+
+  const perform = useCanvasCommands({
     visible,
     page,
     selected,
@@ -201,14 +285,22 @@ export function Canvas({
     canRedo: state.canRedo,
     newId,
     onShortcuts: () => setSheet((open) => !open),
+    onRename: () => {
+      const [id] = selected;
+      if (id) startRename(id);
+    },
+    onPasteImages: (files) => {
+      const centre = screenToWorld({ x: viewport.width / 2, y: viewport.height / 2 }, cameraRef.current);
+      void imports.fromFiles(files, true).then((placed) => imports.place(placed, centre));
+    },
   });
   const background: Background = preview ?? canvas.background;
   const ink = useMemo(() => canvasInk(background), [background]);
 
   useLayoutEffect(() => {
     cameraRef.current = camera;
-    cameras.set(root, camera);
-  }, [camera, root]);
+    cameras.set(cameraFor, camera);
+  }, [camera, cameraFor]);
 
   const moveCamera = useCallback((next: (c: Camera) => Camera) => {
     pending.current = next(pending.current ?? cameraRef.current);
@@ -285,17 +377,44 @@ export function Canvas({
     [viewport, fitAll, page, selected],
   );
 
-  const chooseTool = useCallback((next: Tool) => {
-    setTool(next);
-    box.current?.focus({ preventScroll: true });
-  }, []);
+  // The I tool: a file of the Mac is picked and kept at once, then a click places it.
+  const picking = useRef(false);
+  const pickImage = useCallback(async () => {
+    if (picking.current) return;
+    picking.current = true;
+    try {
+      const path = await api.designPickImage(projectId);
+      const placed = path === null ? null : await imports.fromPath(path);
+      setPendingImage(placed);
+      setTool((t) => (placed && t === 'image' ? t : 'move'));
+    } catch (e) {
+      notify.error('Couldn’t open the image', e);
+      setTool('move');
+    } finally {
+      picking.current = false;
+      box.current?.focus({ preventScroll: true });
+    }
+  }, [projectId, imports]);
+
+  const chooseTool = useCallback(
+    (next: Tool) => {
+      setTool(next);
+      // A pick still open from before lands nowhere: only the next one counts.
+      setPendingImage(null);
+      box.current?.focus({ preventScroll: true });
+      if (next === 'image') void pickImage();
+    },
+    [pickImage],
+  );
 
   /** Escape: back to the move tool, then out of interact mode, then nothing selected. */
   const escape = useCallback(() => {
-    if (tool !== 'move') setTool('move');
-    else if (interact) setInteract(false);
+    if (tool !== 'move') {
+      setTool('move');
+      setPendingImage(null);
+    } else if (interact) interactWith({ type: 'escape' });
     else select([]);
-  }, [tool, interact, select]);
+  }, [tool, interact, select, interactWith]);
 
   useCommand(CANVAS_COMMANDS, (id) => {
     if (!visible) return;
@@ -374,8 +493,15 @@ export function Canvas({
       container.setPointerCapture(e.pointerId);
       return;
     }
-    // Comments and images come with their tasks.
-    if (tool !== 'move') return;
+    if (tool === 'image') {
+      // The picked image lands where the click is.
+      if (pendingImage) void imports.place([pendingImage], screenToWorld(at, camera));
+      setPendingImage(null);
+      setTool('move');
+      return;
+    }
+    // Comments come with their task; in interact mode the pointer is the pages', nothing is selected.
+    if (tool !== 'move' || interact) return;
     // A notice's button over a frame keeps its click.
     if (e.target instanceof Element && e.target.closest('button, a, input')) return;
     setSheet(false);
@@ -388,7 +514,7 @@ export function Canvas({
       // No button down any more (the release was lost): the gesture ends where it was, unkept.
       if (input.busy() && e.buttons === 0) input.cancel();
       else if (input.busy()) input.move(e, local(e));
-      else if (tool === 'move' && !space && e.buttons === 0) input.over(e.target);
+      else if (tool === 'move' && !space && !interact && e.buttons === 0) input.over(e.target);
       return;
     }
     const at = local(e);
@@ -431,14 +557,84 @@ export function Canvas({
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const field = e.target instanceof Element && isTextField(e.target);
+    if (e.key.toLowerCase() === 'z') {
+      interactWith({
+        type: 'keydown',
+        key: e.key,
+        modifier: e.metaKey || e.ctrlKey || e.altKey,
+        field,
+        repeat: e.repeat,
+      });
+      return;
+    }
     if (e.code !== 'Space' || e.target !== e.currentTarget) return;
     e.preventDefault();
     if (!e.repeat) setSpace(true);
   };
 
+  // While Z is held its release is watched in the whole window. A click into a page takes the keys with it: they come
+  // back to the canvas at once, so the release is still seen. The app going to the back ends the hold.
+  const held = interactState.held;
+  useEffect(() => {
+    if (!held) return;
+    const onKeyUp = (e: KeyboardEvent) => interactWith({ type: 'keyup', key: e.key });
+    const onBlur = () =>
+      window.setTimeout(() => {
+        const at = document.activeElement;
+        if (at instanceof HTMLIFrameElement && box.current?.contains(at)) box.current.focus({ preventScroll: true });
+        else interactWith({ type: 'blur' });
+      }, 0);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [held, interactWith]);
+
+  /** A double-click on a frame's title or a section's name renames it in place. */
+  const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (tool !== 'move' || interact) return;
+    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-rename-id]');
+    const id = el?.dataset.renameId;
+    if (id) startRename(id, 'canvas');
+  };
+
+  /** The canvas menu for `ids` (the selection a right click made), or the small one of a row out of reach. */
+  const menuFor = (ids: string[]): MenuItem[] => (page ? canvasMenuItems(menuEntries(page, ids), perform) : []);
+
+  const onContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!page || interact || tool !== 'move') return;
+    if (e.target instanceof Element && e.target.closest('[data-canvas-ui]')) return;
+    const id =
+      e.target instanceof Element ? e.target.closest<HTMLElement>('[data-select-id]')?.dataset.selectId : undefined;
+    let ids: string[] = [];
+    if (id) ids = selected.includes(id) ? selected : [id];
+    select(ids);
+    openMenu(e, menuFor(ids));
+  };
+
+  // Image files from Finder: the webview gives them to the page (`dragDropEnabled` is false), as in dev:web.
+  const hasFiles = (e: React.DragEvent) => e.dataTransfer.types.includes('Files');
+  const onDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    if (!dropping) setDropping(true);
+  };
+  const onDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    setDropping(false);
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    const at = screenToWorld(local(e), camera);
+    const files = [...e.dataTransfer.files];
+    void imports.fromFiles(files, false).then((placed) => imports.place(placed, at));
+  };
+
   // Frames: those `pickLive` keeps once the camera has been still a moment hold a live page, never more than
   // `LIVE_MAX` counting the ones still being captured; the server must run and serve this root.
-  const frames = useMemo(() => (page ? page.frames.filter((f) => !f.hidden) : []), [page]);
+  const frames = useMemo(() => (page ? page.frames.filter((f) => !isHidden(page, f)) : []), [page]);
   const [settled, setSettled] = useState(camera);
   useEffect(() => {
     const timer = window.setTimeout(() => setSettled(camera), SETTLE_MS);
@@ -480,7 +676,8 @@ export function Canvas({
       return { mounted, retiring };
     });
   }, []);
-  const leaveInteract = useCallback(() => setInteract(false), []);
+  const leaveInteract = useCallback(() => interactWith({ type: 'escape' }), [interactWith]);
+  const onRenameItem = useCallback((id: string, value: string | null) => finishRename(id, value), [finishRename]);
   const origin = frameOrigin(server);
   const picks = useMemo(() => new Set(Object.values(canvas.picks)), [canvas.picks]);
   const touched = useTouched(state.file);
@@ -493,8 +690,8 @@ export function Canvas({
   const previewing = Object.keys(boxes).length > 0;
   const shownFrames = previewing ? frames.map(placed) : frames;
   const sections = page ? page.sections.filter((s) => !s.hidden).map(placed) : [];
-  const images = page ? page.images.filter((i) => !i.hidden).map(placed) : [];
-  const empty = frames.length === 0;
+  const images = page ? page.images.filter((i) => !isHidden(page, i)).map(placed) : [];
+  const empty = !page || page.frames.length + page.images.length + page.sections.length === 0;
 
   // The selection as drawn: its items, the twins that go along, what the pointer is over, and the box around it all.
   const shownById = new Map<string, Rect>([...sections, ...images, ...shownFrames].map((i) => [i.id, i]));
@@ -512,7 +709,9 @@ export function Canvas({
   const bounds = unionRect(selectedRects.map((p) => p.rect));
   const mode = input.preview.mode;
   const hovered =
-    tool === 'move' && !mode && input.hover && !selected.includes(input.hover) ? shownById.get(input.hover) : null;
+    tool === 'move' && !interact && !mode && input.hover && !selected.includes(input.hover)
+      ? shownById.get(input.hover)
+      : null;
   const units = page ? new Set(selected.map((id) => groupOf(page, id)[0])).size : 0;
   const runAlign = (verb: string, build: (p: Page, picks: Record<string, string>) => Change[]) => {
     if (page) void run(`${verb} ${itemsLabel(page, selected)}`, build);
@@ -522,158 +721,312 @@ export function Canvas({
   let cursor = '';
   if (panning) cursor = 'cursor-grabbing';
   else if (space || tool === 'hand') cursor = 'cursor-grab';
-  else if (tool === 'frame' || tool === 'section') cursor = 'cursor-crosshair';
+  else if (tool === 'frame' || tool === 'section' || (tool === 'image' && pendingImage)) cursor = 'cursor-crosshair';
+
+  // The layers panel's actions: each one batch, one undo step.
+  const selectRow = (id: string, add: boolean) => {
+    if (!page) return;
+    const found = itemOf(page, id);
+    if (!found || !isSelectable(page, found.item)) return;
+    select(add ? toggleId(selected, id) : [id]);
+  };
+  const toggleFlag = (id: string, flag: 'hidden' | 'locked') => {
+    const found = page ? itemOf(page, id) : null;
+    if (!found) return;
+    const verbs = { hidden: ['Hide', 'Show'], locked: ['Lock', 'Unlock'] } as const;
+    const verb = verbs[flag][found.item[flag] ? 1 : 0];
+    void run(`${verb} ${found.item.name}`, (p) => flagChanges(p, id, flag));
+  };
+  const reorder = (id: string, before: string | null) => {
+    const found = page ? itemOf(page, id) : null;
+    if (found) void run(`Move ${found.item.name} in the layers`, (p, picks) => reorderChanges(p, id, before, picks));
+  };
+  const addPage = () => {
+    const id = newId();
+    void queue
+      .run('Add a page', (s) => [
+        { op: 'addPage', page: { id, name: newPageName(s.canvas.pages), sections: [], frames: [], images: [] } },
+      ])
+      .then((done) => done && setPageId(id));
+  };
+  const removePage = async (id: string) => {
+    const gone = canvas.pages.find((p) => p.id === id);
+    if (!gone || canvas.pages.length < 2) return;
+    const full = gone.frames.length + gone.images.length + gone.sections.length > 0;
+    const sure =
+      !full ||
+      (await confirm({
+        title: `Remove ${gone.name}?`,
+        body: 'Its frames, sections and images go with it. ⌘Z brings them back.',
+        confirmLabel: 'Remove page',
+        danger: true,
+      }));
+    if (sure) void queue.run(`Remove ${gone.name}`, () => [{ op: 'removePage', id }]);
+  };
+  const renamePage = (id: string, value: string | null) => {
+    box.current?.focus({ preventScroll: true });
+    if (value === null) return;
+    void queue.run('Rename the page', (s) => {
+      const p = s.canvas.pages.find((x) => x.id === id);
+      const name = p ? renameValue(value, p.name) : null;
+      return name === null ? [] : [{ op: 'updatePage', id, name }];
+    });
+  };
+  /** A row's menu: the canvas menu on what it selects; a row out of reach (hidden, locked) offers its way back. */
+  const rowMenu = (e: React.MouseEvent, id: string) => {
+    if (!page) return;
+    const found = itemOf(page, id);
+    if (!found) return;
+    if (isSelectable(page, found.item)) {
+      const ids = selected.includes(id) ? selected : [id];
+      select(ids);
+      openMenu(e, menuFor(ids));
+      return;
+    }
+    const items: MenuItem[] = [{ label: 'Rename', onSelect: () => startRename(id, 'layers') }];
+    if (found.item.hidden) items.push({ label: 'Show', onSelect: () => toggleFlag(id, 'hidden') });
+    if (found.item.locked) items.push({ label: 'Unlock', onSelect: () => toggleFlag(id, 'locked') });
+    openMenu(e, items);
+  };
 
   return (
-    <div
-      ref={box}
-      tabIndex={0}
-      role="application"
-      aria-label="Design canvas"
-      data-command-scope="design"
-      className={`relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden rounded-plate shadow-[inset_0_0_0_1px_var(--color-border)] outline-none select-none ${cursor}`}
-      style={{ background: canvasColor(background) }}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerCancel}
-      onLostPointerCapture={() => {
-        if (drag.current) onPointerCancel();
-        else if (input.busy()) input.cancel();
-      }}
-      onPointerLeave={() => input.over(null)}
-      onKeyDown={onKeyDown}
-      onKeyUp={(e) => e.code === 'Space' && setSpace(false)}
-      onBlur={() => setSpace(false)}
-    >
-      <div
-        className="absolute top-0 left-0 origin-top-left"
-        style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})` }}
-      >
-        {sections.map((s) => (
-          <SectionView
-            key={s.id}
-            section={s}
-            camera={camera}
-            overlay={overlay}
-            ink={ink}
-            labelTop={sectionLabelTop(s, shownFrames, camera)}
-          />
-        ))}
-        {images.map((i) => (
-          <ImageRefView key={i.id} image={i} projectId={projectId} root={root} />
-        ))}
-        {shownFrames.map((f) => (
-          <FrameView
-            key={f.id}
-            frame={f}
-            projectId={projectId}
-            root={root}
-            src={frameSrc(server, root, f.url)}
-            origin={origin}
-            mounted={mounts.mounted.has(f.id)}
-            retiring={mounts.retiring.has(f.id)}
-            interact={!shields}
-            camera={camera}
-            picked={picks.has(f.id)}
-            server={server}
-            overlay={overlay}
-            ink={ink}
-            touched={touched.get(f.id) ?? null}
-            onRestart={onStart}
-            onEscape={leaveInteract}
-            onRetired={onRetired}
-          />
-        ))}
-      </div>
-
-      <div ref={setOverlay} className="pointer-events-none absolute inset-0 overflow-hidden">
-        {draft && (
-          <div
-            className="absolute border border-accent bg-accent/8"
-            style={{ left: draft.x, top: draft.y, width: draft.width, height: draft.height }}
-          />
-        )}
-        <div className="absolute inset-0 z-[5]">
-          <SelectionView
-            camera={camera}
-            selected={selectedRects}
-            twins={twinRects}
-            hover={hovered ?? null}
-            bounds={bounds}
-            handles={mode !== 'move' && tool === 'move'}
-          />
-          <Guides
-            camera={camera}
-            guides={input.preview.guides}
-            distances={input.preview.distances}
-            ghosts={input.preview.ghosts}
-            marquee={input.preview.marquee}
-          />
-          {page && bounds && units >= 2 && !mode && !input.preview.marquee && tool === 'move' && (
-            <AlignStrip
-              bounds={bounds}
-              camera={camera}
-              canDistribute={units >= 3}
-              onAlign={(edge) => runAlign('Align', (p, picks) => alignChanges(p, picks, selected, edge))}
-              onDistribute={(axis) => runAlign('Distribute', (p, picks) => distributeChanges(p, picks, selected, axis))}
-            />
-          )}
-        </div>
-        {sections.map((s) => {
-          const p = touched.get(s.id);
-          if (!p) return null;
-          const r = rectToScreen(s, camera);
-          return (
-            <div
-              key={`t-${s.id}`}
-              className="absolute rounded-[3px]"
-              style={{
-                left: r.x,
-                top: r.y,
-                width: r.width,
-                height: r.height,
-                outline: `2px solid ${authorColor(p.author)}`,
-              }}
-            />
-          );
-        })}
-      </div>
-
-      {empty && (
-        <EmptyCanvas
-          projectId={projectId}
-          root={root}
-          server={server}
-          config={config}
-          onStart={onStart}
-          onSaveConfig={onSaveConfig}
+    <div className="flex min-h-0 min-w-0 flex-1 gap-2">
+      {page && (
+        <LayersPanel
+          pages={canvas.pages}
+          page={page}
+          onPage={(id) => {
+            setPageId(id);
+            setRenaming(null);
+            box.current?.focus({ preventScroll: true });
+          }}
+          onAddPage={addPage}
+          onRemovePage={(id) => void removePage(id)}
+          onRenamePage={renamePage}
+          selected={selected}
+          onSelect={selectRow}
+          renaming={renaming?.place === 'layers' ? renaming.id : null}
+          onRenameStart={(id) => startRename(id, 'layers')}
+          onRenameDone={finishRename}
+          onToggle={toggleFlag}
+          onReorder={reorder}
+          onMenu={rowMenu}
         />
       )}
+      <div
+        ref={box}
+        tabIndex={0}
+        role="application"
+        aria-label="Design canvas"
+        data-command-scope="design"
+        className={`relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden rounded-plate shadow-[inset_0_0_0_1px_var(--color-border)] outline-none select-none ${cursor}`}
+        style={{ background: canvasColor(background) }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onLostPointerCapture={() => {
+          if (drag.current) onPointerCancel();
+          else if (input.busy()) input.cancel();
+        }}
+        onPointerLeave={() => input.over(null)}
+        onKeyDown={onKeyDown}
+        onKeyUp={(e) => e.code === 'Space' && setSpace(false)}
+        onDoubleClick={onDoubleClick}
+        onContextMenu={onContextMenu}
+        onDragOver={onDragOver}
+        onDragLeave={(e) => {
+          if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDropping(false);
+        }}
+        onDrop={onDrop}
+        onBlur={() => setSpace(false)}
+      >
+        <div
+          className="absolute top-0 left-0 origin-top-left"
+          style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})` }}
+        >
+          {sections.map((s) => (
+            <SectionView
+              key={s.id}
+              section={s}
+              camera={camera}
+              overlay={overlay}
+              ink={ink}
+              labelTop={sectionLabelTop(s, shownFrames, camera)}
+              renaming={renaming?.place === 'canvas' && renaming.id === s.id}
+              onRename={onRenameItem}
+            />
+          ))}
+          {images.map((i) => (
+            <ImageRefView
+              key={i.id}
+              image={i}
+              projectId={projectId}
+              root={root}
+              locked={page ? isLocked(page, i) : false}
+            />
+          ))}
+          {shownFrames.map((f) => (
+            <FrameView
+              key={f.id}
+              frame={f}
+              projectId={projectId}
+              root={root}
+              src={frameSrc(server, root, f.url)}
+              origin={origin}
+              mounted={mounts.mounted.has(f.id)}
+              retiring={mounts.retiring.has(f.id)}
+              interact={!shields}
+              camera={camera}
+              picked={picks.has(f.id)}
+              locked={page ? isLocked(page, f) : false}
+              renaming={renaming?.place === 'canvas' && renaming.id === f.id}
+              onRename={onRenameItem}
+              server={server}
+              overlay={overlay}
+              ink={ink}
+              touched={touched.get(f.id) ?? null}
+              onRestart={onStart}
+              onEscape={leaveInteract}
+              onRetired={onRetired}
+            />
+          ))}
+        </div>
 
-      <div data-canvas-ui>
-        {sheet && <ShortcutSheet onClose={closeSheet} />}
-        <ServerBar
-          projectId={projectId}
-          server={server}
-          config={config}
-          onStart={onStart}
-          onStop={onStop}
-          onSaveConfig={onSaveConfig}
-        />
-        <CanvasToolbar
-          tool={tool}
-          onTool={chooseTool}
-          interact={interact}
-          onInteract={setInteract}
-          zoom={camera.zoom}
-          onZoom={zoom}
-          background={background}
-          onBackground={(next) => void apply('Canvas background', [{ op: 'setBackground', background: next }])}
-          onPreviewBackground={setPreview}
-          framePreset={framePreset}
-          onFramePreset={setFramePreset}
-        />
+        <div ref={setOverlay} className="pointer-events-none absolute inset-0 overflow-hidden">
+          {draft && (
+            <div
+              className="absolute border border-accent bg-accent/8"
+              style={{ left: draft.x, top: draft.y, width: draft.width, height: draft.height }}
+            />
+          )}
+          {!interact && (
+            <div className="absolute inset-0 z-[5]">
+              <SelectionView
+                camera={camera}
+                selected={selectedRects}
+                twins={twinRects}
+                hover={hovered ?? null}
+                bounds={bounds}
+                handles={mode !== 'move' && tool === 'move'}
+              />
+              <Guides
+                camera={camera}
+                guides={input.preview.guides}
+                distances={input.preview.distances}
+                ghosts={input.preview.ghosts}
+                marquee={input.preview.marquee}
+              />
+              {page && bounds && units >= 2 && !mode && !input.preview.marquee && tool === 'move' && (
+                <AlignStrip
+                  bounds={bounds}
+                  camera={camera}
+                  canDistribute={units >= 3}
+                  onAlign={(edge) => runAlign('Align', (p, picks) => alignChanges(p, picks, selected, edge))}
+                  onDistribute={(axis) =>
+                    runAlign('Distribute', (p, picks) => distributeChanges(p, picks, selected, axis))
+                  }
+                />
+              )}
+            </div>
+          )}
+          {sections.map((s) => {
+            const p = touched.get(s.id);
+            if (!p) return null;
+            const r = rectToScreen(s, camera);
+            return (
+              <div
+                key={`t-${s.id}`}
+                className="absolute rounded-[3px]"
+                style={{
+                  left: r.x,
+                  top: r.y,
+                  width: r.width,
+                  height: r.height,
+                  outline: `2px solid ${authorColor(p.author)}`,
+                }}
+              />
+            );
+          })}
+        </div>
+
+        {empty && (
+          <EmptyCanvas
+            projectId={projectId}
+            root={root}
+            server={server}
+            config={config}
+            onStart={onStart}
+            onSaveConfig={onSaveConfig}
+          />
+        )}
+
+        {dropping && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 z-10 rounded-plate bg-accent/5 shadow-[inset_0_0_0_2px_var(--color-accent)]"
+          />
+        )}
+        {interact && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 z-10 rounded-plate shadow-[inset_0_0_0_2px_var(--color-accent)]"
+          />
+        )}
+
+        <div data-canvas-ui>
+          {sheet && <ShortcutSheet onClose={closeSheet} />}
+          {interact && (
+            <div
+              role="status"
+              className="glass absolute bottom-14 left-1/2 z-20 flex h-7 -translate-x-1/2 animate-lift items-center gap-2 rounded-full pr-1 pl-3 text-[12px] whitespace-nowrap glass-strong"
+            >
+              <span className="size-1.5 shrink-0 rounded-full bg-accent" />
+              <span className="font-medium">Interacting with the pages</span>
+              <kbd className="rounded-chip px-1.5 font-sans text-[11px] text-faint shadow-[inset_0_0_0_1px_var(--color-border)]">
+                {interactState.held && !interactState.sticky ? 'Release Z' : 'Esc'}
+              </kbd>
+            </div>
+          )}
+          {dropping && (
+            <div
+              role="status"
+              className="glass absolute bottom-14 left-1/2 z-20 flex h-7 -translate-x-1/2 animate-lift items-center gap-2 rounded-full px-3 text-[12px] font-medium whitespace-nowrap glass-strong"
+            >
+              Drop to add the images here
+            </div>
+          )}
+          {tool === 'image' && pendingImage && (
+            <div
+              role="status"
+              className="glass absolute bottom-14 left-1/2 z-20 flex h-7 -translate-x-1/2 animate-lift items-center gap-2 rounded-full px-3 text-[12px] whitespace-nowrap glass-strong"
+            >
+              Click to place {pendingImage.name}
+              <kbd className="font-sans text-[11px] text-faint">Esc</kbd>
+            </div>
+          )}
+          <ServerBar
+            projectId={projectId}
+            server={server}
+            config={config}
+            onStart={onStart}
+            onStop={onStop}
+            onSaveConfig={onSaveConfig}
+          />
+          <CanvasToolbar
+            tool={tool}
+            onTool={chooseTool}
+            interact={interact}
+            onInteract={() => interactWith({ type: 'toggle' })}
+            zoom={camera.zoom}
+            onZoom={zoom}
+            background={background}
+            onBackground={(next) => void apply('Canvas background', [{ op: 'setBackground', background: next }])}
+            onPreviewBackground={setPreview}
+            framePreset={framePreset}
+            onFramePreset={setFramePreset}
+          />
+        </div>
       </div>
     </div>
   );

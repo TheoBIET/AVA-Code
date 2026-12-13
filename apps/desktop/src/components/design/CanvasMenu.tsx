@@ -1,0 +1,46 @@
+import {
+  ArrowLineDownIcon,
+  ArrowLineUpIcon,
+  ClipboardIcon,
+  CopyIcon,
+  CopySimpleIcon,
+  PencilSimpleIcon,
+  SelectionAllIcon,
+  TrashIcon,
+} from '@getnothing/icons';
+
+import type { MenuItem } from '@/components/Overlay';
+import { type CommandId, commandShortcut } from '@/lib/commands';
+import type { MenuEntry } from '@/lib/design/canvasMenu';
+import type { IconComponent } from '@/lib/icons';
+
+/** Each entry's words, icon and the command whose key it shows (and runs). */
+const ENTRIES: Record<Exclude<MenuEntry, 'separator'>, { label: string; icon: IconComponent; command: CommandId }> = {
+  copy: { label: 'Copy', icon: CopyIcon, command: 'design.copy' },
+  paste: { label: 'Paste', icon: ClipboardIcon, command: 'design.paste' },
+  duplicate: { label: 'Duplicate', icon: CopySimpleIcon, command: 'design.duplicate' },
+  rename: { label: 'Rename', icon: PencilSimpleIcon, command: 'design.rename' },
+  bringToFront: { label: 'Bring to front', icon: ArrowLineUpIcon, command: 'design.bringToFront' },
+  sendToBack: { label: 'Send to back', icon: ArrowLineDownIcon, command: 'design.sendToBack' },
+  selectAll: { label: 'Select all', icon: SelectionAllIcon, command: 'design.selectAll' },
+  delete: { label: 'Delete', icon: TrashIcon, command: 'design.delete' },
+};
+
+/**
+ * The canvas's right-click menu (shown by the app's `ContextMenu`, kept in the window): `menuEntries`' list with each
+ * entry's label, icon and key; choosing one runs its `design.*` command on the selection the right click made. Delete
+ * is last and in coral; it needs no confirmation, ⌘Z brings the items back.
+ */
+export function canvasMenuItems(entries: MenuEntry[], run: (command: CommandId) => void): MenuItem[] {
+  return entries.map((entry): MenuItem => {
+    if (entry === 'separator') return 'separator';
+    const { label, icon, command } = ENTRIES[entry];
+    return {
+      label,
+      icon,
+      shortcut: commandShortcut(command),
+      danger: entry === 'delete',
+      onSelect: () => run(command),
+    };
+  });
+}

@@ -205,6 +205,26 @@ describe('the Design view’s keys', () => {
     expect(commandFor(chord('mod+v'), {})).toBeNull();
   });
 
+  it('renames and restacks on the canvas only', () => {
+    const on = { designFocus: true, designViewFocus: true };
+    expect(commandFor(chord('mod+r'), on)).toBe('design.rename');
+    expect(commandFor(chord('mod+alt+]'), on)).toBe('design.bringToFront');
+    expect(commandFor(chord('mod+alt+['), on)).toBe('design.sendToBack');
+    // The physical keys on a Mac, where ⌥ changes the character.
+    expect(commandFor({ ...press('‘', { meta: true, alt: true }), code: 'BracketRight' }, on)).toBe(
+      'design.bringToFront',
+    );
+    expect(commandFor(chord('mod+r'), { ...on, inputFocus: true })).toBeNull();
+  });
+
+  it('mod+alt+] is free outside the canvas', () => {
+    expect(commandFor(chord('mod+alt+]'), {})).toBeNull();
+    expect(commandFor(chord('mod+alt+['), {})).toBeNull();
+    expect(commandFor(chord('mod+r'), {})).toBeNull();
+    // The editor's fold keys are unchanged.
+    expect(commandFor(chord('mod+alt+]'), { editorTextFocus: true }, true)).toBe('editor.unfold');
+  });
+
   it('arrows nudge only on the canvas', () => {
     const on = { designFocus: true, designViewFocus: true };
     expect(commandFor(press('ArrowLeft'), {})).toBeNull();

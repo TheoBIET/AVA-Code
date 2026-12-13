@@ -14,6 +14,7 @@ import { frameName } from '@/lib/design/protocol';
 import type { Frame, ServerStatus } from '@/lib/design/types';
 
 import { Button } from '../ui';
+import { RenameField } from './RenameField';
 import { useFrameBridge } from './useFrameBridge';
 
 /** How long a frame stays loaded once it is no longer wanted live (panning past it does not reload it). */
@@ -42,6 +43,12 @@ type Props = {
   interact: boolean;
   camera: Camera;
   picked: boolean;
+  /** Locked, itself or by its section: a press does not select it. */
+  locked: boolean;
+  /** Its title is being renamed in place. */
+  renaming: boolean;
+  /** The rename field closed: its text, or null when cancelled. */
+  onRename: (frameId: string, value: string | null) => void;
   server: ServerStatus | null;
   /** The canvas's screen-space layer, where the title row and notices are drawn at a constant size. */
   overlay: HTMLElement | null;
@@ -135,7 +142,14 @@ export const FrameView = memo(function FrameView(props: Props) {
 
   return (
     <>
-      <FrameBody frame={frame} src={loaded} iframe={iframe} thumb={thumb ?? null} shield={!props.interact} />
+      <FrameBody
+        frame={frame}
+        src={loaded}
+        iframe={iframe}
+        thumb={thumb ?? null}
+        shield={!props.interact}
+        locked={props.locked}
+      />
       {overlay &&
         createPortal(
           <FrameChrome
@@ -158,12 +172,14 @@ const FrameBody = memo(function FrameBody({
   iframe,
   thumb,
   shield,
+  locked,
 }: {
   frame: Frame;
   src: string | null;
   iframe: RefObject<HTMLIFrameElement | null>;
   thumb: string | null;
   shield: boolean;
+  locked: boolean;
 }) {
   return (
     <div
@@ -194,7 +210,7 @@ const FrameBody = memo(function FrameBody({
         <Capture frame={frame} thumb={thumb} />
       )}
       {/* In move mode the shield takes the pointer: a press selects the frame (unless it is locked). */}
-      {shield && <div aria-hidden data-select-id={frame.locked ? undefined : frame.id} className="absolute inset-0" />}
+      {shield && <div aria-hidden data-select-id={locked ? undefined : frame.id} className="absolute inset-0" />}
     </div>
   );
 });
@@ -238,6 +254,9 @@ function FrameChrome({
   frame,
   camera,
   picked,
+  locked,
+  renaming,
+  onRename,
   ink,
   touched,
   server,
@@ -254,9 +273,10 @@ function FrameChrome({
   const notice = r.width >= NOTICE_MIN.width && r.height >= NOTICE_MIN.height;
   return (
     <>
-      {/* The title row selects and drags its frame, in interact mode too. */}
+      {/* The title row selects and drags its frame; a double-click renames it. */}
       <div
-        data-select-id={frame.locked ? undefined : frame.id}
+        data-select-id={locked ? undefined : frame.id}
+        data-rename-id={locked ? undefined : frame.id}
         className="pointer-events-auto absolute flex items-center gap-1.5 text-[11px] leading-4 whitespace-nowrap"
         style={{ left: r.x, top: r.y - 22, width: Math.max(r.width, 40), color: ink.muted }}
       >
@@ -267,9 +287,18 @@ function FrameChrome({
           className={`size-1.5 shrink-0 rounded-full ${dot}`}
           style={status ? undefined : { boxShadow: `inset 0 0 0 1px ${ink.muted}` }}
         />
-        <span className="min-w-0 truncate font-medium" style={{ color: ink.text }}>
-          {frame.name}
-        </span>
+        {renaming ? (
+          <RenameField
+            label="Frame name"
+            initial={frame.name}
+            className="h-[18px] w-0 max-w-60 min-w-28 flex-1 text-[11px] font-medium"
+            onDone={(value) => onRename(frame.id, value)}
+          />
+        ) : (
+          <span className="min-w-0 truncate font-medium" style={{ color: ink.text }}>
+            {frame.name}
+          </span>
+        )}
         {picked && (
           <span role="img" aria-label="Picked for its section" title="Picked for its section" className="shrink-0">
             <StarIcon variant="fill" className="size-3 text-accent" />

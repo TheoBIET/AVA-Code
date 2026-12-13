@@ -22,7 +22,7 @@ import { type ZoomAction, ZoomMenu } from './ZoomMenu';
 
 export type { ZoomAction } from './ZoomMenu';
 
-/** The canvas's tools. Comment and image are armed here; what they do on the canvas comes with comments and images. */
+/** The canvas's tools. The image tool picks a file, then a click places it; the comment tool comes with comments. */
 export type Tool = 'move' | 'hand' | 'frame' | 'section' | 'comment' | 'image';
 
 /** The tools in the bar's order, each with its key (the `design.tool.*` commands). */
@@ -148,7 +148,12 @@ export function CanvasToolbar({
         aria-pressed={interact}
         className={`${BUTTON} ${interact ? ON : OFF}`}
         onClick={() => onInteract(!interact)}
-        {...tipProps(<Tip label={interact ? 'Back to the canvas' : 'Interact with the pages'} />)}
+        {...tipProps(
+          <Tip
+            label={interact ? 'Back to the canvas' : 'Interact with the pages'}
+            keys={interact ? 'Esc' : 'Hold Z'}
+          />,
+        )}
       >
         <CursorClickIcon className="size-[18px]" variant={interact ? 'fill' : 'regular'} />
       </button>

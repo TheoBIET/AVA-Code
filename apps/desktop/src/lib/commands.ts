@@ -159,7 +159,10 @@ export type DesignCommandId =
   | 'design.nudgeRightBig'
   | 'design.nudgeUpBig'
   | 'design.nudgeDownBig'
-  | 'design.shortcuts';
+  | 'design.shortcuts'
+  | 'design.rename'
+  | 'design.bringToFront'
+  | 'design.sendToBack';
 
 /** Commands that act on the text of the focused editor: CodeMirror runs them (`lib/editorCommands.ts`). */
 export type EditorCommandId =
@@ -259,6 +262,11 @@ export type Command = {
   scope?: 'editor';
   /** Where its default keys apply, as a VS Code `when` clause. */
   when?: string;
+  /**
+   * The key still does its own thing after the command runs: ⌘V on the canvas fires the page's `paste` event, which
+   * carries a pasted image without asking for the clipboard.
+   */
+  native?: boolean;
 };
 
 const PROJECT_SLOTS = [
@@ -350,11 +358,21 @@ const DESIGN_COMMANDS: Command[] = [
   { id: 'design.undo', label: 'Design: undo', group: 'Design', keys: ['mod+z'], when: DESIGN_VIEW },
   { id: 'design.redo', label: 'Design: redo', group: 'Design', keys: ['mod+shift+z'], when: DESIGN_VIEW },
   { id: 'design.copy', label: 'Design: copy', group: 'Design', keys: ['mod+c'], when: DESIGN },
-  { id: 'design.paste', label: 'Design: paste', group: 'Design', keys: ['mod+v'], when: DESIGN },
-  { id: 'design.pasteInPlace', label: 'Design: paste in place', group: 'Design', keys: ['mod+shift+v'], when: DESIGN },
+  { id: 'design.paste', label: 'Design: paste', group: 'Design', keys: ['mod+v'], when: DESIGN, native: true },
+  {
+    id: 'design.pasteInPlace',
+    label: 'Design: paste in place',
+    group: 'Design',
+    keys: ['mod+shift+v'],
+    when: DESIGN,
+    native: true,
+  },
   { id: 'design.duplicate', label: 'Design: duplicate', group: 'Design', keys: ['mod+d'], when: DESIGN },
   { id: 'design.delete', label: 'Design: delete', group: 'Design', keys: ['backspace', 'delete'], when: DESIGN },
   { id: 'design.selectAll', label: 'Design: select all', group: 'Design', keys: ['mod+a'], when: DESIGN },
+  { id: 'design.rename', label: 'Design: rename', group: 'Design', keys: ['mod+r'], when: DESIGN },
+  { id: 'design.bringToFront', label: 'Design: bring to front', group: 'Design', keys: ['mod+alt+]'], when: DESIGN },
+  { id: 'design.sendToBack', label: 'Design: send to back', group: 'Design', keys: ['mod+alt+['], when: DESIGN },
   ...nudges(),
   {
     id: 'design.shortcuts',
@@ -1063,7 +1081,7 @@ export function useShortcuts() {
         return;
       }
       if (binding.command === 'toggleExplorer' && context.richTextFocus) return;
-      if (run(binding, editor)) event.preventDefault();
+      if (run(binding, editor) && !byId.get(binding.command)?.native) event.preventDefault();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);

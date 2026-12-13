@@ -56,13 +56,36 @@ export function itemOf(page: Page, id: string): Item | null {
   return null;
 }
 
-const selectable = (item: { hidden?: boolean; locked?: boolean }) => !item.hidden && !item.locked;
+type Flagged = { hidden?: boolean; locked?: boolean; section?: string };
+
+/** The section an item sits in, when it is on the page. */
+const sectionOf = (page: Page, item: Flagged) =>
+  item.section === undefined ? undefined : page.sections.find((s) => s.id === item.section);
+
+/** Whether an item is out of sight: hidden itself, or in a hidden section. Hidden items are not drawn. */
+export function isHidden(page: Page, item: Flagged): boolean {
+  return item.hidden === true || sectionOf(page, item)?.hidden === true;
+}
+
+/**
+ * Whether an item is locked: itself, or its section. Locked items are not selected nor moved on the canvas, but they
+ * are still drawn and snapped to (they are part of the layout).
+ */
+export function isLocked(page: Page, item: Flagged): boolean {
+  return item.locked === true || sectionOf(page, item)?.locked === true;
+}
+
+/** Whether a click or a marquee may take an item: shown and not locked. */
+export function isSelectable(page: Page, item: Flagged): boolean {
+  return !isHidden(page, item) && !isLocked(page, item);
+}
 
 /**
  * A marquee: the frames and images it touches, and the sections it holds whole (a section brings its frames and
  * images, so they are not taken on their own). Hidden and locked items are left out.
  */
 export function marqueeSelect(page: Page, box: Rect): string[] {
+  const selectable = (i: Flagged) => isSelectable(page, i);
   const sections = page.sections.filter((s) => selectable(s) && contains(box, s)).map((s) => s.id);
   const taken = new Set(sections);
   const loose = [...page.frames, ...page.images].filter(
@@ -84,6 +107,7 @@ export function toggleId(ids: string[], id: string): string[] {
 
 /** ⌘A: the page's sections, and the frames and images outside them. */
 export function selectAllIds(page: Page): string[] {
+  const selectable = (i: Flagged) => isSelectable(page, i);
   const sections = page.sections.filter(selectable);
   const shown = new Set(sections.map((s) => s.id));
   const loose = [...page.frames, ...page.images].filter(
@@ -228,7 +252,9 @@ export function distributeChanges(page: Page, picks: Record<string, string>, ids
 
 /** What a drag snaps to: the visible items that do not move. */
 export function snapTargets(page: Page, moving: Set<string>): Rect[] {
-  return [...page.sections, ...page.frames, ...page.images].filter((i) => !i.hidden && !moving.has(i.id)).map(rectOf);
+  return [...page.sections, ...page.frames, ...page.images]
+    .filter((i) => !isHidden(page, i) && !moving.has(i.id))
+    .map(rectOf);
 }
 
 /** A dragged box snapped to the lines of `targets` within `SNAP_PX` on screen, and the guides to draw. */
@@ -280,7 +306,7 @@ export function measureTargets(
     page.sections.filter((s) => !moving.has(s.id)),
     centre(rect),
   );
-  const shown = [...page.frames, ...page.images].filter((i) => !i.hidden && !moving.has(i.id));
+  const shown = [...page.frames, ...page.images].filter((i) => !isHidden(page, i) && !moving.has(i.id));
   if (section) return { container: section, others: shown.filter((i) => i.section === section.id).map(rectOf) };
   const loose = shown.filter((i) => i.section === undefined || !page.sections.some((s) => s.id === i.section));
   const sections = page.sections.filter((s) => !s.hidden && !moving.has(s.id));
@@ -389,7 +415,7 @@ export function duplicateOffset(page: Page, ids: string[]): Point {
   const moving = new Set(movingIds(page, ids));
   const bounds = unionRect([...page.sections, ...page.frames, ...page.images].filter((i) => moving.has(i.id)));
   if (!bounds) return { x: 0, y: 0 };
-  const obstacles = [...page.frames, ...page.images].filter((i) => !i.hidden && !moving.has(i.id));
+  const obstacles = [...page.frames, ...page.images].filter((i) => !isHidden(page, i) && !moving.has(i.id));
   let x = bounds.x + bounds.width + DUPLICATE_GAP;
   for (let tries = 0; tries <= obstacles.length; tries++) {
     const at = { ...bounds, x };

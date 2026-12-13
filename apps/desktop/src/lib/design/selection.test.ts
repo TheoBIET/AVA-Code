@@ -6,6 +6,8 @@ import {
   deleteChanges,
   distributeChanges,
   duplicateOffset,
+  isHidden,
+  isLocked,
   itemsLabel,
   marqueeSelect,
   measureTargets,
@@ -68,6 +70,19 @@ describe('selecting', () => {
     expect(marqueeSelect(page, { x: 3250, y: 0, width: 2000, height: 100 })).toEqual(['b']);
     // A whole section: its frames and images come with it, so they are not picked on their own.
     expect(marqueeSelect(page, { x: -10, y: -10, width: 3100, height: 1200 })).toEqual(['s1']);
+  });
+
+  test('a hidden or locked section hides or locks its content; locked items are still snapped to', () => {
+    const locked: Page = { ...page, sections: page.sections.map((s) => (s.id === 's1' ? { ...s, locked: true } : s)) };
+    expect(isLocked(locked, { section: 's1' })).toBe(true);
+    expect(isLocked(locked, {})).toBe(false);
+    expect(marqueeSelect(locked, { x: 1000, y: 100, width: 2500, height: 100 })).toEqual(['b']);
+    expect(selectAllIds(locked)).toEqual(['s2', 'b']);
+    expect(snapTargets(locked, new Set()).length).toBe(7);
+    const hidden: Page = { ...page, sections: page.sections.map((s) => (s.id === 's1' ? { ...s, hidden: true } : s)) };
+    expect(isHidden(hidden, { section: 's1' })).toBe(true);
+    // Neither s1 nor its three items, nor the hidden image: s2, b and the locked frame.
+    expect(snapTargets(hidden, new Set()).length).toBe(3);
   });
 
   test('shift-click toggles, select all takes the top-level items', () => {
