@@ -9,6 +9,7 @@ import {
   itemsLabel,
   marqueeSelect,
   measureTargets,
+  keepUnflipped,
   moveChanges,
   movingIds,
   resizePreview,
@@ -126,14 +127,37 @@ describe('moving', () => {
       { op: 'updateFrame', id: 'a', set: { x: 64, y: 0 } },
       { op: 'updateFrame', id: 'a-phone', set: { x: 1584, y: 0 } },
     ]);
-    // The phone twin is selected with its main: still one unit, which lines up with b's left.
+    // The phone twin is selected with its main: still one unit, which lines up with b's left. Align never changes
+    // a section: b stays loose though it now sits over s1.
     expect(alignChanges(page, picks, ['a', 'a-phone', 'b'], 'left')).toEqual([
-      { op: 'updateFrame', id: 'b', set: { x: 64, y: 0, section: 's1' } },
+      { op: 'updateFrame', id: 'b', set: { x: 64, y: 0 } },
     ]);
     expect(distributeChanges(page, picks, ['a', 'b'], 'x')).toEqual([]);
     // a group 64..1974, img 2100..2400, b 3200..4640: 4576 wide, 3650 of items, 463 between each.
     expect(distributeChanges(page, picks, ['a', 'img', 'b'], 'x')).toEqual([
       { op: 'updateImage', id: 'img', set: { x: 2437, y: 64 } },
+    ]);
+  });
+
+  test('align and distribute write whole pixels', () => {
+    const odd: Page = {
+      id: 'p',
+      name: 'P',
+      sections: [],
+      frames: [],
+      images: [
+        { id: 'i1', name: 'I1', file: '1.png', x: 0, y: 0, width: 100, height: 10, z: 1 },
+        { id: 'i2', name: 'I2', file: '2.png', x: 0, y: 50, width: 101, height: 10, z: 2 },
+        { id: 'i3', name: 'I3', file: '3.png', x: 0, y: 101, width: 10, height: 10, z: 3 },
+      ],
+    };
+    // The middle of 0..101 for a 100 wide box is 0.5.
+    expect(alignChanges(odd, {}, ['i1', 'i2'], 'hcenter')).toEqual([
+      { op: 'updateImage', id: 'i1', set: { x: 1, y: 0 } },
+    ]);
+    // 0..111 with 30 of heights: 40.5 between each.
+    expect(distributeChanges(odd, {}, ['i1', 'i2', 'i3'], 'y')).toEqual([
+      { op: 'updateImage', id: 'i2', set: { x: 0, y: 51 } },
     ]);
   });
 
@@ -166,6 +190,25 @@ describe('resizing', () => {
     expect(resizePreview(page, ['a'], a, { x: 64, y: 64, width: 9000, height: 900 }, { x: 1, y: 0.5 }).a?.width).toBe(
       4096,
     );
+  });
+
+  test('a main grown over its twin pushes the twin to its right', () => {
+    const a = page.frames[0];
+    if (!a) throw new Error('a');
+    // a ends at 1504, its phone starts at 1584: 1600 wide, a reaches 1664 and the phone goes to 64 + 1600 + 80.
+    expect(resizePreview(page, ['a'], a, { ...a, width: 1600 }, { x: 1, y: 0.5 })).toEqual({
+      a: { x: 64, y: 64, width: 1600, height: 900 },
+      'a-phone': { x: 1744, y: 64, width: 390, height: 844 },
+    });
+    // Not overlapping: the twin stays.
+    expect(Object.keys(resizePreview(page, ['a'], a, { ...a, width: 1500 }, { x: 1, y: 0.5 }))).toEqual(['a']);
+  });
+
+  test('a handle dragged past the opposite edge stops there instead of flipping', () => {
+    const r = { x: 100, y: 100, width: 300, height: 200 };
+    expect(keepUnflipped(r, { x: 1, y: 1 }, { x: 50, y: 20 })).toEqual({ x: 101, y: 101 });
+    expect(keepUnflipped(r, { x: 0, y: 0.5 }, { x: 900, y: 20 })).toEqual({ x: 399, y: 20 });
+    expect(keepUnflipped(r, { x: 0, y: 0 }, { x: 150, y: 120 })).toEqual({ x: 150, y: 120 });
   });
 
   test('several items scale with the box', () => {

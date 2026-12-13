@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 
+import type { RunEdit } from '@/lib/design/editQueue';
 import {
   type Camera,
   type Distance,
@@ -18,6 +19,7 @@ import {
   copyChanges,
   guidesFor,
   itemsLabel,
+  keepUnflipped,
   marqueeSelect,
   measureTargets,
   moveChanges,
@@ -30,7 +32,7 @@ import {
   snapTargets,
   toggleId,
 } from '@/lib/design/selection';
-import type { Change, Page } from '@/lib/design/types';
+import type { Page } from '@/lib/design/types';
 
 /** How far a press moves before it is a drag, in pixels. */
 const DRAG_SLOP = 3;
@@ -75,11 +77,11 @@ type Gesture =
 
 export type CanvasInputOptions = {
   page: Page | undefined;
-  picks: Record<string, string>;
   camera: Camera;
   selected: string[];
   select: (ids: string[]) => void;
-  apply: (label: string, changes: Change[]) => Promise<boolean>;
+  /** Keeps an edit, built from the newest canvas once the edits before it are kept. */
+  run: RunEdit;
   newId: () => string;
 };
 
@@ -96,7 +98,7 @@ function readHandle(value: string | undefined): Handle | null {
  * guides and gaps; ⌥ copies instead; the handles resize (⇧ keeps the ratio). Everything shows locally while the
  * pointer is down and is kept on release as one batch.
  */
-export function useCanvasInput({ page, picks, camera, selected, select, apply, newId }: CanvasInputOptions) {
+export function useCanvasInput({ page, camera, selected, select, run, newId }: CanvasInputOptions) {
   const gesture = useRef<Gesture | null>(null);
   const [preview, setPreview] = useState<Preview>(EMPTY);
   const [hover, setHover] = useState<string | null>(null);
@@ -157,7 +159,8 @@ export function useCanvasInput({ page, picks, camera, selected, select, apply, n
         return;
       }
       if (g.kind === 'resize') {
-        const pointer = snapResizePoint(screenToWorld(at, camera), g.handle, g.targets, camera.zoom);
+        const snapped = snapResizePoint(screenToWorld(at, camera), g.handle, g.targets, camera.zoom);
+        const pointer = keepUnflipped(g.from, g.handle, snapped);
         const to = resizeRect(g.from, g.handle, pointer, e.shiftKey);
         g.boxes = resizePreview(page, g.ids, g.from, to, g.handle);
         const bounds = unionRect(Object.values(g.boxes));
@@ -226,16 +229,24 @@ export function useCanvasInput({ page, picks, camera, selected, select, apply, n
     }
     const label = itemsLabel(page, g.ids);
     if (g.kind === 'resize') {
-      if (Object.keys(g.boxes).length > 0) await apply(`Resize ${label}`, resizeChanges(page, g.boxes));
+      const { boxes } = g;
+      if (Object.keys(boxes).length > 0) await run(`Resize ${label}`, (p) => resizeChanges(p, boxes));
     } else if (g.copy) {
-      const copy = copyChanges(page, g.ids, g.delta, newId);
-      if (await apply(`Duplicate ${label}`, copy.changes)) select(copy.ids);
+      const { ids, delta } = g;
+      let copies: string[] = [];
+      const done = await run(`Duplicate ${label}`, (p) => {
+        const copy = copyChanges(p, ids, delta, newId);
+        copies = copy.ids;
+        return copy.changes;
+      });
+      if (done) select(copies);
     } else if (g.delta.x !== 0 || g.delta.y !== 0) {
-      await apply(`Move ${label}`, moveChanges(page, picks, Object.fromEntries(g.ids.map((id) => [id, g.delta]))));
+      const moves = Object.fromEntries(g.ids.map((id) => [id, g.delta]));
+      await run(`Move ${label}`, (p, picks) => moveChanges(p, picks, moves));
     }
     // Kept until the canvas has the change, so nothing jumps back in between.
     setPreview(EMPTY);
-  }, [page, picks, apply, select, newId]);
+  }, [page, run, select, newId]);
 
   const cancel = useCallback(() => {
     gesture.current = null;

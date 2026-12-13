@@ -13,6 +13,10 @@ export const CLIPBOARD_TYPE = 'ava-canvas/1';
 /** What a paste puts down: the copied items as a page of their own, and which of them were selected. */
 export type Copied = { page: Page; ids: string[] };
 
+/** Clipboard text longer than this, or holding more items, is not read (a canvas keeps 400 frames at most). */
+const MAX_TEXT = 2_000_000;
+const MAX_ITEMS = 400;
+
 /** How far a paste on the page it was copied from lands from the original. */
 export const PASTE_OFFSET = 40;
 
@@ -85,6 +89,7 @@ function listOf<T>(value: unknown, read: (v: unknown) => T | null): T[] | null {
 
 /** The items of clipboard text AVA's canvas wrote; null for any other text. */
 export function readItems(text: string): Copied | null {
+  if (text.length > MAX_TEXT) return null;
   let data: unknown;
   try {
     data = JSON.parse(text);
@@ -93,6 +98,8 @@ export function readItems(text: string): Copied | null {
   }
   if (!isObject(data) || data.type !== CLIPBOARD_TYPE || !isObject(data.page) || !Array.isArray(data.ids)) return null;
   const p = data.page;
+  const count = [p.sections, p.frames, p.images].reduce<number>((n, l) => n + (Array.isArray(l) ? l.length : 0), 0);
+  if (count > MAX_ITEMS) return null;
   const sections = listOf(p.sections, sectionOf);
   const frames = listOf(p.frames, frameOf);
   const images = listOf(p.images, imageOf);

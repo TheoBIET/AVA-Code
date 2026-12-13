@@ -136,16 +136,22 @@ function sectionUnder(sections: Section[], at: Point): Section | null {
 /**
  * The batch that moves each of `moves`' items by its offset, with what goes along (`movingIds`). A frame or an image
  * that does not move with its section joins the section its middle lands in, or leaves it for none; a picked frame
- * that leaves its section is unpicked first (Rust refuses a pick outside its section).
+ * that leaves its section is unpicked first (Rust refuses a pick outside its section). Without `rehome` (align and
+ * distribute), sections stay as they are. Positions are whole pixels.
  */
-export function moveChanges(page: Page, picks: Record<string, string>, moves: Record<string, Point>): Change[] {
+export function moveChanges(
+  page: Page,
+  picks: Record<string, string>,
+  moves: Record<string, Point>,
+  { rehome = true }: { rehome?: boolean } = {},
+): Change[] {
   const delta = new Map<string, Point>();
   for (const [id, by] of Object.entries(moves)) {
     for (const moved of movingIds(page, [id])) if (!delta.has(moved)) delta.set(moved, by);
   }
   const at = <T extends Rect & { id: string }>(item: T): T => {
     const by = delta.get(item.id);
-    return by ? { ...item, x: item.x + by.x, y: item.y + by.y } : item;
+    return by ? { ...item, x: Math.round(item.x + by.x), y: Math.round(item.y + by.y) } : item;
   };
   const sections = page.sections.map(at);
   const movedSections = new Set(page.sections.filter((s) => delta.has(s.id)).map((s) => s.id));
@@ -154,15 +160,16 @@ export function moveChanges(page: Page, picks: Record<string, string>, moves: Re
   const changes: Change[] = [];
   /** The section patch of an item dropped at `rect`, if it changes. */
   const settle = (id: string, current: string | undefined, rect: Rect): { section?: string | null } => {
-    if (current !== undefined && movedSections.has(current)) return {};
+    if (!rehome || (current !== undefined && movedSections.has(current))) return {};
     const target = sectionUnder(sections, centre(rect))?.id;
     if (target === current) return {};
     if (current !== undefined && picks[current] === id) unpick.push({ op: 'setPick', section: current, frame: null });
     return { section: target ?? null };
   };
   for (const s of page.sections) {
-    const by = delta.get(s.id);
-    if (by) changes.push({ op: 'updateSection', id: s.id, set: { x: s.x + by.x, y: s.y + by.y } });
+    if (!delta.has(s.id)) continue;
+    const moved = at(s);
+    changes.push({ op: 'updateSection', id: s.id, set: { x: moved.x, y: moved.y } });
   }
   for (const f of page.frames) {
     const by = delta.get(f.id);
@@ -198,7 +205,9 @@ function movesTo(units: { id: string; rect: Rect }[], to: Record<string, Point>)
   const moves: Record<string, Point> = {};
   for (const { id, rect } of units) {
     const p = to[id];
-    if (p && (p.x !== rect.x || p.y !== rect.y)) moves[id] = { x: p.x - rect.x, y: p.y - rect.y };
+    if (!p) continue;
+    const at = { x: Math.round(p.x), y: Math.round(p.y) };
+    if (at.x !== rect.x || at.y !== rect.y) moves[id] = { x: at.x - rect.x, y: at.y - rect.y };
   }
   return moves;
 }
@@ -207,14 +216,14 @@ function movesTo(units: { id: string; rect: Rect }[], to: Record<string, Point>)
 export function alignChanges(page: Page, picks: Record<string, string>, ids: string[], edge: AlignEdge): Change[] {
   const units = unitsOf(page, ids);
   if (units.length < 2) return [];
-  return moveChanges(page, picks, movesTo(units, align(units, edge)));
+  return moveChanges(page, picks, movesTo(units, align(units, edge)), { rehome: false });
 }
 
 /** Equal gaps between the selection's items along `axis`; nothing for fewer than three. */
 export function distributeChanges(page: Page, picks: Record<string, string>, ids: string[], axis: 'x' | 'y'): Change[] {
   const units = unitsOf(page, ids);
   if (units.length < 3) return [];
-  return moveChanges(page, picks, movesTo(units, distribute(units, axis)));
+  return moveChanges(page, picks, movesTo(units, distribute(units, axis)), { rehome: false });
 }
 
 /** What a drag snaps to: the visible items that do not move. */
@@ -291,8 +300,25 @@ function clampAxis(start: number, size: number, side: 0 | 0.5 | 1, min: number, 
 }
 
 /**
+ * A resize handle's pointer kept on its side of the opposite edge (at least `min` away), so the box stops at its
+ * smallest instead of flipping over.
+ */
+export function keepUnflipped(from: Rect, handle: Handle, pointer: Point, min = 1): Point {
+  let { x, y } = pointer;
+  if (handle.x === 1) x = Math.max(x, from.x + min);
+  else if (handle.x === 0) x = Math.min(x, from.x + from.width - min);
+  if (handle.y === 1) y = Math.max(y, from.y + min);
+  else if (handle.y === 0) y = Math.min(y, from.y + from.height - min);
+  return { x, y };
+}
+
+/** The space a main keeps from its twin when it grows over it (the default pair's). */
+const TWIN_GAP = 80;
+
+/**
  * Each selected item's box once the selection's box `from` is resized to `to` by `handle`: scaled with it, a frame's
- * viewport kept within 200..4096 (sections and images within 1..20000). Twins keep their own viewport.
+ * viewport kept within 200..4096 (sections and images within 1..20000). Twins keep their own viewport; one the main
+ * now overlaps moves to its right.
  */
 export function resizePreview(page: Page, ids: string[], from: Rect, to: Rect, handle: Handle): Record<string, Rect> {
   const sx = from.width > 0 ? to.width / from.width : 1;
@@ -312,6 +338,11 @@ export function resizePreview(page: Page, ids: string[], from: Rect, to: Rect, h
     const [x, width] = clampAxis(scaled.x, scaled.width, handle.x, min, max);
     const [y, height] = clampAxis(scaled.y, scaled.height, handle.y, min, max);
     out[id] = { x, y, width, height };
+  }
+  for (const f of page.frames) {
+    const main = f.twinOf === undefined ? undefined : out[f.twinOf];
+    if (!main || out[f.id] || !intersects(main, f)) continue;
+    out[f.id] = { x: main.x + main.width + TWIN_GAP, y: f.y, width: f.width, height: f.height };
   }
   return out;
 }

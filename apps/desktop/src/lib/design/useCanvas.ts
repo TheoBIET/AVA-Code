@@ -97,9 +97,10 @@ export function useCanvas(projectId: string, copy?: unknown) {
     [],
   );
 
+  /** Applies a batch; the canvas the backend answered with, or null when it was refused. */
   const apply = useCallback(
-    async (label: string, changes: Change[]) =>
-      (await edit('The change was refused', (root) => api.designCanvasApply(projectId, root, label, changes))) !== null,
+    (label: string, changes: Change[]) =>
+      edit('The change was refused', (root) => api.designCanvasApply(projectId, root, label, changes)),
     [edit, projectId],
   );
   const undo = useCallback(

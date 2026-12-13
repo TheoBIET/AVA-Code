@@ -11,6 +11,7 @@ import {
   sectionChange,
   stepZoom,
 } from '@/lib/design/canvasView';
+import { EditQueue, type RunEdit } from '@/lib/design/editQueue';
 import { frameOrigin, frameSrc } from '@/lib/design/frameUrl';
 import {
   type Camera,
@@ -44,6 +45,7 @@ import type {
   Frame,
   ImageRef,
   NewFrame,
+  Page,
   PresetId,
   Section,
   ServerStatus,
@@ -110,7 +112,7 @@ export type CanvasProps = {
   config: DesignServerConfig | null;
   /** The view is on screen (its commands act only then). */
   visible: boolean;
-  apply: (label: string, changes: Change[]) => Promise<boolean>;
+  apply: (label: string, changes: Change[]) => Promise<CanvasState | null>;
   undo: () => void;
   redo: () => void;
   addFrame: (spec: NewFrame) => Promise<string[]>;
@@ -171,16 +173,28 @@ export function Canvas({
     [page, selection],
   );
   const select = useCallback((ids: string[]) => setSelection({ page: page?.id ?? '', ids }), [page?.id]);
+  // Edits one after another, each built from the newest canvas (the last answer may not be shown yet).
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const queue = useMemo(() => new EditQueue(apply, () => stateRef.current), [apply]);
+  const pageId = page?.id;
+  const run = useCallback<RunEdit>(
+    (label, build) =>
+      queue.run(label, (s) => {
+        const p = s.canvas.pages.find((x) => x.id === pageId) ?? s.canvas.pages[0];
+        return p ? build(p, s.canvas.picks) : [];
+      }),
+    [queue, pageId],
+  );
   const [sheet, setSheet] = useState(false);
   const closeSheet = useCallback(() => setSheet(false), []);
-  const input = useCanvasInput({ page, picks: canvas.picks, camera, selected, select, apply, newId });
+  const input = useCanvasInput({ page, camera, selected, select, run, newId });
   useCanvasCommands({
     visible,
     page,
-    picks: canvas.picks,
     selected,
     select,
-    apply,
+    run,
     undo,
     redo,
     canUndo: state.canUndo,
@@ -371,7 +385,9 @@ export function Canvas({
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     if (!d) {
-      if (input.busy()) input.move(e, local(e));
+      // No button down any more (the release was lost): the gesture ends where it was, unkept.
+      if (input.busy() && e.buttons === 0) input.cancel();
+      else if (input.busy()) input.move(e, local(e));
       else if (tool === 'move' && !space && e.buttons === 0) input.over(e.target);
       return;
     }
@@ -398,12 +414,11 @@ export function Canvas({
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     drag.current = null;
+    // Kept before the capture goes, so losing it does not cancel the gesture.
+    if (!d && input.busy()) void input.up();
     if (box.current?.hasPointerCapture(e.pointerId)) box.current.releasePointerCapture(e.pointerId);
     setDraft(null);
-    if (!d) {
-      if (input.busy()) void input.up();
-      return;
-    }
+    if (!d) return;
     if (d.kind === 'pan') setPanning(false);
     else void finishDraw(d, local(e));
   };
@@ -499,8 +514,8 @@ export function Canvas({
   const hovered =
     tool === 'move' && !mode && input.hover && !selected.includes(input.hover) ? shownById.get(input.hover) : null;
   const units = page ? new Set(selected.map((id) => groupOf(page, id)[0])).size : 0;
-  const runAlign = (changes: Change[], verb: string) => {
-    if (page && changes.length > 0) void apply(`${verb} ${itemsLabel(page, selected)}`, changes);
+  const runAlign = (verb: string, build: (p: Page, picks: Record<string, string>) => Change[]) => {
+    if (page) void run(`${verb} ${itemsLabel(page, selected)}`, build);
   };
   const shields = !interact || panning || space;
 
@@ -522,7 +537,10 @@ export function Canvas({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
-      onLostPointerCapture={() => drag.current && onPointerCancel()}
+      onLostPointerCapture={() => {
+        if (drag.current) onPointerCancel();
+        else if (input.busy()) input.cancel();
+      }}
       onPointerLeave={() => input.over(null)}
       onKeyDown={onKeyDown}
       onKeyUp={(e) => e.code === 'Space' && setSpace(false)}
@@ -597,8 +615,8 @@ export function Canvas({
               bounds={bounds}
               camera={camera}
               canDistribute={units >= 3}
-              onAlign={(edge) => runAlign(alignChanges(page, canvas.picks, selected, edge), 'Align')}
-              onDistribute={(axis) => runAlign(distributeChanges(page, canvas.picks, selected, axis), 'Distribute')}
+              onAlign={(edge) => runAlign('Align', (p, picks) => alignChanges(p, picks, selected, edge))}
+              onDistribute={(axis) => runAlign('Distribute', (p, picks) => distributeChanges(p, picks, selected, axis))}
             />
           )}
         </div>

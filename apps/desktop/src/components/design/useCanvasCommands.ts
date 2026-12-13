@@ -2,6 +2,7 @@ import { useRef } from 'react';
 
 import { type CommandId, useCommand } from '@/lib/commands';
 import { copyItems, pasteItems, readItems } from '@/lib/design/clipboard';
+import type { RunEdit } from '@/lib/design/editQueue';
 import type { Point } from '@/lib/design/geometry';
 import {
   copyChanges,
@@ -11,7 +12,7 @@ import {
   moveChanges,
   selectAllIds,
 } from '@/lib/design/selection';
-import type { Change, Page } from '@/lib/design/types';
+import type { Page } from '@/lib/design/types';
 
 const NUDGES = new Map<CommandId, Point>([
   ['design.nudgeLeft', { x: -1, y: 0 }],
@@ -40,16 +41,14 @@ export const EDIT_COMMANDS: CommandId[] = [
 /** The last copy, for when the system clipboard cannot be read back (a browser that asks first). */
 let lastCopy: string | null = null;
 
-const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-
 export type CanvasCommandsOptions = {
   /** The view is on screen (its commands act only then). */
   visible: boolean;
   page: Page | undefined;
-  picks: Record<string, string>;
   selected: string[];
   select: (ids: string[]) => void;
-  apply: (label: string, changes: Change[]) => Promise<boolean>;
+  /** Keeps an edit, built from the newest canvas once the edits before it are kept. */
+  run: RunEdit;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;
@@ -63,33 +62,11 @@ export type CanvasCommandsOptions = {
 /**
  * The canvas's editing keys: undo and redo, copy and paste (through the system clipboard, so a copy pastes into
  * another session's canvas), duplicate, delete, select all, the arrows' nudges and the shortcut sheet. Each is one
- * batch, so one undo step; nudges pressed while one is being kept add up into the next.
+ * batch, so one undo step, built from the newest canvas: two nudges in a row move 2 px, even before the first shows.
  */
 export function useCanvasCommands(o: CanvasCommandsOptions) {
   const latest = useRef(o);
   latest.current = o;
-  const nudge = useRef<{ busy: boolean; queued: Point }>({ busy: false, queued: { x: 0, y: 0 } });
-
-  const runNudges = async () => {
-    const n = nudge.current;
-    if (n.busy) return;
-    n.busy = true;
-    try {
-      while (n.queued.x !== 0 || n.queued.y !== 0) {
-        const by = n.queued;
-        n.queued = { x: 0, y: 0 };
-        const { page, picks, selected, apply } = latest.current;
-        if (!page || selected.length === 0) break;
-        const moves = Object.fromEntries(selected.map((id) => [id, by]));
-        await apply(`Move ${itemsLabel(page, selected)}`, moveChanges(page, picks, moves));
-        // The canvas shows the change before the next nudge reads it.
-        await nextFrame();
-      }
-    } finally {
-      n.queued = { x: 0, y: 0 };
-      n.busy = false;
-    }
-  };
 
   const paste = async (inPlace: boolean) => {
     let text = lastCopy;
@@ -98,29 +75,25 @@ export function useCanvasCommands(o: CanvasCommandsOptions) {
     } catch {
       // Not allowed to read it back: the last copy made here.
     }
-    const { page, apply, select, newId, onPasteOther } = latest.current;
-    if (!page || text === null) return;
+    const { run, select, newId, onPasteOther } = latest.current;
+    if (text === null) return;
     const copied = readItems(text);
     if (!copied) {
       onPasteOther?.(text);
       return;
     }
-    const pasted = pasteItems(page, copied, inPlace, newId);
-    if (pasted.changes.length === 0) return;
-    if (await apply(`Paste ${itemsLabel(copied.page, copied.ids)}`, pasted.changes)) select(pasted.ids);
+    let pasted: string[] = [];
+    const done = await run(`Paste ${itemsLabel(copied.page, copied.ids)}`, (page) => {
+      const out = pasteItems(page, copied, inPlace, newId);
+      pasted = out.ids;
+      return out.changes;
+    });
+    if (done) select(pasted);
   };
 
   useCommand(EDIT_COMMANDS, (id) => {
-    const { visible, page, selected, select, apply, newId } = latest.current;
+    const { visible, page, selected, select, run, newId } = latest.current;
     if (!visible) return;
-    const by = NUDGES.get(id);
-    if (by) {
-      if (selected.length === 0) return;
-      const n = nudge.current;
-      n.queued = { x: n.queued.x + by.x, y: n.queued.y + by.y };
-      void runNudges();
-      return;
-    }
     switch (id) {
       case 'design.undo':
         if (latest.current.canUndo) latest.current.undo();
@@ -144,16 +117,29 @@ export function useCanvasCommands(o: CanvasCommandsOptions) {
       return;
     }
     if (selected.length === 0) return;
-    const label = itemsLabel(page, selected);
-    if (id === 'design.copy') {
-      const text = copyItems(page, selected);
+    const ids = selected;
+    const label = itemsLabel(page, ids);
+    const by = NUDGES.get(id);
+    if (by) {
+      const moves = Object.fromEntries(ids.map((i) => [i, by]));
+      void run(`Move ${label}`, (p, picks) => moveChanges(p, picks, moves));
+    } else if (id === 'design.copy') {
+      const text = copyItems(page, ids);
       lastCopy = text;
       navigator.clipboard.writeText(text).catch(() => {});
     } else if (id === 'design.duplicate') {
-      const copy = copyChanges(page, selected, duplicateOffset(page, selected), newId);
-      void apply(`Duplicate ${label}`, copy.changes).then((ok) => ok && select(copy.ids));
+      let copies: string[] = [];
+      void run(`Duplicate ${label}`, (p) => {
+        const copy = copyChanges(p, ids, duplicateOffset(p, ids), newId);
+        copies = copy.ids;
+        return copy.changes;
+      }).then((done) => {
+        if (done) select(copies);
+      });
     } else if (id === 'design.delete') {
-      void apply(`Delete ${label}`, deleteChanges(page, selected)).then((ok) => ok && select([]));
+      void run(`Delete ${label}`, (p) => deleteChanges(p, ids)).then((done) => {
+        if (done) select([]);
+      });
     }
   });
 }

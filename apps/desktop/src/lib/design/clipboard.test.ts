@@ -70,6 +70,38 @@ describe('the canvas clipboard', () => {
     expect(copied?.page.frames.map((f) => f.id)).toEqual(['a', 'a-phone']);
   });
 
+  test('hostile clipboard data in a good shape: unknown fields dropped, bad numbers refused, size capped', () => {
+    const good = readItems(copyItems(page, ['b']));
+    if (!good) throw new Error('good');
+    const with_ = (frames: unknown[]) =>
+      JSON.stringify({ type: CLIPBOARD_TYPE, page: { ...good.page, frames }, ids: ['b'] });
+    const b = good.page.frames[0];
+    // Extra fields are not carried into the canvas.
+    const extra = readItems(with_([{ ...b, evil: '<script>', owners: ['x'], hidden: 'yes' }]));
+    expect(extra?.page.frames[0]).toEqual({
+      id: 'b',
+      name: 'b',
+      url: '/checkout',
+      x: 3200,
+      y: 0,
+      width: 1440,
+      height: 900,
+      z: 3,
+    });
+    // NaN does not survive JSON; a string or a null in its place is refused.
+    expect(readItems(with_([{ ...b, x: 'NaN' }]))).toBeNull();
+    expect(readItems(with_([{ ...b, width: null }]))).toBeNull();
+    // A twin of a frame that was not copied pastes as a main.
+    const orphan = readItems(with_([{ ...b, twinOf: 'nobody' }]));
+    if (!orphan) throw new Error('orphan');
+    const [pasted] = addedFrames(pasteChanges(page, orphan, false, ids()));
+    expect(pasted?.twinOf).toBeUndefined();
+    // Too many items, or too much text, is not read at all.
+    const many = Array.from({ length: 401 }, (_, i) => ({ ...b, id: `f${i}` }));
+    expect(readItems(with_(many))).toBeNull();
+    expect(readItems(`${with_([b])}${' '.repeat(2_000_001)}`)).toBeNull();
+  });
+
   test('readItems refuses other clipboard text', () => {
     expect(readItems('hello')).toBeNull();
     expect(readItems('{"type":"something/1"}')).toBeNull();
