@@ -31,6 +31,7 @@ export const FRAME_SANDBOX = [
   'allow-modals',
   'allow-downloads',
   'allow-pointer-lock',
+  'allow-storage-access-by-user-activation',
 ].join(' ');
 
 /**

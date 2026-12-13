@@ -629,6 +629,21 @@ pub(crate) fn listening_under(folder: &Path) -> Vec<u16> {
     ports_under(&scan_ports(), folder)
 }
 
+/// The working folders of the processes listening on `port` right now (those that could be read).
+pub(crate) fn listener_cwds(port: u16) -> Vec<String> {
+    scan_ports()
+        .into_iter()
+        .filter(|p| p.port == port)
+        .filter_map(|p| p.cwd)
+        .collect()
+}
+
+/// Whether a process started in `cwd` is positively another of your dev servers, not one of `folder`'s: it runs from
+/// a folder of yours, outside `folder`. Port forwarders (Docker, OrbStack, ssh) run from `/` or system folders.
+pub(crate) fn is_other_dev_server(cwd: &str, folder: &Path) -> bool {
+    is_users_folder(cwd) && !Path::new(cwd).starts_with(folder)
+}
+
 /// What listens on `port` right now, said for a person: the program, its pid and the folder it was started in.
 pub(crate) fn who_listens(port: u16) -> Option<String> {
     scan_ports().into_iter().find(|p| p.port == port).map(|p| describe(&p))

@@ -259,12 +259,23 @@ pub fn upstream_for(
         .or_else(|| listening.iter().min().map(|p| format!("http://localhost:{p}")))
 }
 
-/// Whether the server answering at `upstream` can be the folder's own: on this Mac, a process started under the folder
-/// must listen on its port (`listening`); another host, or a name AVA cannot tie to a process, is taken at its word.
-fn ours(upstream: &Upstream, listening: &[u16]) -> bool {
+/// Whether the server answering at `upstream` can be the folder's own. On this Mac, it is not only when a listener
+/// there positively is another of your dev servers (`cwds`: where the listeners were started): a port forwarder of
+/// Docker, OrbStack or colima runs from `/` or a system folder, and a listener whose folder is unknown is trusted.
+/// Another host, or a name AVA cannot tie to a process, is taken at its word.
+fn ours(upstream: &Upstream, cwds: &[String], folder: &Path) -> bool {
     let host = upstream.host.trim_start_matches('[').trim_end_matches(']');
-    let local = host.eq_ignore_ascii_case("localhost") || host == "::1" || host.starts_with("127.");
-    !local || listening.contains(&upstream.port)
+    let local = host.eq_ignore_ascii_case("localhost")
+        || host.to_ascii_lowercase().ends_with(".localhost")
+        || host == "::1"
+        || host == "::"
+        || host == "0.0.0.0"
+        || host.starts_with("127.");
+    if !local {
+        return true;
+    }
+    let under = cwds.iter().any(|c| Path::new(c).starts_with(folder));
+    under || !cwds.iter().any(|c| crate::status::is_other_dev_server(c, folder))
 }
 
 /// What a starting server says when its URL setting answers from another process: `who` names it when known, and
@@ -754,7 +765,7 @@ fn probe(app: &AppHandle, folder: &Path, generation: u64) {
         let mut foreign = None;
         let outcome = match url.as_deref().map(parse_upstream) {
             Some(Ok(upstream)) if reachable(&upstream) => {
-                if setting && !ours(&upstream, &crate::status::listening_under(folder)) {
+                if setting && !ours(&upstream, &crate::status::listener_cwds(upstream.port), folder) {
                     foreign = Some(upstream);
                     None
                 } else {
@@ -924,19 +935,29 @@ mod tests {
     }
 
     #[test]
-    fn a_fixed_url_is_a_folder_s_own_only_when_a_process_under_it_listens_there() {
-        // Two sessions, one URL setting: A's server holds 3000, B's came up on 3001.
+    fn a_fixed_url_is_foreign_only_when_another_dev_server_listens_there() {
+        let home = crate::agents::home();
+        let mine = home.join("ava/sessions/shop/a");
+        let other = home.join("ava/sessions/shop/b").to_string_lossy().into_owned();
+        let in_mine = home.join("ava/sessions/shop/a/apps/web").to_string_lossy().into_owned();
         let fixed = parse_upstream("http://localhost:3000").unwrap();
-        let (a, b) = ([3000, 24678], [3001]);
-        assert!(ours(&fixed, &a));
-        assert!(!ours(&fixed, &b));
-        // Nothing under the folder yet (its process has not started): not its own either.
-        assert!(!ours(&fixed, &[]));
-        // 127.0.0.1 and ::1 are this Mac too.
-        assert!(!ours(&parse_upstream("127.0.0.1:3000").unwrap(), &b));
-        assert!(!ours(&parse_upstream("http://[::1]:3000").unwrap(), &b));
-        // Another machine (or a name AVA cannot tie to a process) is taken at its word.
-        assert!(ours(&parse_upstream("http://myapp.test:3000").unwrap(), &b));
+        // This session's own server, another session's, a Docker forwarder (cwd `/`), an unknown one.
+        assert!(ours(&fixed, &[in_mine], &mine));
+        assert!(!ours(&fixed, &[other], &mine));
+        assert!(ours(&fixed, &["/".into()], &mine));
+        assert!(ours(&fixed, &[], &mine));
+        // The wildcard and `.localhost` hosts are this Mac too.
+        let other = [home.join("ava/sessions/shop/b").to_string_lossy().into_owned()];
+        assert!(!ours(&parse_upstream("0.0.0.0:3000").unwrap(), &other, &mine));
+        assert!(!ours(
+            &parse_upstream("http://app.localhost:3000").unwrap(),
+            &other,
+            &mine
+        ));
+        assert!(!ours(&parse_upstream("127.0.0.1:3000").unwrap(), &other, &mine));
+        assert!(!ours(&parse_upstream("http://[::1]:3000").unwrap(), &other, &mine));
+        // Another machine is taken at its word.
+        assert!(ours(&parse_upstream("http://myapp.test:3000").unwrap(), &other, &mine));
     }
 
     #[test]
