@@ -121,12 +121,10 @@ pub fn upstream_request(head: &Head, upstream: &Upstream, proxy_origin: &str) ->
     out
 }
 
-/// Whether the response is a page that gets AVA's script.
+/// Whether the response is a page that gets AVA's script: a plain 200 to a GET, as HTML, not compressed.
 pub fn should_inject(request: &Head, response: &Head) -> bool {
-    let code = status(response);
     method(request) == "GET"
-        && (200..300).contains(&code)
-        && code != 204
+        && status(response) == 200
         && response
             .get("content-type")
             .is_some_and(|t| t.trim().to_ascii_lowercase().starts_with("text/html"))
@@ -135,18 +133,25 @@ pub fn should_inject(request: &Head, response: &Head) -> bool {
             .is_none_or(|e| e.trim().is_empty() || e.trim().eq_ignore_ascii_case("identity"))
 }
 
-fn on_upstream(url: &str, upstream: &Upstream) -> bool {
-    let port = upstream.port;
-    [
-        upstream.origin(),
-        format!("http://localhost:{port}"),
-        format!("http://127.0.0.1:{port}"),
-    ]
-    .iter()
-    .any(|base| {
-        url.strip_prefix(base.as_str())
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
-    })
+/// The proxy URL for a `Location` that points at the dev server (any spelling of it), else `None`.
+fn on_upstream(url: &str, upstream: &Upstream, proxy_origin: &str) -> Option<String> {
+    let rest = if url.get(..2) == Some("//") {
+        &url[2..]
+    } else if url.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://")) {
+        &url[7..]
+    } else {
+        return None;
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(end);
+    let authority = authority.to_ascii_lowercase();
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) if !p.contains(']') => (h, p.parse::<u16>().ok()?),
+        _ => (authority.as_str(), 80),
+    };
+    let own = host == upstream.host.to_ascii_lowercase();
+    (port == upstream.port && (own || matches!(host, "localhost" | "127.0.0.1" | "[::1]")))
+        .then(|| format!("{proxy_origin}{path}"))
 }
 
 fn local_domain(attribute: &str) -> bool {
@@ -162,25 +167,56 @@ fn local_domain(attribute: &str) -> bool {
         )
 }
 
-/// The response as the frame should see it: it can be framed, its redirects and cookies stay on the proxy.
+/// A cookie the frame can keep. The frame sits inside AVA, a different site from the page it shows, so the browser
+/// treats it as a third-party context: cookies with `SameSite=Lax`, `Strict` or nothing are never sent, and a
+/// login-gated route would render logged out. So `SameSite` and `Secure` are dropped and `SameSite=None; Secure`
+/// appended; browsers accept that on `http://127.0.0.1`, a secure context. A `Domain` naming the dev server's own
+/// host is dropped too, so the cookie belongs to the proxy.
+fn frame_cookie(value: &str) -> String {
+    let mut parts: Vec<&str> = value
+        .split(';')
+        .map(str::trim)
+        .filter(|a| {
+            !local_domain(a)
+                && !a.eq_ignore_ascii_case("secure")
+                && !a.get(..9).is_some_and(|p| p.eq_ignore_ascii_case("samesite="))
+        })
+        .collect();
+    parts.extend(["SameSite=None", "Secure"]);
+    parts.join("; ")
+}
+
+/// The response as the frame should see it: it can be framed (no `X-Frame-Options`, no CSP, no cross-origin isolation
+/// headers), its redirects and cookies stay on the proxy, and the upstream's connection headers are dropped (the proxy
+/// closes after the body; a 101 keeps `Connection: Upgrade`). When `inject`, the body is rewritten, so it goes out
+/// chunked and uncached.
+///
+/// For the server (Task 6): when injecting, decode the upstream body (`ChunkedDecoder` if it was chunked, else read to
+/// the length or the close), feed each piece to `Injector::push`, send the result through `chunk`, then
+/// `Injector::finish` and `LAST_CHUNK`. When not injecting, pass the body through raw with its original framing
+/// (headers keep `Content-Length` or `Transfer-Encoding`). Bytes after `ChunkedDecoder::done()` are dropped.
 pub fn downstream_response(head: &Head, upstream: &Upstream, proxy_origin: &str, inject: bool) -> Head {
+    let switching = status(head) == 101;
     let mut out = Head {
         first: head.first.clone(),
         headers: Vec::new(),
     };
     for (name, value) in &head.headers {
-        let lower = name.to_ascii_lowercase();
-        match lower.as_str() {
-            "x-frame-options" | "content-security-policy" | "content-security-policy-report-only" => {}
-            "location" if on_upstream(value, upstream) => {
-                let rest = value.split_once("://").map_or("", |(_, r)| r);
-                let path = rest.find(['/', '?', '#']).map_or("", |i| &rest[i..]);
-                out.headers.push((name.clone(), format!("{proxy_origin}{path}")));
+        match name.to_ascii_lowercase().as_str() {
+            "x-frame-options"
+            | "content-security-policy"
+            | "content-security-policy-report-only"
+            | "cross-origin-opener-policy"
+            | "cross-origin-embedder-policy"
+            | "keep-alive"
+            | "proxy-connection" => {}
+            "connection" if !switching => {}
+            "location" => {
+                let rewritten = on_upstream(value, upstream, proxy_origin);
+                out.headers
+                    .push((name.clone(), rewritten.unwrap_or_else(|| value.clone())));
             }
-            "set-cookie" => {
-                let kept: Vec<&str> = value.split(';').filter(|a| !local_domain(a)).map(str::trim).collect();
-                out.headers.push((name.clone(), kept.join("; ")));
-            }
+            "set-cookie" => out.headers.push((name.clone(), frame_cookie(value))),
             _ => out.headers.push((name.clone(), value.clone())),
         }
     }
@@ -246,31 +282,83 @@ fn starts_with_ci(bytes: &[u8], marker: &[u8]) -> bool {
     bytes.len() >= marker.len() && bytes[..marker.len()].eq_ignore_ascii_case(marker)
 }
 
+/// Where the first `<name` tag starts, if `rest` begins with it: `Some(true)` for a whole tag name (the next byte is
+/// whitespace, `>` or `/`), `Some(false)` when more bytes could still complete it, `None` otherwise.
+fn tag_named(rest: &[u8], name: &[u8]) -> Option<bool> {
+    if rest.len() <= name.len() {
+        return name[..rest.len()].eq_ignore_ascii_case(rest).then_some(false);
+    }
+    if !starts_with_ci(rest, name) {
+        return None;
+    }
+    let next = rest[name.len()];
+    (next.is_ascii_whitespace() || next == b'>' || next == b'/').then_some(true)
+}
+
+/// The offset after the `>` that ends the tag at the start of `rest`; quoted attribute values may hold a `>`.
+fn tag_end(rest: &[u8]) -> Option<usize> {
+    let mut quote = None;
+    for (i, &b) in rest.iter().enumerate() {
+        match (quote, b) {
+            (Some(q), _) if b == q => quote = None,
+            (Some(_), _) => {}
+            (None, b'"' | b'\'') => quote = Some(b),
+            (None, b'>') => return Some(i + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn find_ci(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|w| w.eq_ignore_ascii_case(needle))
+}
+
+/// Looks for the place of the tag in the start of a page. It skips comments and the body of `<style>`, and ends a tag
+/// at the first `>` outside quotes. It reads the held bytes from the start each time, so how the page was cut into
+/// chunks never matters.
 fn scan(held: &[u8]) -> Scan {
-    const BEFORE: [&[u8]; 3] = [b"<script", b"<link", b"<body"];
     let mut from = 0;
     while let Some(lt) = held[from..].iter().position(|&b| b == b'<') {
         let at = from + lt;
         let rest = &held[at..];
-        if starts_with_ci(rest, b"<head") {
-            match rest.get(5) {
-                None => return Scan::Wait,
-                Some(b) if b.is_ascii_whitespace() || *b == b'>' || *b == b'/' => {
-                    return match rest.iter().position(|&b| b == b'>') {
-                        Some(end) => Scan::At(at + end + 1),
-                        None => Scan::Wait,
-                    };
-                }
-                Some(_) => {}
-            }
-        } else if BEFORE.iter().any(|m| starts_with_ci(rest, m)) {
-            return Scan::At(at);
-        } else if [&b"<head"[..], b"<script", b"<link", b"<body"]
-            .iter()
-            .any(|m| m.len() > rest.len() && starts_with_ci(m, rest))
-        {
-            // A marker may still be completed by the next bytes.
+        if rest.len() < 4 && b"<!--".starts_with(rest) {
             return Scan::Wait;
+        }
+        if rest.starts_with(b"<!--") {
+            match find_ci(&rest[4..], b"-->") {
+                Some(end) => from = at + 4 + end + 3,
+                None => return Scan::Wait,
+            }
+            continue;
+        }
+        match tag_named(rest, b"<head") {
+            Some(false) => return Scan::Wait,
+            Some(true) => {
+                return tag_end(rest).map_or(Scan::Wait, |end| Scan::At(at + end));
+            }
+            None => {}
+        }
+        match tag_named(rest, b"<style") {
+            Some(false) => return Scan::Wait,
+            Some(true) => {
+                let Some(end) = tag_end(rest) else { return Scan::Wait };
+                match find_ci(&rest[end..], b"</style") {
+                    Some(close) => from = at + end + close,
+                    None => return Scan::Wait,
+                }
+                continue;
+            }
+            None => {}
+        }
+        for name in [&b"<script"[..], b"<link", b"<body"] {
+            match tag_named(rest, name) {
+                Some(false) => return Scan::Wait,
+                Some(true) => return Scan::At(at),
+                None => {}
+            }
         }
         from = at + 1;
     }
@@ -512,7 +600,11 @@ mod tests {
             .collect();
         assert_eq!(
             cookies,
-            ["sid=1; Path=/", "b=2; HttpOnly", "c=3; Domain=example.com; Path=/"]
+            [
+                "sid=1; Path=/; SameSite=None; Secure",
+                "b=2; HttpOnly; SameSite=None; Secure",
+                "c=3; Domain=example.com; Path=/; SameSite=None; Secure"
+            ]
         );
     }
 
@@ -655,5 +747,105 @@ mod tests {
         assert_eq!(chunk(b"hello world!"), b"c\r\nhello world!\r\n");
         assert_eq!(chunk(b""), b"");
         assert_eq!(LAST_CHUNK, b"0\r\n\r\n");
+    }
+
+    #[test]
+    fn cookies_become_usable_in_a_cross_site_frame() {
+        let cookies = |values: &[&str]| -> Vec<String> {
+            let headers: Vec<(&str, &str)> = values.iter().map(|v| ("Set-Cookie", *v)).collect();
+            downstream_response(&head("HTTP/1.1 200 OK", &headers), &up(), PROXY, false)
+                .headers
+                .into_iter()
+                .map(|(_, v)| v)
+                .collect()
+        };
+        assert_eq!(
+            cookies(&["a=1; SameSite=Strict; Path=/; secure", "b=2; samesite=lax", "c=3"]),
+            [
+                "a=1; Path=/; SameSite=None; Secure",
+                "b=2; SameSite=None; Secure",
+                "c=3; SameSite=None; Secure"
+            ]
+        );
+    }
+
+    #[test]
+    fn injector_skips_comments_styles_and_quoted_attributes() {
+        let s = inject_all(&[b"<!doctype html><!-- <head> <script> --><head><title>x</title></head>"]);
+        assert!(s.contains(&format!("--><head>{AGENT_TAG}<title>")), "{s}");
+        let s = inject_all(&[b"<!doctype html><head data-x=\"a>b\" y='>'><title>x</title>"]);
+        assert!(s.contains(&format!("y='>'>{AGENT_TAG}<title>")), "{s}");
+        let s = inject_all(&[b"<!doctype html><link-card></link-card><head><title>x</title>"]);
+        assert!(s.contains(&format!("<head>{AGENT_TAG}<title>")), "{s}");
+        let s = inject_all(&[b"<!doctype html><style>a::before{content:'<head>'}</style><head>"]);
+        assert!(
+            s.contains(&format!("<head>{AGENT_TAG}")) && s.matches(AGENT_TAG).count() == 1,
+            "{s}"
+        );
+        assert!(s.find(AGENT_TAG).unwrap() > s.find("</style>").unwrap());
+    }
+
+    #[test]
+    fn injector_tricky_pages_survive_every_split() {
+        let pages = [
+            "<!doctype html><!-- <head> --><head data-x=\"a>b\"><title>x</title>",
+            "<!doctype html><link-card></link-card><HEAD><title>x</title>",
+            "<!doctype html><style>x{content:'<head>'}</style><head>",
+        ];
+        for page in pages {
+            let whole = inject_all(&[page.as_bytes()]);
+            assert_eq!(whole.matches(AGENT_TAG).count(), 1);
+            for at in 0..=page.len() {
+                let (a, b) = page.as_bytes().split_at(at);
+                assert_eq!(inject_all(&[a, b]), whole, "{page} split at {at}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_200_gets_the_tag() {
+        let get = head("GET / HTTP/1.1", &[]);
+        let html = |s: &str| head(s, &[("Content-Type", "text/html")]);
+        assert!(!should_inject(&get, &html("HTTP/1.1 206 Partial Content")));
+        assert!(!should_inject(&get, &html("HTTP/1.1 201 Created")));
+    }
+
+    #[test]
+    fn responses_drop_connection_and_isolation_headers() {
+        let res = head(
+            "HTTP/1.1 200 OK",
+            &[
+                ("Connection", "keep-alive"),
+                ("Keep-Alive", "timeout=5"),
+                ("Proxy-Connection", "keep-alive"),
+                ("Cross-Origin-Opener-Policy", "same-origin"),
+                ("Cross-Origin-Embedder-Policy", "require-corp"),
+                ("ETag", "x"),
+            ],
+        );
+        let out = downstream_response(&res, &up(), PROXY, false);
+        assert_eq!(out.headers, vec![("ETag".to_string(), "x".to_string())]);
+        let switching = head(
+            "HTTP/1.1 101 Switching Protocols",
+            &[("Connection", "Upgrade"), ("Upgrade", "websocket")],
+        );
+        let out = downstream_response(&switching, &up(), PROXY, false);
+        assert_eq!(out.get("connection"), Some("Upgrade"));
+    }
+
+    #[test]
+    fn redirects_match_other_spellings_of_the_dev_server() {
+        let loc = |v: &str| {
+            let res = head("HTTP/1.1 302 Found", &[("Location", v)]);
+            downstream_response(&res, &up(), PROXY, false)
+                .get("location")
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(loc("//localhost:5173/a"), "http://127.0.0.1:51000/a");
+        assert_eq!(loc("HTTP://LocalHost:5173/b"), "http://127.0.0.1:51000/b");
+        assert_eq!(loc("http://[::1]:5173/c"), "http://127.0.0.1:51000/c");
+        assert_eq!(loc("http://[::1]:9999/c"), "http://[::1]:9999/c");
+        assert_eq!(loc("https://localhost:5173/d"), "https://localhost:5173/d");
     }
 }
