@@ -5,7 +5,6 @@ import {
   ChatsIcon,
   CircleNotchIcon,
   CodeIcon,
-  SquareSplitHorizontalIcon,
   DeviceMobileIcon,
   EyeIcon,
   FileMagnifyingGlassIcon,
@@ -13,12 +12,14 @@ import {
   GitMergeIcon,
   GlobeIcon,
   MagnifyingGlassIcon,
+  PictureInPictureIcon,
   PlusIcon,
   PushPinIcon,
   PushPinSlashIcon,
   PuzzlePieceIcon,
-  SquareSplitVerticalIcon,
   SparkleIcon,
+  SquareSplitHorizontalIcon,
+  SquareSplitVerticalIcon,
   SquaresFourIcon,
   TerminalWindowIcon,
   XIcon,
@@ -51,6 +52,7 @@ import {
   type FileContent,
   type LineChange,
   type Project,
+  type ProjectSessions,
   api,
   errorMessage,
   logFailure,
@@ -65,11 +67,15 @@ import {
 } from '@/lib/appearance';
 import { BRAND_COLORS, DockerIcon } from '@/lib/brandIcons';
 import { browserHomePage } from '@/lib/browserNav';
+import { peek } from '@/lib/cache';
+import { addQuote, fenceLanguage, type Quote, quotedEditor, quoteMention, selectedLines } from '@/lib/chatQuote';
 import { openCodeActions, runSourceAction } from '@/lib/codeActions';
 import { runCommand, commandShortcut, useCommand } from '@/lib/commands';
 import { parseConflicts, resolveAll } from '@/lib/conflicts';
 import { goToConflict } from '@/lib/conflictView';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
+import { DICTATION_EVENT } from '@/lib/dictation';
+import { editorPath } from '@/lib/editorCommands';
 import { WORD_WRAP_KEY, editorConfigOf, indentationOf, useEditorConfig, useEditorOptions } from '@/lib/editorOptions';
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName, formatBytes } from '@/lib/format';
@@ -100,8 +106,17 @@ import {
   serveFile,
   simulatorOverview,
 } from '@/lib/native';
+import { native } from '@/lib/native';
 import { notify } from '@/lib/notify';
 import { keyLabel, modKey, FILE_MANAGER, MACHINE } from '@/lib/platform';
+import {
+  POPOUT_REQUEST,
+  type PopoutRequest,
+  type PopoutTab,
+  isPopoutRequest,
+  openPopout,
+  popoutLabel,
+} from '@/lib/popout';
 import { reportActivity } from '@/lib/presence';
 import { noteOpened } from '@/lib/recent';
 import { claudeLaunch, resumeArgs } from '@/lib/resume';
@@ -126,8 +141,9 @@ import { setEditTarget } from '@/lib/workspaceEdit';
 import { AgentMark } from './AgentMark';
 import { AvaPet } from './ava/AvaPet';
 import { type AgentTarget, BrowserPane } from './BrowserPane';
-import { ChatPane, stopChat } from './ChatPane';
+import { ChatPane, chatProcess, stopChat } from './ChatPane';
 import { CodeEditor } from './CodeEditor';
+import { DebugConsole } from './DebugConsole';
 import { DockerDashboard } from './DockerMonitor';
 import { FileIcon } from './FileExplorer';
 import { ChangesBody, MergeBody } from './GitViews';
@@ -138,8 +154,15 @@ import { ProviderIcon } from './ProviderIcon';
 import { SimulatorPane } from './SimulatorPane';
 import { SkeletonCode } from './Skeleton';
 import { StatusBarSlot } from './statusbar/StatusBar';
+import { SubagentsPanel } from './SubagentsPanel';
 import { type TabOption, Tabs } from './Tabs';
-import { TerminalPane, clearFocusedTerminal, findInFocusedTerminal, stopTerminal } from './TerminalPane';
+import {
+  TerminalPane,
+  clearFocusedTerminal,
+  findInFocusedTerminal,
+  stopTerminal,
+  terminalProcess,
+} from './TerminalPane';
 import { type PanelState, TerminalPanel } from './TerminalPanel';
 import { Button } from './ui';
 
@@ -426,6 +449,7 @@ export function CodeView({
       'splitRight',
       'splitDown',
       'sendToClaude',
+      'addToChat',
       'quickFix',
       'organizeImports',
       'fixAll',
@@ -524,6 +548,10 @@ export function CodeView({
           (ran) => !ran && notify.info(`No ${label}`, 'The language server has nothing to do in this file.'),
           (error: unknown) => notify.error('Couldn’t run the action', error),
         );
+        return;
+      }
+      if (id === 'addToChat') {
+        addToChat();
         return;
       }
       if (id === 'sendToClaude' && active && fileActive) {
@@ -642,6 +670,158 @@ export function CodeView({
     const mode = kind === 'claude' ? claudeMode : codexMode;
     editor.setInterface(tab.path, to, conversation, resumeArgs(kind, mode, '', conversation).args);
   }
+
+  // The agent tab used last (a chat, or an agent's terminal): "Add to chat" goes there.
+  const focusedTab = editor.groups[editor.focus]?.active ?? null;
+  const lastAgentTab = useRef<string | null>(null);
+  useEffect(() => {
+    const tab = tabs.find((t) => t.path === focusedTab);
+    if (tab && (tab.kind === 'chat' || tab.kind === 'terminal') && tab.agent) lastAgentTab.current = tab.path;
+  }, [focusedTab, tabs]);
+
+  /**
+   * "Add to chat" (⌥⌘L, the editor's menu): the selected lines, whole, to the agent used last among the tabs on
+   * screen. A chat gets a chip in its composer; an agent's terminal an `@path#L12-30` mention (Claude Code's, through
+   * its IDE link, when it is linked); with no agent open, a new chat starts with the quote.
+   */
+  function addToChat() {
+    if (!visible) return;
+    const view = quotedEditor();
+    const file = view && editorPath(view);
+    if (!view || !file) {
+      notify.info('Nothing to add', 'Select lines in a file first, then add them to the chat.');
+      return;
+    }
+    const doc = view.state.doc;
+    const { from, to } = view.state.selection.main;
+    const [first, last] = selectedLines(from, to, (pos) => doc.lineAt(pos));
+    const absolute = file.startsWith('/') ? file : `${root ?? ''}/${file}`;
+    const path = root && absolute.startsWith(`${root}/`) ? absolute.slice(root.length + 1) : absolute;
+    const quote: Quote = {
+      path,
+      from: first,
+      to: last,
+      language: fenceLanguage(path),
+      code: doc.sliceString(doc.line(first).from, doc.line(last).to),
+    };
+    const shown = new Set(editor.groups.flatMap((g) => g.paths));
+    const agents = tabs.filter((t) => (t.kind === 'chat' || t.kind === 'terminal') && t.agent && shown.has(t.path));
+    const onScreen = new Set(editor.groups.map((g) => g.active));
+    const target =
+      agents.find((t) => t.path === lastAgentTab.current) ??
+      agents.find((t) => onScreen.has(t.path)) ??
+      agents.find((t) => t.kind === 'chat') ??
+      agents[0];
+    if (!target) {
+      const kind = installedAgents.find((k) => CHAT_AGENTS.includes(k)) ?? null;
+      if (!kind) {
+        notify.info('No agent to talk to', 'Install Claude Code or Codex, then add the lines again.');
+        return;
+      }
+      const name = (root ?? '').split('/').pop() ?? '';
+      const chat = editor.openChat(`${AGENT_NAMES[kind]} · ${name}`, kind, root ?? null);
+      addQuote(chat.slice('chat:'.length), quote);
+      return;
+    }
+    editor.setActive(target.path);
+    if (target.kind === 'chat') {
+      addQuote(target.path.slice('chat:'.length), quote);
+      return;
+    }
+    const mention = `${quoteMention(quote)} `;
+    const typeIt = () => {
+      const pane = document.querySelector(`[data-tab-pane="${CSS.escape(target.path)}"]`);
+      const host = pane?.querySelector('.xterm')?.parentElement;
+      host?.dispatchEvent(new CustomEvent(DICTATION_EVENT, { detail: mention }));
+      pane?.querySelector<HTMLElement>('.xterm-helper-textarea')?.focus();
+    };
+    if (target.agent !== 'claude') {
+      typeIt();
+      return;
+    }
+    // Claude Code linked to AVA takes it as VS Code's ⌥⌘K would (lines from 0); else it is typed at its prompt.
+    void ideAtMention(absolute, first - 1, last - 1).then((told) => {
+      if (told === 0) typeIt();
+    });
+  }
+  /**
+   * A session's agents (its terminals and chats) or one terminal or chat in a window of their own, attached to the same
+   * processes; their tabs here show where they went. False when there is nothing to show there.
+   */
+  function popOut(request: PopoutRequest): boolean {
+    const live = (tab: EditorTab): PopoutTab | null => {
+      if (tab.kind !== 'terminal' && tab.kind !== 'chat') return null;
+      const process = tab.kind === 'chat' ? chatProcess(tab.path.slice('chat:'.length)) : terminalProcess(tab.path);
+      // In the app a pane attaches to a running process; the preview plays its recording again.
+      if (native && process === null) return null;
+      return {
+        path: tab.path,
+        kind: tab.kind,
+        title: tab.title ?? (tab.kind === 'chat' ? 'Chat' : 'Terminal'),
+        agent: tab.agent ?? null,
+        workspace: tab.workspace ?? project.path ?? null,
+        process,
+        conversation: tab.conversation ?? null,
+        member: tab.member ?? null,
+      };
+    };
+    const sessions = peek<ProjectSessions>(`sessions:${project.id}`)?.sessions ?? [];
+    if (request.tab) {
+      const tab = tabs.find((t) => t.path === request.tab);
+      const shown = tab ? live(tab) : null;
+      if (!tab || !shown) return false;
+      const session = sessions.find((s) => s.path === shown.workspace) ?? null;
+      void openPopout({
+        label: popoutLabel('tab', tab.path),
+        title: shown.title,
+        projectId: project.id,
+        session: session?.path ?? null,
+        branch: session?.branch ?? null,
+        agent: shown.agent,
+        tabs: [shown],
+      });
+      return true;
+    }
+    const folder = request.session ?? root ?? null;
+    if (!folder) return false;
+    const shown = tabs
+      .filter((t) => t.agent && (t.workspace ?? project.path) === folder)
+      .map(live)
+      .filter((t): t is PopoutTab => t !== null);
+    if (!shown.length) return false;
+    const session = sessions.find((s) => s.path === folder) ?? null;
+    void openPopout({
+      label: popoutLabel('session', folder),
+      title: session?.name ?? (folder === project.path ? project.name : baseName(folder)),
+      projectId: project.id,
+      session: session?.path ?? null,
+      branch: session?.branch ?? null,
+      agent: session?.agent ?? shown[0]?.agent ?? null,
+      tabs: shown,
+    });
+    return true;
+  }
+  const popOutRef = useRef(popOut);
+  popOutRef.current = popOut;
+  useEffect(() => {
+    const onRequest = (e: Event) => {
+      if (!(e instanceof CustomEvent) || !isPopoutRequest(e.detail) || e.detail.projectId !== project.id) return;
+      if (popOutRef.current(e.detail)) e.preventDefault();
+    };
+    window.addEventListener(POPOUT_REQUEST, onRequest);
+    return () => window.removeEventListener(POPOUT_REQUEST, onRequest);
+  }, [project.id]);
+  // ⌘⇧N: the focused agent tab's session in a window, else the current session's agents.
+  useCommand('popOutSession', () => {
+    const shown = tabs.find((t) => t.path === active);
+    const folder = shown?.agent ? (shown.workspace ?? project.path ?? null) : (root ?? null);
+    if (!popOut({ projectId: project.id, session: folder })) {
+      notify.info(
+        'Nothing to open in a window',
+        'Start an agent in this session: its terminal or chat can then have a window of its own.',
+      );
+    }
+  });
 
   /** What a new tab can be: the + menu, and the launcher of an empty group. */
   function newTabItems(): MenuItem[] {
@@ -774,8 +954,33 @@ export function CodeView({
               'separator' as const,
             ]
           : [];
+      const windowed =
+        tab.kind === 'chat' || tab.kind === 'terminal'
+          ? [
+              {
+                label: 'Open in new window',
+                icon: PictureInPictureIcon,
+                onSelect: () => {
+                  if (!popOut({ projectId: project.id, tab: path }))
+                    notify.info('Nothing to open in a window', 'This tab has no running process yet.');
+                },
+              },
+              ...(tab.agent
+                ? [
+                    {
+                      label: 'Open its session in new window',
+                      shortcut: commandShortcut('popOutSession'),
+                      onSelect: () =>
+                        void popOut({ projectId: project.id, session: tab.workspace ?? project.path ?? null }),
+                    },
+                  ]
+                : []),
+              'separator' as const,
+            ]
+          : [];
       return [
         ...switching,
+        ...windowed,
         { label: 'Close', onSelect: () => editor.close(path, at) },
         ...closing,
         pinning,
@@ -1253,6 +1458,7 @@ export function CodeView({
           return (
             <div
               key={tab.path}
+              data-tab-pane={tab.path}
               style={{ gridColumn: cell.column, gridRow: cell.top + 1 }}
               onMouseDownCapture={() => editor.focusGroup(at)}
               onFocusCapture={() => editor.focusGroup(at)}
@@ -1260,6 +1466,12 @@ export function CodeView({
               className={`relative min-h-0 min-w-0 flex-col overflow-hidden rounded-b-plate ${shown ? 'flex' : 'hidden'}`}
             >
               {at >= 0 && dropHint(at)}
+              {shown &&
+                (tab.kind === 'terminal' || tab.kind === 'chat') &&
+                tab.agent &&
+                CHAT_AGENTS.includes(tab.agent as AgentKind) && (
+                  <SubagentsPanel folder={tab.workspace ?? project.path ?? null} tab={tab.path} />
+                )}
               {pane}
             </div>
           );
@@ -1328,6 +1540,7 @@ export function CodeView({
           </span>
         </StatusBarSlot>
       )}
+      <DebugConsole visible={visible} />
       <TerminalPanel
         projectId={project.id}
         dir={null}

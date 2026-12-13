@@ -20,6 +20,24 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.10 (2026-12-13)
+
+### New
+
+- **A debugger in the Code tab**: breakpoints in the gutter (with conditions, hit counts and logpoints), a Debug view with `.vscode/launch.json` or ready-made configurations, stepping (F5, F10, F11, ⇧F11), the call stack, variables, watch expressions, a debug console and values on hover. Node (js-debug), Rust, C and C++ (CodeLLDB) and Python (debugpy), each installed the first time you need it.
+
+## 0.7.0-exp.9 (2026-12-13)
+
+### New
+
+- **Pop-out windows**: a session (its agents' terminals and chats) or a single terminal or chat opens in a window of its own (⌘⇧N, or the menus), on the same running process; the main window says where it went and can bring it back.
+- **Subagents**: a panel over each agent tab lists the subagents a Claude Code or Codex session launched, live: what they do, their state, tokens, duration and last steps, with their full transcript a click away; the session's row shows how many there are.
+- **Add to chat** (⌥⌘L, or the editor's new right-click menu): the selected lines go to the agent you used last, as a chip in a chat or an `@`-mention in Claude Code's terminal.
+- **Pull requests in AVA**: approve, request changes and merge (or add to the merge queue) from the pull request's header; paste a pull request link into ⌘K to open it.
+- **Automation templates**: dependency updates, issue triage, flaky tests, stale branches and a daily standup, ready to start from.
+- **Automations skip when there's nothing to do**: a cheap check before each scheduled run (new issues, outdated dependencies, CI failures, new commits, or your own command); a skipped run spends no tokens and says why.
+- **Dictation**: a live waveform, recordings of any length, and one-click setup of whisper.cpp and its model.
+
 ## 0.7.0-exp.8 (2026-12-13)
 
 ### Improved

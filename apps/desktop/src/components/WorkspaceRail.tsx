@@ -1,4 +1,4 @@
-import { FolderIcon, FolderMinusIcon, FolderOpenIcon } from '@getnothing/icons';
+import { FlowArrowIcon, FolderIcon, FolderMinusIcon, FolderOpenIcon } from '@getnothing/icons';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
@@ -12,6 +12,7 @@ import {
   type PullCi,
   type Service,
   type Session,
+  type SubagentCount,
   api,
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
@@ -26,6 +27,7 @@ import { reportActivity } from '@/lib/presence';
 import { clonedServices } from '@/lib/repos';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { sessionState } from '@/lib/sessionState';
+import { useSubagentCounts } from '@/lib/subagents';
 import { useMemberBot } from '@/lib/workforce';
 
 import { ActivityBadge } from './ActivityBadge';
@@ -136,6 +138,8 @@ export function WorkspaceRail({
   }, [load, project.id]);
 
   const current = project.workspace;
+  // How many subagents each session's agent launched, and how many run: a small count on its row.
+  const subagents = useSubagentCounts(data?.sessions.filter((s) => !s.missing).map((s) => s.path) ?? []);
   const states = useSessionStates();
   const activity = useActivity();
   const botOf = useMemberBot(project);
@@ -482,6 +486,7 @@ export function WorkspaceRail({
           .join(' · ')}
         status={status(session.path)}
         activity={activity.folder(session.path)}
+        subagents={subagents.get(session.path) ?? null}
         delegation={delegation}
         depth={depth}
         menu={() => {
@@ -530,6 +535,7 @@ function Item({
   menu,
   delegation = null,
   depth = 0,
+  subagents = null,
 }: {
   /**
    * The folders it stands for, where an agent's designs are drawn: a dot while one draws there. The project's folder
@@ -540,6 +546,8 @@ function Item({
   delegation?: Delegation | null;
   /** How deep it nests under its lead. */
   depth?: number;
+  /** The subagents its agent launched, and how many run. */
+  subagents?: SubagentCount | null;
   /** The repository it is on, in a project of several. */
   repo?: Repo | null;
   /** The pull request of its branch, with its checks. */
@@ -619,12 +627,27 @@ function Item({
   else if (pull?.pullState === 'open' && pull.state === 'failing') said = { word: 'CI failing', tone: 'text-danger' };
   else if (branchState?.merged) said = { word: 'Merged', tone: 'text-success' };
   else if (branchState?.title) said = { word: 'Stale', tone: 'text-faint' };
+  const subagentWords = subagents
+    ? `${subagents.total} subagent${subagents.total === 1 ? '' : 's'}${subagents.running ? `, ${subagents.running} running` : ''}`
+    : null;
   return (
     <SessionTile
       selected={selected}
       onSelect={onSelect}
       mark={mark}
       name={name}
+      extra={
+        subagents && (
+          <span
+            title={subagentWords ?? undefined}
+            aria-label={subagentWords ?? undefined}
+            className={`num flex shrink-0 items-center gap-0.5 text-[11px] ${subagents.running ? 'text-accent-text' : 'text-faint'}`}
+          >
+            <FlowArrowIcon className="size-3" />
+            {subagents.running || subagents.total}
+          </span>
+        )
+      }
       detail={
         <>
           {repo && (

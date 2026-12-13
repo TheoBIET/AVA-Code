@@ -90,6 +90,8 @@ pub enum RunStatus {
     Failed,
     TimedOut,
     Cancelled,
+    /// Its automation's precheck found nothing to do: no agent ran (prechecks.rs).
+    Skipped,
 }
 
 impl RunStatus {
@@ -106,6 +108,7 @@ impl RunStatus {
             Self::Failed => "failed",
             Self::TimedOut => "timed out",
             Self::Cancelled => "cancelled",
+            Self::Skipped => "skipped",
         }
     }
 }
@@ -241,6 +244,9 @@ pub struct Run {
     /// A side question (`/btw`) on the session at this path (aside.rs): its side panel shows it, run lists do not.
     #[serde(default)]
     pub aside: Option<String>,
+    /// A skipped run: how many skips in a row it stands for (the next skip updates it rather than add a run).
+    #[serde(default)]
+    pub skips: u32,
 }
 
 /// A run to start.
@@ -627,6 +633,88 @@ fn task_activity(app: &AppHandle, run: &Run, action: &str, from: Option<String>,
     }
 }
 
+/// An automation's start its precheck found nothing to do for.
+pub(crate) struct Skipped {
+    pub project_id: Option<String>,
+    pub automation_id: String,
+    pub task_id: Option<String>,
+    pub title: String,
+    pub agent: AgentKind,
+    /// Why, in a few words: "no new issue since Dec 12, 09:00".
+    pub reason: String,
+}
+
+/// Records the skip among the runs: no transcript, no task activity, no inbox item. Skips in a row of one automation
+/// stay one run, its count and reason brought up to date, so they never push the real runs out.
+pub(crate) fn add_skip(runs: &mut Vec<Run>, skipped: Skipped, at: u64) -> Run {
+    let last = runs
+        .iter_mut()
+        .rev()
+        .find(|r| r.automation_id.as_deref() == Some(skipped.automation_id.as_str()));
+    if let Some(last) = last.filter(|r| r.status == RunStatus::Skipped && r.task_id == skipped.task_id) {
+        last.skips = last.skips.max(1) + 1;
+        last.created_at = at;
+        last.ended_at = Some(at);
+        last.result = Some(skipped.reason);
+        last.agent = skipped.agent;
+        return last.clone();
+    }
+    let run = Run {
+        id: uuid::Uuid::new_v4().to_string(),
+        project_id: skipped.project_id,
+        automation_id: Some(skipped.automation_id),
+        task_id: skipped.task_id,
+        title: skipped.title.trim().chars().take(120).collect(),
+        agent: skipped.agent,
+        account: None,
+        model: None,
+        place: Place::default(),
+        cwd: None,
+        branch: None,
+        status: RunStatus::Skipped,
+        attempt: 0,
+        created_at: at,
+        started_at: None,
+        ended_at: Some(at),
+        prompt: String::new(),
+        result: Some(skipped.reason),
+        error: None,
+        cost_usd: None,
+        input_tokens: None,
+        output_tokens: None,
+        turns: None,
+        conversation: None,
+        member_id: None,
+        delegation_id: None,
+        review: false,
+        aside: None,
+        skips: 1,
+    };
+    runs.push(run.clone());
+    run
+}
+
+/// Records a skipped start of an automation and tells the page.
+pub(crate) fn skip(app: &AppHandle, skipped: Skipped) {
+    let store = app.state::<Store>();
+    let run = store.write(|d| {
+        let run = add_skip(&mut d.runs, skipped, now());
+        let dropped = overflow(&d.runs);
+        d.runs.retain(|r| !dropped.contains(&r.id));
+        Ok((run, dropped))
+    });
+    match run {
+        Ok((run, dropped)) => {
+            for id in dropped {
+                let _ = std::fs::remove_file(transcript_path(&store, &id));
+            }
+            let _ = app.emit(EVENT, &run);
+            let _ = app.emit(crate::automations::EVENT, ());
+        }
+        Err(e) => eprintln!("ava: could not record a skipped run: {e}"),
+    }
+}
+
 /// Starts a run: recorded as queued at once, carried out in a thread of its own.
 pub(crate) fn start(app: &AppHandle, new: NewRun) -> Result<Run> {
     if !matches!(new.spec.agent, AgentKind::Claude | AgentKind::Codex) {
@@ -673,6 +761,7 @@ pub(crate) fn start(app: &AppHandle, new: NewRun) -> Result<Run> {
         delegation_id: new.delegation_id,
         review: new.review,
         aside: None,
+        skips: 0,
     };
     let store = app.state::<Store>();
     let dropped = store.write(|d| {
@@ -1499,7 +1588,61 @@ mod tests {
             delegation_id: None,
             review: false,
             aside: None,
+            skips: 0,
         }
+    }
+
+    #[test]
+    fn skips_in_a_row_stay_one_run() {
+        let skipped = |reason: &str| Skipped {
+            project_id: Some("p".into()),
+            automation_id: "triage".into(),
+            task_id: None,
+            title: "Issue triage".into(),
+            agent: AgentKind::Claude,
+            reason: reason.into(),
+        };
+        let mut runs = vec![Run {
+            automation_id: Some("triage".into()),
+            ..run("real", Some("p"), RunStatus::Done)
+        }];
+        let first = add_skip(&mut runs, skipped("no new issue since Dec 12, 09:00"), 10);
+        assert_eq!(
+            (first.status, first.skips, first.result.as_deref()),
+            (RunStatus::Skipped, 1, Some("no new issue since Dec 12, 09:00"))
+        );
+        assert!(first.status.finished() && first.prompt.is_empty() && first.cost_usd.is_none());
+        let second = add_skip(&mut runs, skipped("no new issue since Dec 13, 09:00"), 20);
+        assert_eq!(runs.len(), 2, "the same run, brought up to date");
+        assert_eq!(
+            (second.id.as_str(), second.skips, second.created_at),
+            (first.id.as_str(), 2, 20)
+        );
+        assert_eq!(second.result.as_deref(), Some("no new issue since Dec 13, 09:00"));
+        // Another automation's skip, or a real run between, starts a new one.
+        let other = add_skip(
+            &mut runs,
+            Skipped {
+                automation_id: "deps".into(),
+                ..skipped("dependencies up to date (pnpm)")
+            },
+            30,
+        );
+        assert_ne!(other.id, first.id);
+        runs.push(Run {
+            automation_id: Some("triage".into()),
+            ..run("real-2", Some("p"), RunStatus::Done)
+        });
+        assert_eq!(add_skip(&mut runs, skipped("none"), 40).skips, 1);
+        assert_eq!(runs.len(), 5);
+        // As saved and read back, by this build and by an older file without the field.
+        let json = serde_json::to_value(&runs[2]).expect("json");
+        assert_eq!(json["status"], "skipped");
+        let old: Run = serde_json::from_value(serde_json::json!({
+            "id": "r", "title": "Old", "agent": "codex", "createdAt": 0, "status": "done"
+        }))
+        .expect("an old run");
+        assert_eq!(old.skips, 0);
     }
 
     #[test]

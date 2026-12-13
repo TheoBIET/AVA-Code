@@ -12,10 +12,12 @@ import {
   api,
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { commandShortcut } from '@/lib/commands';
 import { shortPath } from '@/lib/format';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 import { FILE_MANAGER } from '@/lib/platform';
+import { requestPopout } from '@/lib/popout';
 import { moveTabs } from '@/lib/useEditor';
 
 import { useMcpSharing, mcpLoad } from './McpSharing';
@@ -547,6 +549,12 @@ export function useSessionMenu(
           'separator' as const,
         ]
       : []),
+    {
+      label: 'Open in new window',
+      shortcut: commandShortcut('popOutSession'),
+      disabled: session.missing,
+      onSelect: () => void requestPopout({ projectId: project.id, session: session.path }),
+    },
     {
       label: 'Open in editor',
       disabled: session.missing,

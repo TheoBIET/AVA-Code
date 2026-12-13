@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "popout",
+  "description": "Permissions for the pop-out windows (a session or a chat on its own): its events, being dragged, links",
+  "windows": ["popout-*"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-focus",
+    "core:window:allow-internal-toggle-maximize",
+    "opener:default",
+    "core:webview:allow-set-webview-zoom"
+  ]
+}

@@ -41,6 +41,75 @@
     about 200 px wide, so the toolbar scrolls sideways there (folding the sidebar or a panel is the real fix, a feature);
     the phone twins' titles still truncate between about 15 and 35 % zoom (a 390 px frame is 60 to 140 px wide; the
     full name is in the row's tooltip and in Layers).
+- Add to chat, pull requests in AVA, dictation polish (2026-12-13).
+  **Add to chat** (`lib/chatQuote.ts`, `components/editorMenu.ts`): ⌥⌘L (`addToChat`; ⌘L stays VS Code's line
+  selection, keybindings.json can swap them) or the editor's own right-click menu (new: Add to chat, Mention in Claude
+  Code, Edit with AI, definition/references/rename, Cut/Copy/Paste; every `CodeEditor`, so files, diffs, commits and
+  read-only views) quotes the selected lines, whole, of the focused editor. CodeView sends it to the agent tab used last
+  among the tabs on screen: a chat gets a removable chip (`path L12-30`) in its composer and the message starts with
+  `` `path:L12-L30` `` plus the code fenced with its language (`withQuotes`); an agent's terminal gets `@path#L12-30`
+  (Claude Code through the IDE link's `at_mentioned`, as ⌥⌘K; typed at the prompt when no Claude is linked, and for
+  Codex); no agent tab opens a new chat with the quote. Quotes wait per chat id in a module store, so a chat opened for
+  them gets them on mount. Not yet: quoting from the chat's own side panel diff, or into Home's chat.
+  **Pull requests** (`pulls.rs`, `lib/pulls.ts`, `PullRequestDialog.tsx`): one GraphQL query (token from `gh auth
+  token` per call) reads the header (state, author, branches, size, review decision, latest reviews, requested
+  reviewers, merge methods, `mergeQueue` of the default branch, `isInMergeQueue`); Approve and Request changes (a
+  MarkdownEditor comment) run `gh pr review`, disabled with a reason on your own or a closed pull request; Merge is
+  "Squash and merge" (a method menu when several are allowed) or "Add to merge queue" (`gh pr merge` without a method,
+  which queues it) when the base has a queue; each returns the pull request read again and asks the CI loop to look.
+  Opened from ⌘K (a pasted `github.com/<o>/<r>/pull/<n>` link, any tail: "Open pull request #n", plus "Add <o>/<r> as
+  a project" when no project has the repository: a project of several repositories with it as a service), the task
+  modal's Pull request row (eye button) and the task card's menu. Untried against real GitHub: the merge queue path
+  (no repository with a queue at hand) and `gh pr merge` on a repository needing admin bypass.
+  **Dictation** (`lib/dictation.ts`, `lib/dictationChunks.ts`, `DictationIndicator.tsx`, `stt.rs`): a live waveform
+  in the pill while listening (an AnalyserNode on the recording's AudioContext, bars on a canvas in the danger token;
+  a still level bar under reduced motion). No time limit (there was none); a recording over 5 minutes is cut at the
+  quietest half second of the 20 s before each 5-minute mark and transcribed piece by piece ("part n of m"). When
+  whisper.cpp or the chosen model is missing, ⌘⇧D shows "Set up" instead of recording: `stt_setup_whisper` runs `brew
+  install whisper-cpp` headless (Homebrew's last line in the pill; "Homebrew is needed" without it), then the model
+  downloads with its progress; Settings › Dictation has the same "Set up dictation" row. The preview starts with
+  neither installed. Untried in the Tauri app: the real Homebrew install and the waveform in WKWebView.
+- Automation templates and prechecks (2026-12-13). **Templates** (`automation_templates.rs`, one Markdown file each
+  in `src-tauri/resources/automation-templates/`: a front matter of `key: value` lines, JSON when it reads as JSON,
+  then the prompt): Dependency updates (weekly, a session, full access, opens a PR), Issue triage (daily, tasks on the
+  board, GitHub left alone unless its step 4 is changed), Flaky tests (nightly, CI failures then repeated runs, a task
+  per flaky test), Stale branches and pull requests (weekly, one cleanup task), Daily standup (weekdays, board + git).
+  `automation_templates` serves them; a project's "New automation" opens on them (`AutomationDialog` `Templates`
+  step, "Start from scratch" last), a pick fills the form, nothing links the automation to its template afterwards.
+  The browser demo reads the same files (`import.meta.glob`, `parseTemplate` in `lib/automations.ts`). **Prechecks**
+  (`prechecks.rs`, `Automation::precheck`, `#[serde(default)]`): new GitHub issues (`gh issue list`), outdated
+  dependencies (pnpm/npm/Cargo/uv from the lockfiles), new CI failures (`gh run list`), new commits (after a fetch),
+  activity (commits or board changes), or a command (exit 0 work, 1 skip, its last line the reason; `AVA_SINCE`,
+  `AVA_SINCE_MS` in its env). "Since" is the last run of the automation that ended Done; the first run always runs.
+  Scheduled and board starts are prechecked in a thread (`automations::fire_checked`); by hand and CI fixes never.
+  A check that cannot tell lets the run go ahead. What it found fills `{{precheck}}`. Nothing to do: `runs::skip`
+  records a run with status `skipped` (reason in `result`, no transcript, no task activity, no inbox item); skips in a
+  row of one automation stay one run with a count (`Run::skips`), so they never push real runs out of the 40 kept.
+  Not yet: Home templates, bun/yarn/poetry for the outdated check, a precheck's own timeout setting.
+- Pop-out windows and subagents (2026-12-13). **Pop-out** (popout.rs, `lib/popout.ts`, `PopoutWindow.tsx`): a
+  session's agent tabs (its terminals and chats) or one terminal or chat tab open in a native window of its own, label
+  `popout-session-<hash of folder>` or `popout-tab-<hash>` (so the window plugin remembers its size and place), loading
+  `index.html?window=popout&id=<label>` (capability `capabilities/popout.json`). From the session's menu (sidebar), the
+  tab's menu, the chat's bar, the session panel's header and ⌘⇧N (`popOutSession`). The processes stay one:
+  `terminal_attach` swaps the PTY's output channel (Rust keeps the last 1 MiB to replay; a pane that attaches nudges
+  the PTY size so the agent redraws) and `chat_attach` the chat's event channel (its transcript replays). The main
+  window shows "Opened in another window" (Show window, Bring back) in place of the pane and does not resize the PTY
+  meanwhile; when the window closes (`popout-closed`, emitted on its Destroyed) the main pane attaches again. A
+  terminal now waits 15 s for a page to take it back before it counts as abandoned. Pop-outs close with the main
+  window; ⌘W closes one. Preview: a browser tab, spec in localStorage, a BroadcastChannel for close. Not tried yet in
+  the real Tauri app (only the preview, in WebKit). Not done: a pop-out whose tabs change after it opened (a new agent
+  tab in the session stays in the main window); plain shell terminals (no `workspace`) are not part of a session's
+  pop-out.
+  **Subagents** (subagents.rs, `lib/subagents.ts`, `SubagentsPanel.tsx`): the newest transcript of a folder (Claude
+  Code's `projects/<encoded folder>/*.jsonl` in every account, or Codex's newest rollout with that `cwd`). Claude Code
+  2.x writes each subagent to `<session>/subagents/agent-<id>.jsonl` with `agent-<id>.meta.json`; the parent's Agent
+  tool results (`completed` with totals, or `async_launched`) and `<task-notification>`s (status, tokens, tool uses,
+  duration) say how each ended; older versions' `isSidechain` lines in the parent are read too. Codex: rollouts whose
+  `session_meta.source.subagent.thread_spawn.parent_thread_id` is the parent, ended by `task_complete` /
+  `turn_aborted`. Running until it ends; silent 10 min without ending is "stopped". Files are read incrementally and
+  cached; a notify watcher on `projects/` and `sessions/` emits `subagents-changed`. A collapsible panel over each
+  agent tab and in the pop-out (state, type, tokens, tool calls, duration, last steps; a row opens the read-only
+  transcript) and a count on the session's list row in the sidebar. Preview data: `lib/sampleSubagents.ts`.
 - Sessions: side chats, goals, ports and databases of their own, and an MCP diet (2026-12-13).
   **Isolation** (isolation.rs): each session gets a slot (`Session::slot`, unique across projects) and a block of 20
   ports from 41000: `PORT`, `VITE_PORT`, then every other `*_PORT` of `.env.local`/`.env`/`.env.development`/
@@ -194,6 +263,37 @@
   to its member, or a task comment); j/k, d/f/r, Enter. `useInboxAlerts` in `App.tsx`: the Dock count
   (`set_badge_count`) and a macOS notification (`tauri-plugin-notification`, from Rust) for new items while AVA is
   behind; settings.json `inbox.notifications`, `inbox.dockBadge`. Coral count on Home in the sidebar and rail.
+- Code tab, "Switch from VS Code" tier 3: a debugger (DAP). `dap.rs` is the client: an adapter over stdio (CodeLLDB,
+  debugpy) or TCP (js-debug's `dapDebugServer`, a free port), `Content-Length` framing (`lsp::read_message`), requests
+  waiting for their response, events and sessions sent to the UI through the Channel of `dap_start`
+  (`loadedSource`/`module` dropped). The handshake runs in Rust (initialize, launch/attach sent, breakpoints and
+  default exception filters once `initialized`, configurationDone, then the launch's answer: debugpy answers late,
+  others early). Reverse requests: `runInTerminal` (run here, output to the console) and `startDebugging` (js-debug's
+  child, a new connection to the same port; a parent ends with its last child). Adapters run in their own process
+  group, killed on stop. `dap_config.rs`: launch.json (JSONC, compounds and other types noted), VS Code's variables
+  (`${workspaceFolder}`, `${file}` and its family, `${env:X}`, `${userHome}`; `${command:…}`/`${input:…}` refused with
+  a sentence), generated configs without one (Node / Python current file, `cargo metadata` bins and libs), CodeLLDB's
+  `cargo` built here with `--message-format=json` (`cargo_program`, `filter`), a `preLaunchTask` run only when the Run
+  view knows it (`npm: x` or a tasks.json label, `scripts::scripts`), else skipped with a console line; per-adapter
+  defaults (`pwa-node`, `internalConsole`, CodeLLDB `terminal: console` and `_adapterSettings.consoleMode: evaluate`,
+  the project's `.venv` python). Breakpoints: `Data::breakpoints` by project (path, line, condition, hitCondition,
+  logMessage, enabled), sent to live sessions on change. `dap_adapters.rs`: js-debug's tarball and CodeLLDB's vsix
+  from their latest GitHub release (sha256 `digest` checked; `lsp_servers::latest_release`), debugpy by pip in
+  `servers/debugpy` (a venv). UI: `lib/debug.ts` (state: sessions, threads, frames, focus, scopes, variables cache,
+  watches in localStorage, console; `inDebugMode`/`debugState` context keys via `setGlobalContext`),
+  `lib/debugEditor.ts` (breakpoint gutter left of the numbers: click toggles, right-click opens an inline editor
+  for condition / hit count / log message; markers: dot, barred dot, diamond, grey off, hollow unbound; the stopped
+  line amber; hover evaluates when paused; lines moved by edits saved after 600 ms), `components/DebugPanel.tsx` (the
+  explorer's Debug view: config picker, Install for a missing adapter, toolbar, Variables with set value on
+  double-click, Watch, Call stack, Breakpoints), `components/DebugConsole.tsx` (under the editor, ⇧⌘Y; evaluate with
+  history). Keys: F5 start/continue, ⇧F5 stop, ⇧⌘F5 restart, F10/F11/⇧F11, F6 pause, F9 breakpoint; VS Code's ids
+  mapped. Verified for real on this Mac (ignored tests, `AVA_DAP_SERVERS=<servers dir> cargo test dap:: --
+  --include-ignored`): js-debug 1.151 with node 26 (child session, stop, variables, evaluate, output, end) and CodeLLDB
+  1.12.3 on a `rustc -g` binary. Browser demo: `lib/sampleDebug.ts` (Halden's "Checkout: replay a payment", paused
+  in pay.ts). Not done: debugpy tried for real, frames outside the project opened (`source` request for
+  `sourceReference`), function/data/exception breakpoint UI, attach pickers (`${command:pickProcess}`), compounds,
+  a background `preLaunchTask` (it would block until it exits), debugging a test from the Tests view, multiple runs at
+  once.
 - Code tab, "Switch from VS Code" tier 1, git (second share). **Gutter** (`lib/gitGutter.ts`, `lib/hunks.ts`): change
   bars against the index; a click opens a peek under the change (old and new lines, Stage, Revert, previous/next,
   Escape), ⌥F5 / ⇧⌥F5 move between changes (the peek too; a diff tab's chunks otherwise). Staging part of a file:

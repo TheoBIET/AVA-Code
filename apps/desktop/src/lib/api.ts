@@ -114,6 +114,56 @@ export type TestTarget = { file: string | null; name: string | null; exact: bool
 
 export type TestRunOutput = { code: number | null; output: string; report: string | null; stopped: boolean };
 
+/** A breakpoint: a line of a file (from the project's folder), maybe with a condition, a hit count or a log message. */
+export type Breakpoint = {
+  path: string;
+  line: number;
+  condition?: string | null;
+  hitCondition?: string | null;
+  logMessage?: string | null;
+  enabled: boolean;
+};
+
+export type DebugAdapterId = 'node' | 'lldb' | 'python';
+
+/** A way to start debugging, from launch.json or made by AVA; `config` as written, its variables not filled. */
+export type DebugConfig = {
+  name: string;
+  type: string;
+  request: string;
+  adapter: DebugAdapterId | null;
+  source: 'launch.json' | 'generated';
+  config: Record<string, unknown>;
+};
+
+export type DebugConfigurations = { configs: DebugConfig[]; notes: string[]; launchJson: boolean };
+
+export type DebugAdapterStatus = {
+  id: DebugAdapterId;
+  name: string;
+  installed: boolean;
+  plan: { how: string; blocked: string | null };
+};
+
+/** What a debug session says: it started (`session`), the adapter's capabilities, a DAP event, breakpoints taken, it ended. */
+export type DapMessage =
+  | { kind: 'session'; session: string; parent: string | null; name: string; root: string; adapter: DebugAdapterId }
+  | { kind: 'capabilities'; session: string; capabilities: Record<string, unknown> }
+  | { kind: 'event'; session: string; event: string; body: Record<string, unknown> | null }
+  | {
+      kind: 'breakpoints';
+      session: string;
+      path: string;
+      breakpoints: {
+        line: number;
+        id: number | null;
+        verified: boolean;
+        actual: number | null;
+        message: string | null;
+      }[];
+    }
+  | { kind: 'ended'; session: string };
+
 /** An AVA as the 3D kit's parts (without the background): a bot's, the companion's. */
 export type { AvaLook };
 
@@ -910,6 +960,38 @@ export type PullCi = {
   fixes: { sha: string; at: number; auto: boolean }[];
 };
 
+/** A pull request in AVA (`pulls.rs`): its header, its reviews, and what merging it does. */
+export type PullView = {
+  url: string;
+  owner: string;
+  repo: string;
+  number: number;
+  title: string;
+  body: string;
+  state: 'open' | 'closed' | 'merged';
+  draft: boolean;
+  author: string;
+  authorAvatar: string | null;
+  createdAt: string | null;
+  head: string;
+  base: string;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
+  mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN' | string;
+  mergeState: string;
+  inMergeQueue: boolean;
+  /** Its base merges through a merge queue: merging adds it to the queue. */
+  mergeQueue: boolean;
+  mergeMethods: ('squash' | 'merge' | 'rebase')[];
+  viewer: string;
+  /** The signed-in account opened it: GitHub refuses its author's review. */
+  mine: boolean;
+  reviews: { author: string; state: string; submittedAt: string | null }[];
+  requested: string[];
+};
+
 /** What Fix it sends: the failing logs in a prompt, and the session on the branch when there is one. */
 export type CiFixPlan = { url: string; sha: string; prompt: string; folder: string | null };
 
@@ -1685,8 +1767,11 @@ export type WatchdogStatus = {
 };
 export type WatchdogAdmission = { ticket: number; queued: boolean };
 
-/** A headless run (runs.rs): queued for resources or a retry, running, then how it ended. */
-export type RunStatus = 'queued' | 'running' | 'done' | 'failed' | 'timedOut' | 'cancelled';
+/**
+ * A headless run (runs.rs): queued for resources or a retry, running, then how it ended; `skipped` when its
+ * automation's precheck found nothing to do (no agent ran).
+ */
+export type RunStatus = 'queued' | 'running' | 'done' | 'failed' | 'timedOut' | 'cancelled' | 'skipped';
 /** What a run may do without asking: read only, edit files in its folder, or run commands too. */
 export type RunAccess = 'readOnly' | 'edit' | 'full';
 /** Where a run works: the project's folder, a new session (worktree), the memory vault, the home folder. */
@@ -1748,6 +1833,8 @@ export type Run = {
   review?: boolean;
   /** A side question (`/btw`) on the session at this path. */
   aside?: string | null;
+  /** A skipped run: the skips in a row it stands for (its `result` says why the last one skipped). */
+  skips?: number;
 };
 
 /** A delegation's brief: what its child may change, must leave alone, must pass, and who hears how it went. */
@@ -1908,6 +1995,37 @@ export type AutomationTrigger =
   | { kind: 'ciFailed' }
   | { kind: 'manual' };
 
+/**
+ * What decides, before an agent starts, whether an automation has anything to do (prechecks.rs). Since the last run
+ * that went through; a run by hand is never prechecked.
+ */
+export type Precheck =
+  | { kind: 'none' }
+  | { kind: 'newIssues' }
+  | { kind: 'outdatedDeps' }
+  | { kind: 'ciFailures' }
+  | { kind: 'newCommits' }
+  /** New commits or board changes. */
+  | { kind: 'activity' }
+  /** Exit 0: work; 1: nothing to do (its last line says why). */
+  | { kind: 'command'; command: string };
+
+/** An automation to start from (automation_templates.rs): the dialog's fields, filled. */
+export type AutomationTemplate = {
+  id: string;
+  name: string;
+  summary: string;
+  trigger: AutomationTrigger;
+  precheck: Precheck;
+  place: RunPlace;
+  access: RunAccess;
+  effort: string | null;
+  timeoutMinutes: number | null;
+  retries: number;
+  /** Markdown, with `{{placeholders}}`. */
+  prompt: string;
+};
+
 export type AutomationRecord = {
   id: string;
   name: string;
@@ -1920,12 +2038,16 @@ export type AutomationRecord = {
   lastFired: number | null;
   /** `consolidation` for the memory's nightly consolidation. */
   builtin: string | null;
+  precheck: Precheck;
 };
 
 /** An automation as listed: when it runs next (null when off or not scheduled) and its last run. */
 export type Automation = AutomationRecord & { nextRun: number | null; lastRun: Run | null };
 
-export type AutomationInput = Pick<AutomationRecord, 'name' | 'projectId' | 'enabled' | 'trigger' | 'action'> & {
+export type AutomationInput = Pick<
+  AutomationRecord,
+  'name' | 'projectId' | 'enabled' | 'trigger' | 'action' | 'precheck'
+> & {
   /** Null makes one. */
   id: string | null;
 };
@@ -1959,6 +2081,40 @@ export type Annotation = {
   component: string | null;
   source: string | null;
 };
+
+/** What a session's agent launched to work beside it (subagents.rs), read from its transcript. */
+export type SubagentStatus = 'running' | 'done' | 'failed' | 'stopped';
+export type SubagentStep = {
+  kind: 'prompt' | 'text' | 'tool';
+  text: string;
+  /** The tool's name, for a tool call. */
+  tool: string | null;
+  at: string | null;
+};
+export type Subagent = {
+  /** Claude Code's agent id (or its launch's id), Codex's thread id. */
+  id: string;
+  description: string;
+  agentType: string | null;
+  model: string | null;
+  status: SubagentStatus;
+  /** Launched in the background, its agent going on meanwhile. */
+  background: boolean;
+  startedAt: string | null;
+  endedAt: string | null;
+  durationMs: number | null;
+  tokens: number | null;
+  toolUses: number | null;
+  /** Its last messages and tool calls, oldest first. */
+  last: SubagentStep[];
+};
+export type SessionSubagents = {
+  /** The agent whose newest conversation in the folder this is; null when there is none. */
+  agent: AgentKind | null;
+  conversation: string | null;
+  subagents: Subagent[];
+};
+export type SubagentCount = { folder: string; total: number; running: number };
 
 export type Backend = CloudflareBackend & {
   listProjects: () => Promise<Project[]>;
@@ -2032,6 +2188,8 @@ export type Backend = CloudflareBackend & {
   sttStatus: () => Promise<SpeechStatus>;
   /** Installs whisper.cpp with Homebrew, in Terminal. */
   sttInstall: () => Promise<void>;
+  /** Installs whisper.cpp with Homebrew here, without Terminal; `onLine` gets what Homebrew writes, line by line. */
+  sttSetupWhisper: (onLine: (line: string) => void) => Promise<void>;
   /** Downloads a speech model; `onProgress` gets [bytes done, bytes in all]. */
   sttDownload: (model: string, onProgress: (done: number, total: number) => void) => Promise<void>;
   /** The text said in a WAV recording (base64). */
@@ -2137,6 +2295,21 @@ export type Backend = CloudflareBackend & {
   limitFallbacks: (projectId: string | null, agent: AgentKind, account: string | null) => Promise<LimitFallback[]>;
   /** The prompt for the agent that takes over in `folder`: the task, the changes so far, the last message. */
   limitHandover: (projectId: string, folder: string, taskId: string | null, from: AgentKind) => Promise<string>;
+  /** The subagents the newest conversation in `folder` launched (Claude Code's or Codex's). */
+  sessionSubagents: (folder: string) => Promise<SessionSubagents>;
+  /** How many subagents each folder's conversation launched, and how many run: for the sidebar. */
+  subagentCounts: (folders: string[]) => Promise<SubagentCount[]>;
+  /** A subagent's whole transcript, read-only. */
+  subagentTranscript: (folder: string, id: string) => Promise<SubagentStep[]>;
+  /** `subagents-changed` is sent when the folder's subagents change, until as many `unwatchSubagents`. */
+  watchSubagents: (folder: string) => Promise<void>;
+  unwatchSubagents: (folder: string) => Promise<void>;
+  /** Opens (or brings to the front) the pop-out window `label`, showing `spec` (lib/popout.ts). */
+  popoutOpen: (label: string, title: string, spec: unknown) => Promise<void>;
+  /** What the pop-out window `label` shows; null once it closed. */
+  popoutSpec: (label: string) => Promise<unknown>;
+  popoutClose: (label: string) => Promise<void>;
+  popoutFocus: (label: string) => Promise<void>;
   readNote: (projectId: string, vault: string, path: string) => Promise<string>;
   writeNote: (projectId: string, vault: string, path: string, text: string) => Promise<void>;
   /** Lays the whole vault out (a folder per project) and lists its notes, newest first. */
@@ -2286,6 +2459,26 @@ export type Backend = CloudflareBackend & {
     onOutput: (chunk: string) => void,
   ) => Promise<TestRunOutput>;
   testStop: (projectId: string, runnerId: string) => Promise<void>;
+  /** The Run and Debug view's configurations: launch.json's, or AVA's own for the open file and Cargo. */
+  dapConfigurations: (projectId: string, file: string | null) => Promise<DebugConfigurations>;
+  /** The debug adapters AVA knows, installed or not. */
+  dapAdapters: () => Promise<DebugAdapterStatus[]>;
+  /** Installs a debug adapter into AVA's servers folder, its steps to `onProgress`. */
+  dapInstall: (adapter: DebugAdapterId, onProgress: (step: string) => void) => Promise<void>;
+  /** Starts debugging; the sessions' messages go to `onMessage`. Resolves with the first session's id once it runs. */
+  dapStart: (
+    projectId: string,
+    config: Record<string, unknown>,
+    file: string | null,
+    onMessage: (message: DapMessage) => void,
+  ) => Promise<string>;
+  /** A DAP request to a session (`stackTrace`, `evaluate`…): its response's body. */
+  dapRequest: (session: string, command: string, args: Record<string, unknown>) => Promise<unknown>;
+  /** Stops the session and the ones around it, the program with them. */
+  dapStop: (session: string) => Promise<void>;
+  debugBreakpoints: (projectId: string) => Promise<Breakpoint[]>;
+  /** Saves a file's breakpoints (sent to the sessions running); the project's breakpoints back. */
+  debugSetBreakpoints: (projectId: string, path: string, breakpoints: Breakpoint[]) => Promise<Breakpoint[]>;
   /** settings.json changed: keep awake, quota tracking and agent accounts take its values. */
   syncSettings: () => Promise<void>;
   /** The font families installed on this Mac. */
@@ -2337,6 +2530,12 @@ export type Backend = CloudflareBackend & {
   ciRefresh: (url: string | null) => Promise<void>;
   /** Fix it: the prompt with the failing step's log, and the session on the branch. */
   ciFixPlan: (url: string) => Promise<CiFixPlan>;
+  /** A GitHub pull request, read now. */
+  pullView: (url: string) => Promise<PullView>;
+  /** Approves it or requests changes (a comment needed then); the pull request read again. */
+  pullReview: (url: string, verdict: 'approve' | 'requestChanges', body: string) => Promise<PullView>;
+  /** Merges it with `method`, or adds it to its merge queue when its base has one. */
+  pullMerge: (url: string, method: string) => Promise<PullView>;
   /** Fix it went to the agent's terminal: counted. */
   ciFixSent: (url: string, sha: string) => Promise<void>;
   /** Fix it without a terminal: a headless run on the pull request's branch. */
@@ -2445,6 +2644,7 @@ export type Backend = CloudflareBackend & {
   deleteAutomation: (id: string) => Promise<void>;
   /** Starts it now, whatever its trigger (on the task when given). */
   runAutomationNow: (id: string, taskId: string | null) => Promise<Run>;
+  automationTemplates: () => Promise<AutomationTemplate[]>;
   listeningPorts: () => Promise<Port[]>;
   /** The design canvas of the copy the Design view shows (`.ava/design/canvas.json`); a missing file is a blank one. */
   designCanvasOpen: (projectId: string) => Promise<CanvasState>;
@@ -2612,6 +2812,11 @@ const tauriBackend: Backend = {
   projectReleases: (projectId) => invoke('project_releases', { projectId }),
   sttStatus: () => invoke('stt_status'),
   sttInstall: () => invoke('stt_install'),
+  sttSetupWhisper: (onLine) => {
+    const channel = new Channel<string>();
+    channel.onmessage = onLine;
+    return invoke('stt_setup_whisper', { onLine: channel });
+  },
   sttDownload: (model, onProgress) => {
     const channel = new Channel<[number, number]>();
     channel.onmessage = ([done, total]) => onProgress(done, total);
@@ -2685,6 +2890,15 @@ const tauriBackend: Backend = {
   importClaudeMemories: (projectId, paths, remove) => invoke('import_claude_memories', { projectId, paths, remove }),
   limitFallbacks: (projectId, agent, account) => invoke('limit_fallbacks', { projectId, agent, account }),
   limitHandover: (projectId, folder, taskId, from) => invoke('limit_handover', { projectId, folder, taskId, from }),
+  sessionSubagents: (folder) => invoke('session_subagents', { folder }),
+  subagentCounts: (folders) => invoke('subagent_counts', { folders }),
+  subagentTranscript: (folder, id) => invoke('subagent_transcript', { folder, id }),
+  watchSubagents: (folder) => invoke('watch_subagents', { folder }),
+  unwatchSubagents: (folder) => invoke('unwatch_subagents', { folder }),
+  popoutOpen: (label, title, spec) => invoke('popout_open', { label, title, spec }),
+  popoutSpec: (label) => invoke('popout_spec', { label }),
+  popoutClose: (label) => invoke('popout_close', { label }),
+  popoutFocus: (label) => invoke('popout_focus', { label }),
   readNote: (projectId, vault, path) => invoke('read_note', { projectId, vault, path }),
   writeNote: (projectId, vault, path, text) => invoke('write_note', { projectId, vault, path, text }),
   vaultNotes: (vault) => invoke('vault_notes', { vault }),
@@ -2784,6 +2998,23 @@ const tauriBackend: Backend = {
     return invoke('test_run', { projectId, runnerId, targets, onOutput: channel });
   },
   testStop: (projectId, runnerId) => invoke('test_stop', { projectId, runnerId }),
+  dapConfigurations: (projectId, file) => invoke('dap_configurations', { projectId, file }),
+  dapAdapters: () => invoke('dap_adapters'),
+  dapInstall: (adapter, onProgress) => {
+    const channel = new Channel<string>();
+    channel.onmessage = onProgress;
+    return invoke('dap_install', { adapter, onProgress: channel });
+  },
+  dapStart: (projectId, config, file, onMessage) => {
+    const channel = new Channel<DapMessage>();
+    channel.onmessage = onMessage;
+    return invoke('dap_start', { projectId, config, file, onEvent: channel });
+  },
+  dapRequest: (session, command, args) => invoke('dap_request', { session, command, arguments: args }),
+  dapStop: (session) => invoke('dap_stop', { session }),
+  debugBreakpoints: (projectId) => invoke('debug_breakpoints', { projectId }),
+  debugSetBreakpoints: (projectId, path, breakpoints) =>
+    invoke('debug_set_breakpoints', { projectId, path, breakpoints }),
   syncSettings: () => invoke('sync_settings'),
   listFonts: () => invoke('list_fonts'),
   reduceTransparency: () => invoke('reduce_transparency'),
@@ -2812,6 +3043,9 @@ const tauriBackend: Backend = {
   inboxAlert: (count, title, body) => invoke('inbox_alert', { count, title, body }),
   ciStatus: () => invoke('ci_status'),
   ciRefresh: (url) => invoke('ci_refresh', { url }),
+  pullView: (url) => invoke('pull_view', { url }),
+  pullReview: (url, verdict, body) => invoke('pull_review', { url, verdict, body }),
+  pullMerge: (url, method) => invoke('pull_merge', { url, method }),
   ciFixPlan: (url) => invoke('ci_fix_plan', { url }),
   ciFixSent: (url, sha) => invoke('ci_fix_sent', { url, sha }),
   ciFixRun: (url, prompt) => invoke('ci_fix_run', { url, prompt }),
@@ -2885,6 +3119,7 @@ const tauriBackend: Backend = {
   setAutomationEnabled: (id, enabled) => invoke('set_automation_enabled', { id, enabled }),
   deleteAutomation: (id) => invoke('delete_automation', { id }),
   runAutomationNow: (id, taskId) => invoke('run_automation_now', { id, taskId }),
+  automationTemplates: () => invoke('automation_templates'),
   stopAgentProcess: (pid) => invoke('stop_agent_process', { pid }),
   listeningPorts: () => invoke('listening_ports'),
   designCanvasOpen: (projectId) => invoke('design_canvas_open', { projectId }),

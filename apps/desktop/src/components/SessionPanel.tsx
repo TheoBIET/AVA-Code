@@ -3,6 +3,7 @@ import {
   CopyIcon,
   DatabaseIcon,
   GitBranchIcon,
+  PictureInPictureIcon,
   TargetIcon,
   TreeStructureIcon,
   XIcon,
@@ -28,6 +29,7 @@ import { keep, peek } from '@/lib/cache';
 import { baseName, formatAgo } from '@/lib/format';
 import { native } from '@/lib/native';
 import { notify } from '@/lib/notify';
+import { requestPopout } from '@/lib/popout';
 
 import { AgentMark } from './AgentMark';
 import { MarkdownEditor } from './MarkdownEditor';
@@ -145,6 +147,12 @@ function SessionPanel({
             </span>
           )}
         </div>
+        <IconButton
+          label="Open the session in a new window"
+          onClick={() => requestPopout({ projectId: project.id, session: path }) && onClose()}
+        >
+          <PictureInPictureIcon className="size-4" />
+        </IconButton>
         <IconButton label="Close" onClick={onClose}>
           <XIcon className="size-4" />
         </IconButton>

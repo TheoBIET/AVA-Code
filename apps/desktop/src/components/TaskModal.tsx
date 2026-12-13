@@ -5,6 +5,7 @@ import {
   CalendarDotsIcon,
   CaretRightIcon,
   CubeIcon,
+  EyeIcon,
   GitBranchIcon,
   GitPullRequestIcon,
   PlusIcon,
@@ -32,6 +33,7 @@ import { keep, peek } from '@/lib/cache';
 import { mergeReady, pullOfTask, usePulls } from '@/lib/ci';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
+import { openPull, parsePullUrl } from '@/lib/pulls';
 import { refreshShared, useClaim, useReadOnly, useSharedContext } from '@/lib/shared';
 import {
   PRIORITIES,
@@ -101,6 +103,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
   }, [project.id]);
   const versions = [...new Set([...versionsOf(project.tasks), ...published])];
   const pull = pullOfTask(usePulls(), task);
+  const reviewable = task.pullRequest ? parsePullUrl(task.pullRequest) : null;
 
   const save = (changes: Partial<TaskFields>, target: Task = task) =>
     actions.updateTask(project.id, target.id, { ...taskFields(target), ...changes });
@@ -398,6 +401,15 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 readOnly={readOnly}
                 onSave={(pullRequest) => save({ pullRequest })}
               />
+              {reviewable && (
+                <IconButton
+                  label={`Review #${reviewable.number} in AVA: approve, request changes, merge`}
+                  size="sm"
+                  onClick={() => openPull(reviewable.url, project.id)}
+                >
+                  <EyeIcon />
+                </IconButton>
+              )}
             </Property>
             {pull && <CiChecks pull={pull} ready={mergeReady(task, pull)} />}
             <Property label="Issue">

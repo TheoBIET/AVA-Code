@@ -1,6 +1,15 @@
 import { AGENT_NAMES } from '@ava/ui/types.ts';
 
-import type { AutomationTrigger, Run, RunSpec, RunStatus } from './api';
+import type {
+  AutomationTemplate,
+  AutomationTrigger,
+  Precheck,
+  Run,
+  RunAccess,
+  RunPlace,
+  RunSpec,
+  RunStatus,
+} from './api';
 import { formatDuration } from './format';
 import { STATUSES } from './tasks';
 
@@ -16,6 +25,7 @@ export const RUN_STATUS_LABELS: Record<RunStatus, string> = {
   failed: 'Failed',
   timedOut: 'Timed out',
   cancelled: 'Cancelled',
+  skipped: 'Skipped',
 };
 
 /** Its colour (a token), always shown with its word. */
@@ -26,6 +36,7 @@ export const RUN_STATUS_TONES: Record<RunStatus, string> = {
   failed: 'text-danger',
   timedOut: 'text-warning',
   cancelled: 'text-faint',
+  skipped: 'text-faint',
 };
 
 export const finished = (status: RunStatus) => status !== 'queued' && status !== 'running';
@@ -129,10 +140,11 @@ export function agentLabel(spec: Pick<RunSpec, 'agent' | 'model'>): string {
 }
 
 /** The placeholders a prompt can use, for the dialog's hints. */
-export const PLACEHOLDERS: { name: string; detail: string; task?: boolean; ci?: boolean }[] = [
+export const PLACEHOLDERS: { name: string; detail: string; task?: boolean; ci?: boolean; precheck?: boolean }[] = [
   { name: 'project.name', detail: 'The project' },
   { name: 'date', detail: 'Today, YYYY-MM-DD' },
   { name: 'vault', detail: 'The memory vault' },
+  { name: 'precheck', detail: 'What the precheck found: the new issues, the outdated packages…', precheck: true },
   { name: 'task.key', detail: 'The task’s key', task: true },
   { name: 'task.title', detail: 'Its title', task: true },
   { name: 'task.description', detail: 'Its description', task: true },
@@ -162,5 +174,148 @@ export function defaultSpec(home: boolean): RunSpec {
     maxTurns: null,
     maxBudgetUsd: null,
     fallback: false,
+  };
+}
+
+/** The prechecks the dialog offers; `project`: needs the project's folder and repository. */
+export const PRECHECKS: { kind: Precheck['kind']; label: string; detail: string; project: boolean }[] = [
+  { kind: 'none', label: 'Always run', detail: 'The agent starts every time.', project: false },
+  {
+    kind: 'newIssues',
+    label: 'New GitHub issues',
+    detail: 'Issues opened since the last run (gh issue list).',
+    project: true,
+  },
+  {
+    kind: 'outdatedDeps',
+    label: 'Outdated dependencies',
+    detail: 'Asks pnpm, npm, Cargo or uv, from the lockfiles in the project’s folder.',
+    project: true,
+  },
+  {
+    kind: 'ciFailures',
+    label: 'New CI failures',
+    detail: 'Workflow runs that failed since the last run (gh run list).',
+    project: true,
+  },
+  {
+    kind: 'newCommits',
+    label: 'New commits',
+    detail: 'Commits on any branch since the last run, after a fetch.',
+    project: true,
+  },
+  {
+    kind: 'activity',
+    label: 'New commits or board changes',
+    detail: 'Commits since the last run, or tasks made or changed on the board.',
+    project: true,
+  },
+  {
+    kind: 'command',
+    label: 'A command of yours',
+    detail: 'Runs in the project’s folder: exit 0 means work, 1 nothing to do; its last line says why.',
+    project: false,
+  },
+];
+
+/** The precheck of a kind, a command's text kept. */
+export function precheckOf(kind: Precheck['kind'], command: string): Precheck {
+  return kind === 'command' ? { kind, command } : { kind };
+}
+
+/** "Skips without new issues", for an automation's line; null when it always runs. */
+export function describePrecheck(precheck: Precheck | undefined): string | null {
+  switch (precheck?.kind ?? 'none') {
+    case 'none':
+      return null;
+    case 'newIssues':
+      return 'skips without new issues';
+    case 'outdatedDeps':
+      return 'skips when dependencies are up to date';
+    case 'ciFailures':
+      return 'skips without new CI failures';
+    case 'newCommits':
+      return 'skips without new commits';
+    case 'activity':
+      return 'skips when nothing moved';
+    case 'command':
+      return 'skips when your check says so';
+  }
+}
+
+/** "Skipped: nothing to do (no new issue since Dec 12, 09:00)". */
+export function skipReason(run: Pick<Run, 'result'>): string {
+  return run.result ? `nothing to do (${run.result})` : 'nothing to do';
+}
+
+const PLACES: RunPlace[] = ['project', 'session', 'vault', 'home'];
+const ACCESSES: RunAccess[] = ['readOnly', 'edit', 'full'];
+const TRIGGER_KINDS: AutomationTrigger['kind'][] = [
+  'daily',
+  'weekly',
+  'every',
+  'taskEnters',
+  'pullRequest',
+  'taskCreated',
+  'ciFailed',
+  'manual',
+];
+
+const kindOf = (value: unknown): unknown =>
+  typeof value === 'object' && value !== null && 'kind' in value ? value.kind : null;
+
+/** A trigger as a template file writes it (its fields trusted: the files are ours). */
+function isTrigger(value: unknown): value is AutomationTrigger {
+  return TRIGGER_KINDS.some((k) => k === kindOf(value));
+}
+
+function isPrecheck(value: unknown): value is Precheck {
+  return PRECHECKS.some((p) => p.kind === kindOf(value));
+}
+
+/**
+ * A template file of `src-tauri/resources/automation-templates` (automation_templates.rs `parse`, for the browser
+ * demo): a front matter of `key: value` lines, JSON when it reads as JSON, then the prompt.
+ */
+export function parseTemplate(id: string, text: string): AutomationTemplate | null {
+  const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text.replace(/\r\n/g, '\n'));
+  if (!match) return null;
+  const fields: Record<string, unknown> = { id };
+  for (const line of (match[1] ?? '').split('\n')) {
+    const at = line.indexOf(':');
+    if (at < 0) continue;
+    const value = line.slice(at + 1).trim();
+    let parsed: unknown = value;
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      // Text, as written.
+    }
+    fields[line.slice(0, at).trim()] = parsed;
+  }
+  const text_ = (key: string) => {
+    const value = fields[key];
+    return typeof value === 'string' ? value : null;
+  };
+  const number = (key: string) => {
+    const value = fields[key];
+    return typeof value === 'number' ? value : null;
+  };
+  const name = text_('name');
+  const trigger = fields.trigger;
+  if (!name || !isTrigger(trigger)) return null;
+  const precheck = fields.precheck;
+  return {
+    id,
+    name,
+    summary: text_('summary') ?? '',
+    trigger,
+    precheck: isPrecheck(precheck) ? precheck : { kind: 'none' },
+    place: PLACES.find((p) => p === text_('place')) ?? 'project',
+    access: ACCESSES.find((a) => a === text_('access')) ?? 'edit',
+    effort: text_('effort'),
+    timeoutMinutes: number('timeoutMinutes'),
+    retries: number('retries') ?? 0,
+    prompt: (match[2] ?? '').trim(),
   };
 }

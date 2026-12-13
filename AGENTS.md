@@ -11,7 +11,8 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
 - `apps/desktop/src/`: React UI. Components in `components/`, Tauri calls and types in `lib/`.
 - `apps/desktop/src-tauri/src/`: Rust backend, one module per concern (`store.rs`: JSON persistence,
   `projects.rs`: project and service commands, `repo.rs`: GitHub/GitLab URL parsing, `github.rs`: GitHub account
-  through the GitHub CLI, and API, `tasks.rs`: kanban tasks, `website.rs`: project website and favicon, `agents.rs`:
+  through the GitHub CLI, and API, `pulls.rs`: a pull request in AVA (its header, Approve, Request changes, Merge or Add
+  to merge queue, through `gh`), `tasks.rs`: kanban tasks, `website.rs`: project website and favicon, `agents.rs`:
   Claude Code and Codex detection, accounts and launching, `quota.rs`: usage-limit counter, `cursor_usage.rs`: Cursor's limits from its dashboard, `usage.rs` and
   `pricing.rs`: usage statistics and estimated API cost from the agents' logs, `status.rs`: the status bar (keep awake,
   CLI updates, agent processes, listening ports), `manifest.rs`: reading a service's repository manifests and monorepo
@@ -76,10 +77,16 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   editor holds,
   `scm_hunks.rs`: staging or unstaging a hunk or selected lines (a patch through `git apply --cached`),
   `scm_history.rs`: a file's Timeline, blame, the commit graph and a commit's files (cached per HEAD),
-  `editorconfig.rs`: `.editorconfig` for a file, `testing.rs`: the Tests view (Vitest, Jest, pytest and cargo test
+  `dap.rs`: the debugger, a Debug Adapter Protocol client (stdio or TCP, the handshake, `runInTerminal`, js-debug's
+  child sessions through `startDebugging`; events to `lib/debug.ts` through a Channel), `dap_config.rs`: its
+  configurations (`.vscode/launch.json` as JSONC, `${…}` variables, generated ones, CodeLLDB's `cargo`, a mappable
+  `preLaunchTask`) and the breakpoints in `ava.json`, `dap_adapters.rs`: js-debug, CodeLLDB and debugpy installed on
+  demand into `servers/`, `editorconfig.rs`: `.editorconfig` for a file, `testing.rs`: the Tests view (Vitest, Jest, pytest and cargo test
   found, listed, run and stopped), `themes.rs`: VS Code colour themes (installed ones listed, imported into `themes/`), `watch.rs`: the open folder's changes on disk, `scripts.rs`: the Run view (package.json scripts, Cargo, Makefile, justfile, Deno, `.vscode/tasks.json`), `updates.rs`: AVA's own updates (stable or experimental
   channel) and its GitHub releases as patch notes), `companion.rs`: the companion (AVA: the app icon's or one of its own,
-  the desktop window it roams, time spent with it). Every agent has an AVA too: a bot's `ava` recipe, or one its id
+  the desktop window it roams, time spent with it), `popout.rs`: pop-out windows (a session or a chat in a window of its
+  own, attached to the same PTYs and chat processes), `subagents.rs`: the subagents a session's agent launched, read
+  from Claude Code's and Codex's transcripts and watched. Every agent has an AVA too: a bot's `ava` recipe, or one its id
   gives it (`seededAva`); `components/ava/` draws them (`AvaPet`, the animated `AvaRig`, `lib/avaState.ts` for its states).
   Team's Room (`components/room/`, three.js, its own chunk) shows a project's agents' AVAs in a 3D office, in the room
   that matches their last event (`lib/room.ts`).

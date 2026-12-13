@@ -629,7 +629,7 @@ fn gh() -> Result<&'static Path> {
         .ok_or_else(|| "The GitHub CLI (gh) is not installed.".to_owned())
 }
 
-fn run_gh(args: &[&str], dir: Option<&Path>) -> Result<String> {
+pub(crate) fn run_gh(args: &[&str], dir: Option<&Path>) -> Result<String> {
     let mut command = Command::new(gh()?);
     command.args(args).env("GH_PROMPT_DISABLED", "1").env("NO_COLOR", "1");
     if let Some(dir) = dir {

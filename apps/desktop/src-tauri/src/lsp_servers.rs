@@ -384,7 +384,7 @@ pub(crate) fn check_digest(bytes: &[u8], digest: Option<&str>) -> Result<()> {
     }
 }
 
-fn http() -> Result<reqwest::blocking::Client> {
+pub(crate) fn http() -> Result<reqwest::blocking::Client> {
     reqwest::blocking::Client::builder()
         .user_agent("AVA Code")
         .connect_timeout(Duration::from_secs(10))
@@ -393,7 +393,7 @@ fn http() -> Result<reqwest::blocking::Client> {
         .map_err(|e| e.to_string())
 }
 
-fn download(client: &reqwest::blocking::Client, url: &str) -> Result<Vec<u8>> {
+pub(crate) fn download(client: &reqwest::blocking::Client, url: &str) -> Result<Vec<u8>> {
     let response = client
         .get(url)
         .send()
@@ -404,7 +404,7 @@ fn download(client: &reqwest::blocking::Client, url: &str) -> Result<Vec<u8>> {
     response.bytes().map(|b| b.to_vec()).map_err(|e| e.to_string())
 }
 
-fn run(command: &mut Command, what: &str) -> Result<()> {
+pub(crate) fn run(command: &mut Command, what: &str) -> Result<()> {
     let output = command
         .env("PATH", program_path())
         .output()
@@ -417,7 +417,7 @@ fn run(command: &mut Command, what: &str) -> Result<()> {
     Err(format!("{what}: {last}"))
 }
 
-fn make_executable(path: &Path) -> Result<()> {
+pub(crate) fn make_executable(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -506,22 +506,21 @@ pub(crate) fn install(spec: &Spec, dir: &Path, tools: &Tools, step: &dyn Fn(&str
 }
 
 #[derive(serde::Deserialize)]
-struct Release {
-    tag_name: String,
-    assets: Vec<Asset>,
+pub(crate) struct Release {
+    pub tag_name: String,
+    pub assets: Vec<Asset>,
 }
 
 #[derive(serde::Deserialize)]
-struct Asset {
-    name: String,
-    browser_download_url: String,
+pub(crate) struct Asset {
+    pub name: String,
+    pub browser_download_url: String,
     #[serde(default)]
-    digest: Option<String>,
+    pub digest: Option<String>,
 }
 
-fn install_release(spec: &Spec, repo: &str, dir: &Path, step: &dyn Fn(&str)) -> Result<()> {
-    step(&format!("Looking for the latest {}…", spec.name));
-    let client = http()?;
+/// The latest release of a GitHub repository, with its assets.
+pub(crate) fn latest_release(client: &reqwest::blocking::Client, repo: &str) -> Result<Release> {
     let mut request = client
         .get(format!("https://api.github.com/repos/{repo}/releases/latest"))
         .header("Accept", "application/vnd.github+json");
@@ -529,11 +528,17 @@ fn install_release(spec: &Spec, repo: &str, dir: &Path, step: &dyn Fn(&str)) -> 
     if let Ok(token) = crate::github::gh_token() {
         request = request.bearer_auth(token);
     }
-    let release: Release = request
+    request
         .send()
         .and_then(reqwest::blocking::Response::error_for_status)
         .and_then(reqwest::blocking::Response::json)
-        .map_err(|e| format!("Could not read {repo}'s releases: {e}"))?;
+        .map_err(|e| format!("Could not read {repo}'s releases: {e}"))
+}
+
+fn install_release(spec: &Spec, repo: &str, dir: &Path, step: &dyn Fn(&str)) -> Result<()> {
+    step(&format!("Looking for the latest {}…", spec.name));
+    let client = http()?;
+    let release = latest_release(&client, repo)?;
     let names: Vec<String> = release.assets.iter().map(|a| a.name.clone()).collect();
     let os = if cfg!(target_os = "macos") { "macos" } else { "linux" };
     let arch = if cfg!(target_arch = "aarch64") {

@@ -145,6 +145,7 @@ export function SessionTile({
   detail = null,
   tag = null,
   said = null,
+  extra = null,
   title,
   menu,
   depth = 0,
@@ -162,6 +163,8 @@ export function SessionTile({
   tag?: ReactNode;
   /** The list row's state in a word, and the colour it says it in. */
   said?: { word: string; tone: string } | null;
+  /** A small count before the state in the list row (its subagents). */
+  extra?: ReactNode;
   /** The tooltip: what the item is, in a line. */
   title: string;
   /** Its menu: on a right click, the context-menu key or Shift+F10. */
@@ -200,6 +203,7 @@ export function SessionTile({
           <span className="truncate leading-4">{name}</span>
           {detail && <span className="truncate text-[11px] leading-[14px] text-faint">{detail}</span>}
         </span>
+        {extra}
         {said && <span className={`shrink-0 text-[11px] font-medium ${said.tone}`}>{said.word}</span>}
       </button>
     );

@@ -28,6 +28,7 @@ import { useEffect, useRef } from 'react';
 import type { LineChange } from '@/lib/api';
 import { codeActions, hasCodeActions, openCodeActionsAt } from '@/lib/codeActions';
 import { mergeConflicts } from '@/lib/conflictView';
+import { debugEditor } from '@/lib/debugEditor';
 import { type Diagnostic, onOpenProblems } from '@/lib/diagnostics';
 import { editorKeymap, registerEditor } from '@/lib/editorCommands';
 import {
@@ -43,6 +44,9 @@ import { chunkLines } from '@/lib/hunks';
 import { installState, type LspSession, languageServer, lspDiagnostics, onInstalls, onLspDiagnostics } from '@/lib/lsp';
 import { forgetView, noteFocus } from '@/lib/symbols';
 import { testGutter } from '@/lib/testGutter';
+
+import { editorMenu } from './editorMenu';
+import { useOverlay } from './Overlay';
 
 /**
  * Colours from the theme's syntax tokens, so every AVA theme colours code its own way. The finer ones (tags,
@@ -307,6 +311,7 @@ export function CodeEditor({
   complete?: GhostSource;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const { openMenu } = useOverlay();
   const view = useRef<EditorView | null>(null);
   const language = useRef(new Compartment());
   const server = useRef(new Compartment());
@@ -372,7 +377,7 @@ export function CodeEditor({
         ...(/\.json$/i.test(path) ? [linter(jsonParseLinter(), { delay: 300 })] : []),
         ...(readOnly ? [] : [ghostText(() => callbacks.current.complete)]),
         ...(readOnly || original !== undefined ? [] : [codeActions(), mergeConflicts()]),
-        ...(lsp && !readOnly && original === undefined ? [testGutter(lsp, path)] : []),
+        ...(lsp && !readOnly && original === undefined ? [debugEditor(lsp, path), testGutter(lsp, path)] : []),
         // Keys: CodeMirror's own for typing and moving; every command's key is AVA's (lib/commands.ts).
         editorKeymap(),
         language.current.of([]),
@@ -537,7 +542,15 @@ export function CodeEditor({
     current.focus();
   }, [reveal]);
 
-  return <div ref={host} className="min-h-0 flex-1 overflow-hidden" />;
+  return (
+    <div
+      ref={host}
+      onContextMenu={(event) => {
+        if (view.current) openMenu(event, editorMenu(view.current));
+      }}
+      className="min-h-0 flex-1 overflow-hidden"
+    />
+  );
 }
 
 /** A git diff's button on a change: Revert puts the staged text back; there is nothing to accept. */

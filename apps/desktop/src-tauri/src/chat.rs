@@ -800,7 +800,8 @@ struct Session {
     stdin: Mutex<ChildStdin>,
     child: Mutex<Child>,
     shared: Mutex<Shared>,
-    events: Channel<ChatEvent>,
+    /// The page that shows the chat: the one that opened it, or a pop-out window that took it over (`chat_attach`).
+    events: Mutex<Channel<ChatEvent>>,
     log: PathBuf,
     closed: AtomicBool,
     /// The user's Codex prompts, read when the chat opened.
@@ -821,7 +822,7 @@ impl Session {
         if !passing {
             self.keep(&event);
         }
-        let _ = self.events.send(event);
+        let _ = self.events.lock().unwrap_or_else(|e| e.into_inner()).send(event);
     }
 
     /// Appends the event to the transcript, with the time it happened (`at`, milliseconds since the epoch).
@@ -1198,7 +1199,7 @@ pub fn chat_open(
             },
             ..Shared::default()
         }),
-        events,
+        events: Mutex::new(events),
         log,
         closed: AtomicBool::new(false),
         prompts: if agent == AgentKind::Codex {
@@ -1610,6 +1611,15 @@ pub fn chat_interrupt(chats: State<'_, Chats>, id: u32) -> Result<()> {
             _ => Ok(()),
         }
     }
+}
+
+/// Sends the chat's events to another page from now on: a pop-out window that shows it, or the main window when it
+/// comes back. What was said before is in the chat's transcript (`chat_history`); the agent keeps running.
+#[tauri::command]
+pub fn chat_attach(chats: State<'_, Chats>, id: u32, events: Channel<ChatEvent>) -> Result<()> {
+    let session = chats.get(id)?;
+    *session.events.lock().unwrap_or_else(|e| e.into_inner()) = events;
+    Ok(())
 }
 
 /// Ends the chat's process, and answers once it has gone: a conversation must not run twice.

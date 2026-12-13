@@ -65,6 +65,9 @@ pub struct Data {
     /// The stdio MCP servers each project shares between its sessions (`mcp_share.rs`), by project id: this Mac's.
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub mcp_shared: std::collections::HashMap<String, Vec<String>>,
+    /// The Code tab's breakpoints, by project id (`dap_config.rs`): this Mac's, not the shared boards'.
+    #[serde(default)]
+    pub breakpoints: std::collections::BTreeMap<String, Vec<crate::dap_config::Breakpoint>>,
     /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
     /// never drops them.
     #[serde(flatten)]

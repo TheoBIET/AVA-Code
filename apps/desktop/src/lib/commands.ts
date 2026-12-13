@@ -62,6 +62,7 @@ export type CommandId =
   | 'newSession'
   | 'importSessions'
   | 'removeMergedSessions'
+  | 'popOutSession'
   | 'newTerminal'
   | 'togglePanel'
   | 'newPanelTerminal'
@@ -96,6 +97,7 @@ export type CommandId =
   | 'navigateBack'
   | 'openKeybindings'
   | 'sendToClaude'
+  | 'addToChat'
   | 'gitFetch'
   | 'runTask'
   | 'gitPull'
@@ -127,6 +129,18 @@ export type CommandId =
   | 'testRerunFailed'
   | 'testRunFile'
   | 'testRunAtCursor'
+  | 'showDebug'
+  | 'debug.start'
+  | 'debug.continue'
+  | 'debug.stop'
+  | 'debug.restart'
+  | 'debug.stepOver'
+  | 'debug.stepInto'
+  | 'debug.stepOut'
+  | 'debug.pause'
+  | 'debug.toggleBreakpoint'
+  | 'debug.editBreakpoint'
+  | 'debug.console'
   | EditorCommandId;
 
 /** The Design view's canvas: its tools, its zoom, Escape, and editing what is selected. */
@@ -249,6 +263,7 @@ export type Command = {
     | 'Editor'
     | 'Editing'
     | 'Testing'
+    | 'Debug'
     | 'Appearance'
     | 'Design';
   /**
@@ -524,6 +539,8 @@ export const COMMANDS: Command[] = [
   { id: 'inbox', label: 'Open the inbox: what needs you', group: 'General', keys: ['mod+shift+i'] },
   { id: 'settings', label: 'Open settings', group: 'General', keys: ['mod+,'] },
   { id: 'sendToClaude', label: 'Mention the selection in Claude Code', group: 'Editor', keys: ['mod+alt+k'] },
+  // ⌘L is Cursor's, but here it expands the line selection, as in VS Code: keybindings.json can swap them.
+  { id: 'addToChat', label: 'Add the selection to the chat', group: 'Editor', keys: ['mod+alt+l'] },
   { id: 'openKeybindings', label: 'Edit keyboard shortcuts (keybindings.json)', group: 'General', keys: [] },
   { id: 'profile', label: 'Go to your profile', group: 'General', keys: ['mod+shift+u'] },
   { id: 'newProject', label: 'New project', group: 'Projects', keys: ['mod+n'] },
@@ -551,6 +568,7 @@ export const COMMANDS: Command[] = [
   { id: 'newSession', label: 'New session…', group: 'Files', keys: [] },
   { id: 'importSessions', label: 'Bring in worktrees started outside AVA…', group: 'Files', keys: [] },
   { id: 'removeMergedSessions', label: 'Remove merged sessions…', group: 'Files', keys: [] },
+  { id: 'popOutSession', label: 'Open the session in a new window', group: 'Files', keys: ['mod+shift+n'] },
   { id: 'toggleExplorer', label: 'Show or hide the file explorer', group: 'Files', keys: ['ctrl+shift+b', 'mod+b'] },
   { id: 'toggleProjects', label: 'Fold or unfold the sidebar', group: 'Navigation', keys: ['mod+alt+b'] },
   { id: 'newTerminal', label: 'New terminal tab', group: 'Editor', keys: ['ctrl+shift+`'] },
@@ -620,6 +638,24 @@ export const COMMANDS: Command[] = [
   { id: 'testRerunFailed', label: 'Re-run failed tests', group: 'Testing', keys: ['mod+; e'] },
   { id: 'testRunFile', label: 'Run the tests in this file', group: 'Testing', keys: ['mod+; f'] },
   { id: 'testRunAtCursor', label: 'Run the test at the cursor', group: 'Testing', keys: ['mod+; c'] },
+  // F5 starts debugging, or goes on once paused: `inDebugMode` and `debugState` are the debugger's context keys.
+  { id: 'showDebug', label: 'Show Run and Debug', group: 'Debug', keys: [] },
+  { id: 'debug.start', label: 'Start debugging', group: 'Debug', keys: ['f5'], when: '!inDebugMode' },
+  { id: 'debug.continue', label: 'Continue', group: 'Debug', keys: ['f5'], when: "debugState == 'stopped'" },
+  { id: 'debug.stop', label: 'Stop debugging', group: 'Debug', keys: ['shift+f5'], when: 'inDebugMode' },
+  { id: 'debug.restart', label: 'Restart debugging', group: 'Debug', keys: ['mod+shift+f5'], when: 'inDebugMode' },
+  { id: 'debug.stepOver', label: 'Step over', group: 'Debug', keys: ['f10'], when: "debugState == 'stopped'" },
+  { id: 'debug.stepInto', label: 'Step into', group: 'Debug', keys: ['f11'], when: "debugState == 'stopped'" },
+  { id: 'debug.stepOut', label: 'Step out', group: 'Debug', keys: ['shift+f11'], when: "debugState == 'stopped'" },
+  { id: 'debug.pause', label: 'Pause', group: 'Debug', keys: ['f6'], when: "debugState == 'running'" },
+  { id: 'debug.toggleBreakpoint', label: 'Toggle breakpoint', group: 'Debug', keys: ['f9'], when: 'editorTextFocus' },
+  {
+    id: 'debug.editBreakpoint',
+    label: 'Edit the breakpoint (condition, hit count, log message)',
+    group: 'Debug',
+    keys: [],
+  },
+  { id: 'debug.console', label: 'Show or hide the Debug console', group: 'Debug', keys: ['mod+shift+y'] },
   ...EDITOR_COMMANDS,
 ];
 
@@ -979,6 +1015,13 @@ export type EditorTarget = { context: WhenContext; run: (id: CommandId) => boole
 
 let editorAt: (target: Element | null) => EditorTarget | null = () => null;
 
+/** Context keys that do not depend on where a key was pressed: the debugger's (`lib/debug.ts`). */
+let globalContext: () => WhenContext = () => ({});
+
+export function setGlobalContext(read: () => WhenContext) {
+  globalContext = read;
+}
+
 /** `lib/editorCommands.ts` says how to find the editor under a key press. */
 export function setEditorTarget(find: (target: Element | null) => EditorTarget | null) {
   editorAt = find;
@@ -1007,6 +1050,7 @@ function contextAt(target: Element | null, editor: EditorTarget | null): WhenCon
     filesExplorerFocus: Boolean(target?.closest('[data-explorer]')),
     editorFocus: false,
     editorTextFocus: false,
+    ...globalContext(),
     ...editor?.context,
   };
 }
