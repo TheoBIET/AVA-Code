@@ -6,8 +6,6 @@ pub mod canvas;
 pub mod capture;
 pub mod media;
 pub mod open;
-// Used by the proxy server of Task 6.
-#[allow(dead_code)]
 pub mod proxy;
 pub mod server;
 // Used by the canvas commands and the MCP tools of Tasks 3 and 4.

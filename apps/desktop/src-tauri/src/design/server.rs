@@ -1,16 +1,17 @@
 //! The design server: the project's dev server, run in a terminal tab of the session, whose log is read for its URL
 //! (else its port is found from the session's `.env.ava` or from what listens under the folder). Frames show its pages
-//! through AVA's proxy (`proxy.rs`) once it answers.
+//! through AVA's proxy (`proxy/mod.rs`) once it answers: one per running server, dropped when it stops or exits.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
+use super::proxy::{self, Proxy};
 use crate::store::Store;
 
 type Result<T> = std::result::Result<T, String>;
@@ -29,6 +30,8 @@ const GIVE_UP: Duration = Duration::from_secs(180);
 const PORT_FALLBACK: Duration = Duration::from_secs(15);
 /// The longest line kept while waiting for its end.
 const PARTIAL_CAP: usize = 64 * 1024;
+/// How many lines of the log the proxy's "isn't answering" page shows.
+const EXPLAIN_LINES: usize = 12;
 
 /// The project's setting: how its dev server starts, kept in `ava.json`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -306,7 +309,8 @@ struct Server {
     terminal: Option<u32>,
     sniffed: Option<String>,
     upstream: Option<String>,
-    proxy: Option<String>,
+    /// Running only; dropping it closes its port and its connections.
+    proxy: Option<Proxy>,
     log: LogBuffer,
     error: Option<String>,
     exit_code: Option<i32>,
@@ -352,7 +356,7 @@ impl Server {
             folder: folder.to_string_lossy().into_owned(),
             command: self.config.command.clone(),
             upstream: self.upstream.clone(),
-            proxy: self.proxy.clone(),
+            proxy: self.proxy.as_ref().map(|p| proxy::origin(p.port)),
             terminal: self.terminal,
             log: self.log.last(STATUS_LINES),
             error: self.error.clone(),
@@ -585,6 +589,35 @@ pub fn status(app: &AppHandle, folder: &Path) -> ServerStatus {
         .map_or_else(|| stopped(folder), |s| s.status(folder))
 }
 
+/// What the proxy's "isn't answering" page says: the server's state, its exit code, and the end of its log.
+pub fn explanation(state: ServerState, exit_code: Option<i32>, error: Option<&str>, log: &[String]) -> String {
+    let mut out = match (state, exit_code) {
+        (ServerState::Running, _) => "The dev server is running but does not accept connections.".to_owned(),
+        (ServerState::Starting, _) => "The dev server is still starting.".to_owned(),
+        (ServerState::Exited, Some(code)) => format!("The dev server exited with code {code}."),
+        (ServerState::Exited, None) => "The dev server exited.".to_owned(),
+        (ServerState::Stopped, _) => "The dev server is stopped.".to_owned(),
+    };
+    if let Some(error) = error.filter(|e| !e.is_empty()) {
+        out.push(' ');
+        out.push_str(error);
+    }
+    if !log.is_empty() {
+        out.push_str("\n\n");
+        out.push_str(&log.join("\n"));
+    }
+    out
+}
+
+fn explain(app: &AppHandle, folder: &Path) -> String {
+    let servers = app.state::<Servers>();
+    let map = servers.lock();
+    match map.get(folder) {
+        Some(s) => explanation(s.state, s.exit_code, s.error.as_deref(), &s.log.last(EXPLAIN_LINES)),
+        None => explanation(ServerState::Stopped, None, None, &[]),
+    }
+}
+
 fn reachable(upstream: &Upstream) -> bool {
     let host = upstream.host.trim_start_matches('[').trim_end_matches(']');
     (host, upstream.port)
@@ -623,7 +656,7 @@ fn probe(app: &AppHandle, folder: &Path, generation: u64) {
         };
         let outcome = match upstream_for(&config, sniffed.as_deref(), env_port, &listening) {
             Some(url) => match parse_upstream(&url) {
-                Ok(upstream) if reachable(&upstream) => Some(Ok(upstream.origin())),
+                Ok(upstream) if reachable(&upstream) => Some(Ok(upstream)),
                 Ok(_) => None,
                 Err(e) => Some(Err(e)),
             },
@@ -637,6 +670,15 @@ fn probe(app: &AppHandle, folder: &Path, generation: u64) {
             other => other,
         };
         let Some(outcome) = outcome else { continue };
+        // Started outside the lock; dropped (closed) below if this run was replaced in between.
+        let outcome = outcome.and_then(|upstream| {
+            let explain: proxy::Explain = Arc::new({
+                let (app, folder) = (app.clone(), folder.to_path_buf());
+                move || explain(&app, &folder)
+            });
+            let origin = upstream.origin();
+            proxy::start(upstream, explain).map(|p| (origin, p))
+        });
         let mut leftover = None;
         let status = {
             let mut map = servers.lock();
@@ -644,10 +686,10 @@ fn probe(app: &AppHandle, folder: &Path, generation: u64) {
                 return;
             };
             match outcome {
-                // Task 6 starts the proxy here; until it lands the frames reach the server directly.
-                Ok(origin) => {
+                Ok((origin, proxy)) => {
                     server.state = ServerState::Running;
                     server.upstream = Some(origin);
+                    server.proxy = Some(proxy);
                 }
                 Err(message) => {
                     server.state = ServerState::Exited;
@@ -886,5 +928,62 @@ mod tests {
         begin(&mut map, folder, &config()).unwrap();
         stop_in(&mut map, folder);
         assert!(attach_in(&mut map, folder, 3).is_none());
+    }
+
+    fn running_with_a_proxy(map: &mut Map, folder: &Path, terminal: u32) -> u16 {
+        begin(map, folder, &config()).unwrap();
+        attach_in(map, folder, terminal);
+        let upstream = Upstream {
+            host: "127.0.0.1".into(),
+            port: 1,
+        };
+        let proxy = proxy::start(upstream, Arc::new(String::new)).unwrap();
+        let port = proxy.port;
+        let server = map.get_mut(folder).unwrap();
+        server.state = ServerState::Running;
+        server.proxy = Some(proxy);
+        assert_eq!(server.status(folder).proxy, Some(proxy::origin(port)));
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_ok());
+        port
+    }
+
+    #[test]
+    fn stopping_or_exiting_closes_the_proxy() {
+        let (folder, mut map) = (Path::new("/w"), Map::new());
+        let port = running_with_a_proxy(&mut map, folder, 1);
+        let (status, _) = stop_in(&mut map, folder);
+        assert_eq!(status.proxy, None);
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+
+        let port = running_with_a_proxy(&mut map, folder, 2);
+        let status = exited_in(&mut map, folder, 2, Some(1)).unwrap();
+        assert_eq!(status.proxy, None);
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    }
+
+    #[test]
+    fn the_unreachable_page_names_the_state_the_code_and_the_last_lines() {
+        let log = ["Error: Cannot find module 'x'".to_owned(), "at main.ts:1".to_owned()];
+        assert_eq!(
+            explanation(ServerState::Exited, Some(1), None, &log),
+            "The dev server exited with code 1.\n\nError: Cannot find module 'x'\nat main.ts:1"
+        );
+        assert_eq!(
+            explanation(ServerState::Running, None, None, &[]),
+            "The dev server is running but does not accept connections."
+        );
+        assert_eq!(
+            explanation(
+                ServerState::Exited,
+                None,
+                Some("No answer from http://localhost:3000 after 3 minutes."),
+                &[]
+            ),
+            "The dev server exited. No answer from http://localhost:3000 after 3 minutes."
+        );
+        assert_eq!(
+            explanation(ServerState::Stopped, None, None, &[]),
+            "The dev server is stopped."
+        );
     }
 }

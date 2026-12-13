@@ -394,7 +394,14 @@ pub struct ChunkedDecoder {
 }
 
 impl ChunkedDecoder {
+    #[cfg(test)]
     pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        self.push_counted(bytes).map(|(out, _)| out)
+    }
+
+    /// Like `push`, and also answers how many of the bytes belong to the body: all of them until it is `done()`,
+    /// then those up to its end (what follows is the next message on the connection).
+    pub fn push_counted(&mut self, bytes: &[u8]) -> Result<(Vec<u8>, usize), String> {
         let mut out = Vec::new();
         let mut i = 0;
         while i < bytes.len() {
@@ -439,7 +446,7 @@ impl ChunkedDecoder {
                 }
             }
         }
-        Ok(out)
+        Ok((out, i))
     }
 
     pub fn done(&self) -> bool {
@@ -740,6 +747,19 @@ mod tests {
         d.push(b"2\r\nab").unwrap();
         assert!(!d.done());
         assert!(d.push(b"XX\r\n").is_err());
+    }
+
+    #[test]
+    fn chunked_decoder_counts_the_bytes_of_its_body() {
+        let wire: &[u8] = b"3\r\nabc\r\n0\r\n\r\nGET /next HTTP/1.1\r\n";
+        let mut d = ChunkedDecoder::default();
+        let (out, used) = d.push_counted(&wire[..5]).unwrap();
+        assert_eq!((out.as_slice(), used), (&b"ab"[..], 5));
+        let (out, used) = d.push_counted(&wire[5..]).unwrap();
+        assert_eq!(out, b"c");
+        assert_eq!(&wire[5 + used..], b"GET /next HTTP/1.1\r\n");
+        assert!(d.done());
+        assert_eq!(d.push_counted(b"more").unwrap(), (Vec::new(), 0));
     }
 
     #[test]
