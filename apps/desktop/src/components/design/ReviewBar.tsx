@@ -1,0 +1,276 @@
+import { ChatCircleIcon, NotePencilIcon, PaperPlaneTiltIcon, StarIcon, XIcon } from '@getnothing/icons';
+import type { Editor } from '@tiptap/react';
+import { useRef, useState } from 'react';
+
+import { type AgentKind, type Ask, api } from '@/lib/api';
+import { deliveryNote } from '@/lib/asks';
+import { canSendReview, closeReview, reviewComments, reviewPicks } from '@/lib/design/reviewAsk';
+import type { Canvas } from '@/lib/design/types';
+import { setInbox } from '@/lib/inbox';
+import { notify } from '@/lib/notify';
+import type { Rect } from '@/lib/placement';
+
+import { AgentMark, type MarkBot } from '../AgentMark';
+import { AskContext } from '../AskCard';
+import { rectOf } from '../Floating';
+import { MarkdownEditor } from '../MarkdownEditor';
+import { Button, IconButton } from '../ui';
+import { MenuRow, Popover } from './Popover';
+
+/** An open review ask of the canvas's root, as the inbox has it: the ask and who asks. */
+export type ReviewAskView = {
+  ask: Ask;
+  who: string;
+  agent: AgentKind | null;
+  bot: MarkBot | null;
+  /** Deferred in the inbox: it still shows when opened, but the canvas does not offer it. */
+  snoozed: boolean;
+};
+
+/** The note written per ask: closing the bar or leaving the Design view keeps it, until the review is sent. */
+const notes = new Map<string, string>();
+
+type Open = { what: 'comments' | 'note'; anchor: Rect; button: HTMLElement };
+
+/** The first line of a comment, for the list. */
+const firstLine = (body: string) => body.split('\n').find((l) => l.trim() !== '') ?? '';
+
+/**
+ * An agent's review ask over the canvas, top centre (the toolbar owns the bottom): who asks and what, the prompt, a chip
+ * per asked section with the frame starred in it (a click fits it), the comments you made since the ask (a click opens
+ * the thread), a note, then Skip or Send review. The picks are read from the canvas when it is sent; `flush` waits
+ * for the edits still on their way (a star just clicked) and gives the newest canvas.
+ */
+export function ReviewBar({
+  ask,
+  who,
+  agent,
+  bot,
+  canvas,
+  top,
+  flush,
+  onFitSection,
+  onOpenComment,
+  onClose,
+}: {
+  ask: Ask;
+  /** The asker's name. */
+  who: string;
+  agent: AgentKind | null;
+  bot: MarkBot | null;
+  canvas: Canvas;
+  /** Its distance from the canvas's top, in pixels: under the server bar when they would overlap. */
+  top: number;
+  flush: () => Promise<Canvas>;
+  onFitSection: (id: string) => void;
+  onOpenComment: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [note, setNoteState] = useState(() => notes.get(ask.id) ?? '');
+  const [open, setOpen] = useState<Open | null>(null);
+  const [sending, setSending] = useState(false);
+  const busy = useRef(false);
+  const editor = useRef<Editor | null>(null);
+  if (ask.body.kind !== 'review') return null;
+  const { sections, sectionNames, prompt } = ask.body;
+  const picks = reviewPicks(canvas, sections);
+  // The asked sections no longer on the canvas, by the names they had: Send is refused while one is gone.
+  const gone = sections.flatMap((id, i) =>
+    picks.some((p) => p.section.id === id) ? [] : [{ id, name: sectionNames?.[i] ?? id }],
+  );
+  const comments = reviewComments(canvas, sections, ask.at);
+  const ready = canSendReview(picks, note, comments.length);
+  const frameName = (id: string) =>
+    canvas.pages.flatMap((p) => p.frames).find((f) => f.id === id)?.name ?? 'A frame that is gone';
+
+  const setNote = (text: string) => {
+    notes.set(ask.id, text);
+    setNoteState(text);
+  };
+  const toggle = (what: Open['what'], button: HTMLElement) => {
+    const opening = open?.what !== what;
+    setOpen(opening ? { what, anchor: rectOf(button), button } : null);
+    // The note takes the caret as it opens.
+    if (opening && what === 'note') window.setTimeout(() => editor.current?.commands.focus('end'), 60);
+  };
+
+  async function settle(skip: boolean) {
+    if (busy.current) return;
+    busy.current = true;
+    setSending(true);
+    setOpen(null);
+    try {
+      const text = note.trim();
+      if (skip) setInbox(await api.askSkip(ask.id, text || null));
+      else {
+        // The newest canvas: a star or a comment just made is in it.
+        const latest = await flush();
+        const ids = reviewComments(latest, sections, ask.at).map((c) => c.id);
+        setInbox(await api.askReply(ask.id, { kind: 'review', comments: ids, ...(text ? { note: text } : {}) }));
+      }
+      notes.delete(ask.id);
+      closeReview(ask.id);
+      notify.success(skip ? 'Review skipped' : 'Review sent', deliveryNote(ask, who));
+    } catch (e) {
+      notify.error(skip ? 'Couldn’t skip the review' : 'Couldn’t send the review', e);
+    } finally {
+      busy.current = false;
+      setSending(false);
+    }
+  }
+
+  const noted = note.trim() !== '';
+  let sendTitle = 'Star a frame, comment on one or write a note first';
+  if (ready) sendTitle = `Send ${who} the picks, your ${comments.length === 1 ? 'comment' : 'comments'} and the note`;
+  return (
+    <div
+      role="region"
+      aria-label={`${who} asks for a review`}
+      data-command-scope="designOverlay"
+      className="glass absolute left-1/2 z-20 flex w-[min(720px,calc(100%-16px))] -translate-x-1/2 animate-lift flex-col gap-2 rounded-glass px-3 pt-2.5 pb-2 text-[13px] glass-strong"
+      style={{ top }}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <AgentMark kind={agent} bot={bot} state="waiting" size={20} ring="var(--color-glass-ring)" />
+        <p className="flex min-w-0 flex-1 items-baseline gap-2">
+          <span className="shrink-0 text-muted">{who} asks for a review</span>
+          <span className="truncate font-medium" title={ask.title}>
+            {ask.title}
+          </span>
+        </p>
+        <IconButton label="Close: the ask stays in the inbox" size="sm" className="-mr-1 shrink-0" onClick={onClose}>
+          <XIcon />
+        </IconButton>
+      </div>
+
+      {prompt && (
+        <div className="pl-7">
+          <AskContext projectId={ask.projectId} text={prompt} />
+        </div>
+      )}
+
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 pl-7">
+        {gone.map(({ id, name }) => (
+          <span
+            key={id}
+            title={`${name} isn’t on the canvas anymore: skip this review, or ask the agent for a new one`}
+            className="flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-chip bg-danger/10 px-2"
+          >
+            <span className="truncate font-medium">{name}</span>
+            <span className="shrink-0 text-danger">Removed</span>
+          </span>
+        ))}
+        {picks.map(({ section, frame }) => (
+          <button
+            key={section.id}
+            type="button"
+            title={frame ? `${section.name}: ${frame.name} is starred` : `${section.name}: star the frame you pick`}
+            onClick={() => onFitSection(section.id)}
+            className="flex h-7 max-w-full min-w-0 press cursor-default items-center gap-1.5 rounded-chip bg-hover px-2 transition-colors duration-[120ms] hover:bg-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            <span className="truncate font-medium">{section.name}</span>
+            {frame ? (
+              <span className="flex min-w-0 items-center gap-1">
+                <StarIcon variant="fill" aria-label="Starred" className="size-3.5 shrink-0 text-accent-text" />
+                <span className="truncate">{frame.name}</span>
+              </span>
+            ) : (
+              <span className="shrink-0 text-warning">Pick one</span>
+            )}
+          </button>
+        ))}
+        <Button
+          variant="ghost"
+          className="min-w-0"
+          disabled={comments.length === 0}
+          aria-expanded={open?.what === 'comments'}
+          title={
+            comments.length === 0
+              ? 'Comment on the frames (C): what you write now goes with the review'
+              : 'The comments that go with the review'
+          }
+          onClick={(e) => toggle('comments', e.currentTarget)}
+        >
+          <ChatCircleIcon />
+          <span className="num">
+            {comments.length === 0 && 'No comments'}
+            {comments.length === 1 && '1 comment'}
+            {comments.length > 1 && `${comments.length} comments`}
+          </span>
+        </Button>
+        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          <Button
+            variant="ghost"
+            aria-expanded={open?.what === 'note'}
+            title="A note for the agent"
+            className={noted ? 'text-foreground' : ''}
+            onClick={(e) => toggle('note', e.currentTarget)}
+          >
+            <NotePencilIcon /> Note
+            {noted && <span role="img" aria-label="written" className="size-1.5 rounded-full bg-accent" />}
+          </Button>
+          <Button
+            disabled={sending}
+            title="Tell the agent you won’t review: it goes on without"
+            onClick={() => void settle(true)}
+          >
+            Skip
+          </Button>
+          <Button variant="primary" disabled={!ready || sending} title={sendTitle} onClick={() => void settle(false)}>
+            <PaperPlaneTiltIcon /> Send review
+          </Button>
+        </span>
+      </div>
+
+      {open?.what === 'comments' && (
+        <Popover
+          anchor={open.anchor}
+          button={open.button}
+          label="The comments of the review"
+          side="bottom"
+          className="w-80 max-w-[calc(100vw-16px)]"
+          onClose={() => setOpen(null)}
+        >
+          {comments.map((c) => (
+            <MenuRow
+              key={c.id}
+              label={frameName(c.frame)}
+              hint={firstLine(c.body)}
+              icon={ChatCircleIcon}
+              onSelect={() => {
+                setOpen(null);
+                onOpenComment(c.id);
+              }}
+            />
+          ))}
+        </Popover>
+      )}
+      {open?.what === 'note' && (
+        <Popover
+          anchor={open.anchor}
+          button={open.button}
+          label="A note for the agent"
+          side="bottom"
+          role="dialog"
+          className="w-96 max-w-[calc(100vw-16px)]"
+          onClose={() => setOpen(null)}
+        >
+          <div className="max-h-56 min-h-20 overflow-y-auto rounded-control bg-panel px-3 py-2 shadow-[inset_0_0_0_1px_var(--color-border)]">
+            <MarkdownEditor
+              label="A note for the agent"
+              placeholder="What the picks and the comments don’t say."
+              value={note}
+              onChange={setNote}
+              onSubmit={() => {
+                if (canSendReview(picks, note, comments.length)) void settle(false);
+              }}
+              editorRef={editor}
+            />
+          </div>
+          <p className="px-1.5 pt-1.5 pb-0.5 text-xs text-faint">⌘↵ sends the review</p>
+        </Popover>
+      )}
+    </div>
+  );
+}

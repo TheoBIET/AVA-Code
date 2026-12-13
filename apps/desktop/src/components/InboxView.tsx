@@ -18,6 +18,7 @@ import type { Editor } from '@tiptap/react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Bot, type InboxItem, type InboxKind, type Project, api } from '@/lib/api';
+import { openReview, reviewWorkspace } from '@/lib/design/reviewAsk';
 import { openExternal } from '@/lib/externalLinks';
 import type { IconComponent } from '@/lib/icons';
 import {
@@ -259,7 +260,37 @@ export function InboxView({ projects, actions, onOpen }: Props) {
       case 'ask':
         // A questionnaire is answered in place; a review is answered in the Design view.
         if (item.ask?.body.kind === 'questionnaire') answer(item);
+        else await openReviewOf(item);
     }
+  }
+
+  /** A review ask: the Design view of its folder (the agent's session, or the project's), on its sections. */
+  async function openReviewOf(item: InboxItem) {
+    const project = projectOf(item);
+    const ask = item.ask;
+    if (!project || ask?.body.kind !== 'review') return;
+    let sessions: { path: string; missing: boolean }[] = [];
+    try {
+      sessions = (await api.projectSessions(project.id)).sessions;
+    } catch {
+      // Not a repository: only the project's own folder can be reviewed.
+    }
+    const place = reviewWorkspace(ask.folder, project.path, sessions);
+    if (place === 'gone') {
+      notify.error('The session is gone', 'Skip this review, or ask the agent for a new one.');
+      return;
+    }
+    if ((project.workspace ?? null) !== place.workspace) {
+      if (!(await actions.setWorkspace(project.id, place.workspace))) return;
+    }
+    onOpen(project.id, 'design');
+    openReview({
+      askId: ask.id,
+      projectId: project.id,
+      root: ask.folder,
+      page: ask.body.page,
+      sections: ask.body.sections,
+    });
   }
 
   /** The accounts and agents to go on with, in a menu under the item's Continue. */

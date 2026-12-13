@@ -98,7 +98,7 @@ export function AskCard({ ask, who, onDone }: { ask: Ask; who: string; onDone: (
           <span className="font-medium">{ask.title}</span>
           {branch && <span className="shrink-0 truncate font-mono text-[11.5px] text-faint">{branch}</span>}
         </p>
-        {ask.context && <Context projectId={ask.projectId} text={ask.context} />}
+        {ask.context && <AskContext projectId={ask.projectId} text={ask.context} />}
       </div>
 
       {questions.map((q) => (
@@ -155,8 +155,11 @@ export function AskCard({ ask, who, onDone }: { ask: Ask; who: string; onDone: (
   );
 }
 
-/** The agent's context (Markdown, 14/22), two lines unless opened: "More" shows when there is more to read. */
-function Context({ projectId, text }: { projectId: string; text: string }) {
+/**
+ * The agent’s context or a review’s prompt (Markdown, 14/22), two lines unless opened: "More" shows when there is more
+ * to read.
+ */
+export function AskContext({ projectId, text }: { projectId: string; text: string }) {
   const [open, setOpen] = useState(false);
   const [long, setLong] = useState(false);
   const box = useRef<HTMLDivElement>(null);

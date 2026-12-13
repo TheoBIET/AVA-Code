@@ -90,6 +90,7 @@ function ServerBarView({
     <div
       role="region"
       aria-label="Dev server"
+      data-server-bar
       className="glass absolute top-2 left-2 z-20 flex max-w-[min(640px,calc(100%-16px))] flex-col rounded-glass p-1 text-[13px] glass-strong"
       onPointerDown={(e) => e.stopPropagation()}
     >
