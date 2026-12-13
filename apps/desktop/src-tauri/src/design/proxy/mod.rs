@@ -365,6 +365,32 @@ fn handle(client: &mut TcpStream, buf: &mut Vec<u8>, head: &Head, shared: &Share
         let _ = reply(client, "400 Bad Request", &[], b"Not a path.", head_only, true);
         return Next::Close;
     }
+    // A WebSocket's only client is a page of this proxy (a frame's HMR): one opened by another site's page is refused,
+    // whatever the dev server would say.
+    let own_origin = |origin: &str| {
+        let origin = origin.trim().to_ascii_lowercase();
+        origin == format!("http://127.0.0.1:{}", shared.port) || origin == format!("http://localhost:{}", shared.port)
+    };
+    if is_upgrade(head) && head.get("origin").is_some_and(|o| !own_origin(o)) {
+        let _ = reply(client, "403 Forbidden", &[], b"Not this origin.", head_only, true);
+        return Next::Close;
+    }
+    // A service worker would outlive this run at this origin, and serve its pages to another project's frames once
+    // the port is reused: its script is not found.
+    if head
+        .get("service-worker")
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("script"))
+    {
+        let _ = reply(
+            client,
+            "404 Not Found",
+            &[("Cache-Control", "no-store")],
+            b"Service workers are off in AVA's Design view.",
+            head_only,
+            true,
+        );
+        return Next::Close;
+    }
     // A request of the proxy's own leaves its body unread: the connection cannot carry another one after it.
     let close = wants_close(head);
     let keep = |sent: io::Result<()>, close: bool| match sent {
@@ -986,6 +1012,29 @@ mod tests {
         assert_eq!(exchange(&proxy, "GET / HTTP/1.1\r\n\r\n").status(), 421);
         let raw = format!("GET / HTTP/1.1\r\nHost: localhost:{}\r\n\r\n", proxy.port);
         assert_eq!(exchange(&proxy, &raw).status(), 204);
+    }
+
+    #[test]
+    fn a_websocket_from_another_site_is_refused() {
+        let proxy = proxy_for(answering(b"HTTP/1.1 204 No Content\r\n\r\n"));
+        let upgrade = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n";
+        let foreign = format!("{upgrade}Origin: https://evil.example\r\n");
+        assert_eq!(exchange(&proxy, &request("/_hmr", proxy.port, &foreign)).status(), 403);
+        let other_port = format!("{upgrade}Origin: http://127.0.0.1:1\r\n");
+        assert_eq!(
+            exchange(&proxy, &request("/_hmr", proxy.port, &other_port)).status(),
+            403
+        );
+        // A plain request from another site is the dev server's to judge.
+        let plain = "Origin: https://evil.example\r\n";
+        assert_eq!(exchange(&proxy, &request("/", proxy.port, plain)).status(), 204);
+    }
+
+    #[test]
+    fn a_service_worker_script_is_refused() {
+        let proxy = proxy_for(answering(b"HTTP/1.1 204 No Content\r\n\r\n"));
+        let res = exchange(&proxy, &request("/sw.js", proxy.port, "Service-Worker: script\r\n"));
+        assert_eq!(res.status(), 404);
     }
 
     #[test]
