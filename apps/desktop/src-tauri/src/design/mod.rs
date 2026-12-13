@@ -6,6 +6,7 @@ pub mod canvas;
 pub mod capture;
 pub mod media;
 pub mod open;
+pub mod server;
 // Used by the canvas commands and the MCP tools of Tasks 3 and 4.
 #[allow(dead_code)]
 pub mod edit;
@@ -177,6 +178,53 @@ pub fn design_export_png(request: tauri::ipc::Request<'_>) -> Result<String> {
     };
     let downloads = crate::agents::home().join("Downloads");
     media::export_png(bytes, &header(&request, "name"), &downloads).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// How the project's dev server starts: what was saved, else a guess from its scripts, else nothing yet.
+#[tauri::command]
+pub fn design_server_config(store: State<'_, Store>, project_id: String) -> Result<server::DesignServerConfig> {
+    let root = ui_root(&store, &project_id)?;
+    Ok(server::config_for(&store, &project_id, &root).unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn design_server_set_config(
+    store: State<'_, Store>,
+    project_id: String,
+    config: server::DesignServerConfig,
+) -> Result<()> {
+    store.write(|d| {
+        let project = d
+            .projects
+            .iter_mut()
+            .find(|p| p.id == project_id)
+            .ok_or("Unknown project.")?;
+        project.design_server = Some(config);
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn design_server_start(
+    app: AppHandle,
+    store: State<'_, Store>,
+    project_id: String,
+) -> Result<server::ServerStatus> {
+    server::start(&app, &project_id, &ui_root(&store, &project_id)?)
+}
+
+#[tauri::command]
+pub fn design_server_stop(app: AppHandle, store: State<'_, Store>, project_id: String) -> Result<server::ServerStatus> {
+    Ok(server::stop(&app, &ui_root(&store, &project_id)?))
+}
+
+#[tauri::command]
+pub fn design_server_status(
+    app: AppHandle,
+    store: State<'_, Store>,
+    project_id: String,
+) -> Result<server::ServerStatus> {
+    Ok(server::status(&app, &ui_root(&store, &project_id)?))
 }
 
 /// The UI's answer to a screenshot an agent asked for (`ava://design-capture`): the PNG as base64, or why it could not

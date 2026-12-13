@@ -612,6 +612,23 @@ pub async fn listening_ports() -> Result<Vec<Port>> {
         .map_err(|e| e.to_string())
 }
 
+/// The ports of `ports` that processes started under `folder` listen on, lowest first.
+pub(crate) fn ports_under(ports: &[Port], folder: &Path) -> Vec<u16> {
+    let mut found: Vec<u16> = ports
+        .iter()
+        .filter(|p| p.cwd.as_deref().is_some_and(|cwd| Path::new(cwd).starts_with(folder)))
+        .map(|p| p.port)
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
+/// The ports listening under `folder` right now.
+pub(crate) fn listening_under(folder: &Path) -> Vec<u16> {
+    ports_under(&scan_ports(), folder)
+}
+
 fn scan_ports() -> Vec<Port> {
     let Some(output) = run(
         Command::new(LSOF).args(["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]),
@@ -817,6 +834,26 @@ fn cwds(pids: &[u32]) -> HashMap<u32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ports_under_keeps_the_folder_s_own_processes() {
+        let port = |port, cwd: &str| Port {
+            port,
+            pid: u32::from(port),
+            name: "node".into(),
+            address: "*".into(),
+            cwd: Some(cwd.into()),
+            folder: None,
+            external: false,
+        };
+        let ports = [
+            port(5173, "/work/app/apps/web"),
+            port(3000, "/work/other"),
+            port(4000, "/work/app"),
+        ];
+        assert_eq!(ports_under(&ports, Path::new("/work/app")), vec![4000, 5173]);
+        assert!(ports_under(&ports, Path::new("/work/app2")).is_empty());
+    }
 
     /// Run by hand on a Mac with Kilo installed: `cargo test finds_kilo -- --ignored --nocapture`.
     #[test]

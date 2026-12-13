@@ -641,6 +641,7 @@ pub async fn open_session(store: State<'_, Store>, project_id: String, path: Str
 /// Removes the worktree, with its uncommitted changes, and the branch when `delete_branch`.
 #[tauri::command]
 pub async fn remove_session(
+    app: tauri::AppHandle,
     store: State<'_, Store>,
     project_id: String,
     path: String,
@@ -648,6 +649,8 @@ pub async fn remove_session(
 ) -> Result<()> {
     let (roots, _) = roots_of(&store, &project_id)?;
     let target = path.clone();
+    // Its design server runs in a terminal of the session: stopped before the folder goes.
+    crate::design::server::stop_folder(&app, Path::new(&path));
     crate::github::blocking(move || {
         let (root, tree) = owner_of(&roots, &target)?;
         if Path::new(&tree.path) == root {

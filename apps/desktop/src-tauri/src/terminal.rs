@@ -36,6 +36,19 @@ impl Terminals {
         open.values().map(|t| t.cwd.clone()).collect()
     }
 
+    /// Ends the terminal's process and closes its PTY; its reader then reports the exit.
+    pub(crate) fn close(&self, id: u32) {
+        let closed = self.open.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        if let Some(mut t) = closed {
+            let _ = t.child.kill();
+            // Reaped off the caller's thread, so the process does not stay a zombie.
+            std::thread::spawn(move || {
+                let _ = t.child.wait();
+                drop(t.master);
+            });
+        }
+    }
+
     fn with<T>(&self, id: u32, f: impl FnOnce(&mut Terminal) -> Result<T>) -> Result<T> {
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
         let terminal = open.get_mut(&id).ok_or("This terminal has closed.")?;
@@ -314,7 +327,9 @@ pub fn terminal_open(
     output: Channel<InvokeResponseBody>,
     ticket: Option<u64>,
     account: Option<String>,
+    design_server: Option<bool>,
 ) -> Result<u32> {
+    let design_server = design_server == Some(true);
     // No project: a terminal of the Home (its chat's side panel), in the home folder.
     let root = if project_id.is_empty() {
         crate::agents::home()
@@ -434,6 +449,10 @@ pub fn terminal_open(
     );
 
     let folder = cwd.to_string_lossy().into_owned();
+    // The project's design server: its log is read for its URL (design/server.rs).
+    if design_server {
+        crate::design::server::attach(&app, &cwd, id);
+    }
     std::thread::spawn(move || {
         let mut buf = [0u8; 16 * 1024];
         // The page is gone (closed, reloaded): nobody reads this terminal any more.
@@ -456,6 +475,9 @@ pub fn terminal_open(
                             message,
                         );
                     }
+                    if design_server {
+                        crate::design::server::output(&app, std::path::Path::new(&folder), &buf[..n]);
+                    }
                     if output.send(InvokeResponseBody::Raw(buf[..n].to_vec())).is_err() {
                         abandoned = true;
                         break;
@@ -474,6 +496,9 @@ pub fn terminal_open(
                 t.child.wait().ok()
             })
             .map(|s| s.exit_code());
+        if design_server {
+            crate::design::server::exited(&app, std::path::Path::new(&folder), code);
+        }
         let _ = app.emit("terminal-exit", Exit { id, code });
         if let Some(event) = started {
             crate::events::record(
@@ -575,15 +600,7 @@ pub fn terminal_resize(terminals: State<'_, Terminals>, id: u32, cols: u16, rows
 /// stay in the table. The reader then reports the exit.
 #[tauri::command]
 pub fn terminal_close(terminals: State<'_, Terminals>, id: u32) -> Result<()> {
-    let closed = terminals.open.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-    if let Some(mut t) = closed {
-        let _ = t.child.kill();
-        // Reaped off the command's thread, so the process does not stay a zombie.
-        std::thread::spawn(move || {
-            let _ = t.child.wait();
-            drop(t.master);
-        });
-    }
+    terminals.close(id);
     Ok(())
 }
 

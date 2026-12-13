@@ -79,6 +79,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             parent_folder: false,
             cloudflare_zone_id: None,
             tab_layout: None,
+            design_server: None,
         };
         let id = project.id.clone();
         d.projects.push(project);

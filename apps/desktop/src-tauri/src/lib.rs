@@ -290,6 +290,7 @@ pub fn run() {
             sync::start(app.handle().clone());
             app.manage(browser::Servers::default());
             app.manage(design::open::Canvases::default());
+            app.manage(design::server::Servers::default());
             app.manage(watch::Watches::default());
             app.manage(lsp::Servers::default());
             app.manage(copilot::Copilot::default());
@@ -668,6 +669,11 @@ pub fn run() {
             design::design_pick_image,
             design::design_asset_from_path,
             design::design_export_png,
+            design::design_server_config,
+            design::design_server_set_config,
+            design::design_server_start,
+            design::design_server_stop,
+            design::design_server_status,
             format::format_file,
             editorconfig::editor_config,
             lsp::lsp_start,

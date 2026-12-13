@@ -93,7 +93,7 @@ struct Made {
     touched: Vec<String>,
 }
 
-// Used by the MCP tools of Task 4.
+// Used by the agents' MCP tools (design/mcp.rs, Task 14).
 #[allow(dead_code)]
 /// Where an agent's design edits go: the worktree of the project's session on `branch`, else the project's main copy
 /// (a session whose folder is gone falls back to it too).
