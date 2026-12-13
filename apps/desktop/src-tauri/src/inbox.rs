@@ -940,6 +940,7 @@ mod tests {
             task_id: None,
             to: None,
             account: None,
+            terminal: None,
         }
     }
 

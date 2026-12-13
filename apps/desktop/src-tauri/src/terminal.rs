@@ -55,6 +55,9 @@ fn keep(kept: &mut VecDeque<u8>, bytes: &[u8], cap: usize) {
 pub struct Terminals {
     next: AtomicU32,
     open: Mutex<HashMap<u32, Terminal>>,
+    /// When each terminal was last typed into (milliseconds), whoever typed: a late answer is typed only into an
+    /// agent nothing was typed to since its turn ended.
+    inputs: Mutex<HashMap<u32, u64>>,
 }
 
 impl Terminals {
@@ -66,6 +69,7 @@ impl Terminals {
 
     /// Ends the terminal's process and closes its PTY; its reader then reports the exit.
     pub(crate) fn close(&self, id: u32) {
+        self.inputs.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         let closed = self.open.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         if let Some(mut t) = closed {
             let _ = t.child.kill();
@@ -84,12 +88,27 @@ impl Terminals {
         open.contains_key(&id).then_some(id)
     }
 
-    /// Types `bytes` into the terminal, as if from its keyboard.
+    /// Types `bytes` into the terminal, as if from its keyboard. Every write goes through here (the page's keys,
+    /// AVA's own), so its time is kept.
     pub(crate) fn write(&self, id: u32, bytes: &[u8]) -> Result<()> {
         self.with(id, |t| {
             t.writer.write_all(bytes).map_err(|e| e.to_string())?;
             t.writer.flush().map_err(|e| e.to_string())
-        })
+        })?;
+        self.note_input(id, bytes, crate::projects::now());
+        Ok(())
+    }
+
+    /// Keeps `at` as the terminal's last input when `bytes` is one (`is_input`).
+    fn note_input(&self, id: u32, bytes: &[u8], at: u64) {
+        if is_input(bytes) {
+            self.inputs.lock().unwrap_or_else(|e| e.into_inner()).insert(id, at);
+        }
+    }
+
+    /// When the terminal `id` was last typed into, if it was.
+    pub(crate) fn last_input(&self, id: u32) -> Option<u64> {
+        self.inputs.lock().unwrap_or_else(|e| e.into_inner()).get(&id).copied()
     }
 
     fn with<T>(&self, id: u32, f: impl FnOnce(&mut Terminal) -> Result<T>) -> Result<T> {
@@ -97,6 +116,47 @@ impl Terminals {
         let terminal = open.get_mut(&id).ok_or("This terminal has closed.")?;
         f(terminal)
     }
+}
+
+/// Whether a write is input that may start an agent's turn: a character or a control key. The terminal's own reports
+/// (focus in and out, cursor position, device attributes, colours, mouse) and bare escape sequences (arrows) are not.
+fn is_input(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != 0x1b {
+            return true;
+        }
+        i += 1;
+        match bytes.get(i) {
+            None => return false,
+            // CSI: parameters and intermediates, then a final byte; an X10 mouse report adds three raw bytes. A
+            // bracketed paste is input whatever it holds.
+            Some(b'[') => {
+                i += 1;
+                while bytes.get(i).is_some_and(|b| (0x20..0x40).contains(b)) {
+                    i += 1;
+                }
+                if bytes[..i].ends_with(b"[200") && bytes.get(i) == Some(&b'~') {
+                    return true;
+                }
+                let x10 = bytes.get(i) == Some(&b'M') && bytes[..i].ends_with(b"[");
+                i += if x10 { 4 } else { 1 };
+            }
+            // OSC (a colour report), up to BEL or ST.
+            Some(b']') => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != 0x07 && !(bytes[i] == 0x1b && bytes.get(i + 1) == Some(&b'\\')) {
+                    i += 1;
+                }
+                i += if bytes.get(i) == Some(&0x07) { 1 } else { 2 };
+            }
+            // SS3 (an arrow in application mode): one more byte.
+            Some(b'O') => i += 2,
+            // Alt with a key: the key.
+            Some(_) => return true,
+        }
+    }
+    false
 }
 
 /// This run of AVA's nonce: 8 lowercase hex digits, new at each launch, so a tag from before a restart never names a
@@ -705,7 +765,7 @@ pub fn terminal_close(terminals: State<'_, Terminals>, id: u32) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Terminals, assemble_args, keep, parse_tag, quote, run_nonce, tag_of, urlencoding_decode};
+    use super::{Terminals, assemble_args, is_input, keep, parse_tag, quote, run_nonce, tag_of, urlencoding_decode};
 
     #[test]
     fn a_tag_names_a_terminal_of_this_run_only() {
@@ -734,6 +794,48 @@ mod tests {
         let terminals = Terminals::default();
         assert_eq!(terminals.by_tag(&tag_of(1)), None);
         assert!(terminals.write(1, b"x").is_err());
+    }
+
+    #[test]
+    fn input_counts_keys_not_the_terminals_reports() {
+        for typed in [&b"hello"[..], b"\r", b"\x03", b"\x1b[200~text\x1b[201~", b"\x1b[Ay"] {
+            assert!(is_input(typed), "{typed:?}");
+        }
+        for report in [
+            &b""[..],
+            b"\x1b[I",
+            b"\x1b[O",
+            b"\x1b[12;40R",
+            b"\x1b[?1;2c",
+            b"\x1b[<0;10;5M",
+            b"\x1b[M !!",
+            b"\x1b]11;rgb:0000/0000/0000\x07",
+            b"\x1b]10;rgb:ffff/ffff/ffff\x1b\\",
+            b"\x1b[A",
+            b"\x1bOB",
+            b"\x1b",
+        ] {
+            assert!(!is_input(report), "{report:?}");
+        }
+    }
+
+    #[test]
+    fn the_last_input_of_each_terminal_is_kept() {
+        let terminals = Terminals::default();
+        assert_eq!(terminals.last_input(1), None);
+        terminals.note_input(1, b"ls\r", 100);
+        assert_eq!(terminals.last_input(1), Some(100));
+        // A focus report is no input.
+        terminals.note_input(1, b"\x1b[I", 200);
+        assert_eq!(terminals.last_input(1), Some(100));
+        terminals.note_input(2, b"y", 300);
+        assert_eq!(
+            (terminals.last_input(1), terminals.last_input(2)),
+            (Some(100), Some(300))
+        );
+        // Closed: forgotten.
+        terminals.close(2);
+        assert_eq!(terminals.last_input(2), None);
     }
 
     #[test]

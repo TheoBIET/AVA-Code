@@ -49,6 +49,9 @@ pub struct AgentEvent {
     /// For a usage limit (`limited`): the account id the agent ran on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// The AVA terminal the agent runs in (`AVA_TERMINAL_ID`), when its hook said: where a late answer may be typed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
 }
 
 /// An event before it gets its id and time.
@@ -63,6 +66,7 @@ pub struct NewEvent {
     pub task_id: Option<String>,
     pub to: Option<String>,
     pub account: Option<String>,
+    pub terminal: Option<String>,
 }
 
 pub struct Events {
@@ -110,6 +114,7 @@ impl Events {
             task_id: new.task_id,
             to: new.to,
             account: new.account,
+            terminal: new.terminal,
         };
         inner.list.push_back(event.clone());
         if inner.list.len() > KEPT {
@@ -358,13 +363,11 @@ fn is_deploy(command: &str) -> bool {
     DEPLOYS.iter().any(|d| command.contains(d))
 }
 
-/// A hook or notification posted to `/events`: the caller's project and member come from its headers.
-pub(crate) fn posted(app: &AppHandle, body: &Value, project: Option<&str>, member: Option<&str>) {
+/// The event a hook or notification posted to `/events` makes: the caller's project, member and terminal come from its
+/// headers. `None` for what is not an agent's event.
+fn event_of(body: &Value, project: Option<&str>, member: Option<&str>, terminal: Option<&str>) -> Option<NewEvent> {
     let (kind, detail) = if body.get("hook_event_name").is_some() {
-        match from_claude_hook(body) {
-            Some(found) => found,
-            None => return,
-        }
+        from_claude_hook(body)?
     } else if body.get("type").and_then(Value::as_str) == Some("agent-turn-complete") {
         // Codex's `notify`.
         let said = body
@@ -373,32 +376,45 @@ pub(crate) fn posted(app: &AppHandle, body: &Value, project: Option<&str>, membe
             .map(|m| m.chars().take(140).collect());
         ("idle".to_owned(), said)
     } else {
-        return;
+        return None;
     };
     let runtime = if body.get("hook_event_name").is_some() {
         Some(AgentKind::Claude)
     } else {
         Some(AgentKind::Codex)
     };
-    let cwd = body.get("cwd").and_then(Value::as_str).map(str::to_owned);
-    let turn_ended = kind == "idle";
-    record(
-        app,
-        NewEvent {
-            project_id: project.map(str::to_owned),
-            member_id: member.map(str::to_owned),
-            cwd: cwd.clone(),
-            runtime,
-            kind,
-            detail,
-            ..Default::default()
-        },
-    );
-    // A turn ended: a late answer to an ask is typed (asks/deliver.rs), else a session's goal takes its step
-    // (goals.rs), with what the agent said last.
+    Some(NewEvent {
+        project_id: project.map(str::to_owned),
+        member_id: member.map(str::to_owned),
+        cwd: body.get("cwd").and_then(Value::as_str).map(str::to_owned),
+        runtime,
+        kind,
+        detail,
+        terminal: terminal.map(str::to_owned),
+        ..Default::default()
+    })
+}
+
+/// A hook or notification posted to `/events`: recorded, and an idle sets off what waits for the agent's turn to end.
+pub(crate) fn posted(
+    app: &AppHandle,
+    body: &Value,
+    project: Option<&str>,
+    member: Option<&str>,
+    terminal: Option<&str>,
+) {
+    let Some(event) = event_of(body, project, member, terminal) else {
+        return;
+    };
+    let turn_ended = event.kind == "idle";
+    let cwd = event.cwd.clone();
+    let tag = event.terminal.clone();
+    record(app, event);
+    // A turn ended: a late answer to an ask is typed into its terminal (asks/deliver.rs), else a session's goal takes
+    // its step (goals.rs), with what the agent said last.
     if turn_ended && let Some(cwd) = cwd {
         turn_end(
-            || crate::asks::deliver::on_turn_end(app, &cwd),
+            || crate::asks::deliver::on_turn_end(app, tag.as_deref()),
             || {
                 let said = body
                     .get("last-assistant-message")
@@ -429,11 +445,13 @@ fn hook_command() -> String {
     format!(
         "curl -s -m 2 -o /dev/null -X POST -H 'Content-Type: application/json' \
          -H \"Authorization: Bearer ${{{project}:-}}\" -H \"X-AVA-Member: ${{AVA_MEMBER_ID:-}}\" \
-         -H \"{header}: ${{{token}:-}}\" \
+         -H \"{header}: ${{{token}:-}}\" -H \"{terminal}: ${{{tag}:-}}\" \
          --data-binary @- http://127.0.0.1:{port}/events || true",
         project = crate::board::PROJECT_VARIABLE,
         header = crate::board::TOKEN_HEADER,
         token = crate::board::TOKEN_VARIABLE,
+        terminal = crate::board::TERMINAL_HEADER,
+        tag = crate::board::TERMINAL_VARIABLE,
         port = crate::board::PORT
     )
 }
@@ -460,11 +478,13 @@ pub(crate) fn codex_notify() -> String {
     let script = format!(
         "curl -s -m 2 -o /dev/null -X POST -H 'Content-Type: application/json' \
          -H \"Authorization: Bearer ${{{project}:-}}\" -H \"X-AVA-Member: ${{AVA_MEMBER_ID:-}}\" \
-         -H \"{header}: ${{{token}:-}}\" \
+         -H \"{header}: ${{{token}:-}}\" -H \"{terminal}: ${{{tag}:-}}\" \
          --data-binary \"$1\" http://127.0.0.1:{port}/events || true",
         project = crate::board::PROJECT_VARIABLE,
         header = crate::board::TOKEN_HEADER,
         token = crate::board::TOKEN_VARIABLE,
+        terminal = crate::board::TERMINAL_HEADER,
+        tag = crate::board::TERMINAL_VARIABLE,
         port = crate::board::PORT
     );
     let quoted = serde_json::to_string(&script).unwrap_or_default();
@@ -511,6 +531,7 @@ mod tests {
             task_id: None,
             to: None,
             account: None,
+            terminal: None,
         }
     }
 
@@ -596,5 +617,63 @@ mod tests {
         assert!(command.contains("-H \"X-Ava-Token: ${AVA_LOCAL_TOKEN:-}\""));
         assert!(codex_notify().starts_with("notify=[\"sh\", \"-c\", \""));
         assert!(codex_notify().contains("X-Ava-Token: ${AVA_LOCAL_TOKEN:-}"));
+    }
+
+    #[test]
+    fn hooks_say_which_terminal_the_agent_runs_in() {
+        let header = "-H \"X-Ava-Terminal: ${AVA_TERMINAL_ID:-}\"";
+        let settings: Value = serde_json::from_str(&claude_settings()).unwrap();
+        for hook in ["/hooks/Stop/0/hooks/0/command", "/hooks/PreToolUse/0/hooks/0/command"] {
+            let command = settings.pointer(hook).unwrap().as_str().unwrap();
+            assert!(command.contains(header), "{command}");
+        }
+        // Codex's notify: the header inside the JSON-quoted script.
+        assert!(
+            codex_notify().contains("-H \\\"X-Ava-Terminal: ${AVA_TERMINAL_ID:-}\\\""),
+            "{}",
+            codex_notify()
+        );
+        assert_eq!(
+            header,
+            format!(
+                "-H \"{}: ${{{}:-}}\"",
+                crate::board::TERMINAL_HEADER,
+                crate::board::TERMINAL_VARIABLE
+            )
+        );
+    }
+
+    #[test]
+    fn a_posted_event_keeps_its_terminal() {
+        let stop = json!({ "hook_event_name": "Stop", "cwd": "/s/p1/x" });
+        let event = event_of(&stop, Some("p1"), None, Some("0a1b2c3d-7")).unwrap();
+        assert_eq!(
+            (event.kind.as_str(), event.terminal.as_deref()),
+            ("idle", Some("0a1b2c3d-7"))
+        );
+        assert_eq!(event.cwd.as_deref(), Some("/s/p1/x"));
+        let codex = json!({ "type": "agent-turn-complete", "cwd": "/s/p1/x", "last-assistant-message": "Done" });
+        let event = event_of(&codex, None, None, Some("0a1b2c3d-8")).unwrap();
+        assert_eq!(
+            (event.kind.as_str(), event.terminal.as_deref()),
+            ("idle", Some("0a1b2c3d-8"))
+        );
+        assert_eq!(
+            event_of(&stop, None, None, None).unwrap().terminal,
+            None,
+            "an agent outside AVA's terminals"
+        );
+        assert!(event_of(&json!({ "type": "other" }), None, None, Some("0a1b2c3d-7")).is_none());
+        // Kept in the day's file, and an old line without one still reads.
+        let dir = std::env::temp_dir().join(format!("ava-events-tag-{}", uuid::Uuid::new_v4()));
+        let events = Events::open(dir.clone());
+        events.push(event_of(&stop, None, None, Some("0a1b2c3d-7")).unwrap());
+        assert_eq!(
+            Events::open(dir.clone()).list()[0].terminal.as_deref(),
+            Some("0a1b2c3d-7")
+        );
+        let old: AgentEvent = serde_json::from_value(json!({ "id": 1, "at": 2, "kind": "idle" })).unwrap();
+        assert_eq!(old.terminal, None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

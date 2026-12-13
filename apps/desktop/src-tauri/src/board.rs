@@ -642,7 +642,13 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
         return reply(&mut stream, "400 Bad Request", None);
     };
     if events {
-        crate::events::posted(app, &request, caller.project.as_deref(), caller.member.as_deref());
+        crate::events::posted(
+            app,
+            &request,
+            caller.project.as_deref(),
+            caller.member.as_deref(),
+            caller.terminal.as_deref(),
+        );
         return reply(&mut stream, "202 Accepted", None);
     }
     let answered = if editor {
