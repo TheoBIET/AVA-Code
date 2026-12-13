@@ -133,6 +133,18 @@ export type CommandId =
   | 'testRerunFailed'
   | 'testRunFile'
   | 'testRunAtCursor'
+  | 'showDebug'
+  | 'debug.start'
+  | 'debug.continue'
+  | 'debug.stop'
+  | 'debug.restart'
+  | 'debug.stepOver'
+  | 'debug.stepInto'
+  | 'debug.stepOut'
+  | 'debug.pause'
+  | 'debug.toggleBreakpoint'
+  | 'debug.editBreakpoint'
+  | 'debug.console'
   | EditorCommandId;
 
 /** Commands that act on the text of the focused editor: CodeMirror runs them (`lib/editorCommands.ts`). */
@@ -220,6 +232,7 @@ export type Command = {
     | 'Editor'
     | 'Editing'
     | 'Testing'
+    | 'Debug'
     | 'Appearance'
     | 'Design';
   /**
@@ -480,6 +493,24 @@ export const COMMANDS: Command[] = [
   { id: 'testRerunFailed', label: 'Re-run failed tests', group: 'Testing', keys: ['mod+; e'] },
   { id: 'testRunFile', label: 'Run the tests in this file', group: 'Testing', keys: ['mod+; f'] },
   { id: 'testRunAtCursor', label: 'Run the test at the cursor', group: 'Testing', keys: ['mod+; c'] },
+  // F5 starts debugging, or goes on once paused: `inDebugMode` and `debugState` are the debugger's context keys.
+  { id: 'showDebug', label: 'Show Run and Debug', group: 'Debug', keys: [] },
+  { id: 'debug.start', label: 'Start debugging', group: 'Debug', keys: ['f5'], when: '!inDebugMode' },
+  { id: 'debug.continue', label: 'Continue', group: 'Debug', keys: ['f5'], when: "debugState == 'stopped'" },
+  { id: 'debug.stop', label: 'Stop debugging', group: 'Debug', keys: ['shift+f5'], when: 'inDebugMode' },
+  { id: 'debug.restart', label: 'Restart debugging', group: 'Debug', keys: ['mod+shift+f5'], when: 'inDebugMode' },
+  { id: 'debug.stepOver', label: 'Step over', group: 'Debug', keys: ['f10'], when: "debugState == 'stopped'" },
+  { id: 'debug.stepInto', label: 'Step into', group: 'Debug', keys: ['f11'], when: "debugState == 'stopped'" },
+  { id: 'debug.stepOut', label: 'Step out', group: 'Debug', keys: ['shift+f11'], when: "debugState == 'stopped'" },
+  { id: 'debug.pause', label: 'Pause', group: 'Debug', keys: ['f6'], when: "debugState == 'running'" },
+  { id: 'debug.toggleBreakpoint', label: 'Toggle breakpoint', group: 'Debug', keys: ['f9'], when: 'editorTextFocus' },
+  {
+    id: 'debug.editBreakpoint',
+    label: 'Edit the breakpoint (condition, hit count, log message)',
+    group: 'Debug',
+    keys: [],
+  },
+  { id: 'debug.console', label: 'Show or hide the Debug console', group: 'Debug', keys: ['mod+shift+y'] },
   // The Design view's keys only count inside it (`data-command-scope`, see `contextAt`) and never in a text field, so
   // ⌘C, ⌘V and ⌘Z keep copy, paste and undo everywhere else. `designFocus` is the canvas and the layers, and gives way
   // while text is selected; `designViewFocus` is the whole view (undo and redo).
@@ -849,6 +880,13 @@ export type EditorTarget = { context: WhenContext; run: (id: CommandId) => boole
 
 let editorAt: (target: Element | null) => EditorTarget | null = () => null;
 
+/** Context keys that do not depend on where a key was pressed: the debugger's (`lib/debug.ts`). */
+let globalContext: () => WhenContext = () => ({});
+
+export function setGlobalContext(read: () => WhenContext) {
+  globalContext = read;
+}
+
 /** `lib/editorCommands.ts` says how to find the editor under a key press. */
 export function setEditorTarget(find: (target: Element | null) => EditorTarget | null) {
   editorAt = find;
@@ -875,6 +913,7 @@ function contextAt(target: Element | null, editor: EditorTarget | null): WhenCon
     filesExplorerFocus: Boolean(target?.closest('[data-explorer]')),
     editorFocus: false,
     editorTextFocus: false,
+    ...globalContext(),
     ...editor?.context,
   };
 }

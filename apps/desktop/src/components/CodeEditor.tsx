@@ -28,6 +28,7 @@ import { useEffect, useRef } from 'react';
 import type { LineChange } from '@/lib/api';
 import { codeActions, hasCodeActions, openCodeActionsAt } from '@/lib/codeActions';
 import { mergeConflicts } from '@/lib/conflictView';
+import { debugEditor } from '@/lib/debugEditor';
 import { type Diagnostic, onOpenProblems } from '@/lib/diagnostics';
 import { editorKeymap, registerEditor } from '@/lib/editorCommands';
 import {
@@ -372,7 +373,7 @@ export function CodeEditor({
         ...(/\.json$/i.test(path) ? [linter(jsonParseLinter(), { delay: 300 })] : []),
         ...(readOnly ? [] : [ghostText(() => callbacks.current.complete)]),
         ...(readOnly || original !== undefined ? [] : [codeActions(), mergeConflicts()]),
-        ...(lsp && !readOnly && original === undefined ? [testGutter(lsp, path)] : []),
+        ...(lsp && !readOnly && original === undefined ? [debugEditor(lsp, path), testGutter(lsp, path)] : []),
         // Keys: CodeMirror's own for typing and moving; every command's key is AVA's (lib/commands.ts).
         editorKeymap(),
         language.current.of([]),

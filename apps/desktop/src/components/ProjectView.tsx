@@ -25,10 +25,28 @@ import {
 import { AUTOFETCH_KEY, ProjectSettings, useSettingValue } from '@/lib/appearance';
 import { setBranchStatus } from '@/lib/branchStatus';
 import { browserHomePage } from '@/lib/browserNav';
-import { ActiveProject, commandShortcut, useCommand, useOpenFileRequest, VIEW_SLOTS } from '@/lib/commands';
+import {
+  ActiveProject,
+  type CommandId,
+  commandShortcut,
+  useCommand,
+  useOpenFileRequest,
+  VIEW_SLOTS,
+} from '@/lib/commands';
+import {
+  debugState,
+  restartDebugging,
+  showConsole,
+  startDebugging,
+  step,
+  stopDebugging,
+  subscribeDebug,
+} from '@/lib/debug';
+import { editBreakpointAtCursor, toggleBreakpointAtCursor } from '@/lib/debugEditor';
 import { watchFolder } from '@/lib/folderWatch';
 import { type Handover, onHandovers, takeHandovers } from '@/lib/limits';
 import { type MemberRun, onRuns, ORCHESTRATOR, takeRuns } from '@/lib/memberRuns';
+import { notify } from '@/lib/notify';
 import { reportActivity } from '@/lib/presence';
 import { useProjectRequest } from '@/lib/projectRequest';
 import {
@@ -57,6 +75,7 @@ import { botOf, runtimeOf, useBots } from '@/lib/workforce';
 import { AutomationsView } from './AutomationsView';
 import { CloudflareView } from './cloudflare/CloudflareView';
 import { CodeView } from './CodeView';
+import { defaultConfiguration } from './DebugPanel';
 import { DesignView } from './design/DesignView';
 import { ErrorBoundary } from './ErrorBoundary';
 import { type ExplorerRequest, type ExplorerView, FileExplorer } from './FileExplorer';
@@ -538,6 +557,42 @@ export function ProjectView({
     () => setTestsRoot(project.id, project.workspace ?? project.path ?? null),
     [project.id, project.workspace, project.path],
   );
+  const activeFile = editorState.active && isFilePath(editorState.active) ? editorState.active : null;
+  function runDebugCommand(id: CommandId) {
+    if (id === 'showDebug') showExplorer('debug', false);
+    else if (id === 'debug.start') {
+      showExplorer('debug', false);
+      void defaultConfiguration(project.id, activeFile).then(({ config }) => {
+        if (config) void startDebugging(project.id, config, activeFile);
+        else notify.info('Nothing to debug', 'Add a .vscode/launch.json, or open a file AVA can debug.');
+      });
+    } else if (id === 'debug.continue') void step('continue');
+    else if (id === 'debug.stepOver') void step('next');
+    else if (id === 'debug.stepInto') void step('stepIn');
+    else if (id === 'debug.stepOut') void step('stepOut');
+    else if (id === 'debug.pause') void step('pause');
+    else if (id === 'debug.stop') void stopDebugging();
+    else if (id === 'debug.restart') void restartDebugging();
+    else if (id === 'debug.toggleBreakpoint') toggleBreakpointAtCursor(project.id);
+    else if (id === 'debug.editBreakpoint') editBreakpointAtCursor();
+    else if (id === 'debug.console') {
+      showConsole(!debugState().consoleOpen);
+      onTab('code');
+    }
+  }
+  // Where the program stopped (or the frame picked) opens in the editor.
+  const openRef = useRef(openFile);
+  openRef.current = openFile;
+  useEffect(() => {
+    let last = debugState().location;
+    return subscribeDebug(() => {
+      const s = debugState();
+      if (s.location === last) return;
+      last = s.location;
+      if (s.location && s.projectId === project.id)
+        openRef.current(s.location.path, { pin: true, line: s.location.line });
+    });
+  }, [project.id]);
   function showExplorer(view: ExplorerView, focus: boolean) {
     setExplorer(true);
     // The Memory tab shows its notes in the explorer's place: the files are on the Code tab.
@@ -587,8 +642,24 @@ export function ProjectView({
       'testRerunFailed',
       'testRunFile',
       'testRunAtCursor',
+      'showDebug',
+      'debug.start',
+      'debug.continue',
+      'debug.stop',
+      'debug.restart',
+      'debug.stepOver',
+      'debug.stepInto',
+      'debug.stepOut',
+      'debug.pause',
+      'debug.toggleBreakpoint',
+      'debug.editBreakpoint',
+      'debug.console',
     ],
     (id) => {
+      if (id.startsWith('debug.') || id === 'showDebug') {
+        runDebugCommand(id);
+        return;
+      }
       if (id === 'showTests') {
         showExplorer('tests', false);
         return;

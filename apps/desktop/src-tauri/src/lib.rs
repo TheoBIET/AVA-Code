@@ -21,6 +21,9 @@ mod copilot;
 mod cover;
 mod cursor;
 mod cursor_usage;
+mod dap;
+mod dap_adapters;
+mod dap_config;
 mod delegations;
 mod design;
 mod discord;
@@ -288,6 +291,7 @@ pub fn run() {
             app.manage(watch::Watches::default());
             app.manage(design::docs::Designs::default());
             app.manage(lsp::Servers::default());
+            app.manage(dap::Debugger::default());
             app.manage(copilot::Copilot::default());
             app.manage(status::Awake::start(keep_awake));
             let settings_file = app.state::<user_settings::SettingsPath>().0.clone();
@@ -664,6 +668,14 @@ pub fn run() {
             lsp::lsp_send,
             lsp::lsp_stop,
             lsp::lsp_install,
+            dap::dap_start,
+            dap::dap_request,
+            dap::dap_stop,
+            dap::debug_set_breakpoints,
+            dap_config::debug_breakpoints,
+            dap_config::dap_configurations,
+            dap_adapters::dap_adapters,
+            dap_adapters::dap_install,
             lsp_edits::lsp_apply_edit,
             scm::scm_status,
             scm::scm_stage,

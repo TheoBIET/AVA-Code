@@ -96,7 +96,7 @@ export function Tabs<T extends string>({
               aria-label={option.label}
               disabled={option.disabled}
               onClick={() => onChange(option.id)}
-              className={`group/tab relative z-10 flex h-6 items-center rounded-[7px] px-1.5 text-[13px] font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35 ${
+              className={`group/tab relative z-10 flex h-6 items-center rounded-[7px] px-1 text-[13px] font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35 ${
                 selected ? 'text-foreground' : 'text-muted hover:text-foreground'
               }`}
             >

@@ -50,7 +50,7 @@ fn read(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
-fn scripts(root: &Path) -> Vec<Script> {
+pub(crate) fn scripts(root: &Path) -> Vec<Script> {
     let mut out = vec![];
     let runner = package_runner(root);
     let mut manifests = vec![];

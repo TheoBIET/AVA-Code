@@ -143,6 +143,37 @@
   to its member, or a task comment); j/k, d/f/r, Enter. `useInboxAlerts` in `App.tsx`: the Dock count
   (`set_badge_count`) and a macOS notification (`tauri-plugin-notification`, from Rust) for new items while AVA is
   behind; settings.json `inbox.notifications`, `inbox.dockBadge`. Coral count on Home in the sidebar and rail.
+- Code tab, "Switch from VS Code" tier 3: a debugger (DAP). `dap.rs` is the client: an adapter over stdio (CodeLLDB,
+  debugpy) or TCP (js-debug's `dapDebugServer`, a free port), `Content-Length` framing (`lsp::read_message`), requests
+  waiting for their response, events and sessions sent to the UI through the Channel of `dap_start`
+  (`loadedSource`/`module` dropped). The handshake runs in Rust (initialize, launch/attach sent, breakpoints and
+  default exception filters once `initialized`, configurationDone, then the launch's answer: debugpy answers late,
+  others early). Reverse requests: `runInTerminal` (run here, output to the console) and `startDebugging` (js-debug's
+  child, a new connection to the same port; a parent ends with its last child). Adapters run in their own process
+  group, killed on stop. `dap_config.rs`: launch.json (JSONC, compounds and other types noted), VS Code's variables
+  (`${workspaceFolder}`, `${file}` and its family, `${env:X}`, `${userHome}`; `${command:…}`/`${input:…}` refused with
+  a sentence), generated configs without one (Node / Python current file, `cargo metadata` bins and libs), CodeLLDB's
+  `cargo` built here with `--message-format=json` (`cargo_program`, `filter`), a `preLaunchTask` run only when the Run
+  view knows it (`npm: x` or a tasks.json label, `scripts::scripts`), else skipped with a console line; per-adapter
+  defaults (`pwa-node`, `internalConsole`, CodeLLDB `terminal: console` and `_adapterSettings.consoleMode: evaluate`,
+  the project's `.venv` python). Breakpoints: `Data::breakpoints` by project (path, line, condition, hitCondition,
+  logMessage, enabled), sent to live sessions on change. `dap_adapters.rs`: js-debug's tarball and CodeLLDB's vsix
+  from their latest GitHub release (sha256 `digest` checked; `lsp_servers::latest_release`), debugpy by pip in
+  `servers/debugpy` (a venv). UI: `lib/debug.ts` (state: sessions, threads, frames, focus, scopes, variables cache,
+  watches in localStorage, console; `inDebugMode`/`debugState` context keys via `setGlobalContext`),
+  `lib/debugEditor.ts` (breakpoint gutter left of the numbers: click toggles, right-click opens an inline editor
+  for condition / hit count / log message; markers: dot, barred dot, diamond, grey off, hollow unbound; the stopped
+  line amber; hover evaluates when paused; lines moved by edits saved after 600 ms), `components/DebugPanel.tsx` (the
+  explorer's Debug view: config picker, Install for a missing adapter, toolbar, Variables with set value on
+  double-click, Watch, Call stack, Breakpoints), `components/DebugConsole.tsx` (under the editor, ⇧⌘Y; evaluate with
+  history). Keys: F5 start/continue, ⇧F5 stop, ⇧⌘F5 restart, F10/F11/⇧F11, F6 pause, F9 breakpoint; VS Code's ids
+  mapped. Verified for real on this Mac (ignored tests, `AVA_DAP_SERVERS=<servers dir> cargo test dap:: --
+  --include-ignored`): js-debug 1.151 with node 26 (child session, stop, variables, evaluate, output, end) and CodeLLDB
+  1.12.3 on a `rustc -g` binary. Browser demo: `lib/sampleDebug.ts` (Halden's "Checkout: replay a payment", paused
+  in pay.ts). Not done: debugpy tried for real, frames outside the project opened (`source` request for
+  `sourceReference`), function/data/exception breakpoint UI, attach pickers (`${command:pickProcess}`), compounds,
+  a background `preLaunchTask` (it would block until it exits), debugging a test from the Tests view, multiple runs at
+  once.
 - Code tab, "Switch from VS Code" tier 1, git (second share). **Gutter** (`lib/gitGutter.ts`, `lib/hunks.ts`): change
   bars against the index; a click opens a peek under the change (old and new lines, Stage, Revert, previous/next,
   Escape), ⌥F5 / ⇧⌥F5 move between changes (the peek too; a diff tab's chunks otherwise). Staging part of a file:

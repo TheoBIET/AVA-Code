@@ -122,6 +122,56 @@ export type TestTarget = { file: string | null; name: string | null; exact: bool
 
 export type TestRunOutput = { code: number | null; output: string; report: string | null; stopped: boolean };
 
+/** A breakpoint: a line of a file (from the project's folder), maybe with a condition, a hit count or a log message. */
+export type Breakpoint = {
+  path: string;
+  line: number;
+  condition?: string | null;
+  hitCondition?: string | null;
+  logMessage?: string | null;
+  enabled: boolean;
+};
+
+export type DebugAdapterId = 'node' | 'lldb' | 'python';
+
+/** A way to start debugging, from launch.json or made by AVA; `config` as written, its variables not filled. */
+export type DebugConfig = {
+  name: string;
+  type: string;
+  request: string;
+  adapter: DebugAdapterId | null;
+  source: 'launch.json' | 'generated';
+  config: Record<string, unknown>;
+};
+
+export type DebugConfigurations = { configs: DebugConfig[]; notes: string[]; launchJson: boolean };
+
+export type DebugAdapterStatus = {
+  id: DebugAdapterId;
+  name: string;
+  installed: boolean;
+  plan: { how: string; blocked: string | null };
+};
+
+/** What a debug session says: it started (`session`), the adapter's capabilities, a DAP event, breakpoints taken, it ended. */
+export type DapMessage =
+  | { kind: 'session'; session: string; parent: string | null; name: string; root: string; adapter: DebugAdapterId }
+  | { kind: 'capabilities'; session: string; capabilities: Record<string, unknown> }
+  | { kind: 'event'; session: string; event: string; body: Record<string, unknown> | null }
+  | {
+      kind: 'breakpoints';
+      session: string;
+      path: string;
+      breakpoints: {
+        line: number;
+        id: number | null;
+        verified: boolean;
+        actual: number | null;
+        message: string | null;
+      }[];
+    }
+  | { kind: 'ended'; session: string };
+
 /** An AVA as the 3D kit's parts (without the background): a bot's, the companion's. */
 export type { AvaLook };
 
@@ -2236,6 +2286,26 @@ export type Backend = CloudflareBackend & {
     onOutput: (chunk: string) => void,
   ) => Promise<TestRunOutput>;
   testStop: (projectId: string, runnerId: string) => Promise<void>;
+  /** The Run and Debug view's configurations: launch.json's, or AVA's own for the open file and Cargo. */
+  dapConfigurations: (projectId: string, file: string | null) => Promise<DebugConfigurations>;
+  /** The debug adapters AVA knows, installed or not. */
+  dapAdapters: () => Promise<DebugAdapterStatus[]>;
+  /** Installs a debug adapter into AVA's servers folder, its steps to `onProgress`. */
+  dapInstall: (adapter: DebugAdapterId, onProgress: (step: string) => void) => Promise<void>;
+  /** Starts debugging; the sessions' messages go to `onMessage`. Resolves with the first session's id once it runs. */
+  dapStart: (
+    projectId: string,
+    config: Record<string, unknown>,
+    file: string | null,
+    onMessage: (message: DapMessage) => void,
+  ) => Promise<string>;
+  /** A DAP request to a session (`stackTrace`, `evaluate`…): its response's body. */
+  dapRequest: (session: string, command: string, args: Record<string, unknown>) => Promise<unknown>;
+  /** Stops the session and the ones around it, the program with them. */
+  dapStop: (session: string) => Promise<void>;
+  debugBreakpoints: (projectId: string) => Promise<Breakpoint[]>;
+  /** Saves a file's breakpoints (sent to the sessions running); the project's breakpoints back. */
+  debugSetBreakpoints: (projectId: string, path: string, breakpoints: Breakpoint[]) => Promise<Breakpoint[]>;
   /** settings.json changed: keep awake, quota tracking and agent accounts take its values. */
   syncSettings: () => Promise<void>;
   /** The font families installed on this Mac. */
@@ -2718,6 +2788,23 @@ const tauriBackend: Backend = {
     return invoke('test_run', { projectId, runnerId, targets, onOutput: channel });
   },
   testStop: (projectId, runnerId) => invoke('test_stop', { projectId, runnerId }),
+  dapConfigurations: (projectId, file) => invoke('dap_configurations', { projectId, file }),
+  dapAdapters: () => invoke('dap_adapters'),
+  dapInstall: (adapter, onProgress) => {
+    const channel = new Channel<string>();
+    channel.onmessage = onProgress;
+    return invoke('dap_install', { adapter, onProgress: channel });
+  },
+  dapStart: (projectId, config, file, onMessage) => {
+    const channel = new Channel<DapMessage>();
+    channel.onmessage = onMessage;
+    return invoke('dap_start', { projectId, config, file, onEvent: channel });
+  },
+  dapRequest: (session, command, args) => invoke('dap_request', { session, command, arguments: args }),
+  dapStop: (session) => invoke('dap_stop', { session }),
+  debugBreakpoints: (projectId) => invoke('debug_breakpoints', { projectId }),
+  debugSetBreakpoints: (projectId, path, breakpoints) =>
+    invoke('debug_set_breakpoints', { projectId, path, breakpoints }),
   syncSettings: () => invoke('sync_settings'),
   listFonts: () => invoke('list_fonts'),
   reduceTransparency: () => invoke('reduce_transparency'),

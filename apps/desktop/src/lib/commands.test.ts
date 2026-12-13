@@ -128,9 +128,10 @@ describe('commandFor', () => {
   });
 
   it('runs a binding only where its when clause holds', () => {
-    applyKeybindings([{ key: 'mod+shift+y', command: 'palette', when: 'terminalFocus' }]);
-    expect(commandFor(press('y', { meta: true, shift: true }))).toBeNull();
-    expect(commandFor(press('y', { meta: true, shift: true }), { terminalFocus: true })).toBe('palette');
+    // ⇧⌘Y is the Debug console's: a key no command has.
+    applyKeybindings([{ key: 'mod+alt+shift+y', command: 'palette', when: 'terminalFocus' }]);
+    expect(commandFor(press('y', { meta: true, alt: true, shift: true }))).toBeNull();
+    expect(commandFor(press('y', { meta: true, alt: true, shift: true }), { terminalFocus: true })).toBe('palette');
   });
 
   it('keeps the editor’s commands to editors', () => {

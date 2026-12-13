@@ -62,6 +62,9 @@ pub struct Data {
     /// The pull requests the CI loop watches and their checks (`ci.rs`): this Mac's, not the shared boards'.
     #[serde(default)]
     pub ci: crate::ci::CiState,
+    /// The Code tab's breakpoints, by project id (`dap_config.rs`): this Mac's, not the shared boards'.
+    #[serde(default)]
+    pub breakpoints: std::collections::BTreeMap<String, Vec<crate::dap_config::Breakpoint>>,
     /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
     /// never drops them.
     #[serde(flatten)]

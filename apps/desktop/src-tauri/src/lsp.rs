@@ -282,7 +282,7 @@ fn forward(app: &AppHandle, id: &str, stdout: impl Read) {
     let _ = app.emit("ava://lsp", Message { id, message: None });
 }
 
-fn read_message(reader: &mut impl BufRead) -> Option<String> {
+pub(crate) fn read_message(reader: &mut impl BufRead) -> Option<String> {
     let mut length = None;
     loop {
         let mut line = String::new();
