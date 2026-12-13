@@ -313,7 +313,7 @@ pub struct Node {
     pub src: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit: Option<ImageFit>,
-    /// A Lucide icon's name.
+    /// A `@getnothing/icons` icon's name (`shopping-cart`); a design made before it may hold a Lucide one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

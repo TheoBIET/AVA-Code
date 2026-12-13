@@ -1172,7 +1172,7 @@ export function sampleDesign(): Doc {
   const text = (id: string, parent: string, value: string, size: number, weight: number, fg = 'foreground') =>
     put({ id, type: 'text', name: value, text: value, font: font(size, weight), fills: color(fg) }, parent);
   const icon = (id: string, parent: string, name: string, size: number, fg = 'foreground') =>
-    put({ id, type: 'icon', name, icon: name, width: size, height: size, iconStroke: 2, fills: color(fg) }, parent);
+    put({ id, type: 'icon', name, icon: name, width: size, height: size, fills: color(fg) }, parent);
   const screen = (id: string, name: string, x: number) =>
     frame(id, name, null, {
       x,
@@ -1250,7 +1250,7 @@ export function sampleDesign(): Doc {
     sizing: { h: 'fill', v: 'fill' },
     layout: { mode: 'flex', direction: 'column', gap: 16, align: 'center', justify: 'center' },
   });
-  icon('confirmed-icon', 'confirmed-body', 'circle-check', 64);
+  icon('confirmed-icon', 'confirmed-body', 'check-circle', 64);
   text('confirmed-title', 'confirmed-body', 'Order confirmed', 24, 700);
   put(
     {

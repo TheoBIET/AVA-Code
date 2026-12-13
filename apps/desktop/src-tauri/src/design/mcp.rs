@@ -755,7 +755,7 @@ pub fn tools() -> Vec<Value> {
                 1440×900 for desktop. A node: { id?, type: frame|text|rect|ellipse|image|icon, name, width, height, \
                 sizing: { h, v: fixed|hug|fill }, layout: { mode: flex|none, direction: row|column, gap, padding: \
                 [t,r,b,l], align, justify, wrap }, fills: [{ color }], strokes, radius: [tl,tr,br,bl], shadows, text, \
-                font: { family, size, weight }, textAlign, src, fit, icon (a Lucide name), children: [nodes] }. Prefer \
+                font: { family, size, weight }, textAlign, src, fit, icon (a @getnothing/icons name, Phosphor's: magnifying-glass, gear, x), children: [nodes] }. Prefer \
                 flex frames to absolute positions; colours as var(--token) (design_tokens). Returns the ids created, \
                 parents first, in the order given.",
             "inputSchema": schema(json!({

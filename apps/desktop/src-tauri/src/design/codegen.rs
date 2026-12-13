@@ -64,8 +64,10 @@ impl Style {
     }
 }
 
-/// The code for `node` and everything inside it. React gives a component (with its `lucide-react` import), Html gives
-/// markup with inline styles after a `<style>` block of the tokens it uses.
+/// The code for `node` and everything inside it. React gives a component (with its `@getnothing/icons` import), Html
+/// gives markup with inline styles after a `<style>` block of the tokens it uses, its icons in Phosphor's web font
+/// (`@phosphor-icons/web`: getnothing draws Phosphor's icons under the same names). An icon a design named before
+/// getnothing, with a Lucide name getnothing lacks, stays Lucide's.
 pub fn generate(doc: &Doc, node: &str, tokens: &RepoTokens, format: Format) -> Result<String, String> {
     let root = doc
         .nodes
@@ -79,15 +81,21 @@ pub fn generate(doc: &Doc, node: &str, tokens: &RepoTokens, format: Format) -> R
         tokens,
         format,
         imports: BTreeSet::new(),
+        lucide: BTreeSet::new(),
     };
     let base = if format == Format::React { 4 } else { 0 };
     let body = g.element(root, base, 0)?;
     Ok(match format {
         Format::React => {
             let mut out = String::new();
-            if !g.imports.is_empty() {
-                let names: Vec<&str> = g.imports.iter().map(String::as_str).collect();
-                out.push_str(&format!("import {{ {} }} from 'lucide-react';\n\n", names.join(", ")));
+            for (names, from) in [(&g.imports, "@getnothing/icons"), (&g.lucide, "lucide-react")] {
+                if !names.is_empty() {
+                    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                    out.push_str(&format!("import {{ {} }} from '{from}';\n", names.join(", ")));
+                }
+            }
+            if !g.imports.is_empty() || !g.lucide.is_empty() {
+                out.push('\n');
             }
             out.push_str(&format!(
                 "export function {}() {{\n  return (\n{body}\n  );\n}}\n",
@@ -103,7 +111,10 @@ struct Gen<'a> {
     doc: &'a Doc,
     tokens: &'a RepoTokens,
     format: Format,
+    /// getnothing's components the code uses.
     imports: BTreeSet<String>,
+    /// Lucide's, for names getnothing lacks.
+    lucide: BTreeSet<String>,
 }
 
 impl Gen<'_> {
@@ -171,14 +182,38 @@ impl Gen<'_> {
             }
             NodeType::Icon => {
                 let icon = node.icon.as_deref().unwrap_or("circle");
-                if react {
-                    let name = format!("{}Icon", pascal(icon, "Circle"));
-                    let stroke = node.icon_stroke.unwrap_or(2.0);
+                let name = format!("{}Icon", pascal(icon, "Circle"));
+                let ours = getnothing_has(icon);
+                let variant = icon_variant(node.icon_stroke);
+                if react && ours {
                     self.imports.insert(name.clone());
+                    let variant = if variant == "regular" {
+                        String::new()
+                    } else {
+                        format!(" variant=\"{variant}\"")
+                    };
+                    Ok(format!("{pad}<{name}{}{variant} />", self.attrs(&style)))
+                } else if react {
+                    let stroke = node.icon_stroke.unwrap_or(2.0);
+                    self.lucide.insert(name.clone());
                     Ok(format!(
                         "{pad}<{name}{} strokeWidth={{{}}} />",
                         self.attrs(&style),
                         fmt(stroke)
+                    ))
+                } else if ours {
+                    // The web font draws at its font size.
+                    let mut style = style;
+                    let size = fmt(node.width.or(node.height).unwrap_or(24.0));
+                    style.add("", format!("font-size:{size}px"));
+                    let weight = if variant == "regular" {
+                        "ph".to_string()
+                    } else {
+                        format!("ph-{variant}")
+                    };
+                    Ok(format!(
+                        "{pad}<i class=\"{weight} ph-{icon}\"{}></i>",
+                        self.attrs(&style)
                     ))
                 } else {
                     let icon = icon.replace('"', "");
@@ -656,6 +691,25 @@ fn escape(text: &str, jsx: bool) -> String {
 }
 
 /// `log-in` and `Login screen` as `LogIn` and `LoginScreen`; non-alphanumerics split words and are dropped.
+/// getnothing's icon names (`@getnothing/icons`'s `metadata.json`), one a line, sorted; a test in the UI keeps it in step.
+const ICON_NAMES: &str = include_str!("icon_names.txt");
+
+/// Whether getnothing has an icon by this name; a design made before it may hold a Lucide name it lacks.
+fn getnothing_has(name: &str) -> bool {
+    ICON_NAMES.lines().any(|l| l == name)
+}
+
+/// The getnothing style closest to a stroke width on a 24 px grid, as `iconVariant` in `lib/design/iconNames.ts`.
+fn icon_variant(stroke: Option<f64>) -> &'static str {
+    match stroke {
+        None => "regular",
+        Some(s) if s < 0.94 => "thin",
+        Some(s) if s < 1.31 => "light",
+        Some(s) if s < 1.88 => "regular",
+        Some(_) => "bold",
+    }
+}
+
 fn pascal(name: &str, fallback: &str) -> String {
     let mut out = String::new();
     for word in name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
@@ -721,7 +775,7 @@ mod tests {
                     "sizing": { "h": "fill", "v": "hug" },
                     "layout": { "mode": "flex", "direction": "row", "gap": 8, "padding": [12, 16, 12, 16], "align": "center", "justify": "center" },
                     "fills": [{ "color": "var(--primary)" }], "radius": [8, 8, 8, 8], "children": ["i1", "t2"] },
-                "i1": { "id": "i1", "type": "icon", "parent": "b1", "icon": "log-in", "width": 20, "height": 20,
+                "i1": { "id": "i1", "type": "icon", "parent": "b1", "icon": "sign-in", "width": 20, "height": 20,
                     "fills": [{ "color": "var(--primary-foreground)" }] },
                 "t2": { "id": "t2", "type": "text", "parent": "b1", "text": "Sign in",
                     "font": { "family": "var(--font-sans)", "size": 14, "weight": 500 },
@@ -734,14 +788,14 @@ mod tests {
     #[test]
     fn login_screen_to_react() {
         let out = generate(&login(), "s1", &tokens(), Format::React).unwrap();
-        let expected = r#"import { LogInIcon } from 'lucide-react';
+        let expected = r#"import { SignInIcon } from '@getnothing/icons';
 
 export function Login() {
   return (
     <div className="flex flex-col w-[390px] h-[844px] gap-4 p-6 bg-background">
       <p className="self-stretch h-fit shrink-0 text-foreground font-sans text-[24px] font-semibold leading-[1.2]">Welcome back</p>
       <div className="flex items-center justify-center self-stretch h-fit shrink-0 gap-2 py-3 px-4 bg-primary rounded-[8px]">
-        <LogInIcon className="size-[20px] shrink-0 text-primary-foreground" strokeWidth={2} />
+        <SignInIcon className="size-[20px] shrink-0 text-primary-foreground" />
         <span className="w-fit shrink-0 h-fit text-primary-foreground font-sans text-[14px] font-medium">Sign in</span>
       </div>
     </div>
@@ -819,6 +873,53 @@ export function Login() {
             }),
             &["a"],
         )
+    }
+
+    fn icons(icon: &str, stroke: Option<f64>) -> Doc {
+        doc(
+            json!({
+                "a": { "id": "a", "type": "frame", "children": ["i"] },
+                "i": { "id": "i", "type": "icon", "parent": "a", "icon": icon, "iconStroke": stroke, "width": 16 }
+            }),
+            &["a"],
+        )
+    }
+
+    #[test]
+    fn icon_weight_follows_its_stroke() {
+        let out = generate(&icons("star", Some(2.0)), "a", &tokens(), Format::React).unwrap();
+        assert!(
+            out.starts_with("import { StarIcon } from '@getnothing/icons';\n\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("<StarIcon className=\"size-[16px] shrink-0\" variant=\"bold\" />"),
+            "{out}"
+        );
+        let html = generate(&icons("star", Some(1.0)), "a", &tokens(), Format::Html).unwrap();
+        assert!(
+            html.contains(
+                "<i class=\"ph-light ph-star\" style=\"width:16px;height:16px;flex-shrink:0;font-size:16px\"></i>"
+            ),
+            "{html}"
+        );
+        let html = generate(&icons("star", None), "a", &tokens(), Format::Html).unwrap();
+        assert!(html.contains("<i class=\"ph ph-star\""), "{html}");
+    }
+
+    #[test]
+    fn lucide_names_getnothing_lacks_stay_lucide() {
+        let out = generate(&icons("log-in", None), "a", &tokens(), Format::React).unwrap();
+        assert!(
+            out.starts_with("import { LogInIcon } from 'lucide-react';\n\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("<LogInIcon className=\"size-[16px] shrink-0\" strokeWidth={2} />"),
+            "{out}"
+        );
+        let html = generate(&icons("log-in", None), "a", &tokens(), Format::Html).unwrap();
+        assert!(html.contains("<i data-lucide=\"log-in\""), "{html}");
     }
 
     #[test]

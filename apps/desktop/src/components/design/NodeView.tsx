@@ -1,12 +1,12 @@
-import { icons, type LucideIcon } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
 
 import { api } from '@/lib/api';
-import { iconComponent } from '@/lib/design/iconNames';
-import { own } from '@/lib/design/own';
+import { iconVariant } from '@/lib/design/iconNames';
 import { nodeStyle } from '@/lib/design/style';
 import type { TokenSet } from '@/lib/design/tokens';
 import type { Doc, Mode, Node } from '@/lib/design/types';
+
+import { NamedIcon } from '../NamedIcon';
 
 type Props = {
   doc: Doc;
@@ -102,11 +102,19 @@ export const NodeView = memo(
       case 'image':
         return <Image node={node} style={style} projectId={projectId} file={file} />;
       case 'icon': {
-        const Icon = own(icons as Record<string, LucideIcon>, iconComponent(node.icon ?? 'circle'));
-        if (!Icon) {
-          return <div data-node-id={id} style={{ ...style, border: '1px dashed currentColor', opacity: 0.4 }} />;
-        }
-        return <Icon data-node-id={id} style={style} strokeWidth={node.iconStroke ?? 2} width="100%" height="100%" />;
+        // getnothing's icon, or Lucide's for a name stored before getnothing that it lacks; a dashed box for neither.
+        return (
+          <NamedIcon
+            name={node.icon ?? 'circle'}
+            data-node-id={id}
+            style={style}
+            variant={iconVariant(node.iconStroke)}
+            strokeWidth={node.iconStroke ?? 2}
+            width="100%"
+            height="100%"
+            missing={<div data-node-id={id} style={{ ...style, border: '1px dashed currentColor', opacity: 0.4 }} />}
+          />
+        );
       }
       default:
         return (

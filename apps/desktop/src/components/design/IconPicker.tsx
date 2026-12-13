@@ -1,16 +1,10 @@
-import { icons, type LucideIcon } from 'lucide-react';
+import { Icon } from '@getnothing/icons/dynamic';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { iconName } from '@/lib/design/iconNames';
+import { type IconMeta, loadIconMeta } from '@/lib/iconSet';
 
 import { Input } from '../ui';
-
-/** Lucide's icons by the name a design stores, in its order. */
-const ALL = Object.entries(icons as Record<string, LucideIcon>).map(([component, Icon]) => ({
-  name: iconName(component),
-  Icon,
-}));
 
 /** The most icons shown at once: a search narrows them down. */
 const LIMIT = 200;
@@ -18,8 +12,8 @@ const WIDTH = 296;
 const HEIGHT = 300;
 
 /**
- * A small popover to pick a Lucide icon for the icon tool: a search over the names and a grid of the first 200
- * matches. Escape or a click outside closes it.
+ * A small popover to pick a `@getnothing/icons` icon for the icon tool: a search over the names and tags and a grid
+ * of the first 200 matches, each icon loaded on its own. Escape or a click outside closes it.
  */
 export function IconPicker({
   anchor,
@@ -32,21 +26,36 @@ export function IconPicker({
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
+  const [all, setAll] = useState<IconMeta[]>([]);
   const [position, setPosition] = useState({ top: 0, left: 0 });
   const panel = useRef<HTMLDivElement>(null);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase().replace(/\s+/g, '-');
-    if (!q) return ALL.slice(0, LIMIT);
-    // The name itself first, then names starting with it, then the rest that hold it.
-    const rank = (name: string) => {
-      if (name === q) return 0;
-      return name.startsWith(q) ? 1 : 2;
+    if (!q) return all.slice(0, LIMIT);
+    // The name itself first, then names starting with it, then the rest that hold it, then those tagged with it.
+    const words = q.split('-');
+    const rank = (i: IconMeta) => {
+      if (i.name === q) return 0;
+      if (i.name.startsWith(q)) return 1;
+      if (i.name.includes(q)) return 2;
+      return words.every((w) => i.tags.some((t) => t.includes(w))) ? 3 : 4;
     };
-    return ALL.filter((i) => i.name.includes(q))
-      .sort((a, b) => rank(a.name) - rank(b.name))
-      .slice(0, LIMIT);
-  }, [query]);
+    return all
+      .map((i) => ({ i, r: rank(i) }))
+      .filter(({ r }) => r < 4)
+      .sort((a, b) => a.r - b.r)
+      .slice(0, LIMIT)
+      .map(({ i }) => i);
+  }, [query, all]);
+
+  useEffect(() => {
+    let live = true;
+    void loadIconMeta().then((m) => live && setAll(m));
+    return () => {
+      live = false;
+    };
+  }, []);
 
   useLayoutEffect(() => {
     if (!anchor) return;
@@ -98,7 +107,7 @@ export function IconPicker({
         />
       </div>
       <div className="grid min-h-0 flex-1 auto-rows-[32px] grid-cols-8 content-start gap-0.5 overflow-y-auto px-2 pb-2">
-        {shown.map(({ name, Icon }) => (
+        {shown.map(({ name }) => (
           <button
             key={name}
             type="button"
@@ -107,10 +116,12 @@ export function IconPicker({
             className="grid place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
             onClick={() => onPick(name)}
           >
-            <Icon className="size-4" />
+            <Icon name={name} variant="regular" className="size-4" fallback={<span className="size-4" />} />
           </button>
         ))}
-        {shown.length === 0 && <p className="col-span-8 py-6 text-center text-[13px] text-muted">No icon found.</p>}
+        {all.length > 0 && shown.length === 0 && (
+          <p className="col-span-8 py-6 text-center text-[13px] text-muted">No icon found.</p>
+        )}
       </div>
     </div>,
     document.body,

@@ -328,7 +328,7 @@ export type Service = {
 
 /**
  * An icon picked in the icon picker, for a service or a project: a technology's logo (a Simple Icons slug), an emoji, a
- * Lucide symbol, or an uploaded picture (a `data:image/…` URL); `color` is `#rrggbb`.
+ * `@getnothing/icons` symbol (a Lucide one, picked before, still shows), or an uploaded picture (a `data:image/…` URL); `color` is `#rrggbb`.
  */
 export type PickedIcon = { kind: 'tech' | 'emoji' | 'symbol' | 'image'; value: string; color: string | null };
 export type ServiceIcon = PickedIcon;

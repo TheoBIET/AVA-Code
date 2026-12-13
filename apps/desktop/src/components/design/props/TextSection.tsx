@@ -1,4 +1,4 @@
-import { AlignCenter, AlignLeft, AlignRight, Italic } from 'lucide-react';
+import { TextAlignCenterIcon, TextAlignLeftIcon, TextAlignRightIcon, TextItalicIcon } from '@getnothing/icons';
 
 import { fontChoices, patchEach, setEach, sharedValue } from '@/lib/design/props';
 import type { Font, ImageFit, TextAlign } from '@/lib/design/types';
@@ -104,9 +104,9 @@ export function TextSection(props: SectionProps & { families: string[] }) {
           disabled={disabled}
           value={align.mixed ? null : (align.value ?? 'left')}
           options={[
-            { id: 'left', title: 'Align left', label: <AlignLeft /> },
-            { id: 'center', title: 'Align center', label: <AlignCenter /> },
-            { id: 'right', title: 'Align right', label: <AlignRight /> },
+            { id: 'left', title: 'Align left', label: <TextAlignLeftIcon /> },
+            { id: 'center', title: 'Align center', label: <TextAlignCenterIcon /> },
+            { id: 'right', title: 'Align right', label: <TextAlignRightIcon /> },
           ]}
           onChange={(v) => commit('Change text align', setEach(ids, 'textAlign', v === 'left' ? null : v))}
         />
@@ -117,7 +117,7 @@ export function TextSection(props: SectionProps & { families: string[] }) {
           onClick={() => font('Toggle italic', { italic: italic.mixed || !italic.value ? true : undefined })}
           className={!italic.mixed && italic.value ? 'bg-selected text-foreground' : ''}
         >
-          <Italic />
+          <TextItalicIcon />
         </IconButton>
       </div>
     </Section>
@@ -146,7 +146,7 @@ export function ImageSection({ nodes, ids, disabled, commit }: SectionProps) {
   );
 }
 
-/** An icon's name and stroke width. */
+/** An icon's name (getnothing's) and stroke width, drawn in the getnothing style closest to it (`iconVariant`). */
 export function IconSection({ nodes, ids, disabled, commit }: SectionProps) {
   const name = sharedValue(nodes, (n) => n.icon ?? '');
   const stroke = sharedValue(nodes, (n) => n.iconStroke);
@@ -168,7 +168,7 @@ export function IconSection({ nodes, ids, disabled, commit }: SectionProps) {
         step={0.25}
         disabled={disabled}
         value={stroke.mixed ? 'mixed' : stroke.value}
-        placeholder="2"
+        placeholder="1.5"
         onCommit={(v) => commit('Change icon stroke', setEach(ids, 'iconStroke', v))}
         className="[&>span]:w-10"
       />
