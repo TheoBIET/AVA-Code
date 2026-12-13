@@ -6,8 +6,11 @@ import {
   askSummary,
   canSend,
   deliveryNote,
+  draftOf,
+  dropDraft,
   emptyDraft,
   isAnswered,
+  keepDraft,
   replyOf,
   setNote,
   setOther,
@@ -103,6 +106,20 @@ describe('drafts', () => {
     });
     expect(replyOf(ask, setNote(d, ' Talk to Finance ')).note).toBe('Talk to Finance');
     expect('note' in replyOf(ask, setNote(d, '  '))).toBe(false);
+  });
+});
+
+describe('the drafts kept per ask', () => {
+  it('keeps a draft until it is dropped, then starts empty again', () => {
+    const [to] = questionsOf(refunds());
+    expect(draftOf('ask-x')).toEqual(emptyDraft());
+    const d = setNote(toggleChoice(emptyDraft(), to, 'Store credit'), 'Ask Finance');
+    keepDraft('ask-x', d);
+    expect(draftOf('ask-x')).toEqual(d);
+    // Another ask's draft is its own.
+    expect(draftOf('ask-y')).toEqual(emptyDraft());
+    dropDraft('ask-x');
+    expect(draftOf('ask-x')).toEqual(emptyDraft());
   });
 });
 

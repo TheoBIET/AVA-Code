@@ -18,11 +18,12 @@ import type { Editor } from '@tiptap/react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Bot, type InboxItem, type InboxKind, type Project, api } from '@/lib/api';
-import { askBranch } from '@/lib/asks';
+import { askBranch, dropDraft } from '@/lib/asks';
 import { openReview, reviewMoves, reviewWorkspace } from '@/lib/design/reviewAsk';
 import { openExternal } from '@/lib/externalLinks';
 import type { IconComponent } from '@/lib/icons';
 import {
+  askIdOf,
   decisionOf,
   dismissAction,
   GROUPING_KEY,
@@ -148,8 +149,12 @@ export function InboxView({ projects, actions, onOpen }: Props) {
     const action = dismissAction(item);
     if (action === 'none') return;
     try {
-      if (action === 'skip') setInbox(await api.askSkip(item.ask?.id ?? item.id.replace(/^ask:/, ''), null));
-      else setInbox(await api.inboxDismiss(item.id));
+      if (action === 'skip') {
+        // Skipped from the row (or after Redirect): what was written in its card or bar goes with it.
+        const askId = askIdOf(item);
+        setInbox(await api.askSkip(askId, null));
+        dropDraft(askId);
+      } else setInbox(await api.inboxDismiss(item.id));
     } catch (e) {
       notify.error('Couldn’t update the inbox', e);
     }
@@ -602,11 +607,10 @@ function Row({
       className="group flex cursor-default flex-col"
     >
       <div
-        className={`relative flex min-h-[52px] items-center gap-3 px-3.5 py-2 transition-colors duration-[120ms] ${
+        className={`flex min-h-[52px] items-center gap-3 px-3.5 py-2 transition-colors duration-[120ms] ${
           selected ? 'bg-active' : 'hover:bg-hover'
         }`}
       >
-        {selected && <span aria-hidden className="absolute inset-y-2 left-0 w-0.5 rounded-r-full bg-accent" />}
         <Lead item={item} bot={bot} />
         <span className="flex min-w-0 flex-1 flex-col gap-px">
           <Title item={item} />
@@ -629,7 +633,7 @@ function Row({
           <Button
             data-decide
             variant={selected && !children ? 'primary' : undefined}
-            className="h-6 w-[5.75rem] justify-center px-2 text-xs"
+            className="h-6 w-[6.75rem] justify-center px-2 text-xs whitespace-nowrap"
             title={`${decision.detail} (D)`}
             onClick={(e) => {
               e.stopPropagation();

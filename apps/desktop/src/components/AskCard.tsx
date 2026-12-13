@@ -1,4 +1,11 @@
-import { CheckSquareIcon, NotePencilIcon, PaperPlaneTiltIcon, SquareIcon } from '@getnothing/icons';
+import {
+  CheckSquareIcon,
+  CircleIcon,
+  NotePencilIcon,
+  PaperPlaneTiltIcon,
+  RadioButtonIcon,
+  SquareIcon,
+} from '@getnothing/icons';
 import type { Editor } from '@tiptap/react';
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 
@@ -8,30 +15,29 @@ import {
   askBranch,
   canSend,
   deliveryNote,
-  emptyDraft,
+  draftOf,
+  dropDraft,
   isAnswered,
+  keepDraft,
   replyOf,
   setNote,
   setOther,
   toggleChoice,
 } from '@/lib/asks';
-import { setInbox } from '@/lib/inbox';
+import { reloadInbox, setInbox } from '@/lib/inbox';
 import { notify } from '@/lib/notify';
 
 import { MarkdownEditor } from './MarkdownEditor';
 import { MarkdownPreview } from './MarkdownPreview';
 import { Button, Input } from './ui';
 
-/** What the user has answered so far, per ask: moving through the inbox and back keeps it, until it is sent. */
-const drafts = new Map<string, AskDraft>();
-
 /**
- * An agent's questionnaire, answered in place under its inbox row: an option or an "Other…" per question, a note if
- * need be, then Send (⌘↵) or Skip. The agent gets the answer from its waiting call, from `ask_answer`, or typed into
+ * An agent's questionnaire, answered in place under its inbox row: an option per question, or "Other…" opened to write
+ * one's own, a note if need be, then Send (⌘↵) or Skip. The agent gets the answer from its waiting call, from `ask_answer`, or typed into
  * its terminal (`deliveryNote` says which). `who` is the agent's name.
  */
 export function AskCard({ ask, who, onDone }: { ask: Ask; who: string; onDone: () => void }) {
-  const [draft, setDraft] = useState(() => drafts.get(ask.id) ?? emptyDraft());
+  const [draft, setDraft] = useState(() => draftOf(ask.id));
   const latest = useRef(draft);
   const [noteOpen, setNoteOpen] = useState(() => draft.note.trim() !== '');
   const [sending, setSending] = useState(false);
@@ -40,7 +46,7 @@ export function AskCard({ ask, who, onDone }: { ask: Ask; who: string; onDone: (
 
   const change = (next: AskDraft) => {
     latest.current = next;
-    drafts.set(ask.id, next);
+    keepDraft(ask.id, next);
     setDraft(next);
   };
 
@@ -64,11 +70,13 @@ export function AskCard({ ask, who, onDone }: { ask: Ask; who: string; onDone: (
     try {
       const text = current.note.trim();
       setInbox(skip ? await api.askSkip(ask.id, text || null) : await api.askReply(ask.id, replyOf(ask, current)));
-      drafts.delete(ask.id);
+      dropDraft(ask.id);
       notify.success(skip ? 'Skipped' : 'Sent', deliveryNote(ask, who));
       onDone();
     } catch (e) {
       notify.error(skip ? 'Couldn’t skip the ask' : 'Couldn’t send the answer', e);
+      // The ask may be gone meanwhile (answered in the terminal, the agent stopped): a fresh inbox drops it.
+      void reloadInbox();
     } finally {
       busy.current = false;
       setSending(false);
@@ -174,11 +182,15 @@ export function AskContext({ projectId, text, lines = 2 }: { projectId: string; 
     for (const child of element.children) observer.observe(child);
     return () => observer.disconnect();
   }, [open, text, lines]);
+  // One line keeps "More" on it, at its end; two put it under them.
+  const oneLine = lines === 1;
+  let layout = 'flex-col items-start gap-0.5';
+  if (oneLine) layout = open ? 'items-end gap-2' : 'items-baseline gap-2';
   return (
-    <div className="flex min-w-0 flex-col items-start gap-0.5">
+    <div className={`flex min-w-0 ${layout}`}>
       <div
         ref={box}
-        className={`chat-markdown w-full min-w-0 text-muted ${open ? '' : `${lines === 1 ? 'max-h-[22px]' : 'max-h-11'} overflow-hidden`}`}
+        className={`chat-markdown min-w-0 text-muted ${oneLine ? 'flex-1' : 'w-full'} ${open ? '' : `${oneLine ? 'max-h-[22px]' : 'max-h-11'} overflow-hidden`}`}
       >
         <MarkdownPreview projectId={projectId} text={text} path="" onOpenFile={() => {}} inline />
       </div>
@@ -186,7 +198,7 @@ export function AskContext({ projectId, text, lines = 2 }: { projectId: string; 
         <button
           type="button"
           aria-expanded={open}
-          className="cursor-default text-xs text-faint hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+          className="shrink-0 cursor-default text-xs text-faint hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent"
           onClick={() => setOpen((o) => !o)}
         >
           {open ? 'Less' : 'More'}
@@ -209,8 +221,23 @@ function Question({
 }) {
   const picked = draft.choices[q.id] ?? [];
   const id = `ask-q-${q.id}`;
+  const other = draft.other[q.id] ?? '';
+  // "Other…" opens on demand, and stays open while it holds text.
+  const [otherOpen, setOtherOpen] = useState(() => other !== '');
+  const box = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const openOther = () => {
+    setOtherOpen(true);
+    requestAnimationFrame(() => box.current?.querySelector<HTMLInputElement>('input')?.focus());
+  };
+  const closeOther = (refocus: boolean) => {
+    if (other.trim() !== '') return;
+    if (other !== '') onOther('');
+    setOtherOpen(false);
+    if (refocus) requestAnimationFrame(() => opener.current?.focus());
+  };
   return (
-    <div role="group" aria-labelledby={id} className="flex min-w-0 flex-col gap-2">
+    <div ref={box} role="group" aria-labelledby={id} className="flex min-w-0 flex-col gap-2">
       <p id={id} className="flex min-w-0 items-baseline gap-2">
         {q.header && (
           <span className="shrink-0 rounded-chip bg-hover px-1.5 py-px text-[11px] font-medium text-faint">
@@ -230,15 +257,34 @@ function Question({
             onPick={() => onPick(option.label)}
           />
         ))}
+        {otherOpen ? (
+          <Input
+            aria-label={`Another answer to: ${q.text}`}
+            placeholder={q.multiple ? 'Something else too…' : 'Your own answer…'}
+            maxLength={2000}
+            className="h-[30px] w-64 max-w-full min-w-0 text-[13px]"
+            value={other}
+            onChange={(e) => onOther(e.target.value)}
+            onBlur={() => closeOther(false)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape' || other.trim() !== '') return;
+              e.preventDefault();
+              e.stopPropagation();
+              closeOther(true);
+            }}
+          />
+        ) : (
+          <button
+            ref={opener}
+            type="button"
+            aria-label={`Other answer to: ${q.text}`}
+            onClick={openOther}
+            className="h-[30px] cursor-default rounded-control px-2.5 text-[13px] text-muted transition-colors duration-[120ms] hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            Other…
+          </button>
+        )}
       </div>
-      <Input
-        aria-label={`Another answer to: ${q.text}`}
-        placeholder="Other…"
-        maxLength={2000}
-        className="h-7 w-full max-w-sm"
-        value={draft.other[q.id] ?? ''}
-        onChange={(e) => onOther(e.target.value)}
-      />
     </div>
   );
 }
@@ -254,7 +300,9 @@ function Option({
   pressed: boolean;
   onPick: () => void;
 }) {
-  const Check = pressed ? CheckSquareIcon : SquareIcon;
+  // The state reads without colour: a ticked box for "any that apply", a filled radio for one.
+  let Mark = pressed ? RadioButtonIcon : CircleIcon;
+  if (multiple) Mark = pressed ? CheckSquareIcon : SquareIcon;
   return (
     <button
       type="button"
@@ -268,9 +316,11 @@ function Option({
           : 'bg-panel shadow-[inset_0_0_0_1px_var(--color-border-strong)] hover:bg-hover'
       }`}
     >
-      {multiple && (
-        <Check aria-hidden className={`mt-px size-4 shrink-0 ${pressed ? 'text-accent-text' : 'text-faint'}`} />
-      )}
+      <Mark
+        aria-hidden
+        variant={pressed && !multiple ? 'fill' : undefined}
+        className={`mt-px size-4 shrink-0 ${pressed ? 'text-accent-text' : 'text-faint'}`}
+      />
       <span className="flex min-w-0 flex-col">
         <span className="flex items-center gap-1.5">
           <span className="font-medium">{option.label}</span>
@@ -278,7 +328,9 @@ function Option({
             <span className="rounded-chip bg-hover px-1 py-px text-[11px] text-muted">Recommended</span>
           )}
         </span>
-        {option.description && <span className="text-xs text-faint">{option.description}</span>}
+        {option.description && (
+          <span className={`text-xs ${pressed ? 'text-muted' : 'text-faint'}`}>{option.description}</span>
+        )}
       </span>
     </button>
   );

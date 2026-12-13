@@ -147,6 +147,11 @@ export function dismissAction(item: InboxItem): 'skip' | 'dismiss' | 'none' {
   return 'dismiss';
 }
 
+/** The ask an `ask` item is about: its own, or the one its id names when the item came without it. */
+export function askIdOf(item: InboxItem): string {
+  return item.ask?.id ?? item.id.replace(/^ask:/, '');
+}
+
 /** The item as a line that stands alone: a notification's title. */
 export function headline(item: InboxItem): string {
   const who = whoName(item);

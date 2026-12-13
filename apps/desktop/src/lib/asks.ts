@@ -33,6 +33,27 @@ export function setOther(draft: AskDraft, q: AskQuestion, text: string): AskDraf
   return { ...draft, other, choices: { ...draft.choices, [q.id]: [] } };
 }
 
+// ---- The drafts, per ask --------------------------------------------------------------------------------------------
+
+/**
+ * What the user has written so far, per ask: a questionnaire's answers and note, a review's note. Moving through the
+ * inbox, closing the review bar or leaving the view keeps it, until the ask is sent or skipped (from its card, its bar
+ * or its row).
+ */
+const drafts = new Map<string, AskDraft>();
+
+export function draftOf(askId: string): AskDraft {
+  return drafts.get(askId) ?? emptyDraft();
+}
+
+export function keepDraft(askId: string, draft: AskDraft): void {
+  drafts.set(askId, draft);
+}
+
+export function dropDraft(askId: string): void {
+  drafts.delete(askId);
+}
+
 export function setNote(draft: AskDraft, note: string): AskDraft {
   return { ...draft, note };
 }

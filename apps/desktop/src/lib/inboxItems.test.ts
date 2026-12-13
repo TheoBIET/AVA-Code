@@ -3,6 +3,7 @@ import { describe, expect, it, test } from 'vitest';
 import type { Ask, InboxItem } from './api';
 import {
   arrivals,
+  askIdOf,
   backLabel,
   chatQuestions,
   decisionOf,
@@ -223,6 +224,11 @@ describe('asks in the inbox', () => {
     expect(dismissAction(mentionItem)).toBe('dismiss');
     expect(dismissAction(item('review:t1', { kind: 'review' }))).toBe('dismiss');
     expect(dismissAction(chatItem)).toBe('none');
+  });
+
+  test('askIdOf: the ask an item is about, by its ask or by its id', () => {
+    expect(askIdOf(questionnaireItem)).toBe(questionnaireItem.ask?.id);
+    expect(askIdOf(item('ask:ask-gone', { kind: 'ask' }))).toBe('ask-gone');
   });
 
   it('an ask reads by its own summary, the others by the backend’s', () => {

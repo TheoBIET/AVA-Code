@@ -3,10 +3,10 @@ import type { Editor } from '@tiptap/react';
 import { useRef, useState } from 'react';
 
 import { type AgentKind, type Ask, api } from '@/lib/api';
-import { deliveryNote } from '@/lib/asks';
+import { deliveryNote, draftOf, dropDraft, keepDraft, setNote as withNote } from '@/lib/asks';
 import { canSendReview, closeReview, reviewComments, reviewPicks } from '@/lib/design/reviewAsk';
 import type { Canvas } from '@/lib/design/types';
-import { setInbox } from '@/lib/inbox';
+import { reloadInbox, setInbox } from '@/lib/inbox';
 import { notify } from '@/lib/notify';
 import type { Rect } from '@/lib/placement';
 
@@ -26,9 +26,6 @@ export type ReviewAskView = {
   /** Deferred in the inbox: it still shows when opened, but the canvas does not offer it. */
   snoozed: boolean;
 };
-
-/** The note written per ask: closing the bar or leaving the Design view keeps it, until the review is sent. */
-const notes = new Map<string, string>();
 
 type Open = { what: 'comments' | 'note'; anchor: Rect; button: HTMLElement };
 
@@ -69,7 +66,8 @@ export function ReviewBar({
   onOpenComment: (id: string) => void;
   onClose: () => void;
 }) {
-  const [note, setNoteState] = useState(() => notes.get(ask.id) ?? '');
+  // The note is the ask's draft: closing the bar or leaving the view keeps it, until the review is sent or skipped.
+  const [note, setNoteState] = useState(() => draftOf(ask.id).note);
   const [open, setOpen] = useState<Open | null>(null);
   const [sending, setSending] = useState(false);
   const busy = useRef(false);
@@ -87,7 +85,7 @@ export function ReviewBar({
     canvas.pages.flatMap((p) => p.frames).find((f) => f.id === id)?.name ?? 'A frame that is gone';
 
   const setNote = (text: string) => {
-    notes.set(ask.id, text);
+    keepDraft(ask.id, withNote(draftOf(ask.id), text));
     setNoteState(text);
   };
   const toggle = (what: Open['what'], button: HTMLElement) => {
@@ -111,11 +109,13 @@ export function ReviewBar({
         const ids = reviewComments(latest, sections, ask.at).map((c) => c.id);
         setInbox(await api.askReply(ask.id, { kind: 'review', comments: ids, ...(text ? { note: text } : {}) }));
       }
-      notes.delete(ask.id);
+      dropDraft(ask.id);
       closeReview(ask.id);
       notify.success(skip ? 'Review skipped' : 'Review sent', deliveryNote(ask, who));
     } catch (e) {
       notify.error(skip ? 'Couldn’t skip the review' : 'Couldn’t send the review', e);
+      // The ask may be gone meanwhile: a fresh inbox takes the bar away with it.
+      void reloadInbox();
     } finally {
       busy.current = false;
       setSending(false);
@@ -140,9 +140,10 @@ export function ReviewBar({
     >
       <div className="flex min-w-0 items-center gap-2">
         <AgentMark kind={agent} bot={bot} state="waiting" size={20} ring="var(--color-glass-ring)" />
+        {/* Narrow, both give way, the lead first: the title says what to look at. */}
         <p className="flex min-w-0 flex-1 items-baseline gap-2">
-          <span className="shrink-0 text-muted">{who} asks for a review</span>
-          <span className="truncate font-medium" title={ask.title}>
+          <span className="min-w-0 shrink-[3] truncate text-muted">{who} asks for a review</span>
+          <span className="min-w-0 truncate font-medium" title={ask.title}>
             {ask.title}
           </span>
         </p>
@@ -157,8 +158,11 @@ export function ReviewBar({
         </div>
       )}
 
-      <div className="flex min-w-0 items-center gap-1.5 pl-7">
-        <div className={`flex min-w-0 flex-1 items-center gap-1.5 ${compact ? 'overflow-hidden' : 'flex-wrap'}`}>
+      {/* The actions go under the chips when the bar is too narrow for both on one line. */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-2">
+        <div
+          className={`flex min-w-0 flex-1 basis-56 items-center gap-1.5 pl-7 ${compact ? 'overflow-hidden' : 'flex-wrap'}`}
+        >
           {gone.map(({ id, name }) => (
             <span
               key={id}
@@ -208,7 +212,7 @@ export function ReviewBar({
             </span>
           </Button>
         </div>
-        <span className="flex shrink-0 items-center gap-1.5 self-start">
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 self-start">
           <Button
             variant="ghost"
             aria-expanded={open?.what === 'note'}
@@ -239,7 +243,7 @@ export function ReviewBar({
           button={open.button}
           label="The comments of the review"
           side="bottom"
-          className="w-80 max-w-[calc(100vw-16px)]"
+          className="w-96 max-w-[calc(100vw-16px)]"
           onClose={() => setOpen(null)}
         >
           {comments.map((c) => (

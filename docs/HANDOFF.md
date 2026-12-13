@@ -12,6 +12,14 @@
   on that terminal's own idle event and only if nothing was typed since. Inbox kind `ask` (`AskCard`,
   `lib/asks.ts`); a review opens the Design canvas with a `ReviewBar` (`lib/design/reviewAsk.ts`); `skills/ava-design`
   step 5 asks for reviews. Demo asks are in `sampleData.ts`.
+  Polish pass (impeccable, against `DESIGN.md`): "Other…" opens on demand per question; single-choice options carry a
+  radio mark so the pick reads without colour; the selected inbox row lost its iris side bar (the tint marks it); a
+  draft (answers, notes, a review's note) lives in `lib/asks.ts` and is dropped on a row skip or Redirect too; a failed
+  Send reloads the inbox; the review bar keeps "More" on the prompt's line when compact and wraps its actions under the
+  chips on a narrow canvas. Kept on purpose: the ask kind's coral icon (`DESIGN.md`: coral is an agent asking), the
+  disabled "No comments" (its tooltip says how to comment), and the bar being compact at 1440 and 1920 too (the
+  inspector leaves the canvas narrower than the server bar plus 720 px). On a canvas under ~300 px the section chip
+  truncates before "No comments" does.
   **To test in the real app:**
   - A blocking `ask_user` in Claude Code and in Codex, past 60 s and past 5 min (the timeouts AVA writes).
   - Esc during the wait (Claude Code), then answering: the answer should arrive typed into the prompt.
