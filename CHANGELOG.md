@@ -20,6 +20,18 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.8 (2026-12-13)
+
+### Improved
+
+- **New icons**: AVA now draws with the N*thing icon set (Phosphor, bold), throughout the app, in the project and service icon pickers and on the Design canvas, which gets 1,500 icons to choose from. Icons picked before keep showing; the few N*thing doesn't have yet (regex and whole-word search toggles, replace, config and shell files, slash commands) stay as they were.
+- Open panels show it: the sidebar and sessions toggles are filled while their panel is open.
+
+### Fixed
+
+- Tooltips, menus and popovers stay inside the window: near an edge they flip to the other side or slide along it.
+- Toasts, menus, dialogs and the command palette no longer hide behind the built-in browser: while one covers it, the page stands still as a picture, and toasts go to a corner the browser leaves free.
+
 ## 0.7.0-exp.7 (2026-12-13)
 
 ### New
