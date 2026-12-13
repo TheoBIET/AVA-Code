@@ -1,6 +1,15 @@
 //! The Design view's backend. v2 is a code canvas (Tasks 2+); until then only the screenshot round trip stays.
 
+// Used by the canvas commands and the MCP tools of Tasks 3 and 4.
+#[allow(dead_code)]
+pub mod canvas;
 pub mod capture;
+// Used by the canvas commands and the MCP tools of Tasks 3 and 4.
+#[allow(dead_code)]
+pub mod edit;
+// Used by the canvas commands and the MCP tools of Tasks 3 and 4.
+#[allow(dead_code)]
+pub mod layout;
 
 type Result<T> = std::result::Result<T, String>;
 
