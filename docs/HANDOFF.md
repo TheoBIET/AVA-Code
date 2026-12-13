@@ -25,6 +25,11 @@
   - Finder drop of images on the canvas (DOM drop, `dragDropEnabled: false` in `tauri.conf.json`).
   - Captures: html-to-image in WKWebView (rounded corners were fixed for WebKit in Playwright), offscreen capture of
     frames that are not mounted, element captures, and proofs on a task.
+  - Paste through `navigator.clipboard.readText` in WKWebView when no `paste` event fires.
+  - Thumbnails and the capture queue under many frames (the cap is 6 live iframes).
+  - A missing thumbnail rejecting cleanly instead of hanging a capture.
+  - The dev-server probe: the 1 s check, the PORT fallback and the 180 s give-up timeout.
+  - A twin switched to tablet overlapping its neighbour on the canvas.
   - "Logs" focusing the real terminal, the dev server start from the toolbar and from `design_server_start`.
   - A live end-to-end run: an agent adds sections and variants, the user stars one and comments, the agent replies,
     builds the pick and attaches a proof.
