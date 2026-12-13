@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, test } from 'vitest';
 
 import {
+  align,
+  distribute,
   MAX_ZOOM,
   MIN_ZOOM,
   distances,
@@ -207,5 +209,33 @@ describe('geometry', () => {
     expect(out).toContainEqual({ axis: 'y', from: 0, to: 100, at: 125 });
     expect(out).toContainEqual({ axis: 'y', from: 150, to: 300, at: 125 });
     expect(out).toHaveLength(4);
+  });
+});
+
+describe('align and distribute', () => {
+  const rects = [
+    { id: 'a', rect: { x: 0, y: 0, width: 100, height: 50 } },
+    { id: 'b', rect: { x: 300, y: 40, width: 50, height: 100 } },
+    { id: 'c', rect: { x: 120, y: 200, width: 80, height: 20 } },
+  ];
+
+  test('align and distribute', () => {
+    expect(align(rects, 'left')).toEqual({ a: { x: 0, y: 0 }, b: { x: 0, y: 40 }, c: { x: 0, y: 200 } });
+    expect(align(rects, 'right')).toEqual({ a: { x: 250, y: 0 }, b: { x: 300, y: 40 }, c: { x: 270, y: 200 } });
+    expect(align(rects, 'hcenter')).toEqual({ a: { x: 125, y: 0 }, b: { x: 150, y: 40 }, c: { x: 135, y: 200 } });
+    expect(align(rects, 'top')).toEqual({ a: { x: 0, y: 0 }, b: { x: 300, y: 0 }, c: { x: 120, y: 0 } });
+    expect(align(rects, 'vcenter')).toEqual({ a: { x: 0, y: 85 }, b: { x: 300, y: 60 }, c: { x: 120, y: 100 } });
+    expect(align(rects, 'bottom')).toEqual({ a: { x: 0, y: 170 }, b: { x: 300, y: 120 }, c: { x: 120, y: 200 } });
+
+    // Spans 0..350 with 230 of widths: 60 between each; the first and the last stay.
+    expect(distribute(rects, 'x')).toEqual({ a: { x: 0, y: 0 }, c: { x: 160, y: 200 }, b: { x: 300, y: 40 } });
+    // Spans 0..220 with 170 of heights: 25 between each.
+    expect(distribute(rects, 'y')).toEqual({ a: { x: 0, y: 0 }, b: { x: 300, y: 75 }, c: { x: 120, y: 200 } });
+  });
+
+  test('two items or fewer do not move', () => {
+    const two = rects.slice(0, 2);
+    expect(distribute(two, 'x')).toEqual({ a: { x: 0, y: 0 }, b: { x: 300, y: 40 } });
+    expect(align([], 'left')).toEqual({});
   });
 });

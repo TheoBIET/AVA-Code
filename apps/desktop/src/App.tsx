@@ -29,6 +29,8 @@ import { type Project, api } from './lib/api';
 import { zoom } from './lib/appearance';
 import { type CommandId, requestOpenFile, runCommand, useCommand, useShortcuts } from './lib/commands';
 import { OPEN_COMPANION } from './lib/companion';
+import { onServerRun } from './lib/design/events';
+import { queueServerRun } from './lib/design/serverRuns';
 import { toggleDictation } from './lib/dictation';
 import { useInboxAlerts } from './lib/inbox';
 import { OPEN_PROJECT_INTEGRATIONS } from './lib/integrations';
@@ -271,6 +273,15 @@ export function App() {
     });
     return () => void stop.then((unlisten) => unlisten());
   }, []);
+  // The design server's terminal (`design-server-run`): its project's view opens it, mounted if it was not open yet.
+  useEffect(
+    () =>
+      onServerRun((run) => {
+        setOpened((list) => (list.includes(run.projectId) ? list : [...list, run.projectId]));
+        queueServerRun(run);
+      }),
+    [],
+  );
 
   useShortcuts();
   const [palette, setPalette] = useState<PaletteMode | null>(null);

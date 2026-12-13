@@ -1,0 +1,97 @@
+<!doctype html>
+<!-- Checkout variant A, "Express" (`/variants/checkout-a`): Apple Pay, Google Pay and Link first, the card form below
+     on one page; on a phone the order folds into a bar. A variant page of the Design view's demo in `pnpm dev:web`:
+     written to compare designs, never shipped. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Checkout · Variant A · Halden</title>
+    <link rel="stylesheet" href="/design-demo/halden-store/store.css" />
+  </head>
+  <body>
+    <header class="site-header checkout-header" data-component="CheckoutHeader">
+      <a class="logo" href="/design-demo/halden-store/index.html">HALDEN</a>
+      <span class="secure">Secure checkout</span>
+    </header>
+    <main class="page checkout">
+      <form class="checkout-form" data-component="CheckoutForm">
+        <div class="mobile-summary" data-component="MobileSummary">
+          <span>Show order · 2 items</span><strong>214,00 €</strong>
+        </div>
+        <h1>Checkout</h1>
+        <section class="card" data-component="ExpressCheckout">
+          <h2>Express checkout</h2>
+          <div class="express">
+            <button class="wallet apple" type="button" data-component="WalletButton">Apple Pay</button>
+            <button class="wallet google" type="button" data-component="WalletButton">Google Pay</button>
+            <button class="wallet link" type="button" data-component="WalletButton">Link</button>
+          </div>
+          <div class="divider">or pay by card</div>
+          <label for="email">Email</label>
+          <input id="email" type="email" placeholder="you@example.com" autocomplete="email" />
+          <label for="address">Delivery address</label>
+          <input id="address" placeholder="Street, postcode and city" autocomplete="street-address" />
+          <div class="payment-element" data-component="PaymentElement">
+            <label>Payment method</label>
+            <div class="payment-tabs">
+              <div class="payment-tab on">Card</div>
+              <div class="payment-tab">MobilePay</div>
+              <div class="payment-tab">Klarna</div>
+            </div>
+            <label for="card">Card number</label>
+            <input id="card" inputmode="numeric" placeholder="1234 1234 1234 1234" />
+            <div class="row">
+              <div>
+                <label for="expiry">Expiry</label>
+                <input id="expiry" placeholder="MM / YY" />
+              </div>
+              <div>
+                <label for="cvc">CVC</label>
+                <input id="cvc" placeholder="123" />
+              </div>
+            </div>
+          </div>
+        </section>
+        <button class="button pay" type="submit" data-testid="pay" data-component="PayButton">Pay 214,00 €</button>
+        <p class="trust" data-component="TrustNote">Secured by Stripe · 30-day returns</p>
+      </form>
+      <aside class="checkout-aside collapsible">
+        <section class="card" data-component="OrderSummary">
+          <h2>Your order</h2>
+          <div class="line">
+            <span class="item"
+              ><span class="thumb small"
+                ><svg viewBox="0 0 100 100" aria-hidden="true">
+                  <path d="M30 18h40l12 34H18z" fill="#f4ead9" stroke="#b88a62" stroke-width="2" />
+                  <rect x="48" y="52" width="4" height="30" fill="#7a5a3e" />
+                  <rect x="34" y="82" width="32" height="5" rx="2.5" fill="#7a5a3e" /></svg></span
+              >Aurora table lamp</span
+            ><span>149,00 €</span>
+          </div>
+          <div class="line">
+            <span class="item"
+              ><span class="thumb small"
+                ><svg viewBox="0 0 100 100" aria-hidden="true">
+                  <path d="M28 30h44l14 40H14z" fill="#e7dcc8" stroke="#b88a62" stroke-width="2" /></svg></span
+              >Linen shade, sand</span
+            ><span>65,00 €</span>
+          </div>
+          <div class="line muted"><span>Shipping</span> <span>Free</span></div>
+          <div class="line total"><span>Total</span> <span>214,00 €</span></div>
+        </section>
+        <section class="card" data-component="CouponField">
+          <label for="coupon">Coupon</label>
+          <div class="coupon">
+            <input id="coupon" placeholder="SPRING25" />
+            <button class="button secondary" type="button">Apply</button>
+          </div>
+        </section>
+      </aside>
+    </main>
+    <script>
+      document.querySelector('form').addEventListener('submit', (e) => e.preventDefault());
+    </script>
+    <script type="module" src="/src/frameAgent/main.ts"></script>
+  </body>
+</html>

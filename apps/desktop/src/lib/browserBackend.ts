@@ -76,6 +76,8 @@ import {
 import { defaultSpec, isScheduled, nextAfter } from './automations';
 import { delegationStats } from './delegationItems';
 import { sampleHomeChats } from './demoHomeChat';
+import { BrowserCanvases, BrowserMedia, browserDesignEvents, demoServer, stoppedServer } from './design/browserCanvas';
+import type { DesignServerConfig, ServerStatus } from './design/types';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { applyTextEdits } from './lspProtocol';
 import { queueRun } from './memberRuns';
@@ -83,6 +85,7 @@ import { newBlock } from './profile';
 import { SAMPLE_DRAWN_AVATAR } from './sampleAvatar';
 import { SAMPLE_ZONES, sampleCloudflare, sampleZoneFor } from './sampleCloudflare';
 import {
+  HOME,
   ICONS,
   SESSIONS,
   sampleAgents,
@@ -95,6 +98,8 @@ import {
   sampleRailwayUsage,
   sampleFiles,
   sampleAvaProject,
+  sampleCanvas,
+  SAMPLE_DESIGN_PROJECT,
   sampleProjects,
   sampleSessions,
   sampleTexts,
@@ -1033,6 +1038,46 @@ function sampleReleases(project: Project): ServiceRelease[] {
     ),
     release(web, 'v2.3.1', 31, '### Fixes\n\n- Safari no longer loses the shipping address on back.'),
   ];
+}
+
+// The Design view's canvases and design servers. The Halden Store's copies all start from its sample canvas, with its
+// dev server running: its frames show the static pages of `public/design-demo/halden-store/`.
+const sampleDesignRoots = new Set<string>();
+const designCanvases = new BrowserCanvases({
+  emit: (state) => browserDesignEvents.canvas.emit(state),
+  seed: (root) => (sampleDesignRoots.has(root) ? sampleCanvas() : null),
+});
+const designMedia = new BrowserMedia();
+const designServers = new Map<string, ServerStatus>();
+const designConfigs = new Map<string, DesignServerConfig>();
+
+/** The copy the Design view shows: the open session's folder, else the project's (`design::open::ui_root`). */
+function designRoot(projectId: string): string {
+  const project = find(projectId);
+  const root = project.workspace ?? project.path ?? `${HOME}/dev/${project.id}`;
+  if (projectId === SAMPLE_DESIGN_PROJECT) sampleDesignRoots.add(root);
+  return root;
+}
+
+function shownDesignRoot(projectId: string, root: string): string {
+  if (designRoot(projectId) !== root) throw new Error('The design changed under you — reopen it.');
+  return root;
+}
+
+function designServer(projectId: string): ServerStatus {
+  const root = designRoot(projectId);
+  let status = designServers.get(root);
+  if (!status) {
+    status = projectId === SAMPLE_DESIGN_PROJECT ? demoServer(root) : stoppedServer(root);
+    designServers.set(root, status);
+  }
+  return structuredClone(status);
+}
+
+function setDesignServer(status: ServerStatus): ServerStatus {
+  designServers.set(status.folder, status);
+  browserDesignEvents.server.emit(structuredClone(status));
+  return structuredClone(status);
 }
 
 function find(id: string): Project {
@@ -3027,6 +3072,35 @@ const sampleBackend: Backend = {
     );
   },
   designCaptureDone: async () => {},
+  designCanvasOpen: async (projectId) => designCanvases.open(designRoot(projectId)),
+  designCanvasApply: async (projectId, root, label, changes) =>
+    designCanvases.apply(shownDesignRoot(projectId, root), 'you', label, changes),
+  designCanvasUndo: async (projectId, root) => designCanvases.undo(shownDesignRoot(projectId, root)),
+  designCanvasRedo: async (projectId, root) => designCanvases.redo(shownDesignRoot(projectId, root)),
+  designCanvasRefresh: async (projectId) => designCanvases.open(designRoot(projectId)),
+  designCanvasHistory: async (projectId) => designCanvases.history(designRoot(projectId)),
+  designFrameAdd: async (projectId, root, spec) =>
+    designCanvases.addFrame(shownDesignRoot(projectId, root), spec).state,
+  designMediaSave: async (projectId, kind, bytes, meta) => designMedia.save(designRoot(projectId), kind, bytes, meta),
+  designMediaUrl: async (projectId, file) => designMedia.url(designRoot(projectId), file),
+  designPickImage: async () => null,
+  designAssetFromPath: async () => {
+    throw new Error('Only in the AVA Code app.');
+  },
+  designExportPng: async (_bytes, name) => `${HOME}/Downloads/${name || 'Design'}.png`,
+  designServerConfig: async (projectId) => designConfigs.get(projectId) ?? { command: 'pnpm dev', dir: '', url: null },
+  designServerSetConfig: async (projectId, config) => {
+    designConfigs.set(projectId, structuredClone(config));
+  },
+  designServerStart: async (projectId) => {
+    const folder = designRoot(projectId);
+    const config = designConfigs.get(projectId) ?? { command: 'pnpm dev', dir: '', url: null };
+    // The dev server's terminal opens as in the app; its frames show the demo pages.
+    browserDesignEvents.run.emit({ projectId, folder, command: config.command, dir: config.dir, action: 'start' });
+    return setDesignServer({ ...demoServer(folder), command: config.command });
+  },
+  designServerStop: async (projectId) => setDesignServer(stoppedServer(designRoot(projectId))),
+  designServerStatus: async (projectId) => designServer(projectId),
   listeningPorts: async () => [
     port(1430, 'node', '[::1]:1430', '/Users/jules/dev/halden-store'),
     port(3000, 'node', '*:3000', '/Users/jules/dev/halden-store'),

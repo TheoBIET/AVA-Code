@@ -30,6 +30,8 @@ export type EditorTab = {
   member?: string | null;
   /** The agent's account, when not the project's or the active one (a handover after a usage limit). */
   account?: string | null;
+  /** A terminal running the design server (`design-server-run`): the backend reads its output. */
+  designServer?: boolean;
   /** A chat resumes its conversation even before it has said anything (it began in a terminal, or was cut off). */
   resume?: boolean;
   /** A chat's first message, sent once it is ready (the resume note), and a note shown first. */
@@ -341,6 +343,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
       conversation: string | null = null,
       member: string | null = null,
       account: string | null = null,
+      designServer = false,
     ) => {
       const path = `terminal:${crypto.randomUUID()}`;
       const started = agent ? new Date().toISOString() : null;
@@ -357,6 +360,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
         started,
         member,
         ...(account ? { account } : {}),
+        ...(designServer ? { designServer } : {}),
       });
       return path;
     },

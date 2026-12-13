@@ -1,12 +1,12 @@
 /*
- * Who is drawing where: the agents' batches as they land (`ava://design` with an author that is not the user), kept for
+ * Who is drawing where: the agents' batches as they land (`ava://design-canvas` with an author that is not the user), kept for
  * a few seconds so the canvas can flash what they touched, the screens list can mark the screen being edited and the
  * sidebar can dot the session an agent draws in. One subscription for the whole app, so the sidebar knows even while
  * the Design view is closed.
  */
 import { useMemo, useSyncExternalStore } from 'react';
 
-import { type DesignChanged, onDesignState } from './events';
+import { type DesignChanged, onCanvasState } from './events';
 
 /** How long a file, a screen or a session counts as being edited after a batch. */
 export const ACTIVITY_MS = 5000;
@@ -137,4 +137,4 @@ export function useTouched(file: string): Map<string, Presence> {
 }
 
 // The single subscription, started once when the app loads this module.
-onDesignState(ingestState);
+onCanvasState(ingestState);

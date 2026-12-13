@@ -26,11 +26,25 @@ export async function terminalOpen(
   ticket: number | null = null,
   /** The agent's account id, in place of the project's or the active one (a handover after a usage limit). */
   account: string | null = null,
+  /** The design server's terminal (`design-server-run`): the backend watches its output and its end. */
+  designServer = false,
 ): Promise<number> {
   if (!native) needsApp();
   const output = new Channel<ArrayBuffer | number[]>();
   output.onmessage = (data) => onData(data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data));
-  return invoke('terminal_open', { projectId, command, agent, member, dir, cols, rows, output, ticket, account });
+  return invoke('terminal_open', {
+    projectId,
+    command,
+    agent,
+    member,
+    dir,
+    cols,
+    rows,
+    output,
+    ticket,
+    account,
+    designServer,
+  });
 }
 
 /** A dropped file's bytes, kept in a temporary folder: the shell-quoted path to type for it. */

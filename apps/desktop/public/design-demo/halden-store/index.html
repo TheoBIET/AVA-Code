@@ -1,0 +1,90 @@
+<!doctype html>
+<!-- Halden's home page as its dev server shows it (`/`): a page of the Design view's demo in `pnpm dev:web`. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Halden · Lamps, chairs and textiles</title>
+    <link rel="stylesheet" href="/design-demo/halden-store/store.css" />
+  </head>
+  <body>
+    <header class="site-header" data-component="SiteHeader">
+      <a class="logo" href="/design-demo/halden-store/index.html">HALDEN</a>
+      <nav class="site-nav" data-component="SiteNav">
+        <a href="#">Lamps</a><a href="#">Chairs</a><a href="#">Textiles</a><a href="#">Journal</a>
+        <a class="cart-link" href="/design-demo/halden-store/cart.html" data-component="CartLink"
+          >Cart <span class="cart-count">2</span></a
+        >
+      </nav>
+    </header>
+    <main class="page">
+      <section class="hero" data-component="Hero">
+        <div>
+          <p class="eyebrow">Spring sale · from March 2</p>
+          <h1>Light for slow evenings</h1>
+          <p>
+            Lamps turned and sewn in our workshop in Aarhus, with linen shades in six colours. Free delivery over 100 €.
+          </p>
+          <a class="button" href="#">Shop lamps</a>
+        </div>
+        <div class="thumb">
+          <svg viewBox="0 0 100 100" aria-hidden="true">
+            <path d="M30 18h40l12 34H18z" fill="#f4ead9" stroke="#b88a62" stroke-width="1.5" />
+            <rect x="48.5" y="52" width="3" height="30" fill="#7a5a3e" />
+            <rect x="34" y="82" width="32" height="5" rx="2.5" fill="#7a5a3e" />
+          </svg>
+        </div>
+      </section>
+      <h2>New this season</h2>
+      <div class="products" data-component="ProductGrid">
+        <a class="product" href="#" data-component="ProductCard">
+          <div class="thumb">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+              <path d="M30 18h40l12 34H18z" fill="#f4ead9" stroke="#b88a62" stroke-width="1.5" />
+              <rect x="48.5" y="52" width="3" height="30" fill="#7a5a3e" />
+              <rect x="34" y="82" width="32" height="5" rx="2.5" fill="#7a5a3e" />
+            </svg>
+          </div>
+          <div class="name">Aurora table lamp</div>
+          <div class="price">149,00 €</div>
+        </a>
+        <a class="product" href="#" data-component="ProductCard">
+          <div class="thumb">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+              <path d="M28 30h44l14 40H14z" fill="#e7dcc8" stroke="#b88a62" stroke-width="1.5" />
+            </svg>
+          </div>
+          <div class="name">Linen shade, sand</div>
+          <div class="price">65,00 €</div>
+        </a>
+        <a class="product" href="#" data-component="ProductCard">
+          <div class="thumb">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+              <rect x="24" y="22" width="52" height="34" rx="10" fill="#4f6b4a" />
+              <rect x="18" y="52" width="64" height="16" rx="6" fill="#5f7d59" />
+              <path d="M26 68l-4 18M74 68l4 18" stroke="#7a5a3e" stroke-width="3" />
+            </svg>
+          </div>
+          <div class="name">Fjord lounge chair</div>
+          <div class="price">620,00 €</div>
+        </a>
+        <a class="product" href="#" data-component="ProductCard">
+          <div class="thumb">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+              <path d="M34 14a16 12 0 0 1 32 0v4H34z" fill="#b88a62" />
+              <rect x="49" y="18" width="2" height="64" fill="#3d3a36" />
+              <ellipse cx="50" cy="86" rx="14" ry="3" fill="#3d3a36" />
+            </svg>
+          </div>
+          <div class="name">Ember floor lamp</div>
+          <div class="price">289,00 €</div>
+        </a>
+      </div>
+    </main>
+    <footer class="site-footer" data-component="SiteFooter">
+      <span>Halden ApS · Aarhus</span>
+      <span>Delivery in 3–5 working days · 30-day returns</span>
+    </footer>
+    <script type="module" src="/src/frameAgent/main.ts"></script>
+  </body>
+</html>

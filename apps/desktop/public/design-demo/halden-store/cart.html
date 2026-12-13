@@ -1,0 +1,79 @@
+<!doctype html>
+<!-- Halden's cart (`/cart`): a page of the Design view's demo in `pnpm dev:web`. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cart · Halden</title>
+    <link rel="stylesheet" href="/design-demo/halden-store/store.css" />
+  </head>
+  <body>
+    <header class="site-header" data-component="SiteHeader">
+      <a class="logo" href="/design-demo/halden-store/index.html">HALDEN</a>
+      <nav class="site-nav" data-component="SiteNav">
+        <a href="#">Lamps</a><a href="#">Chairs</a><a href="#">Textiles</a><a href="#">Journal</a>
+        <a class="cart-link" href="/design-demo/halden-store/cart.html" data-component="CartLink"
+          >Cart <span class="cart-count">2</span></a
+        >
+      </nav>
+    </header>
+    <main class="page cart">
+      <section>
+        <h1>Your cart</h1>
+        <div class="card" data-component="CartLines">
+          <div class="cart-line" data-component="CartLine">
+            <div class="thumb small">
+              <svg viewBox="0 0 100 100" aria-hidden="true">
+                <path d="M30 18h40l12 34H18z" fill="#f4ead9" stroke="#b88a62" stroke-width="2" />
+                <rect x="48" y="52" width="4" height="30" fill="#7a5a3e" />
+                <rect x="34" y="82" width="32" height="5" rx="2.5" fill="#7a5a3e" />
+              </svg>
+            </div>
+            <div class="grow">
+              <div>Aurora table lamp</div>
+              <div class="muted">Oak, warm white bulb</div>
+            </div>
+            <div class="qty" data-component="QuantityStepper">
+              <button type="button" aria-label="One less">−</button><span>1</span
+              ><button type="button" aria-label="One more">+</button>
+            </div>
+            <div>149,00 €</div>
+          </div>
+          <div class="cart-line" data-component="CartLine">
+            <div class="thumb small">
+              <svg viewBox="0 0 100 100" aria-hidden="true">
+                <path d="M28 30h44l14 40H14z" fill="#e7dcc8" stroke="#b88a62" stroke-width="2" />
+              </svg>
+            </div>
+            <div class="grow">
+              <div>Linen shade, sand</div>
+              <div class="muted">Ø 32 cm</div>
+            </div>
+            <div class="qty" data-component="QuantityStepper">
+              <button type="button" aria-label="One less">−</button><span>1</span
+              ><button type="button" aria-label="One more">+</button>
+            </div>
+            <div>65,00 €</div>
+          </div>
+        </div>
+      </section>
+      <aside data-component="CartSummary">
+        <section class="card">
+          <h2>Summary</h2>
+          <div class="line"><span>Subtotal</span> <span>214,00 €</span></div>
+          <div class="line muted"><span>Shipping</span> <span>Free</span></div>
+          <div class="line total"><span>Total</span> <span>214,00 €</span></div>
+          <p class="muted">VAT included. Delivery in 3–5 working days.</p>
+          <a class="button block" href="/design-demo/halden-store/checkout.html" data-component="CheckoutButton"
+            >Checkout</a
+          >
+        </section>
+      </aside>
+    </main>
+    <footer class="site-footer" data-component="SiteFooter">
+      <span>Halden ApS · Aarhus</span>
+      <span>Delivery in 3–5 working days · 30-day returns</span>
+    </footer>
+    <script type="module" src="/src/frameAgent/main.ts"></script>
+  </body>
+</html>

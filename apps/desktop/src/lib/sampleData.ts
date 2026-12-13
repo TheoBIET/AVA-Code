@@ -19,6 +19,7 @@ import type {
   TaskPriority,
   TaskStatus,
 } from './api';
+import type { Canvas, Frame } from './design/types';
 
 const hour = 3_600_000;
 const day = 24 * hour;
@@ -1120,6 +1121,89 @@ export function sampleRailwayUsage(staging: boolean): RailwayUsage {
 
 /** The Halden Store demo project, the one the browser's Design view opens. */
 export const SAMPLE_DESIGN_PROJECT = 'sample-checkout';
+
+/**
+ * The Halden Store's design canvas (`pnpm dev:web`): Inès's three checkout variants, each a Desktop frame with its Phone
+ * twin, B picked, beside the checkout that is live today. Their pages are `public/design-demo/halden-store/`; the
+ * comments' anchors are where those pages put the elements at 390 px.
+ */
+export function sampleCanvas(): Canvas {
+  const pair = (id: string, name: string, url: string, x: number, y: number, z: number, extra: Partial<Frame>) => [
+    { id, name, url, x, y, width: 1440, height: 900, z, ...extra },
+    {
+      id: `${id}-phone`,
+      name: `${name} · Phone`,
+      url,
+      x: x + 1520,
+      y,
+      width: 390,
+      height: 844,
+      z: z + 1,
+      twinOf: id,
+      ...extra,
+    },
+  ];
+  const variants = 'sec-checkout-variants';
+  const live = 'sec-checkout-live';
+  return {
+    version: 1,
+    background: 'auto',
+    pages: [
+      {
+        id: 'page-checkout',
+        name: 'Checkout',
+        sections: [
+          { id: variants, name: 'Checkout · 3 variants', x: 0, y: 0, width: 6098, height: 1028 },
+          { id: live, name: 'Live', x: 0, y: 1188, width: 2038, height: 1028 },
+        ],
+        frames: [
+          ...pair('checkout-a', 'A · Express', '/variants/checkout-a', 64, 64, 1, { section: variants, variant: 'A' }),
+          ...pair('checkout-b', 'B · Steps', '/variants/checkout-b', 2094, 64, 3, { section: variants, variant: 'B' }),
+          ...pair('checkout-c', 'C · Summary first', '/variants/checkout-c', 4124, 64, 5, {
+            section: variants,
+            variant: 'C',
+          }),
+          ...pair('checkout-live', 'Checkout', '/checkout', 64, 1252, 7, { section: live }),
+        ],
+        images: [],
+      },
+    ],
+    picks: { [variants]: 'checkout-b' },
+    comments: [
+      {
+        id: 'comment-apple-pay',
+        frame: 'checkout-b-phone',
+        anchor: {
+          path: 'button[data-testid="pay"]',
+          component: 'PayButton',
+          owners: [],
+          text: 'Pay 214,00 €',
+          rect: { x: 35, y: 687, width: 320, height: 50 },
+        },
+        author: 'Inès',
+        body: 'Apple Pay first on phone, please',
+        at: Date.now() - 2 * hour,
+        replies: [],
+      },
+      {
+        id: 'comment-shipping-wrap',
+        frame: 'checkout-c-phone',
+        anchor: {
+          path: 'div.line.shipping',
+          component: 'ShippingLine',
+          owners: [],
+          text: 'Shipping · Standard delivery, 3–5 working days Free',
+          rect: { x: 35, y: 275, width: 320, height: 57 },
+        },
+        author: 'Kai',
+        body: 'Shipping line wraps at 390',
+        at: Date.now() - 40 * 60_000,
+        replies: [],
+      },
+    ],
+    proofs: [],
+  };
+}
 
 const SAMPLE_VAULT = `${HOME}/Documents/Halden Vault`;
 
