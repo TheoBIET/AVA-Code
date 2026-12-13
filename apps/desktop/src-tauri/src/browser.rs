@@ -172,9 +172,40 @@ fn round_corners<R: tauri::Runtime>(view: &tauri::Webview<R>, radius: f64) {
 #[cfg(not(target_os = "macos"))]
 fn round_corners<R: tauri::Runtime>(_view: &tauri::Webview<R>, _radius: f64) {}
 
-/// Moves and resizes a browser tab, and shows or hides it.
+/// The Web Inspector in a window of its own rather than docked in AVA's: docked, it would sit beside the native view,
+/// outside the bounds AVA keeps, and stay on screen while the view hides under a menu or a dialog.
+#[cfg(target_os = "macos")]
+fn detach_devtools<R: tauri::Runtime>(view: &tauri::Webview<R>) {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyObject, Bool, Sel};
+    let _ = view.with_webview(move |platform| {
+        // SAFETY: `_inspector` is what wry's `open_devtools` itself calls; `detach` is sent only when it answers it.
+        unsafe {
+            let Some(view) = platform.inner().cast::<AnyObject>().as_ref() else {
+                return;
+            };
+            let inspector: *mut AnyObject = msg_send![view, _inspector];
+            let Some(inspector) = inspector.as_ref() else {
+                return;
+            };
+            let detach = Sel::register(c"detach");
+            let answers: Bool = msg_send![inspector, respondsToSelector: detach];
+            if answers.as_bool() {
+                let _: () = msg_send![inspector, detach];
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn detach_devtools<R: tauri::Runtime>(_view: &tauri::Webview<R>) {}
+
+/// Moves and resizes a browser tab, and shows or hides it. Hiding answers whether the page had the keyboard: the
+/// keyboard then goes back to AVA's own page (a dialog opened over the browser gets the keys), and the page can ask for
+/// it back with `browser_go`'s `focus` once the dialog has closed.
 #[tauri::command]
-pub fn browser_bounds(
+#[allow(clippy::too_many_arguments)]
+pub async fn browser_bounds(
     app: AppHandle,
     label: String,
     x: f64,
@@ -182,7 +213,7 @@ pub fn browser_bounds(
     width: f64,
     height: f64,
     visible: bool,
-) -> Result<()> {
+) -> Result<bool> {
     let view = webview(&app, &label)?;
     if visible {
         view.set_bounds(tauri::Rect {
@@ -190,13 +221,146 @@ pub fn browser_bounds(
             size: LogicalSize::new(width.max(1.0), height.max(1.0)).into(),
         })
         .map_err(|e| e.to_string())?;
-        view.show().map_err(|e| e.to_string())
-    } else {
-        view.hide().map_err(|e| e.to_string())
+        view.show().map_err(|e| e.to_string())?;
+        return Ok(false);
+    }
+    let focused = has_keyboard(&view).await;
+    view.hide().map_err(|e| e.to_string())?;
+    if focused && let Some(main) = app.get_webview("main") {
+        main.set_focus().map_err(|e| e.to_string())?;
+    }
+    Ok(focused)
+}
+
+/// Whether the page has the keyboard: the window's first responder is its view or inside it.
+#[cfg(target_os = "macos")]
+async fn has_keyboard<R: tauri::Runtime>(view: &tauri::Webview<R>) -> bool {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+    let (send, receive) = tokio::sync::oneshot::channel::<bool>();
+    let asked = view.with_webview(move |platform| {
+        // SAFETY: the platform view is the WKWebView, an NSView; this runs on the main thread.
+        let answer = unsafe {
+            (|| {
+                let view = platform.inner().cast::<AnyObject>().as_ref()?;
+                let window: *mut AnyObject = msg_send![view, window];
+                let responder: *mut AnyObject = msg_send![window.as_ref()?, firstResponder];
+                let responder = responder.as_ref()?;
+                if std::ptr::eq(responder, view) {
+                    return Some(true);
+                }
+                let ns_view = AnyClass::get(c"NSView")?;
+                let is_view: Bool = msg_send![responder, isKindOfClass: ns_view];
+                if !is_view.as_bool() {
+                    return Some(false);
+                }
+                let inside: Bool = msg_send![responder, isDescendantOf: view];
+                Some(inside.as_bool())
+            })()
+        };
+        let _ = send.send(answer.unwrap_or(false));
+    });
+    if asked.is_err() {
+        return false;
+    }
+    matches!(
+        tokio::time::timeout(std::time::Duration::from_millis(300), receive).await,
+        Ok(Ok(true))
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn has_keyboard<R: tauri::Runtime>(_view: &tauri::Webview<R>) -> bool {
+    false
+}
+
+/// A still picture of the page as it shows, a JPEG as a `data:` address, or null when the system gives none in time.
+/// The page shows it in the view's place while something AVA draws (a menu, a dialog) is over it: the native view,
+/// drawn above AVA's page, is hidden meanwhile.
+#[tauri::command]
+pub async fn browser_snapshot(app: AppHandle, label: String) -> Result<Option<String>> {
+    use base64::Engine;
+    let view = webview(&app, &label)?;
+    let (send, receive) = tokio::sync::oneshot::channel::<Option<Vec<u8>>>();
+    snapshot(&view, send);
+    match tokio::time::timeout(std::time::Duration::from_millis(400), receive).await {
+        Ok(Ok(Some(jpeg))) => Ok(Some(format!(
+            "data:image/jpeg;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(jpeg)
+        ))),
+        _ => Ok(None),
     }
 }
 
-/// Back, forward, reload, stop, devtools, or going to an address.
+/// WKWebView's `takeSnapshotWithConfiguration:completionHandler:`, its image then encoded as a JPEG.
+#[cfg(target_os = "macos")]
+fn snapshot<R: tauri::Runtime>(view: &tauri::Webview<R>, send: tokio::sync::oneshot::Sender<Option<Vec<u8>>>) {
+    use block2::RcBlock;
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+
+    let send = Mutex::new(Some(send));
+    let _ = view.with_webview(move |platform| {
+        // SAFETY: the platform view is the WKWebView; this runs on the main thread, and WebKit calls the completion
+        // handler there too, once.
+        unsafe {
+            let reply = move |jpeg: Option<Vec<u8>>| {
+                if let Some(send) = send.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    let _ = send.send(jpeg);
+                }
+            };
+            let (Some(view), Some(class)) = (
+                platform.inner().cast::<AnyObject>().as_ref(),
+                AnyClass::get(c"WKSnapshotConfiguration"),
+            ) else {
+                reply(None);
+                return;
+            };
+            let config: Option<Retained<AnyObject>> = msg_send![class, new];
+            if let Some(config) = config.as_deref() {
+                // What is on screen now: no waiting for the next paint.
+                let _: () = msg_send![config, setAfterScreenUpdates: Bool::NO];
+            }
+            let done = RcBlock::new(move |image: *mut AnyObject, _error: *mut AnyObject| {
+                reply(image.as_ref().and_then(|image| jpeg(image)));
+            });
+            let _: () = msg_send![view, takeSnapshotWithConfiguration: config.as_deref(), completionHandler: &*done];
+        }
+    });
+}
+
+/// An NSImage as JPEG bytes.
+#[cfg(target_os = "macos")]
+unsafe fn jpeg(image: &objc2::runtime::AnyObject) -> Option<Vec<u8>> {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2_foundation::NSString;
+
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let tiff: *mut AnyObject = msg_send![image, TIFFRepresentation];
+        let tiff = tiff.as_ref()?;
+        let rep: *mut AnyObject = msg_send![AnyClass::get(c"NSBitmapImageRep")?, imageRepWithData: tiff];
+        let rep = rep.as_ref()?;
+        let factor: *mut AnyObject = msg_send![AnyClass::get(c"NSNumber")?, numberWithDouble: 0.8_f64];
+        let key = NSString::from_str("NSImageCompressionFactor");
+        let properties: *mut AnyObject =
+            msg_send![AnyClass::get(c"NSDictionary")?, dictionaryWithObject: factor, forKey: &*key];
+        // NSBitmapImageFileTypeJPEG.
+        let data: *mut AnyObject = msg_send![rep, representationUsingType: 3_usize, properties: properties];
+        let data = data.as_ref()?;
+        let length: usize = msg_send![data, length];
+        let bytes: *const std::ffi::c_void = msg_send![data, bytes];
+        (!bytes.is_null() && length > 0).then(|| std::slice::from_raw_parts(bytes.cast::<u8>(), length).to_vec())
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn snapshot<R: tauri::Runtime>(_view: &tauri::Webview<R>, send: tokio::sync::oneshot::Sender<Option<Vec<u8>>>) {
+    let _ = send.send(None);
+}
+
+/// Back, forward, reload, stop, devtools, the keyboard back to the page, or going to an address.
 #[tauri::command]
 pub fn browser_go(app: AppHandle, label: String, action: String, url: Option<String>) -> Result<()> {
     let view = webview(&app, &label)?;
@@ -207,8 +371,10 @@ pub fn browser_go(app: AppHandle, label: String, action: String, url: Option<Str
         "stop" => view.eval("window.stop()"),
         "devtools" => {
             view.open_devtools();
+            detach_devtools(&view);
             Ok(())
         }
+        "focus" => view.set_focus(),
         "navigate" => {
             let engine = search_engine(&app);
             view.navigate(parse_url(url.as_deref().unwrap_or_default(), engine.as_deref())?)

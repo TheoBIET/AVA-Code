@@ -498,6 +498,7 @@ pub fn run() {
             chat::machine_name,
             browser::browser_open,
             browser::browser_bounds,
+            browser::browser_snapshot,
             browser::browser_go,
             browser::browser_close,
             browser::browser_eval,

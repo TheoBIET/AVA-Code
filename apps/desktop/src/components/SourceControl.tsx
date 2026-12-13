@@ -584,7 +584,10 @@ function BranchPicker({
   return (
     <>
       <div aria-hidden className="fixed inset-0 z-20" onClick={onClose} />
-      <div className="absolute top-full right-2 left-2 z-30 mt-0.5 animate-pop rounded-md border border-border-strong bg-panel shadow-[0_8px_24px_rgb(0_0_0/0.25)]">
+      <div
+        data-covers-browser
+        className="absolute top-full right-2 left-2 z-30 mt-0.5 animate-pop rounded-md border border-border-strong bg-panel shadow-[0_8px_24px_rgb(0_0_0/0.25)]"
+      >
         <input
           autoFocus
           aria-label="Branch"

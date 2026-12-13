@@ -50,6 +50,7 @@ export function StarNudge({ projects }: { projects: Project[] }) {
 
   return (
     <aside
+      data-covers-browser
       aria-label="Star AVA Code on GitHub"
       className="fixed right-4 bottom-10 z-50 flex w-80 animate-pop flex-col gap-2.5 rounded-lg border border-border-strong bg-panel p-3 text-[13px] shadow-[0_4px_16px_rgb(0_0_0/0.18)]"
       onKeyDown={(e) => e.key === 'Escape' && later()}

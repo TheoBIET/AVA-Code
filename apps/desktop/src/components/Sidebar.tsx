@@ -1032,6 +1032,7 @@ function Projects({
       {renaming &&
         createPortal(
           <form
+            data-covers-browser
             style={{ left: renaming.x, top: renaming.y }}
             className="glass fixed z-50 animate-lift rounded-control p-1.5 glass-strong"
             onSubmit={(e) => {

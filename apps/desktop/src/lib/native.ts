@@ -115,9 +115,13 @@ export async function browserOpen(label: string, url: string, bounds: Bounds, ra
   if (!native) needsApp();
   return invoke('browser_open', { label, url, ...bounds, radius: radius ?? null });
 }
+/** Hiding resolves to whether the page had the keyboard (it goes to AVA's page meanwhile; `focus` gives it back). */
 export const browserBounds = (label: string, bounds: Bounds, visible: boolean) =>
-  invoke<void>('browser_bounds', { label, ...bounds, visible });
-export type BrowserAction = 'back' | 'forward' | 'reload' | 'stop' | 'devtools' | 'navigate';
+  invoke<boolean>('browser_bounds', { label, ...bounds, visible });
+/** A still picture of the page as it shows (a `data:` address), shown in its place while something covers it. */
+export const browserSnapshot = (label: string) =>
+  native ? invoke<string | null>('browser_snapshot', { label }) : Promise.resolve(null);
+export type BrowserAction = 'back' | 'forward' | 'reload' | 'stop' | 'devtools' | 'focus' | 'navigate';
 export const browserGo = (label: string, action: BrowserAction, url?: string) =>
   invoke<void>('browser_go', { label, action, url: url ?? null });
 export const browserClose = (label: string) => (native ? invoke<void>('browser_close', { label }) : Promise.resolve());

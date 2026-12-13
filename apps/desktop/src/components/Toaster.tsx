@@ -1,15 +1,26 @@
 import { CircleAlert, CircleCheck, Info, LoaderCircle, TriangleAlert, X } from 'lucide-react';
+import { useSyncExternalStore } from 'react';
 import { Toaster as Sonner } from 'sonner';
+
+import { TOAST_OFFSET, browserRects, onBrowserRects, toastCorner } from '@/lib/browserCovers';
+
+/** Sonner's toast width and about the height of its stack (the front toast, the others peeking behind). */
+const STACK = { width: 356, height: 150 };
 
 /**
  * The app's one toaster (`lib/notify.ts` fills it): bottom right, above the status bar, in the panel's colours, so it
  * follows the theme. Compact: an icon of its kind, a title, one line of detail and an optional action.
+ *
+ * The built-in browser's views are native, drawn above the page: when one fills the bottom right corner, the toasts
+ * move to the first corner it leaves free, rather than hide the page each time one comes.
  */
 export function Toaster() {
+  const views = useSyncExternalStore(onBrowserRects, browserRects);
+  const corner = toastCorner(STACK, { width: window.innerWidth, height: window.innerHeight }, views);
   return (
     <Sonner
-      position="bottom-right"
-      offset={{ bottom: 40, right: 16 }}
+      position={corner}
+      offset={TOAST_OFFSET}
       gap={8}
       visibleToasts={4}
       closeButton
