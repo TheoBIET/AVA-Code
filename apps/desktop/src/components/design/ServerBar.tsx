@@ -59,7 +59,8 @@ export function CommandField({
 /**
  * The design server over the canvas, top left: its state, where it answers, the command (edited in place), Start or
  * Stop, and its terminal. When it exited, the exit and its last lines show here, with Restart: the frames only point
- * at it. When room is short, the address gives way first, then the command field narrows; the state keeps its word.
+ * at it. While it starts, a URL setting answered by another process (another session's server, a stale one) is said
+ * under the bar rather than framed. When room is short, the address gives way first, then the command field narrows; the state keeps its word.
  */
 export function ServerBar({
   projectId,
@@ -140,6 +141,11 @@ export function ServerBar({
           {!compact && 'Logs'}
         </Button>
       </div>
+      {state === 'starting' && server?.error && (
+        <p role="status" className="mx-1 mt-1 mb-0.5 px-2 py-1 text-[12px] leading-4 text-warning">
+          {server.error}
+        </p>
+      )}
       {lines.length > 0 && (
         <pre className="mx-1 mt-1 mb-0.5 max-h-28 overflow-auto rounded-control bg-panel px-2 py-1.5 font-mono text-[11px] leading-4 whitespace-pre-wrap text-muted shadow-[inset_0_0_0_1px_var(--color-border)]">
           {lines.join('\n')}

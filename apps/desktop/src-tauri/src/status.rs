@@ -629,6 +629,23 @@ pub(crate) fn listening_under(folder: &Path) -> Vec<u16> {
     ports_under(&scan_ports(), folder)
 }
 
+/// What listens on `port` right now, said for a person: the program, its pid and the folder it was started in.
+pub(crate) fn who_listens(port: u16) -> Option<String> {
+    scan_ports().into_iter().find(|p| p.port == port).map(|p| describe(&p))
+}
+
+fn describe(port: &Port) -> String {
+    let mut out = format!("{} (pid {})", port.name, port.pid);
+    if let Some(cwd) = &port.folder {
+        let home = agents::home();
+        let shown = Path::new(cwd)
+            .strip_prefix(&home)
+            .map_or_else(|_| cwd.clone(), |rest| format!("~/{}", rest.display()));
+        out.push_str(&format!(" in {shown}"));
+    }
+    out
+}
+
 fn scan_ports() -> Vec<Port> {
     let Some(output) = run(
         Command::new(LSOF).args(["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]),

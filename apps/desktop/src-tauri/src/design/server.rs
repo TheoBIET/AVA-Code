@@ -32,12 +32,15 @@ const PORT_FALLBACK: Duration = Duration::from_secs(15);
 const PARTIAL_CAP: usize = 64 * 1024;
 /// How many lines of the log the proxy's "isn't answering" page shows.
 const EXPLAIN_LINES: usize = 12;
+/// How often, at most, new log lines are told to the UI (a chatty dev server prints many a second).
+const LOG_EMIT: Duration = Duration::from_millis(250);
 
 /// The project's setting: how its dev server starts, kept in `ava.json`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct DesignServerConfig {
-    /// The shell command, e.g. `pnpm run dev`.
+    /// The shell command, e.g. `pnpm run dev`; empty is "guess it".
+    #[serde(default)]
     pub command: String,
     /// The folder it runs in, from the session's folder; empty is the folder itself.
     #[serde(default)]
@@ -256,6 +259,40 @@ pub fn upstream_for(
         .or_else(|| listening.iter().min().map(|p| format!("http://localhost:{p}")))
 }
 
+/// Whether the server answering at `upstream` can be the folder's own: on this Mac, a process started under the folder
+/// must listen on its port (`listening`); another host, or a name AVA cannot tie to a process, is taken at its word.
+fn ours(upstream: &Upstream, listening: &[u16]) -> bool {
+    let host = upstream.host.trim_start_matches('[').trim_end_matches(']');
+    let local = host.eq_ignore_ascii_case("localhost") || host == "::1" || host.starts_with("127.");
+    !local || listening.contains(&upstream.port)
+}
+
+/// What a starting server says when its URL setting answers from another process: `who` names it when known, and
+/// `sniffed` is where this session's own server said it is.
+fn foreign_message(url: &str, who: Option<&str>, sniffed: Option<&str>) -> String {
+    let mut out = format!("Something else answers at {url}");
+    if let Some(who) = who {
+        out.push_str(&format!(": {who}"));
+    }
+    out.push_str(", not this session's dev server");
+    if let Some(sniffed) = sniffed.filter(|s| *s != url) {
+        out.push_str(&format!(" (it says it is at {sniffed})"));
+    }
+    out.push_str(". Stop it, or change the URL in the design settings.");
+    out
+}
+
+/// Why a starting server was given up on after `GIVE_UP`.
+fn give_up_message(url: &str) -> String {
+    if url.is_empty() {
+        "The dev server never said where it answers (no URL in its log, no port under its folder): set its URL in \
+         the design settings."
+            .into()
+    } else {
+        format!("No answer from {url} after 3 minutes.")
+    }
+}
+
 /// A server's output as lines: ANSI stripped, a line that redraws itself (`\r`) kept as its last state.
 #[derive(Default)]
 pub struct LogBuffer {
@@ -316,6 +353,10 @@ struct Server {
     exit_code: Option<i32>,
     /// Tells a probe thread that its run was replaced.
     generation: u64,
+    /// When new log lines were last told to the UI.
+    told: Option<Instant>,
+    /// Log lines wait to be told: a flush is scheduled.
+    pending: bool,
 }
 
 impl Server {
@@ -331,6 +372,8 @@ impl Server {
             error: None,
             exit_code: None,
             generation,
+            told: None,
+            pending: false,
         }
     }
 
@@ -343,11 +386,12 @@ impl Server {
         !lines.is_empty()
     }
 
-    fn exit(&mut self, code: Option<u32>) {
+    /// Marks the server exited; answers its proxy, to be dropped (closed) once the registry's lock is released.
+    fn exit(&mut self, code: Option<u32>) -> Option<Proxy> {
         self.state = ServerState::Exited;
         self.exit_code = code.map(|c| c as i32);
         self.terminal = None;
-        self.proxy = None;
+        self.proxy.take()
     }
 
     fn status(&self, folder: &Path) -> ServerStatus {
@@ -457,40 +501,69 @@ fn attach_in(map: &mut Map, cwd: &Path, terminal: u32) -> Option<ServerStatus> {
     Some(server.status(&folder))
 }
 
-/// Output of `terminal`; ignored unless it is the server's current terminal.
-fn output_in(map: &mut Map, cwd: &Path, terminal: u32, bytes: &[u8]) -> Option<ServerStatus> {
-    let folder = owner(map, cwd)?;
-    let server = map.get_mut(&folder)?;
-    if server.terminal != Some(terminal) {
-        return None;
-    }
-    server.feed(bytes).then(|| server.status(&folder))
+/// What to tell the UI of new log lines.
+enum Told {
+    /// Their status, now.
+    Now(ServerStatus),
+    /// Later, in one flush of this generation's lines (`flush_in`), once `LOG_EMIT` has passed.
+    Later(u64),
 }
 
-/// `terminal` ended; ignored unless it is the server's current terminal.
-fn exited_in(map: &mut Map, cwd: &Path, terminal: u32, code: Option<u32>) -> Option<ServerStatus> {
+/// Output of `terminal`; ignored unless it is the server's current terminal. Lines are told at most every `LOG_EMIT`.
+fn output_in(map: &mut Map, cwd: &Path, terminal: u32, bytes: &[u8], now: Instant) -> Option<Told> {
+    let folder = owner(map, cwd)?;
+    let server = map.get_mut(&folder)?;
+    if server.terminal != Some(terminal) || !server.feed(bytes) {
+        return None;
+    }
+    if server.told.is_none_or(|t| now.duration_since(t) >= LOG_EMIT) {
+        server.told = Some(now);
+        server.pending = false;
+        return Some(Told::Now(server.status(&folder)));
+    }
+    if server.pending {
+        return None;
+    }
+    server.pending = true;
+    Some(Told::Later(server.generation))
+}
+
+/// The status to tell once a scheduled flush is due, when lines still wait (and the run is the same).
+fn flush_in(map: &mut Map, folder: &Path, generation: u64, now: Instant) -> Option<ServerStatus> {
+    let server = map
+        .get_mut(folder)
+        .filter(|s| s.generation == generation && s.pending)?;
+    server.pending = false;
+    server.told = Some(now);
+    Some(server.status(folder))
+}
+
+/// `terminal` ended; ignored unless it is the server's current terminal. Answers its status and its proxy, which the
+/// caller drops after releasing the lock (dropping one waits for its accept thread).
+fn exited_in(map: &mut Map, cwd: &Path, terminal: u32, code: Option<u32>) -> Option<(ServerStatus, Option<Proxy>)> {
     let folder = owner(map, cwd)?;
     let server = map.get_mut(&folder)?;
     if server.terminal != Some(terminal) || matches!(server.state, ServerState::Stopped | ServerState::Exited) {
         return None;
     }
-    server.exit(code);
-    Some(server.status(&folder))
+    let proxy = server.exit(code);
+    Some((server.status(&folder), proxy))
 }
 
-/// Marks the server stopped; answers its status and the terminal to close.
-fn stop_in(map: &mut Map, folder: &Path) -> (ServerStatus, Option<u32>) {
+/// Marks the server stopped; answers its status, the terminal to close and the proxy to drop once the lock is
+/// released.
+fn stop_in(map: &mut Map, folder: &Path) -> (ServerStatus, Option<u32>, Option<Proxy>) {
     let Some(server) = map.get_mut(folder) else {
-        return (stopped(folder), None);
+        return (stopped(folder), None, None);
     };
     let terminal = server.terminal.take();
     server.state = ServerState::Stopped;
     server.upstream = None;
-    server.proxy = None;
+    let proxy = server.proxy.take();
     server.error = None;
     server.exit_code = None;
     server.generation += 1;
-    (server.status(folder), terminal)
+    (server.status(folder), terminal, proxy)
 }
 
 /// Starts the server of `folder`: the UI is asked (`design-server-run`) to open a terminal tab running the command, and
@@ -540,9 +613,25 @@ pub fn attach(app: &AppHandle, cwd: &Path, terminal: u32) -> bool {
 /// Output of the server's terminal `terminal`.
 pub fn output(app: &AppHandle, cwd: &Path, terminal: u32, bytes: &[u8]) {
     let servers = app.state::<Servers>();
-    let status = output_in(&mut servers.lock(), cwd, terminal, bytes);
-    if let Some(status) = status {
-        let _ = app.emit(EVENT, status);
+    let told = output_in(&mut servers.lock(), cwd, terminal, bytes, Instant::now());
+    match told {
+        Some(Told::Now(status)) => {
+            let _ = app.emit(EVENT, status);
+        }
+        Some(Told::Later(generation)) => {
+            let Some(folder) = owner(&servers.lock(), cwd) else {
+                return;
+            };
+            let app = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(LOG_EMIT);
+                let status = flush_in(&mut app.state::<Servers>().lock(), &folder, generation, Instant::now());
+                if let Some(status) = status {
+                    let _ = app.emit(EVENT, status);
+                }
+            });
+        }
+        None => {}
     }
 }
 
@@ -550,8 +639,9 @@ pub fn output(app: &AppHandle, cwd: &Path, terminal: u32, bytes: &[u8]) {
 /// not an exit.
 pub fn exited(app: &AppHandle, cwd: &Path, terminal: u32, code: Option<u32>) {
     let servers = app.state::<Servers>();
-    let status = exited_in(&mut servers.lock(), cwd, terminal, code);
-    if let Some(status) = status {
+    let exited = exited_in(&mut servers.lock(), cwd, terminal, code);
+    if let Some((status, proxy)) = exited {
+        drop(proxy);
         let _ = app.emit(EVENT, status);
     }
 }
@@ -559,7 +649,8 @@ pub fn exited(app: &AppHandle, cwd: &Path, terminal: u32, code: Option<u32>) {
 /// Stops the server: its terminal is closed (and its process with it).
 pub fn stop(app: &AppHandle, folder: &Path) -> ServerStatus {
     let servers = app.state::<Servers>();
-    let (status, terminal) = stop_in(&mut servers.lock(), folder);
+    let (status, terminal, proxy) = stop_in(&mut servers.lock(), folder);
+    drop(proxy);
     if let Some(id) = terminal {
         app.state::<crate::terminal::Terminals>().close(id);
     }
@@ -626,7 +717,8 @@ fn reachable(upstream: &Upstream) -> bool {
 }
 
 /// Waits for a starting server to answer: every second it asks where it should (setting, log, session port, and after
-/// a while the ports listening under the folder) and connects there.
+/// a while the ports listening under the folder) and connects there. A URL setting on this Mac must be answered by a
+/// process started under the folder: another session's server, or a stale one, holding that port is said, not framed.
 fn probe(app: &AppHandle, folder: &Path, generation: u64) {
     let started = Instant::now();
     let servers = app.state::<Servers>();
@@ -634,10 +726,13 @@ fn probe(app: &AppHandle, folder: &Path, generation: u64) {
         Some(s) if s.generation == generation => s.config.clone(),
         _ => return,
     };
+    let setting = config.url.as_deref().map(str::trim).is_some_and(|u| !u.is_empty());
     let env_port = crate::isolation::env_for(&app.state::<Store>(), &folder.join(&config.dir))
         .into_iter()
         .find(|(k, _)| k == "PORT")
         .and_then(|(_, v)| v?.parse::<u16>().ok());
+    // The port of the foreign server last reported, so that it is described (one `lsof` scan) once.
+    let mut reported: Option<u16> = None;
     loop {
         std::thread::sleep(Duration::from_secs(1));
         let sniffed = match servers.lock().get(folder) {
@@ -646,30 +741,58 @@ fn probe(app: &AppHandle, folder: &Path, generation: u64) {
         };
         let elapsed = started.elapsed();
         // Nothing but the setting or the log names the server until a process under the folder listens: the session's
-        // `PORT` alone could be another program's.
-        let (env_port, listening) = if sniffed.is_none() && config.url.is_none() {
+        // `PORT` alone could be another program's. The folder is scanned only when that can tell something.
+        let (env_port, listening) = if sniffed.is_none() && !setting && (env_port.is_some() || elapsed >= PORT_FALLBACK)
+        {
             let found = crate::status::listening_under(folder);
             let env = env_port.filter(|p| found.contains(p));
             (env, if elapsed >= PORT_FALLBACK { found } else { Vec::new() })
         } else {
-            (env_port, Vec::new())
+            (None, Vec::new())
         };
-        let outcome = match upstream_for(&config, sniffed.as_deref(), env_port, &listening) {
-            Some(url) => match parse_upstream(&url) {
-                Ok(upstream) if reachable(&upstream) => Some(Ok(upstream)),
-                Ok(_) => None,
-                Err(e) => Some(Err(e)),
-            },
-            None => None,
-        };
-        let outcome = match outcome {
-            None if elapsed >= GIVE_UP => {
-                let url = upstream_for(&config, sniffed.as_deref(), env_port, &listening).unwrap_or_default();
-                Some(Err(format!("No answer from {url} after 3 minutes.")))
+        let url = upstream_for(&config, sniffed.as_deref(), env_port, &listening);
+        let mut foreign = None;
+        let outcome = match url.as_deref().map(parse_upstream) {
+            Some(Ok(upstream)) if reachable(&upstream) => {
+                if setting && !ours(&upstream, &crate::status::listening_under(folder)) {
+                    foreign = Some(upstream);
+                    None
+                } else {
+                    Some(Ok(upstream))
+                }
             }
+            Some(Err(e)) => Some(Err(e)),
+            Some(Ok(_)) | None => None,
+        };
+        let url = url.unwrap_or_default();
+        let outcome = match outcome {
+            None if elapsed >= GIVE_UP => Some(Err(match &foreign {
+                Some(_) => foreign_message(&url, None, sniffed.as_deref()),
+                None => give_up_message(&url),
+            })),
             other => other,
         };
-        let Some(outcome) = outcome else { continue };
+        let Some(outcome) = outcome else {
+            // A foreign server holding the setting's port is said while the run waits, and unsaid once it is gone.
+            let port = foreign.as_ref().map(|u| u.port);
+            if port != reported {
+                reported = port;
+                let error = port.map(|p| {
+                    let who = crate::status::who_listens(p);
+                    foreign_message(&url, who.as_deref(), sniffed.as_deref())
+                });
+                let status = {
+                    let mut map = servers.lock();
+                    let Some(server) = map.get_mut(folder).filter(|s| s.generation == generation) else {
+                        return;
+                    };
+                    server.error = error;
+                    server.status(folder)
+                };
+                let _ = app.emit(EVENT, status);
+            }
+            continue;
+        };
         // Started outside the lock; dropped (closed) below if this run was replaced in between.
         let outcome = outcome.and_then(|upstream| {
             let explain: proxy::Explain = Arc::new({
@@ -690,6 +813,7 @@ fn probe(app: &AppHandle, folder: &Path, generation: u64) {
                     server.state = ServerState::Running;
                     server.upstream = Some(origin);
                     server.proxy = Some(proxy);
+                    server.error = None;
                 }
                 Err(message) => {
                     server.state = ServerState::Exited;
@@ -800,6 +924,59 @@ mod tests {
     }
 
     #[test]
+    fn a_fixed_url_is_a_folder_s_own_only_when_a_process_under_it_listens_there() {
+        // Two sessions, one URL setting: A's server holds 3000, B's came up on 3001.
+        let fixed = parse_upstream("http://localhost:3000").unwrap();
+        let (a, b) = ([3000, 24678], [3001]);
+        assert!(ours(&fixed, &a));
+        assert!(!ours(&fixed, &b));
+        // Nothing under the folder yet (its process has not started): not its own either.
+        assert!(!ours(&fixed, &[]));
+        // 127.0.0.1 and ::1 are this Mac too.
+        assert!(!ours(&parse_upstream("127.0.0.1:3000").unwrap(), &b));
+        assert!(!ours(&parse_upstream("http://[::1]:3000").unwrap(), &b));
+        // Another machine (or a name AVA cannot tie to a process) is taken at its word.
+        assert!(ours(&parse_upstream("http://myapp.test:3000").unwrap(), &b));
+    }
+
+    #[test]
+    fn a_foreign_server_is_named_with_what_this_session_s_server_said() {
+        assert_eq!(
+            foreign_message(
+                "http://localhost:3000",
+                Some("node (pid 42) in ~/ava/sessions/shop/a"),
+                None
+            ),
+            "Something else answers at http://localhost:3000: node (pid 42) in ~/ava/sessions/shop/a, not this \
+             session's dev server. Stop it, or change the URL in the design settings."
+        );
+        assert_eq!(
+            foreign_message("http://localhost:3000", None, Some("http://localhost:3001")),
+            "Something else answers at http://localhost:3000, not this session's dev server (it says it is at \
+             http://localhost:3001). Stop it, or change the URL in the design settings."
+        );
+    }
+
+    #[test]
+    fn giving_up_without_an_address_says_what_to_set() {
+        assert_eq!(
+            give_up_message(""),
+            "The dev server never said where it answers (no URL in its log, no port under its folder): set its URL \
+             in the design settings."
+        );
+        assert_eq!(
+            give_up_message("http://localhost:3000"),
+            "No answer from http://localhost:3000 after 3 minutes."
+        );
+    }
+
+    #[test]
+    fn a_setting_without_a_command_still_loads() {
+        let config: DesignServerConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(config, DesignServerConfig::default());
+    }
+
+    #[test]
     fn guesses_the_dev_script_of_a_next_or_vite_app() {
         let root = scratch(&[
             (
@@ -897,11 +1074,11 @@ mod tests {
         let (folder, mut map) = (Path::new("/w"), Map::new());
         begin(&mut map, folder, &config()).unwrap();
         assert!(attach_in(&mut map, folder, 1).is_some());
-        let (_, terminal) = stop_in(&mut map, folder);
+        let (_, terminal, _) = stop_in(&mut map, folder);
         assert_eq!(terminal, Some(1));
         begin(&mut map, folder, &config()).unwrap();
         assert!(attach_in(&mut map, folder, 2).is_some());
-        assert!(output_in(&mut map, folder, 1, b"old\n").is_none());
+        assert!(output_in(&mut map, folder, 1, b"old\n", Instant::now()).is_none());
         assert!(exited_in(&mut map, folder, 1, Some(1)).is_none());
         assert_eq!(map[folder].state, ServerState::Starting);
         assert!(map[folder].log.last(5).is_empty());
@@ -920,6 +1097,32 @@ mod tests {
         let (generation, _, leftover) = begin(&mut map, folder, &config()).unwrap();
         assert_eq!((generation, leftover), (2, Some(7)));
         assert_eq!(map[folder].terminal, None);
+    }
+
+    #[test]
+    fn a_chatty_server_tells_the_ui_at_most_every_250_ms() {
+        let (folder, mut map) = (Path::new("/w"), Map::new());
+        begin(&mut map, folder, &config()).unwrap();
+        attach_in(&mut map, folder, 1);
+        let t0 = Instant::now();
+        assert!(matches!(output_in(&mut map, folder, 1, b"a\n", t0), Some(Told::Now(_))));
+        // Within the window: one flush is scheduled, then nothing more until it runs.
+        let soon = t0 + Duration::from_millis(50);
+        assert!(matches!(
+            output_in(&mut map, folder, 1, b"b\n", soon),
+            Some(Told::Later(1))
+        ));
+        assert!(output_in(&mut map, folder, 1, b"c\n", soon).is_none());
+        // A partial line tells nothing.
+        assert!(output_in(&mut map, folder, 1, b"d", soon).is_none());
+        let flushed = flush_in(&mut map, folder, 1, t0 + LOG_EMIT).unwrap();
+        assert_eq!(flushed.log, ["a", "b", "c"]);
+        assert!(flush_in(&mut map, folder, 1, t0 + LOG_EMIT).is_none());
+        let later = t0 + LOG_EMIT * 3;
+        assert!(matches!(
+            output_in(&mut map, folder, 1, b"\n", later),
+            Some(Told::Now(_))
+        ));
     }
 
     #[test]
@@ -951,13 +1154,15 @@ mod tests {
     fn stopping_or_exiting_closes_the_proxy() {
         let (folder, mut map) = (Path::new("/w"), Map::new());
         let port = running_with_a_proxy(&mut map, folder, 1);
-        let (status, _) = stop_in(&mut map, folder);
+        let (status, _, proxy) = stop_in(&mut map, folder);
         assert_eq!(status.proxy, None);
+        drop(proxy);
         assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
 
         let port = running_with_a_proxy(&mut map, folder, 2);
-        let status = exited_in(&mut map, folder, 2, Some(1)).unwrap();
+        let (status, proxy) = exited_in(&mut map, folder, 2, Some(1)).unwrap();
         assert_eq!(status.proxy, None);
+        drop(proxy);
         assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
     }
 
