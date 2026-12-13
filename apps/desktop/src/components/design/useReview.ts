@@ -3,18 +3,27 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { errorMessage } from '@/lib/api';
 import { queueAsk } from '@/lib/design/asks';
 import type { CanvasOutgoing } from '@/lib/design/captures';
-import { anchorOf, commentPins, newComment, type PinView, trackedAnchors } from '@/lib/design/comments';
+import {
+  type AgentReports,
+  anchorOf,
+  commentPins,
+  newComment,
+  pageReloaded,
+  pagesLetGo,
+  type PinView,
+  trackedAnchors,
+} from '@/lib/design/comments';
 import type { EditQueue } from '@/lib/design/editQueue';
 import type { Point } from '@/lib/design/geometry';
 import { pinPoint } from '@/lib/design/pins';
 import { commentPrompt, elementPrompt } from '@/lib/design/prompts';
-import { afterChange, beforeChange, commentProof, openProof, proofLabel, proofTaskComment } from '@/lib/design/proofs';
-import type { ElementFacts, FrameMessage, FrameRect } from '@/lib/design/protocol';
-import type { Canvas, Change, Frame, Page } from '@/lib/design/types';
+import { afterChange, beforeChange, commentProof, openProof, proofTaskComment } from '@/lib/design/proofs';
+import type { ElementFacts, FrameMessage } from '@/lib/design/protocol';
+import type { Canvas, Change, Frame, Page, ServerStatus } from '@/lib/design/types';
 import { notify } from '@/lib/notify';
 
 import type { ElementSelection } from './Inspector';
-import { keepCapture } from './shots';
+import { keepCapture, type ShotFrame } from './shots';
 import { liveFrame } from './useFrameBridge';
 
 const NONE: { id: string; path: string }[] = [];
@@ -42,9 +51,12 @@ export function useReview({
   queue,
   newId,
   onTaskComment,
+  server,
 }: {
   projectId: string;
   root: string;
+  /** The design server, for captures of frames whose page isn't live. */
+  server: ServerStatus | null;
   page: Page | undefined;
   canvas: Canvas;
   /** The frames holding a live page. */
@@ -55,8 +67,8 @@ export function useReview({
   onTaskComment: (taskId: string, body: string) => void;
 }) {
   const [element, setElement] = useState<ElementSelection | null>(null);
-  const [tracked, setTracked] = useState<Record<string, Record<string, FrameRect | null>>>({});
-  const [scrolls, setScrolls] = useState<Record<string, Point>>({});
+  const [reports, setReports] = useState<AgentReports>({ tracked: {}, scrolls: {} });
+  const { tracked, scrolls } = reports;
   const [composer, setComposer] = useState<Composer | null>(null);
   const [thread, setThread] = useState<string | null>(null);
   const [proof, setProof] = useState<string | null>(null);
@@ -69,15 +81,19 @@ export function useReview({
     [root],
   );
   const frameOf = useCallback((id: string) => page?.frames.find((f) => f.id === id), [page]);
+  /** Where a capture of `frameId` is taken. */
+  const shotOf = useCallback(
+    (frameId: string): ShotFrame | null => {
+      const frame = page?.frames.find((f) => f.id === frameId);
+      return frame ? { root, frame, server } : null;
+    },
+    [page, root, server],
+  );
 
-  // A frame that lets its page go forgets what its agent said.
+  // A frame that lets its page go forgets what its agent tracked; its last scroll stays for its pins, as its thumbnail
+  // shows the page scrolled that far.
   useEffect(() => {
-    const prune = <T>(m: Record<string, T>): Record<string, T> => {
-      const kept = Object.entries(m).filter(([k]) => mounted.has(k));
-      return kept.length === Object.keys(m).length ? m : Object.fromEntries(kept);
-    };
-    setTracked(prune);
-    setScrolls(prune);
+    setReports((r) => pagesLetGo(r, mounted));
   }, [mounted]);
 
   /** Opens the composer on an element, capturing it (2×) as it opens. */
@@ -89,8 +105,7 @@ export function useReview({
       setComposer({ key, frameId, facts, capture: undefined, error: null });
       capture.current = keepCapture(
         projectId,
-        root,
-        frameId,
+        shotOf(frameId),
         { kind: 'element', path: facts.path },
         facts.component ?? facts.tag,
       ).then(
@@ -104,7 +119,7 @@ export function useReview({
         },
       );
     },
-    [newId, projectId, root],
+    [newId, projectId, shotOf],
   );
   const startRef = useRef(startComment);
   startRef.current = startComment;
@@ -125,11 +140,15 @@ export function useReview({
           if (pendingComment.current === frameId) pendingComment.current = null;
         }
         break;
+      case 'ready':
+        // A new page (a reload, a link followed): the previous one's rects and scroll no longer hold.
+        setReports((r) => pageReloaded(r, frameId));
+        break;
       case 'anchors':
-        setTracked((t) => ({ ...t, [frameId]: message.rects }));
+        setReports((r) => ({ ...r, tracked: { ...r.tracked, [frameId]: message.rects } }));
         break;
       case 'scroll':
-        setScrolls((s) => ({ ...s, [frameId]: { x: message.x, y: message.y } }));
+        setReports((r) => ({ ...r, scrolls: { ...r.scrolls, [frameId]: { x: message.x, y: message.y } } }));
         break;
       default:
         break;
@@ -201,8 +220,7 @@ export function useReview({
         try {
           const file = await keepCapture(
             projectId,
-            root,
-            comment.frame,
+            shotOf(comment.frame),
             { kind: 'element', path: comment.anchor.path },
             `${comment.anchor.component ?? 'element'}-after`,
           );
@@ -218,7 +236,7 @@ export function useReview({
         queueAsk({ projectId, folder: root, prompt: commentPrompt(frame, comment, ask), title: `Comment ${number}` });
       },
     };
-  }, [comment, canvas.comments, edit, frameOf, newId, projectId, root]);
+  }, [comment, canvas.comments, edit, frameOf, newId, projectId, root, shotOf]);
 
   /** The element's actions in the right panel. */
   const captureBefore = useCallback(async () => {
@@ -227,8 +245,7 @@ export function useReview({
     try {
       const file = await keepCapture(
         projectId,
-        root,
-        frameId,
+        shotOf(frameId),
         { kind: 'element', path: facts.path },
         `${facts.component ?? facts.tag}-before`,
       );
@@ -237,7 +254,7 @@ export function useReview({
     } catch (e) {
       notify.error('Couldn’t capture the before', e);
     }
-  }, [edit, element, newId, projectId, root]);
+  }, [edit, element, newId, projectId, shotOf]);
 
   const captureAfter = useCallback(async () => {
     if (!element) return;
@@ -247,19 +264,18 @@ export function useReview({
     try {
       const file = await keepCapture(
         projectId,
-        root,
-        frameId,
+        shotOf(frameId),
         { kind: 'element', path: facts.path },
         `${facts.component ?? facts.tag}-after`,
       );
       if (!(await edit('Capture after', [afterChange(open, file)]))) return;
       setProof(open.id);
-      const body = proofTaskComment({ ...open, after: file }, proofLabel(open, frameOf(frameId), facts.component));
+      const body = proofTaskComment({ ...open, after: file }, frameOf(frameId), facts.component);
       if (open.task && body) onTaskComment(open.task, body);
     } catch (e) {
       notify.error('Couldn’t capture the after', e);
     }
-  }, [canvas.proofs, edit, element, frameOf, onTaskComment, projectId, root]);
+  }, [canvas.proofs, edit, element, frameOf, onTaskComment, projectId, shotOf]);
 
   const askAbout = useCallback(
     async (ask: string) => {
@@ -269,8 +285,7 @@ export function useReview({
       const { facts } = element;
       const file = await keepCapture(
         projectId,
-        root,
-        frame.id,
+        shotOf(frame.id),
         { kind: 'element', path: facts.path },
         facts.component ?? facts.tag,
       ).catch(() => null);
@@ -281,7 +296,7 @@ export function useReview({
         title: facts.component ?? frame.name,
       });
     },
-    [element, frameOf, projectId, root],
+    [element, frameOf, projectId, root, shotOf],
   );
 
   // The pins: what the live frames' agents track, else where the comments were made.

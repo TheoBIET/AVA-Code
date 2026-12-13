@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
-import { type Bridge, base64ToBytes, captureFrame, exportName } from './captures';
+import { type Bridge, base64ToBytes, captureFrame, exportName, greetOnReady, PageLeft } from './captures';
 import { type FrameMessage, PROTOCOL } from './protocol';
 import type { Frame } from './types';
 
@@ -72,6 +72,13 @@ describe('captureFrame', () => {
   });
 });
 
+test('captureFrame gives up at once when a page says ready before answering (a reload: the request is lost)', async () => {
+  const reloaded = fakeBridge(() => ({ ...env, type: 'ready', url: '/', title: '', react: false }));
+  const pending = captureFrame(reloaded.bridge, { kind: 'frame' }, 1);
+  await expect(pending).rejects.toBeInstanceOf(PageLeft);
+  expect(reloaded.listeners.size).toBe(0);
+});
+
 test('base64ToBytes decodes a PNG’s base64', () => {
   expect([...base64ToBytes('iVBORw==')]).toEqual([0x89, 0x50, 0x4e, 0x47]);
 });
@@ -88,5 +95,36 @@ describe('exportName', () => {
 
   test('an element without a component is named by its tag', () => {
     expect(exportName(frame('Checkout'), facts(null, 'section'), 1)).toBe('Checkout — section');
+  });
+});
+
+describe('greetOnReady', () => {
+  test('every ready (a first load, a reload, a navigation) is told the zoom, the mode and the tracked elements', () => {
+    const listeners = new Set<(m: FrameMessage) => void>();
+    const sent: unknown[] = [];
+    const bridge: Bridge = {
+      send: (m) => sent.push(m),
+      on: (l) => {
+        listeners.add(l);
+        return () => listeners.delete(l);
+      },
+    };
+    let anchors = [{ id: 'c1', path: 'button.pay' }];
+    const off = greetOnReady(bridge, () => ({ zoom: 0.5, mode: 'select', anchors }));
+    const ready: FrameMessage = { protocol: PROTOCOL, frameId: 'b', type: 'ready', url: '/', title: '', react: false };
+    for (const l of listeners) l(ready);
+    anchors = [...anchors, { id: 'c2', path: 'h1' }];
+    for (const l of listeners) l({ protocol: PROTOCOL, frameId: 'b', type: 'scroll', x: 0, y: 1 });
+    for (const l of listeners) l(ready);
+    expect(sent).toEqual([
+      { type: 'zoom', zoom: 0.5 },
+      { type: 'mode', mode: 'select' },
+      { type: 'track', anchors: [{ id: 'c1', path: 'button.pay' }] },
+      { type: 'zoom', zoom: 0.5 },
+      { type: 'mode', mode: 'select' },
+      { type: 'track', anchors },
+    ]);
+    off();
+    expect(listeners.size).toBe(0);
   });
 });

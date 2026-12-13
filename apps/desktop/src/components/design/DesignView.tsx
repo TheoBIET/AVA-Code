@@ -73,6 +73,7 @@ export function DesignView({
           onStop={server.stop}
           onSaveConfig={server.setConfig}
           tasks={tasks}
+          allTasks={project.tasks}
           taskKey={taskKey}
           onTaskComment={(taskId, body) => void actions.addTaskComment(project.id, taskId, body)}
           onBrowse={onBrowse}

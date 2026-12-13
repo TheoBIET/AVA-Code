@@ -64,11 +64,12 @@ const request = (over: Partial<CaptureRequest> = {}): CaptureRequest => ({
 });
 
 /** Deps with no live frame and an offscreen frame that is ready with `bridge` (or never, for null). */
-function deps(bridge: Bridge | null, live: Bridge | null = null) {
+function deps(bridge: Bridge | null, live: Bridge | null = null, loading: Promise<Bridge | null> | null = null) {
   const mounted: OffscreenSpec[] = [];
   const dispose = vi.fn();
   const d: CaptureHostDeps = {
     live: vi.fn(() => live),
+    loading: vi.fn(() => loading),
     mount: (spec) => {
       mounted.push(spec);
       return { ready: bridge ? Promise.resolve(bridge) : new Promise<Bridge>(() => {}), dispose };
@@ -89,6 +90,55 @@ describe('serveCapture', () => {
     expect(d.live).toHaveBeenCalledWith('/work/shop', 'b');
     expect(page.sent[0]).toMatchObject({ type: 'capture', target: { kind: 'element', path: 'button.pay' }, ratio: 2 });
     expect(mounted).toEqual([]);
+  });
+
+  test('a frame still loading on the canvas (just added, or reloading) is waited for, not loaded twice', async () => {
+    const page = fakeBridge(png(700, 100));
+    let ready!: (b: Bridge | null) => void;
+    const { d, mounted } = deps(null, null, new Promise((r) => (ready = r)));
+    const outcome = serveCapture(request(), d);
+    ready(page.bridge);
+    await expect(outcome).resolves.toEqual({ png: 'iVBORw==', width: 350, height: 50 });
+    expect(d.loading).toHaveBeenCalledWith('/work/shop', 'b');
+    expect(mounted).toEqual([]);
+  });
+
+  test('a page that reloads while it is captured is asked again once the new page says ready', async () => {
+    let asked = 0;
+    const page = fakeBridge((requestId) => {
+      asked += 1;
+      return asked === 1 ? { ...env, type: 'ready', url: '/', title: '', react: false } : png(700, 100)(requestId);
+    });
+    const { d, mounted } = deps(null, page.bridge);
+    await expect(serveCapture(request(), d)).resolves.toEqual({ png: 'iVBORw==', width: 350, height: 50 });
+    expect(asked).toBe(2);
+    expect(mounted).toEqual([]);
+  });
+
+  test('an offscreen page that says ready again (a React app once mounted) is asked again', async () => {
+    let asked = 0;
+    const page = fakeBridge((requestId) => {
+      asked += 1;
+      return asked === 1 ? { ...env, type: 'ready', url: '/', title: '', react: true } : png(700, 100)(requestId);
+    });
+    const { d } = deps(page.bridge);
+    await expect(serveCapture(request(), d)).resolves.toMatchObject({ width: 350 });
+    expect(asked).toBe(2);
+  });
+
+  test('a loading frame that goes from the canvas is loaded offscreen instead', async () => {
+    const page = fakeBridge(png(700, 100));
+    const { d, mounted } = deps(page.bridge, null, Promise.resolve(null));
+    await expect(serveCapture(request(), d)).resolves.toMatchObject({ width: 350 });
+    expect(mounted).toHaveLength(1);
+  });
+
+  test('a loading frame that never says ready gives up after 10 s', async () => {
+    vi.useFakeTimers();
+    const { d } = deps(null, null, new Promise(() => {}));
+    const outcome = serveCapture(request(), d);
+    await vi.advanceTimersByTimeAsync(10_500);
+    await expect(outcome).resolves.toEqual({ error: 'The frame didn’t load in 10 s.' });
   });
 
   test('a whole frame is asked without a path and measures as the frame', async () => {

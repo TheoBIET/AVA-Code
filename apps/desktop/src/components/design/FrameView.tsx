@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { api } from '@/lib/api';
 import { authorColor, FLASH_MS, type Presence } from '@/lib/design/activity';
 import { type CanvasInk, frameBadge, frameSize, leftMessage, thumbPath } from '@/lib/design/canvasView';
-import { base64ToBytes, captureFrame } from '@/lib/design/captures';
+import { type AgentSetup, base64ToBytes, captureFrame, greetOnReady } from '@/lib/design/captures';
 import type { FrameStatus } from '@/lib/design/frameStatus';
 import { type Camera, rectToScreen } from '@/lib/design/geometry';
 import { putMedia, useMediaUrl } from '@/lib/design/media';
@@ -45,7 +45,7 @@ type Props = {
   mode: 'select' | 'interact' | 'comment';
   /** The comments' elements its agent tracks (`track`), for their pins. */
   anchors: { id: string; path: string }[];
-  /** What its agent says of its elements: `hovered`, `selected`, `anchors` and `scroll`. */
+  /** What its agent says: a page `ready`, and of its elements `hovered`, `selected`, `anchors` and `scroll`. */
   onMessage: (frameId: string, message: FrameMessage) => void;
   camera: Camera;
   picked: boolean;
@@ -110,21 +110,23 @@ export const FrameView = memo(function FrameView(props: Props) {
     };
   }, [retiring, bridge, projectId, root, frame.id, onRetired]);
 
-  // The agent draws its boxes 1 px wide at any zoom.
+  // The zoom (the agent draws its boxes 1 px wide at any zoom), what the pointer does in the page and the elements the
+  // comments' pins follow: told to every page that says `ready` (a reload or a link followed starts a page that knows
+  // nothing), then again as they change.
   const zoom = camera.zoom;
-  const ready = status.kind === 'live';
-  useEffect(() => {
-    if (ready) bridge.send({ type: 'zoom', zoom });
-  }, [ready, zoom, bridge]);
-
-  // What the pointer does in the page, and the elements the comments' pins follow, told once the page is ready.
   const { mode, anchors } = props;
+  const setup = useRef<AgentSetup>({ zoom, mode, anchors });
+  setup.current = { zoom, mode, anchors };
+  useEffect(() => greetOnReady(bridge, () => setup.current), [bridge]);
   useEffect(() => {
-    if (ready) bridge.send({ type: 'mode', mode });
-  }, [ready, mode, bridge]);
+    if (statusRef.current.kind === 'live') bridge.send({ type: 'zoom', zoom });
+  }, [zoom, bridge]);
   useEffect(() => {
-    if (ready) bridge.send({ type: 'track', anchors });
-  }, [ready, anchors, bridge]);
+    if (statusRef.current.kind === 'live') bridge.send({ type: 'mode', mode });
+  }, [mode, bridge]);
+  useEffect(() => {
+    if (statusRef.current.kind === 'live') bridge.send({ type: 'track', anchors });
+  }, [anchors, bridge]);
 
   // Escape inside the page is meant for the canvas; what it says of its elements goes up.
   const onEscape = useRef(props.onEscape);
@@ -136,6 +138,7 @@ export const FrameView = memo(function FrameView(props: Props) {
       bridge.on((message) => {
         if (message.type === 'key') onEscape.current();
         else if (
+          message.type === 'ready' ||
           message.type === 'hovered' ||
           message.type === 'selected' ||
           message.type === 'anchors' ||

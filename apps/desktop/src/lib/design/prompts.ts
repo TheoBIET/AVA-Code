@@ -35,7 +35,9 @@ export function commentPrompt(frame: Frame, comment: Comment, ask: string): stri
       .trim()
       .split('\n')
       .map((line, i) => (i === 0 ? `> ${author}: ${line}` : `> ${line}`));
-  const thread = [comment, ...comment.replies].flatMap((c) => quote(c.author, c.body));
+  // The comments the user writes are signed `you`: the agent reads them as the user's.
+  const who = (author: string) => (author === 'you' ? 'The user' : author);
+  const thread = [comment, ...comment.replies].flatMap((c) => quote(who(c.author), c.body));
   const lines = [`- Frame: “${frame.name}”, \`${frame.url}\` at ${px(frame.width)} × ${px(frame.height)}`];
   const a = comment.anchor;
   if (a) {

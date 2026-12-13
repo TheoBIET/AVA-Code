@@ -1,20 +1,33 @@
-import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { acceptsFrameMessage } from '@/lib/design/acceptMessage';
 import type { Bridge, CanvasOutgoing } from '@/lib/design/captures';
+import { FrameRegistry } from '@/lib/design/frameRegistry';
 import { type FrameEvent, frameLoading, type FrameStatus, nextFrameStatus } from '@/lib/design/frameStatus';
 import type { Point } from '@/lib/design/geometry';
 import { type FrameMessage, PROTOCOL } from '@/lib/design/protocol';
 
 export type { Bridge } from '@/lib/design/captures';
 
-/** The live frames on screen, by root and frame id: a capture asked by an agent goes through one (Task 13). */
-const registry = new Map<string, Bridge>();
-const keyOf = (root: string, frameId: string) => `${root}\n${frameId}`;
+/** The frames on screen, by root and frame id, and whether their page is live (Task 13). */
+const frames = new FrameRegistry();
 
-/** The bridge of a frame of `root` whose page is live in the canvas, or null. */
+/** The bridge of a frame of `root` whose page is live in the canvas (its agent said `ready`), or null. */
 export function liveFrame(root: string, frameId: string): Bridge | null {
-  return registry.get(keyOf(root, frameId)) ?? null;
+  return frames.live(root, frameId);
+}
+
+/** A frame of `root` on the canvas: its bridge once its page is live (null if it goes first); null when not there. */
+export function whenLive(root: string, frameId: string): Promise<Bridge | null> | null {
+  return frames.whenLive(root, frameId);
+}
+
+/** Re-renders as frames come and go live, so what reads `liveFrame` while rendering stays true. */
+export function useLiveFrames(): number {
+  return useSyncExternalStore(
+    (listener) => frames.subscribe(listener),
+    () => frames.version(),
+  );
 }
 
 /** How often a frame that is loading checks whether its page is the app's (`READY_MS`). */
@@ -26,7 +39,7 @@ const TICK_MS = 1000;
  * (`parseFrameMessage`) and names this frame, the iframe still carrying that frame's name. It keeps the frame's status
  * (`nextFrameStatus`, from the iframe's `load` and the agent's messages) and the page's scroll; `send` posts to the
  * agent at the frame's origin only. `src` is the address loaded (null while the frame shows its thumbnail): a new one
- * starts over at `loading`. Registered for `liveFrame` while it is loaded. The bridge returned is stable for the frame.
+ * starts over at `loading`. Registered while it has an address, and live for `liveFrame` while its page is. The bridge returned is stable for the frame.
  */
 export function useFrameBridge(
   frameId: string,
@@ -121,13 +134,15 @@ export function useFrameBridge(
     return () => window.clearInterval(timer);
   }, [loading, src]);
 
+  // On screen while it has an address; live (for captures and selection) only while its page is.
+  const live = status.kind === 'live';
   useEffect(() => {
     if (!root || src === null) return;
-    const key = keyOf(root, frameId);
-    registry.set(key, bridge);
-    return () => {
-      if (registry.get(key) === bridge) registry.delete(key);
-    };
+    frames.set(root, frameId, bridge, live);
+  }, [root, frameId, src, bridge, live]);
+  useEffect(() => {
+    if (!root || src === null) return;
+    return () => frames.remove(root, frameId, bridge);
   }, [root, frameId, src, bridge]);
 
   // `bridge` stays the same object for the frame: effects that talk to the page key on it, not on the status.

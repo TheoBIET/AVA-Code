@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'vitest';
 
-import { afterChange, beforeChange, commentProof, openProof, proofLabel, proofTaskComment } from './proofs';
+import {
+  afterChange,
+  attachProof,
+  beforeChange,
+  commentProof,
+  openProof,
+  proofLabel,
+  proofTaskComment,
+} from './proofs';
 import type { Comment, Frame, Proof } from './types';
 
 const proof = (id: string, over: Partial<Proof> = {}): Proof => ({
@@ -90,11 +98,28 @@ describe('proof words', () => {
     expect(proofLabel(proof('p'), undefined, null)).toBe('A removed frame › button.pay');
   });
 
-  test('the task comment names both captures', () => {
+  test('the task comment says what changed where, and where both captures are', () => {
     const done = proof('p', { after: '.ava/design/captures/p-after.png' });
-    expect(proofTaskComment(done, 'B · Steps › PayButton')).toBe(
-      'Before/after proof of B · Steps › PayButton: `.ava/design/captures/p-before.png` → `.ava/design/captures/p-after.png` (Design view)',
+    expect(proofTaskComment(done, frame, 'PayButton')).toBe(
+      [
+        'Before/after proof of **PayButton** in the frame **B · Steps**, from the Design view.',
+        '',
+        '- Before: `.ava/design/captures/p-before.png`',
+        '- After: `.ava/design/captures/p-after.png`',
+      ].join('\n'),
     );
-    expect(proofTaskComment(proof('p'), 'B')).toBeNull();
+    expect(proofTaskComment(proof('p', { path: undefined, after: 'a.png' }), frame, null)).toContain(
+      'Before/after proof of the frame **B · Steps**',
+    );
+    expect(proofTaskComment(proof('p'), frame, 'PayButton')).toBeNull();
+  });
+
+  test('attaching a proof remembers the task; the comment waits for its after', () => {
+    expect(attachProof(proof('p'), 't1', frame, 'PayButton')).toEqual({
+      change: { op: 'updateProof', id: 'p', after: null, task: 't1' },
+      comment: null,
+    });
+    const done = proof('p', { after: 'a.png' });
+    expect(attachProof(done, 't1', frame, 'PayButton').comment).toContain('- After: `a.png`');
   });
 });

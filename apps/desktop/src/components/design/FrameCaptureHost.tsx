@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { api } from '@/lib/api';
-import { type Offscreen, type OffscreenSpec, serveCapture } from '@/lib/design/captureHost';
+import { type CaptureHostDeps, type Offscreen, type OffscreenSpec, serveCapture } from '@/lib/design/captureHost';
 import type { Bridge } from '@/lib/design/captures';
 import { onCaptureRequest } from '@/lib/design/events';
 import { frameName } from '@/lib/design/protocol';
 
-import { liveFrame, useFrameBridge } from './useFrameBridge';
+import { liveFrame, useFrameBridge, whenLive } from './useFrameBridge';
 
 type Job = OffscreenSpec & { key: string; ready: (bridge: Bridge) => void; fail: (reason: string) => void };
 
@@ -42,6 +42,24 @@ function OffscreenFrame({ job }: { job: Job }) {
   );
 }
 
+/** How the host loads a page offscreen, once it is mounted. */
+let mountOffscreen: ((spec: OffscreenSpec) => Offscreen) | null = null;
+
+/**
+ * What a capture needs (`serveCapture`): the frames live on the canvas, those still loading there, and the host's
+ * offscreen frames for the others.
+ */
+export function captureDeps(): CaptureHostDeps {
+  return {
+    live: liveFrame,
+    loading: whenLive,
+    mount: (spec) => {
+      if (mountOffscreen) return mountOffscreen(spec);
+      return { ready: Promise.reject(new Error('The frame’s page isn’t live.')), dispose: () => {} };
+    },
+  };
+}
+
 /**
  * Answers the captures agents ask for (`ava://design-capture`, `designCaptureDone`), one at a time, whether or not the
  * Design view is open: in the frame live on the canvas, else in its page loaded offscreen at the frame's viewport size
@@ -63,9 +81,10 @@ export function FrameCaptureHost() {
       setJobs((list) => [...list, { ...spec, key, ready, fail }]);
       return { ready: promise, dispose: () => setJobs((list) => list.filter((j) => j.key !== key)) };
     };
+    mountOffscreen = mount;
     const off = onCaptureRequest((request) => {
       tail = tail.then(async () => {
-        const outcome = await serveCapture(request, { live: liveFrame, mount });
+        const outcome = await serveCapture(request, captureDeps());
         const ok = 'png' in outcome ? outcome : null;
         await api
           .designCaptureDone(
@@ -78,7 +97,10 @@ export function FrameCaptureHost() {
           .catch(() => {});
       });
     });
-    return off;
+    return () => {
+      off();
+      if (mountOffscreen === mount) mountOffscreen = null;
+    };
   }, []);
 
   if (jobs.length === 0) return null;

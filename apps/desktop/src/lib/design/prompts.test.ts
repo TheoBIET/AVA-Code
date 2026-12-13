@@ -108,4 +108,22 @@ describe('commentPrompt', () => {
     expect(text).toContain('`.ava/design/captures/c1.png`');
     expect(text).toContain('variant B');
   });
+
+  test('the user’s own words are the user’s', () => {
+    const text = commentPrompt(
+      frame,
+      {
+        id: 'c1',
+        frame: frame.id,
+        author: 'you',
+        body: 'Bigger',
+        at: 0,
+        replies: [{ id: 'r', author: 'you', body: 'Much', at: 1 }],
+      },
+      'Do it',
+    );
+    expect(text).toContain('> The user: Bigger');
+    expect(text).toContain('> The user: Much');
+    expect(text).not.toContain('> you:');
+  });
 });

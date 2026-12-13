@@ -2,6 +2,7 @@ import {
   ArrowSquareOutIcon,
   ArrowsLeftRightIcon,
   CameraIcon,
+  CameraPlusIcon,
   CaretLeftIcon,
   ChatCircleIcon,
   ClipboardIcon,
@@ -17,7 +18,8 @@ import type { RunEdit } from '@/lib/design/editQueue';
 import { framePath } from '@/lib/design/frameUrl';
 import type { AlignEdge } from '@/lib/design/geometry';
 import { renameChange, renameValue } from '@/lib/design/layers';
-import { pickTarget } from '@/lib/design/picks';
+import { pickChange, pickTarget } from '@/lib/design/picks';
+import { openProof } from '@/lib/design/proofs';
 import type { ElementFacts as Facts } from '@/lib/design/protocol';
 import { itemOf, resizeChanges, resizePreview } from '@/lib/design/selection';
 import { addTwinChanges, groupOf } from '@/lib/design/twins';
@@ -163,8 +165,6 @@ export type InspectorProps = {
   server: ServerStatus | null;
   selected: string[];
   element: ElementSelection | null;
-  /** Whether a frame's page is live (an element can be selected, captured, exported). */
-  live: (frameId: string) => boolean;
   run: RunEdit;
   newId: () => string;
   units: number;
@@ -254,7 +254,6 @@ function FramePanel(props: InspectorProps & { frame: Frame }) {
   const landscape = frame.width > frame.height;
   const target = pickTarget(page, frame.id);
   const picked = target !== null && picks[target.section] === target.frame;
-  const live = props.live(frame.id);
 
   const edit = (label: string, build: (p: Page, picks: Record<string, string>) => Change[]) => void run(label, build);
   const resize = (width: number, height: number) =>
@@ -427,9 +426,10 @@ function FramePanel(props: InspectorProps & { frame: Frame }) {
           className="h-auto min-h-7 justify-start py-1 text-left whitespace-normal"
           onClick={() =>
             target &&
-            edit(picked ? 'Take back the pick' : `Pick for ${target.sectionName}`, () => [
-              { op: 'setPick', section: target.section, frame: picked ? null : target.frame },
-            ])
+            edit(picked ? 'Take back the pick' : `Pick for ${target.sectionName}`, (p, currentPicks) => {
+              const change = pickChange(p, currentPicks, frame.id);
+              return change ? [change] : [];
+            })
           }
         >
           <StarIcon variant={picked ? 'fill' : 'regular'} className={picked ? 'text-accent' : ''} />
@@ -437,8 +437,7 @@ function FramePanel(props: InspectorProps & { frame: Frame }) {
         </Button>
       </Block>
       <Block title="Export PNG">
-        <ExportButtons onExport={(ratio) => void exportPng(root, frame, null, ratio)} />
-        {!live && <p className="text-[11px] text-faint">Exports once the frame’s page is live.</p>}
+        <ExportButtons onExport={(ratio) => void exportPng({ root, frame, server }, null, ratio)} />
       </Block>
     </>
   );
@@ -451,9 +450,7 @@ function ElementPanel(props: InspectorProps & { element: ElementSelection; frame
   const mine = comments
     .map((c, i) => ({ c, n: i + 1 }))
     .filter(({ c }) => c.frame === frame.id && c.anchor?.path === facts.path);
-  const open = proofs
-    .filter((p) => p.frame === frame.id && p.path === facts.path && p.after === undefined)
-    .sort((a, b) => b.at - a.at)[0];
+  const open = openProof(proofs, frame.id, facts.path);
   const what = facts.component ?? `<${facts.tag}>`;
   const target = { kind: 'element', path: facts.path } as const;
   const send = () => {
@@ -506,11 +503,11 @@ function ElementPanel(props: InspectorProps & { element: ElementSelection; frame
       </Block>
       <Block title="Capture">
         <div className="flex flex-wrap items-center gap-1">
-          <Button onClick={() => void copyPng(root, frame, target, what)}>
+          <Button onClick={() => void copyPng({ root, frame, server: props.server }, target, what)}>
             <ClipboardIcon />
             Copy PNG
           </Button>
-          <ExportButtons onExport={(ratio) => void exportPng(root, frame, facts, ratio)} />
+          <ExportButtons onExport={(ratio) => void exportPng({ root, frame, server: props.server }, facts, ratio)} />
         </div>
       </Block>
       <Block title="Before and after">
@@ -520,6 +517,7 @@ function ElementPanel(props: InspectorProps & { element: ElementSelection; frame
             Capture before
           </Button>
           <Button disabled={!open} title={open ? undefined : 'Capture before first'} onClick={props.onCaptureAfter}>
+            <CameraPlusIcon />
             Capture after
           </Button>
         </div>

@@ -99,3 +99,30 @@ export function commentPins(
   });
   return pins;
 }
+
+/** What the frames' agents said of the comments' elements: their rects (`anchors`) and the pages' scroll. */
+export type AgentReports = {
+  tracked: Record<string, Record<string, FrameRect | null>>;
+  scrolls: Record<string, Point>;
+};
+
+function without<T>(map: Record<string, T>, keep: (frameId: string) => boolean): Record<string, T> {
+  const kept = Object.entries(map).filter(([id]) => keep(id));
+  return kept.length === Object.keys(map).length ? map : Object.fromEntries(kept);
+}
+
+/** A frame's page loaded again (`ready`): what the previous page said, its rects and its scroll, no longer holds. */
+export function pageReloaded(reports: AgentReports, frameId: string): AgentReports {
+  if (!(frameId in reports.tracked) && !(frameId in reports.scrolls)) return reports;
+  const keep = (id: string) => id !== frameId;
+  return { tracked: without(reports.tracked, keep), scrolls: without(reports.scrolls, keep) };
+}
+
+/**
+ * Frames whose page was let go (only `mounted` keep theirs): their agent no longer tracks anything, but their last
+ * scroll stays, as their thumbnail shows the page scrolled that far.
+ */
+export function pagesLetGo(reports: AgentReports, mounted: ReadonlySet<string>): AgentReports {
+  const tracked = without(reports.tracked, (id) => mounted.has(id));
+  return tracked === reports.tracked ? reports : { ...reports, tracked };
+}

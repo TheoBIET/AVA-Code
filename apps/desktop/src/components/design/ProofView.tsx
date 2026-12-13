@@ -59,6 +59,7 @@ export function ProofView({
   proof,
   label,
   tasks,
+  allTasks,
   taskKey,
   onAttach,
   onClose,
@@ -69,6 +70,8 @@ export function ProofView({
   label: string;
   /** The project's open tasks, newest first. */
   tasks: Task[];
+  /** Every task, to show the one the proof is attached to whatever its state. */
+  allTasks: Task[];
   taskKey: (task: Task) => string;
   onAttach: (taskId: string) => void;
   onClose: () => void;
@@ -94,7 +97,7 @@ export function ProofView({
   const tallest = Math.max(1, ...known.map((s) => s.height));
   const scale = Math.min(1, Math.max(0.05, room.width) / widest, Math.max(0.05, room.height) / tallest);
 
-  const task = proof.task ? tasks.find((t) => t.id === proof.task) : undefined;
+  const task = proof.task ? allTasks.find((t) => t.id === proof.task) : undefined;
   const [choice, setChoice] = useState('');
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
@@ -174,7 +177,7 @@ export function ProofView({
             </>
           )}
           <span className="ml-auto shrink-0 text-[12px] text-faint">
-            {proof.after ? 'Same element, same scale' : 'Waiting for the after'}
+            {proof.after ? 'Same element, same scale' : 'The task gets its comment once the after is captured'}
           </span>
         </div>
       </div>

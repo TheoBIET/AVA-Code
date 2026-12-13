@@ -41,7 +41,7 @@ import {
 } from '@/lib/design/layers';
 import { pickLive } from '@/lib/design/liveFrames';
 import { planMounts } from '@/lib/design/mounts';
-import { proofLabel, proofTaskComment } from '@/lib/design/proofs';
+import { attachProof, proofLabel } from '@/lib/design/proofs';
 import {
   alignChanges,
   distributeChanges,
@@ -92,7 +92,7 @@ import { ShortcutSheet } from './ShortcutSheet';
 import { copyPng } from './shots';
 import { useCanvasCommands } from './useCanvasCommands';
 import { useCanvasInput } from './useCanvasInput';
-import { liveFrame } from './useFrameBridge';
+import { liveFrame, useLiveFrames } from './useFrameBridge';
 import { useImageImport } from './useImageImport';
 import { useReview } from './useReview';
 
@@ -154,6 +154,8 @@ export type CanvasProps = {
   onSaveConfig: (config: DesignServerConfig) => void;
   /** The project's open tasks, newest first, a proof can be attached to. */
   tasks: Task[];
+  /** Every task of the project, done and archived too: the one a proof is attached to is shown whatever its state. */
+  allTasks: Task[];
   taskKey: (task: Task) => string;
   /** Leaves a comment on a board task (a proof attached to it). */
   onTaskComment: (taskId: string, body: string) => void;
@@ -183,6 +185,7 @@ export function Canvas({
   onStop,
   onSaveConfig,
   tasks,
+  allTasks,
   taskKey,
   onTaskComment,
   onBrowse,
@@ -263,7 +266,19 @@ export function Canvas({
     mounted: new Set(),
     retiring: new Set(),
   }));
-  const review = useReview({ projectId, root, page, canvas, mounted: mounts.mounted, queue, newId, onTaskComment });
+  const review = useReview({
+    projectId,
+    root,
+    server,
+    page,
+    canvas,
+    mounted: mounts.mounted,
+    queue,
+    newId,
+    onTaskComment,
+  });
+  // What reads `liveFrame` while rendering (the panel, the menu) follows the frames coming and going live.
+  useLiveFrames();
   const { element, clearElement } = review;
   const input = useCanvasInput({ page, camera, selected, select, run, newId });
   const imports = useImageImport({ projectId, root, run, select, newId });
@@ -562,9 +577,9 @@ export function Canvas({
     if (interact) return;
     const shield = shieldOf(e.target);
     if (tool === 'comment') {
-      // The comment tool: the element clicked is captured and the composer opens on it.
+      // The comment tool: the element clicked is captured and the composer opens on it (a locked frame takes none).
       const frame = frameAt(shield);
-      if (frame) {
+      if (frame && page && !isLocked(page, frame)) {
         select([frame.id]);
         review.pickElement(frame, inFrame(frame, at), false, true);
       }
@@ -702,9 +717,11 @@ export function Canvas({
     const frame = ids.length === 1 ? frameAt(ids[0] ?? null) : undefined;
     const actions: MenuActions = {};
     if (frame) {
-      const live = liveFrame(root, frame.id) !== null;
-      if (live && at) actions.commentHere = () => review.pickElement(frame, inFrame(frame, at), false, true);
-      if (live) actions.capturePng = () => void copyPng(root, frame, { kind: 'frame' }, frame.name);
+      if (liveFrame(root, frame.id) && at && !isLocked(page, frame)) {
+        actions.commentHere = () => review.pickElement(frame, inFrame(frame, at), false, true);
+      }
+      // A frame whose page isn't live is captured offscreen.
+      actions.capturePng = () => void copyPng({ root, frame, server }, { kind: 'frame' }, frame.name);
       const url = realUrl(server, frame.url);
       if (url && onBrowse) actions.openInBrowser = () => onBrowse(url, frame.name);
     }
@@ -932,22 +949,19 @@ export function Canvas({
     openMenu(e, items);
   };
 
-  const openProof = review.proof ? canvas.proofs.find((p) => p.id === review.proof) : undefined;
+  const shownProof = review.proof ? canvas.proofs.find((p) => p.id === review.proof) : undefined;
   const { setProof } = review;
   const closeProof = useCallback(() => {
     setProof(null);
     box.current?.focus({ preventScroll: true });
   }, [setProof]);
   /** Attaches a proof to a board task, which gets a comment naming both captures once there is an after. */
-  const attachProof = async (id: string, taskId: string) => {
+  const attachToTask = async (id: string, taskId: string) => {
     const proof = canvas.proofs.find((p) => p.id === id);
     if (!proof) return;
-    const done = await queue.run('Attach the proof to a task', () => [
-      { op: 'updateProof', id, after: null, task: taskId },
-    ]);
-    if (!done) return;
-    const body = proofTaskComment(proof, proofLabel(proof, frameAt(proof.frame), componentOf(proof.frame, proof.path)));
-    if (body) onTaskComment(taskId, body);
+    const { change, comment } = attachProof(proof, taskId, frameAt(proof.frame), componentOf(proof.frame, proof.path));
+    if (!(await queue.run('Attach the proof to a task', () => [change]))) return;
+    if (comment) onTaskComment(taskId, comment);
   };
 
   return (
@@ -1234,16 +1248,17 @@ export function Canvas({
             framePreset={framePreset}
             onFramePreset={setFramePreset}
           />
-          {openProof && (
+          {shownProof && (
             <ProofView
-              key={openProof.id}
+              key={shownProof.id}
               projectId={projectId}
               root={root}
-              proof={openProof}
-              label={proofLabel(openProof, frameAt(openProof.frame), componentOf(openProof.frame, openProof.path))}
+              proof={shownProof}
+              label={proofLabel(shownProof, frameAt(shownProof.frame), componentOf(shownProof.frame, shownProof.path))}
               tasks={tasks}
+              allTasks={allTasks}
               taskKey={taskKey}
-              onAttach={(taskId) => void attachProof(openProof.id, taskId)}
+              onAttach={(taskId) => void attachToTask(shownProof.id, taskId)}
               onClose={closeProof}
             />
           )}
@@ -1260,7 +1275,6 @@ export function Canvas({
           server={server}
           selected={selected}
           element={element}
-          live={isLive}
           run={run}
           newId={newId}
           units={units}

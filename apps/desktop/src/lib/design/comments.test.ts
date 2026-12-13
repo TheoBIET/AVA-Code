@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { anchorOf, commentPins, newComment, trackedAnchors } from './comments';
+import { anchorOf, commentPins, newComment, pageReloaded, pagesLetGo, trackedAnchors } from './comments';
 import type { ElementFacts } from './protocol';
 import type { Comment, Frame, Page } from './types';
 
@@ -148,5 +148,33 @@ describe('commentPins', () => {
   test('hidden frames and frames of hidden sections show no pins', () => {
     const comments = [comment('c1', { frame: 'hidden' }), comment('c2', { frame: 'gone-frame' })];
     expect(commentPins(page, comments, {}, {})).toEqual([]);
+  });
+});
+
+describe('what the agents said', () => {
+  const rect = { x: 1, y: 2, width: 3, height: 4 };
+  const said = {
+    tracked: { b: { c1: rect }, c: { c2: null } },
+    scrolls: { b: { x: 0, y: 300 }, c: { x: 0, y: 40 } },
+  };
+
+  test('a page that loads again forgets what the previous one said: its stale rects and scroll', () => {
+    expect(pageReloaded(said, 'b')).toEqual({ tracked: { c: { c2: null } }, scrolls: { c: { x: 0, y: 40 } } });
+    expect(pageReloaded(said, 'x')).toBe(said);
+  });
+
+  test('a frame let go loses its tracked rects but keeps its last scroll, which its thumbnail shows', () => {
+    expect(pagesLetGo(said, new Set(['c']))).toEqual({ tracked: { c: { c2: null } }, scrolls: said.scrolls });
+    expect(pagesLetGo(said, new Set(['b', 'c']))).toBe(said);
+  });
+
+  test('the pins of a frame let go stay where its thumbnail shows the element', () => {
+    const { tracked, scrolls } = pagesLetGo(
+      { tracked: { b: { c1: rect } }, scrolls: { b: { x: 0, y: 300 } } },
+      new Set(),
+    );
+    const [pin] = commentPins(page, [comment('c1')], tracked, scrolls);
+    // Stored y 600, scrolled 300: 300 down the frame, at the element's right edge (20 + 350).
+    expect(pin?.point).toEqual({ x: 1370, y: 800 });
   });
 });

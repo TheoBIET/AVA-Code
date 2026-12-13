@@ -49,8 +49,34 @@ export function proofLabel(proof: Proof, frame: Frame | undefined, component: st
   return what ? `${name} › ${what}` : name;
 }
 
-/** The comment a completed proof leaves on its task; null while it has no after. */
-export function proofTaskComment(proof: Proof, label: string): string | null {
+/**
+ * The comment a completed proof leaves on its task: what changed and in which frame, and where both captures are (the
+ * board's comments show no images); null while it has no after.
+ */
+export function proofTaskComment(proof: Proof, frame: Frame | undefined, component: string | null): string | null {
   if (!proof.after) return null;
-  return `Before/after proof of ${label}: \`${proof.before}\` → \`${proof.after}\` (Design view)`;
+  const where = `the frame **${frame?.name ?? 'that was removed'}**`;
+  const what = component ?? proof.path;
+  return [
+    `Before/after proof of ${what ? `**${what}** in ${where}` : where}, from the Design view.`,
+    '',
+    `- Before: \`${proof.before}\``,
+    `- After: \`${proof.after}\``,
+  ].join('\n');
+}
+
+/**
+ * Attaching a proof to a task: the task is remembered on the proof, and the task gets its comment now if the proof has
+ * its after, else when the after is captured (`afterChange` keeps the task).
+ */
+export function attachProof(
+  proof: Proof,
+  taskId: string,
+  frame: Frame | undefined,
+  component: string | null,
+): { change: Change; comment: string | null } {
+  return {
+    change: { op: 'updateProof', id: proof.id, after: null, task: taskId },
+    comment: proofTaskComment(proof, frame, component),
+  };
 }

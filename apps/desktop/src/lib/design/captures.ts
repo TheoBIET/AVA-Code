@@ -18,9 +18,17 @@ export type Bridge = {
 
 export type Captured = { png: string; width: number; height: number };
 
+/** A page said `ready` before answering (it may be a new one): the request is asked again. */
+export class PageLeft extends Error {
+  constructor() {
+    super('The page went away before it was captured.');
+    this.name = 'PageLeft';
+  }
+}
+
 /**
  * Asks the frame agent for a PNG of the frame's viewport or of an element, at `ratio` device pixels per CSS pixel:
- * its base64 and pixel size, or the agent's reason, or a timeout.
+ * its base64 and pixel size, or the agent's reason, `PageLeft` when a page says `ready` first, or a timeout.
  */
 export function captureFrame(
   bridge: Bridge,
@@ -43,6 +51,12 @@ export function captureFrame(
         clearTimeout(timer);
         off();
         reject(new Error(message.reason));
+      } else if (message.type === 'ready') {
+        // A page said it is ready: a new one (a reload, a link followed), or the same one again (a React app once
+        // mounted). The request may be lost either way: it is asked again.
+        clearTimeout(timer);
+        off();
+        reject(new PageLeft());
       }
     });
     bridge.send({ type: 'capture', requestId, target, ratio });
@@ -64,4 +78,25 @@ export function base64ToBytes(base64: string): Uint8Array {
 export function exportName(frame: Frame, facts: Pick<ElementFacts, 'component' | 'tag'> | null, ratio: 1 | 2): string {
   const what = facts ? (facts.component ?? facts.tag) : null;
   return `${frame.name}${what ? ` — ${what}` : ''}${ratio === 2 ? '@2x' : ''}`;
+}
+
+/** What a frame agent is told as its page says `ready`: the canvas's zoom, the pointer's mode, the elements to track. */
+export type AgentSetup = {
+  zoom: number;
+  mode: 'select' | 'interact' | 'comment';
+  anchors: { id: string; path: string }[];
+};
+
+/**
+ * Tells the agent of every page the frame loads (`ready`: the first one, a reload, a link followed) the canvas's
+ * current setup, as `setup` reads it then: a new page knows nothing of the previous one's. Returns the unsubscribe.
+ */
+export function greetOnReady(bridge: Bridge, setup: () => AgentSetup): () => void {
+  return bridge.on((message) => {
+    if (message.type !== 'ready') return;
+    const { zoom, mode, anchors } = setup();
+    bridge.send({ type: 'zoom', zoom });
+    bridge.send({ type: 'mode', mode });
+    bridge.send({ type: 'track', anchors });
+  });
 }
