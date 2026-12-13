@@ -1,4 +1,4 @@
-import { Box } from 'lucide-react';
+import { CubeIcon } from '@getnothing/icons';
 import { useRef, useState } from 'react';
 
 import type { Service, ServiceIcon as Icon } from '@/lib/api';
@@ -13,7 +13,7 @@ export function ServiceIconView({ service, className = 'size-4' }: { service: Se
   if (service.icon) return <IconView icon={service.icon} className={className} />;
   const logo = defaultIcon(service);
   if (logo) return <LogoSvg icon={logo} color={null} className={className} />;
-  return <Box className={`${className} text-faint`} />;
+  return <CubeIcon className={`${className} text-faint`} />;
 }
 
 /** The service's icon on a small tile, a button that opens the picker. */

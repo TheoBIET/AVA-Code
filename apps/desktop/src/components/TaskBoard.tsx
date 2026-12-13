@@ -1,33 +1,33 @@
 import {
-  Archive,
-  Ban,
-  Box,
-  CalendarDays,
-  ChevronDown,
-  ChevronRight,
-  CircleDashed,
-  CircleDot,
-  Columns3,
-  Ellipsis,
-  FoldHorizontal,
-  Gauge,
-  GitPullRequest,
-  Hash,
-  Keyboard,
-  Layers,
-  List,
-  ListFilter,
-  MessageSquare,
-  Plus,
-  Search,
-  Shirt,
-  SignalHigh,
-  Shapes,
-  SquareStack,
-  Tag,
-  User,
-  X,
-} from 'lucide-react';
+  ArchiveIcon,
+  ArrowsInLineHorizontalIcon,
+  CalendarDotsIcon,
+  CaretDownIcon,
+  CaretRightIcon,
+  CellSignalHighIcon,
+  ChatIcon,
+  CircleDashedIcon,
+  CubeIcon,
+  DotsThreeIcon,
+  FunnelSimpleIcon,
+  GaugeIcon,
+  GitPullRequestIcon,
+  HashIcon,
+  KanbanIcon,
+  KeyboardIcon,
+  ListBulletsIcon,
+  MagnifyingGlassIcon,
+  PlusIcon,
+  ProhibitIcon,
+  RecordIcon,
+  ShapesIcon,
+  StackIcon,
+  StackSimpleIcon,
+  TShirtIcon,
+  TagIcon,
+  UserIcon,
+  XIcon,
+} from '@getnothing/icons';
 import {
   type DragEvent,
   type FormEvent,
@@ -124,8 +124,8 @@ type Drop = { status: TaskStatus; beforeId: string | null; lane: string };
 type Draft = { layout: TaskView['layout']; filter: TaskFilter; groupBy: TaskGroupBy; cardFields: CardField[] };
 
 const LAYOUTS: TabOption<TaskView['layout']>[] = [
-  { id: 'board', label: 'Board', icon: Columns3 },
-  { id: 'list', label: 'List', icon: List },
+  { id: 'board', label: 'Board', icon: KanbanIcon },
+  { id: 'list', label: 'List', icon: ListBulletsIcon },
 ];
 
 const GROUPS: { id: TaskGroupBy; label: string }[] = [
@@ -600,9 +600,9 @@ function Board({
                           className="flex h-7 press items-center gap-1.5 rounded-control pr-2 pl-1 text-[13px] font-semibold hover:bg-hover"
                         >
                           {closedLanes.has(lane.id) ? (
-                            <ChevronRight className="size-4 text-faint" />
+                            <CaretRightIcon className="size-4 text-faint" />
                           ) : (
-                            <ChevronDown className="size-4 text-faint" />
+                            <CaretDownIcon className="size-4 text-faint" />
                           )}
                           {lane.icon}
                           {lane.label}
@@ -717,7 +717,7 @@ function Toolbar({
     openMenu(event, [
       {
         label: 'Status',
-        icon: CircleDashed,
+        icon: CircleDashedIcon,
         submenu: STATUSES.map((s) => ({
           label: s.label,
           checked: has('statuses', s.id),
@@ -726,7 +726,7 @@ function Toolbar({
       },
       {
         label: 'Type',
-        icon: Shapes,
+        icon: ShapesIcon,
         submenu: TASK_TYPES.map((t) => ({
           label: t.label,
           mark: <TaskTypeIcon type={t.id} />,
@@ -736,7 +736,7 @@ function Toolbar({
       },
       {
         label: 'Assignee',
-        icon: User,
+        icon: UserIcon,
         submenu: [
           ...assigneeItems({
             everyone,
@@ -750,7 +750,7 @@ function Toolbar({
       },
       {
         label: 'Priority',
-        icon: SignalHigh,
+        icon: CellSignalHighIcon,
         submenu: [
           ...PRIORITIES.map((p) => ({
             label: p.label,
@@ -763,7 +763,7 @@ function Toolbar({
       },
       {
         label: 'Version',
-        icon: Tag,
+        icon: TagIcon,
         submenu: [
           ...versions.map((v) => ({ label: v, checked: has('versions', v), onSelect: () => toggle('versions', v) })),
           ...(versions.length ? ['separator' as const] : []),
@@ -772,7 +772,7 @@ function Toolbar({
       },
       {
         label: 'Service',
-        icon: Box,
+        icon: CubeIcon,
         submenu: [
           ...services.map((s) => ({
             label: s.name,
@@ -785,7 +785,7 @@ function Toolbar({
       },
       {
         label: 'Tag',
-        icon: Hash,
+        icon: HashIcon,
         submenu: [
           ...tags.map((t) => ({ label: t, checked: has('tags', t), onSelect: () => toggle('tags', t) })),
           ...(tags.length ? ['separator' as const] : []),
@@ -794,7 +794,7 @@ function Toolbar({
       },
       {
         label: 'Links',
-        icon: GitPullRequest,
+        icon: GitPullRequestIcon,
         submenu: [
           {
             label: 'Has a pull request',
@@ -807,7 +807,7 @@ function Toolbar({
       },
       {
         label: 'Due date',
-        icon: CalendarDays,
+        icon: CalendarDotsIcon,
         submenu: [
           { label: 'Overdue', checked: has('dues', 'overdue'), onSelect: () => toggle('dues', 'overdue') },
           { label: 'In the next seven days', checked: has('dues', 'week'), onSelect: () => toggle('dues', 'week') },
@@ -817,7 +817,7 @@ function Toolbar({
       'separator',
       {
         label: 'Archived tasks',
-        icon: Archive,
+        icon: ArchiveIcon,
         checked: Boolean(filter.archived),
         onSelect: () => onChange({ filter: { ...filter, archived: !filter.archived } }),
       },
@@ -860,15 +860,15 @@ function Toolbar({
   function viewsMenu(event: MouseEvent) {
     event.preventDefault();
     openMenu(event, [
-      { label: 'All tasks', icon: Layers, checked: current === null, onSelect: () => onSelect(null) },
+      { label: 'All tasks', icon: StackIcon, checked: current === null, onSelect: () => onSelect(null) },
       ...views.map((view) => ({
         label: view.name,
-        icon: view.layout === 'list' ? List : Columns3,
+        icon: view.layout === 'list' ? ListBulletsIcon : KanbanIcon,
         checked: current?.id === view.id,
         onSelect: () => onSelect(view),
       })),
       'separator',
-      { label: 'New view from this one…', icon: Plus, onSelect: () => setNaming({ id: null, name: '' }) },
+      { label: 'New view from this one…', icon: PlusIcon, onSelect: () => setNaming({ id: null, name: '' }) },
       ...(current
         ? [
             ...(changed
@@ -937,10 +937,10 @@ function Toolbar({
                 onContextMenu={viewsMenu}
                 className={`${quiet} max-w-48 ${current ? 'text-foreground' : ''}`}
               >
-                <SquareStack />
+                <StackSimpleIcon />
                 <span className="truncate">{current?.name ?? 'All tasks'}</span>
                 {changed && <span aria-label="Changed" className="size-1.5 shrink-0 rounded-full bg-accent" />}
-                <ChevronDown className="text-faint" />
+                <CaretDownIcon className="text-faint" />
               </button>
             )}
             {current && changed && (
@@ -961,7 +961,7 @@ function Toolbar({
               title="Search tasks (/)"
               className="group/search flex h-7 w-7 items-center gap-1.5 rounded-control px-1.5 text-muted transition-[width,background-color,box-shadow] duration-200 ease-out focus-within:w-52 focus-within:bg-panel focus-within:shadow-[inset_0_0_0_1px_var(--color-border-strong)] hover:bg-hover hover:text-foreground has-[input:not(:placeholder-shown)]:w-52 has-[input:not(:placeholder-shown)]:bg-panel has-[input:not(:placeholder-shown)]:shadow-[inset_0_0_0_1px_var(--color-border)]"
             >
-              <Search className="size-4 shrink-0" />
+              <MagnifyingGlassIcon className="size-4 shrink-0" />
               <input
                 id={`task-search-${project.id}`}
                 aria-label="Search tasks"
@@ -982,7 +982,7 @@ function Toolbar({
               onClick={filterMenu}
               className={`${quiet} ${filters > 0 ? 'text-foreground' : ''}`}
             >
-              <ListFilter />
+              <FunnelSimpleIcon />
               <span className="max-[1280px]:hidden">Filter</span>
               {filters > 0 && (
                 <span className="num rounded-chip bg-accent-soft px-1 text-xs text-accent-text">{filters}</span>
@@ -1003,7 +1003,7 @@ function Toolbar({
               }
               className={quiet}
             >
-              <Layers />
+              <StackIcon />
               <span className="max-[1280px]:hidden">Group: {GROUPS.find((g) => g.id === draft.groupBy)?.label}</span>
             </button>
             {draft.layout === 'board' && (
@@ -1011,12 +1011,12 @@ function Toolbar({
             )}
             {draft.layout === 'board' && (
               <IconButton label="Keyboard shortcuts" onClick={helpMenu}>
-                <Keyboard />
+                <KeyboardIcon />
               </IconButton>
             )}
             {onNewTask && (
               <Button onClick={onNewTask} title="New task (C)" className="ml-1.5">
-                <Plus />
+                <PlusIcon />
                 New task
                 <kbd className="ml-0.5 font-sans text-[11px] text-faint">C</kbd>
               </Button>
@@ -1039,7 +1039,7 @@ function Toolbar({
                 onClick={chip.remove}
                 className="grid size-5 place-items-center rounded-chip text-muted hover:bg-hover hover:text-foreground"
               >
-                <X className="size-3" />
+                <XIcon className="size-3" />
               </button>
             </span>
           ))}
@@ -1216,12 +1216,12 @@ function Column({
       });
     };
     openMenu(event, [
-      ...(readOnly ? [] : [{ label: 'Add a task', icon: Plus, onSelect: () => onNewTask?.() }]),
-      { label: 'Fold the column', icon: FoldHorizontal, onSelect: () => onFold(true) },
+      ...(readOnly ? [] : [{ label: 'Add a task', icon: PlusIcon, onSelect: () => onNewTask?.() }]),
+      { label: 'Fold the column', icon: ArrowsInLineHorizontalIcon, onSelect: () => onFold(true) },
       'separator',
       {
         label: 'WIP limit',
-        icon: Gauge,
+        icon: GaugeIcon,
         hint: limit === null ? 'None' : String(limit),
         submenu: [
           { label: 'No limit', checked: limit === null, onSelect: () => set(null) },
@@ -1315,11 +1315,11 @@ function Column({
           onClick={columnMenu}
           className="w-0 overflow-hidden group-hover/column:w-6 focus-visible:w-6"
         >
-          <Ellipsis />
+          <DotsThreeIcon />
         </IconButton>
         {onNewTask && (
           <IconButton label={`Add a task to ${label}`} size="sm" onClick={onNewTask}>
-            <Plus />
+            <PlusIcon />
           </IconButton>
         )}
       </h2>
@@ -1446,25 +1446,25 @@ function Card({
     ),
     show('due') && due && (
       <span key="due" className={`${CHIP} ${due.late ? 'bg-danger/10 text-danger' : ''}`}>
-        <CalendarDays />
+        <CalendarDotsIcon />
         {due.text}
       </span>
     ),
     show('estimate') && size.points !== null ? (
       <span key="estimate" className={CHIP} title={sizeTitle(size)}>
-        <Shirt />
+        <TShirtIcon />
         <span className="num">{size.own ?? formatPoints(size.points)}</span>
       </span>
     ) : null,
     show('version') && task.version && (
       <span key="version" className={CHIP} title="Version">
-        <Tag />
+        <TagIcon />
         {task.version}
       </span>
     ),
     show('links') && task.pullRequest && (
       <span key="pr" className={`${CHIP} ${prTone}`} title={pull ? pullTitle(pull) : 'Linked pull request'}>
-        <GitPullRequest />
+        <GitPullRequestIcon />
         {numberOf(task.pullRequest) ?? 'Pull request'}
         {pull && <CiDot pull={pull} />}
         {failing && <span>CI failing</span>}
@@ -1473,13 +1473,13 @@ function Card({
     ),
     show('links') && task.issue && (
       <span key="issue" className={CHIP} title="Linked issue">
-        <CircleDot />
+        <RecordIcon />
         {numberOf(task.issue) ?? 'Issue'}
       </span>
     ),
     show('comments') && comments > 0 && (
       <span key="comments" className={CHIP} title="Comments">
-        <MessageSquare />
+        <ChatIcon />
         <span className="num">{comments}</span>
       </span>
     ),
@@ -1544,7 +1544,7 @@ function Card({
           className="flex min-w-0 items-center gap-1.5 text-xs text-warning"
           title={`Waiting on ${waiting.map((t) => t.title).join(', ')}`}
         >
-          <Ban className="size-3.5 shrink-0" />
+          <ProhibitIcon className="size-3.5 shrink-0" />
           <span className="truncate">Blocked by {blocker.number ? keyOf(project, blocker) : blocker.title}</span>
           {waiting.length > 1 && <span className="num shrink-0">+{waiting.length - 1}</span>}
         </span>

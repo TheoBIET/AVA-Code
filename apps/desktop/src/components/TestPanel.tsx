@@ -1,19 +1,19 @@
 import {
-  ChevronRight,
-  CircleCheck,
-  CircleDashed,
-  CircleMinus,
-  CircleX,
-  CornerDownRight,
-  ListCollapse,
-  LoaderCircle,
-  Play,
-  RotateCcw,
-  RotateCw,
-  Search,
-  Square,
-  SquareTerminal,
-} from 'lucide-react';
+  ArrowClockwiseIcon,
+  ArrowCounterClockwiseIcon,
+  ArrowElbowDownRightIcon,
+  ArrowsInLineVerticalIcon,
+  CaretRightIcon,
+  CheckCircleIcon,
+  CircleDashedIcon,
+  CircleNotchIcon,
+  MagnifyingGlassIcon,
+  MinusCircleIcon,
+  PlayIcon,
+  SquareIcon,
+  TerminalWindowIcon,
+  XCircleIcon,
+} from '@getnothing/icons';
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Project, TestNode, TestRunner } from '@/lib/api';
@@ -124,7 +124,7 @@ export function TestPanel({
                 }}
                 className="grid size-3.5 shrink-0 place-items-center"
               >
-                <ChevronRight
+                <CaretRightIcon
                   className={`size-3.5 text-faint transition-transform duration-100 ${open ? 'rotate-90' : ''}`}
                 />
               </button>
@@ -154,7 +154,7 @@ export function TestPanel({
                   void runTests(project.id, [node]);
                 }}
               >
-                <Play className="size-3.5" />
+                <PlayIcon className="size-3.5" />
               </IconButton>
               <IconButton
                 label="Go to the test"
@@ -164,7 +164,7 @@ export function TestPanel({
                   onOpenFile(node.file, node.line ?? undefined);
                 }}
               >
-                <CornerDownRight className="size-3.5" />
+                <ArrowElbowDownRightIcon className="size-3.5" />
               </IconButton>
             </span>
           </div>
@@ -178,7 +178,7 @@ export function TestPanel({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-1 px-2 pb-1.5">
         <div className="relative min-w-0 flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint" />
+          <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint" />
           <input
             aria-label="Filter tests"
             placeholder="Filter tests"
@@ -189,7 +189,7 @@ export function TestPanel({
         </div>
         {running ? (
           <IconButton label="Stop the run" size="sm" onClick={() => void stopTests(project.id)}>
-            <Square className="size-3.5 text-danger" />
+            <SquareIcon className="size-3.5 text-danger" />
           </IconButton>
         ) : (
           <IconButton
@@ -198,7 +198,7 @@ export function TestPanel({
             disabled={runners.length === 0}
             onClick={() => void runTests(project.id, 'all')}
           >
-            <Play className="size-3.5 text-success" />
+            <PlayIcon className="size-3.5 text-success" />
           </IconButton>
         )}
         <IconButton
@@ -207,17 +207,17 @@ export function TestPanel({
           disabled={failed.length === 0 || running}
           onClick={() => void runTests(project.id, 'failed')}
         >
-          <RotateCcw className="size-3.5" />
+          <ArrowCounterClockwiseIcon className="size-3.5" />
         </IconButton>
         <IconButton label="Find the tests again" size="sm" onClick={() => void loadTests(project.id, true)}>
-          <RotateCw className={`size-3.5 ${tests.loading ? 'animate-spin' : ''}`} />
+          <ArrowClockwiseIcon className={`size-3.5 ${tests.loading ? 'animate-spin' : ''}`} />
         </IconButton>
         <IconButton
           label="Fold all"
           size="sm"
           onClick={() => setClosed(new Set(all.filter((n) => n.kind !== 'test').map((n) => n.id)))}
         >
-          <ListCollapse className="size-3.5" />
+          <ArrowsInLineVerticalIcon className="size-3.5" />
         </IconButton>
       </div>
 
@@ -246,7 +246,7 @@ export function TestPanel({
                     disabled={tests.running.has(runner.id)}
                     onClick={() => void runTests(project.id, runner.items)}
                   >
-                    <Play className="size-3" />
+                    <PlayIcon className="size-3" />
                   </IconButton>
                 </span>
               </div>
@@ -271,10 +271,10 @@ export function TestPanel({
           aria-expanded={showOutput}
           className="flex h-8 w-full items-center gap-1.5 px-3 text-left text-xs text-muted hover:text-foreground"
         >
-          <SquareTerminal className="size-3.5" />
+          <TerminalWindowIcon className="size-3.5" />
           Output
-          {running && <LoaderCircle className="size-3 animate-spin text-accent-text" />}
-          <ChevronRight
+          {running && <CircleNotchIcon className="size-3 animate-spin text-accent-text" />}
+          <CaretRightIcon
             className={`ml-auto size-3.5 transition-transform ${showOutput ? '-rotate-90' : 'rotate-90'}`}
           />
         </button>
@@ -305,7 +305,7 @@ function Summary({ tests, total }: { tests: ReturnType<typeof useTests>; total: 
   if (tests.running.size > 0) {
     return (
       <p className="flex items-center gap-1.5 px-3.5 pb-1.5 text-[11px] text-muted">
-        <LoaderCircle className="size-3 animate-spin text-accent-text" />
+        <CircleNotchIcon className="size-3 animate-spin text-accent-text" />
         Running…
       </p>
     );
@@ -326,12 +326,12 @@ function Summary({ tests, total }: { tests: ReturnType<typeof useTests>; total: 
 
 function StatusIcon({ status }: { status: TestStatus }) {
   const common = 'size-3.5 shrink-0';
-  if (status === 'passed') return <CircleCheck aria-label="Passed" className={`${common} text-success`} />;
-  if (status === 'failed') return <CircleX aria-label="Failed" className={`${common} text-danger`} />;
-  if (status === 'skipped') return <CircleMinus aria-label="Skipped" className={`${common} text-faint`} />;
+  if (status === 'passed') return <CheckCircleIcon title="Passed" className={`${common} text-success`} />;
+  if (status === 'failed') return <XCircleIcon title="Failed" className={`${common} text-danger`} />;
+  if (status === 'skipped') return <MinusCircleIcon title="Skipped" className={`${common} text-faint`} />;
   if (status === 'running')
-    return <LoaderCircle aria-label="Running" className={`${common} animate-spin text-accent-text`} />;
-  return <CircleDashed aria-label="Not run" className={`${common} text-faint/70`} />;
+    return <CircleNotchIcon title="Running" className={`${common} animate-spin text-accent-text`} />;
+  return <CircleDashedIcon title="Not run" className={`${common} text-faint/70`} />;
 }
 
 /** A failed test's message, and where it failed. */
@@ -348,7 +348,7 @@ function Failure({
   return (
     <div className="flex max-h-[40%] min-h-0 flex-col border-t border-border">
       <div className="flex h-8 shrink-0 items-center gap-1.5 px-3 text-xs">
-        <CircleX className="size-3.5 shrink-0 text-danger" />
+        <XCircleIcon className="size-3.5 shrink-0 text-danger" />
         <span className="min-w-0 flex-1 truncate font-medium" title={node.label}>
           {node.label}
         </span>

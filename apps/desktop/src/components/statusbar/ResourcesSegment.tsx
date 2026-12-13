@@ -1,4 +1,14 @@
-import { ArrowDown, Cpu, Hourglass, Layers, MemoryStick, Plug, RotateCw, Square, X } from 'lucide-react';
+import {
+  ArrowClockwiseIcon,
+  ArrowDownIcon,
+  CpuIcon,
+  HourglassIcon,
+  MemoryIcon,
+  PlugIcon,
+  SquareIcon,
+  StackIcon,
+  XIcon,
+} from '@getnothing/icons';
 import { useEffect, useRef, useState } from 'react';
 
 import { type AgentKind, api, type McpProcess, type Resources, type WatchdogStatus } from '@/lib/api';
@@ -51,12 +61,12 @@ export function ResourcesSegment() {
       openSignal={signal}
       button={
         <>
-          <MemoryStick className={`size-3.5 ${TONES[level]}`} />
+          <MemoryIcon className={`size-3.5 ${TONES[level]}`} />
           {level !== 'ok' && <span className={TONES[level]}>{LEVEL_LABELS[level]}</span>}
           {agents > 0 && <span className="tabular-nums">{formatBytes(dog?.sample.agentsMemory ?? 0)}</span>}
           {waiting > 0 && (
             <span className="flex items-center gap-1 text-warning tabular-nums">
-              <Hourglass className="size-3" />
+              <HourglassIcon className="size-3" />
               {waiting}
             </span>
           )}
@@ -194,7 +204,7 @@ function ResourcesPanel({ dog }: { dog: WatchdogStatus | null }) {
           onClick={load}
           className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
         >
-          <RotateCw className={`size-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          <ArrowClockwiseIcon className={`size-3.5 ${refreshing ? 'animate-spin' : ''}`} />
         </button>
       </PanelHeader>
 
@@ -202,7 +212,7 @@ function ResourcesPanel({ dog }: { dog: WatchdogStatus | null }) {
         {dog && <Machine dog={dog} />}
         <div className="grid grid-cols-2 gap-1.5 border-b border-border p-3">
           <Metric
-            icon={MemoryStick}
+            icon={MemoryIcon}
             label="Memory"
             value={formatBytes(memory)}
             detail={
@@ -214,7 +224,7 @@ function ResourcesPanel({ dog }: { dog: WatchdogStatus | null }) {
             <Sparkline series={[total.memory]} fit hover={hover} onHover={setHover} />
           </Metric>
           <Metric
-            icon={Cpu}
+            icon={CpuIcon}
             label="CPU"
             value={`${cpu.toFixed(1)}%`}
             detail={`of one core · ${resources?.agents.length ?? 0} agents running`}
@@ -237,7 +247,7 @@ function ResourcesPanel({ dog }: { dog: WatchdogStatus | null }) {
               </span>
               {mcpServers.length > 0 && (
                 <span className="flex items-center gap-1.5" title="MCP servers the agents started, in their memory">
-                  <Plug className="size-3 text-faint" />
+                  <PlugIcon className="size-3 text-faint" />
                   {mcpServers.length} MCP servers{' '}
                   <span className="text-foreground tabular-nums">{formatBytes(mcpMemory)}</span>
                 </span>
@@ -273,7 +283,7 @@ function SortButton({ label, active, onClick }: { label: string; active: boolean
       title={`Sort by ${label.toLowerCase()}`}
       className={`flex items-center justify-end gap-0.5 transition-colors duration-100 hover:text-foreground ${active ? 'text-foreground' : ''}`}
     >
-      {active && <ArrowDown className="size-3" />}
+      {active && <ArrowDownIcon className="size-3" />}
       {label}
     </button>
   );
@@ -304,8 +314,8 @@ function ProcessRow({ row, peak, series }: { row: Row; peak: number; series: Ser
       >
         <span className="flex min-w-0 items-center gap-2">
           {row.kind && <ProviderIcon kind={row.kind} />}
-          {!row.kind && row.shared && <Plug className="size-4 shrink-0 text-success" />}
-          {!row.kind && !row.shared && <Layers className="size-4 shrink-0 text-muted" />}
+          {!row.kind && row.shared && <PlugIcon className="size-4 shrink-0 text-success" />}
+          {!row.kind && !row.shared && <StackIcon className="size-4 shrink-0 text-muted" />}
           <span className="truncate">{row.name}</span>
           <span className="shrink-0 text-xs text-faint tabular-nums">{row.detail}</span>
         </span>
@@ -326,7 +336,7 @@ function ProcessRow({ row, peak, series }: { row: Row; peak: number; series: Ser
             className="opacity-0 group-hover/row:opacity-100 hover:text-danger focus-visible:opacity-100"
             onClick={() => void stop(row.pid ?? 0)}
           >
-            <Square className="size-3! fill-current" />
+            <SquareIcon variant="fill" className="size-3!" />
           </IconButton>
         )}
       </div>
@@ -337,7 +347,7 @@ function ProcessRow({ row, peak, series }: { row: Row; peak: number; series: Ser
           className="grid grid-cols-[1fr_72px_60px_96px_24px] items-center gap-3 py-1 pr-3 pl-9 text-xs text-muted"
         >
           <span className="flex min-w-0 items-center gap-1.5">
-            <Plug className="size-3 shrink-0 text-faint" />
+            <PlugIcon className="size-3 shrink-0 text-faint" />
             <span className="truncate">{m.name}</span>
           </span>
           <span />
@@ -395,7 +405,7 @@ function Machine({ dog }: { dog: WatchdogStatus }) {
           <span className="pb-1 text-[11px] text-muted">Waiting to start · first in, first out</span>
           {dog.queue.map((w, i) => (
             <div key={w.ticket} className="flex h-8 items-center gap-2 rounded-md px-1 hover:bg-hover">
-              <Hourglass className="size-3.5 shrink-0 text-warning" />
+              <HourglassIcon className="size-3.5 shrink-0 text-warning" />
               <span className="w-4 shrink-0 text-xs text-faint tabular-nums">{i + 1}</span>
               <span className="min-w-0 flex-1 truncate">{w.label}</span>
               <span className="shrink-0 text-xs text-faint tabular-nums">{waitedFor(w.since)}</span>
@@ -403,7 +413,7 @@ function Machine({ dog }: { dog: WatchdogStatus }) {
                 Start anyway
               </Button>
               <IconButton size="sm" label="Cancel this start" onClick={() => cancelLaunch(w.ticket)}>
-                <X className="size-3.5" />
+                <XIcon className="size-3.5" />
               </IconButton>
             </div>
           ))}

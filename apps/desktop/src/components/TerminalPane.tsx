@@ -1,11 +1,21 @@
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  ClipboardIcon,
+  CopyIcon,
+  EraserIcon,
+  MagnifyingGlassIcon,
+  MicrophoneIcon,
+  SelectionAllIcon,
+  XIcon,
+} from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { type ILink, type ITerminalOptions, Terminal } from '@xterm/xterm';
 
 import '@xterm/xterm/css/xterm.css';
-import { ArrowDown, ArrowUp, ClipboardPaste, Copy, Eraser, Mic, Search, TextSelect, X } from 'lucide-react';
+import { type ILink, type ITerminalOptions, Terminal } from '@xterm/xterm';
 import { type DragEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { useLimitHits } from '@/lib/activity';
@@ -546,26 +556,31 @@ export function TerminalPane({
     openMenu(event, [
       {
         label: 'Copy',
-        icon: Copy,
+        icon: CopyIcon,
         shortcut: isMac ? '⌘C' : 'Ctrl+Shift+C',
         disabled: !terminal.hasSelection(),
         onSelect: () => void navigator.clipboard.writeText(terminal.getSelection()),
       },
       {
         label: 'Paste',
-        icon: ClipboardPaste,
+        icon: ClipboardIcon,
         shortcut: isMac ? '⌘V' : 'Ctrl+Shift+V',
         onSelect: () => void navigator.clipboard.readText().then((text) => terminal.paste(text)),
       },
       {
         label: 'Select all',
-        icon: TextSelect,
+        icon: SelectionAllIcon,
         shortcut: isMac ? '⌘A' : undefined,
         onSelect: () => terminal.selectAll(),
       },
       'separator',
-      { label: 'Find', icon: Search, shortcut: isMac ? '⌘F' : 'Ctrl+Shift+F', onSelect: () => setFinding(true) },
-      { label: 'Clear', icon: Eraser, onSelect: () => terminal.clear() },
+      {
+        label: 'Find',
+        icon: MagnifyingGlassIcon,
+        shortcut: isMac ? '⌘F' : 'Ctrl+Shift+F',
+        onSelect: () => setFinding(true),
+      },
+      { label: 'Clear', icon: EraserIcon, onSelect: () => terminal.clear() },
     ]);
   }
 
@@ -637,7 +652,7 @@ function DictateButton({ onFocus }: { onFocus: () => void }) {
           : 'border-border bg-panel text-muted opacity-0 group-hover/term:opacity-100 hover:text-foreground focus-visible:opacity-100'
       } ${busy ? 'opacity-100' : ''}`}
     >
-      <Mic className={`size-4 ${busy ? 'animate-pulse text-accent' : ''}`} />
+      <MicrophoneIcon className={`size-4 ${busy ? 'animate-pulse text-accent' : ''}`} />
     </button>
   );
 }
@@ -669,7 +684,7 @@ function FindBar({ search, onClose }: { search: SearchAddon; onClose: () => void
   if (query && count) label = count.total ? `${count.index + 1} of ${count.total}` : 'No results';
   return (
     <div className="absolute top-2 right-4 z-20 flex h-8 items-center gap-1 rounded-md border border-border bg-panel pr-1 pl-2 shadow-sm">
-      <Search className="size-3.5 text-faint" />
+      <MagnifyingGlassIcon className="size-3.5 text-faint" />
       <input
         // oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by ⌘F to type in
         autoFocus
@@ -692,13 +707,13 @@ function FindBar({ search, onClose }: { search: SearchAddon; onClose: () => void
       />
       <span className="min-w-14 text-right text-[11px] text-faint tabular-nums">{label}</span>
       <IconButton label="Previous match (⇧Enter)" onClick={() => next(true)}>
-        <ArrowUp className="size-3.5" />
+        <ArrowUpIcon className="size-3.5" />
       </IconButton>
       <IconButton label="Next match (Enter)" onClick={() => next()}>
-        <ArrowDown className="size-3.5" />
+        <ArrowDownIcon className="size-3.5" />
       </IconButton>
       <IconButton label="Close (Esc)" onClick={onClose}>
-        <X className="size-3.5" />
+        <XIcon className="size-3.5" />
       </IconButton>
     </div>
   );

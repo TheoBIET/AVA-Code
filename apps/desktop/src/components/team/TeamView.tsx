@@ -1,5 +1,5 @@
+import { ArrowUpRightIcon, PaperPlaneTiltIcon, PlayIcon, PlusIcon, RobotIcon } from '@getnothing/icons';
 import DOMPurify from 'dompurify';
-import { ArrowUpRight, Bot as BotIcon, Play, Plus, Send } from 'lucide-react';
 import { marked } from 'marked';
 import { type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -176,7 +176,7 @@ export function TeamView({
             </span>
           </h2>
           <Button onClick={addMenu}>
-            <Plus /> New bot
+            <PlusIcon /> New bot
           </Button>
         </div>
         <p className="border-b border-border px-4 py-2.5 text-xs text-muted">
@@ -191,7 +191,7 @@ export function TeamView({
           <div className="flex flex-col items-start gap-3 p-4 text-muted">
             <p>No bots yet. Make one for every project on Home › Team, or one only this project has.</p>
             <Button onClick={addMenu}>
-              <Plus /> New bot
+              <PlusIcon /> New bot
             </Button>
           </div>
         ) : (
@@ -258,7 +258,7 @@ export function TeamView({
         {selected !== DELEGATIONS && !member && (
           <div className="grid h-full place-items-center p-10 text-center text-muted">
             <div className="flex max-w-sm flex-col items-center gap-3">
-              <BotIcon className="size-6 text-faint" />
+              <RobotIcon className="size-6 text-faint" />
               <p>
                 Members work in sessions of their own, talk through AVA and hand work to each other. Your agent in
                 Home’s chat can lead them.
@@ -376,7 +376,7 @@ function MemberDetail({
         </div>
         {bot && (
           <Button onClick={() => onEditBot(bot)}>
-            Edit bot <ArrowUpRight />
+            Edit bot <ArrowUpRightIcon />
           </Button>
         )}
       </header>
@@ -394,7 +394,7 @@ function MemberDetail({
           </Select>
         </label>
         <Button variant="primary" disabled={!member.enabled} onClick={() => onStart(taskId || null)}>
-          <Play /> Start on {AGENT_NAMES[runtime]}
+          <PlayIcon /> Start on {AGENT_NAMES[runtime]}
         </Button>
       </section>
 
@@ -643,7 +643,7 @@ function Conversation({ project, bots }: { project: Project; bots: Bot[] }) {
             ))}
           </Select>
           <Button variant="primary" onClick={() => void send()} disabled={!draft.trim()} aria-label="Send">
-            <Send />
+            <PaperPlaneTiltIcon />
           </Button>
         </div>
         <div className="max-h-28 overflow-y-auto rounded-md border border-border-strong px-2 py-1">

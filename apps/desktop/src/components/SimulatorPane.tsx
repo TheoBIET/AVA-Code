@@ -1,4 +1,4 @@
-import { ExternalLink, Power, PowerOff, Smartphone } from 'lucide-react';
+import { ArrowSquareOutIcon, DeviceMobileIcon, PowerIcon } from '@getnothing/icons';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { setSetting, useSettingValue } from '@/lib/appearance';
@@ -137,7 +137,7 @@ export function SimulatorPane({ visible }: { visible: boolean }) {
   if (devices.length === 0) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-        <Smartphone className="size-6 text-muted" />
+        <DeviceMobileIcon className="size-6 text-muted" />
         <p className="text-[13px] font-medium">No simulator to show</p>
         {overview.missing.length > 0 ? (
           overview.missing.map((m) => (
@@ -181,11 +181,11 @@ export function SimulatorPane({ visible }: { visible: boolean }) {
         </Select>
         {booted ? (
           <IconButton label="Shut down" disabled={busy} onClick={() => void act('shutdown')}>
-            <PowerOff />
+            <PowerIcon />
           </IconButton>
         ) : (
           <IconButton label="Boot" disabled={busy || stillStarting} onClick={() => void act('boot')}>
-            <Power />
+            <PowerIcon />
           </IconButton>
         )}
         <form onSubmit={(e) => void open(e)} className="flex min-w-0 flex-1 items-center gap-2">
@@ -206,7 +206,7 @@ export function SimulatorPane({ visible }: { visible: boolean }) {
             label="Open Simulator.app"
             onClick={() => void simulatorOpenApp().catch((e) => setError(String(e)))}
           >
-            <ExternalLink />
+            <ArrowSquareOutIcon />
           </IconButton>
         )}
       </div>
@@ -221,11 +221,11 @@ export function SimulatorPane({ visible }: { visible: boolean }) {
           />
         ) : (
           <div className="flex flex-col items-center gap-2 text-center">
-            <Smartphone className="size-6 text-muted" />
+            <DeviceMobileIcon className="size-6 text-muted" />
             <p className="text-[13px] text-muted">{status}</p>
             {!booted && !stillStarting && (
               <Button disabled={busy} onClick={() => void act('boot')}>
-                <Power />
+                <PowerIcon />
                 Boot
               </Button>
             )}

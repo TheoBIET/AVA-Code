@@ -29,6 +29,7 @@
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
+    "@getnothing/icons": "https://github.com/getnothing/icons/releases/download/v0.1.1/getnothing-icons-0.1.1.tgz",
     "@lezer/highlight": "^1.2.5",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",

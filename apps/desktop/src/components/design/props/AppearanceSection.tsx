@@ -1,4 +1,4 @@
-import { Link2, Link2Off, Plus, X } from 'lucide-react';
+import { LinkSimpleHorizontalBreakIcon, LinkSimpleHorizontalIcon, PlusIcon, XIcon } from '@getnothing/icons';
 import { useState } from 'react';
 
 import { setEach, sharedValue } from '@/lib/design/props';
@@ -36,7 +36,7 @@ function Mixed({ what, onReset, disabled }: { what: string; onReset: () => void;
 function Remove({ label, onClick, disabled }: { label: string; onClick: () => void; disabled: boolean }) {
   return (
     <IconButton label={label} size="sm" disabled={disabled} onClick={onClick}>
-      <X />
+      <XIcon />
     </IconButton>
   );
 }
@@ -75,7 +75,7 @@ export function AppearanceSection(props: SectionProps) {
               disabled={disabled || (single && (fills.list?.length ?? 0) >= 1)}
               onClick={() => fills.write('Add a fill', [...(fills.list ?? []), { color: '#d4d4d8' }])}
             >
-              <Plus />
+              <PlusIcon />
             </IconButton>
           }
         >
@@ -145,7 +145,7 @@ export function AppearanceSection(props: SectionProps) {
               disabled={disabled}
               onClick={() => strokes.write('Add a stroke', [...(strokes.list ?? []), { color: '#71717a', width: 1 }])}
             >
-              <Plus />
+              <PlusIcon />
             </IconButton>
           }
         >
@@ -242,7 +242,7 @@ export function AppearanceSection(props: SectionProps) {
               onClick={() => setLinked(!linked)}
               className="mt-0.5"
             >
-              {linked ? <Link2 /> : <Link2Off />}
+              {linked ? <LinkSimpleHorizontalIcon /> : <LinkSimpleHorizontalBreakIcon />}
             </IconButton>
           </div>
         )}
@@ -269,7 +269,7 @@ export function AppearanceSection(props: SectionProps) {
                 shadows.write('Add a shadow', [...(shadows.list ?? []), { y: 4, blur: 12, color: '#00000033' }])
               }
             >
-              <Plus />
+              <PlusIcon />
             </IconButton>
           }
         >

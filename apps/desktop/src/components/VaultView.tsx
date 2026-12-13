@@ -1,5 +1,14 @@
+import {
+  ArrowSquareOutIcon,
+  ArrowsInLineVerticalIcon,
+  BrainIcon,
+  FolderOpenIcon,
+  MagnifyingGlassIcon,
+  SidebarSimpleIcon,
+  TreeStructureIcon,
+  XIcon,
+} from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Brain, ExternalLink, FolderOpen, ListCollapse, Network, PanelRight, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { type VaultGraph as Graph, type VaultNote, api, errorMessage } from '@/lib/api';
@@ -140,7 +149,7 @@ export function VaultView({ project }: { project?: string }) {
       <div className="grid flex-1 animate-enter place-items-center p-10">
         <div className="flex max-w-md flex-col items-center gap-3 text-center">
           <div className="grid size-11 place-items-center rounded-xl bg-accent/12 text-accent">
-            <Brain className="size-5" />
+            <BrainIcon className="size-5" />
           </div>
           <h1 className="font-medium">The agents’ memory</h1>
           <p className="text-muted">
@@ -148,7 +157,7 @@ export function VaultView({ project }: { project?: string }) {
             the proposals your own agent sorts every night. Pick a vault, or an empty folder to start one.
           </p>
           <Button variant="primary" onClick={() => void choose()}>
-            <FolderOpen /> Choose the vault…
+            <FolderOpenIcon /> Choose the vault…
           </Button>
         </div>
       </div>
@@ -162,7 +171,7 @@ export function VaultView({ project }: { project?: string }) {
           {vault.split('/').pop()}
         </span>
         <IconButton label="Collapse folders" size="sm" onClick={() => setCollapse((n) => n + 1)}>
-          <ListCollapse />
+          <ArrowsInLineVerticalIcon />
         </IconButton>
         <IconButton
           label="Open in Obsidian"
@@ -171,7 +180,7 @@ export function VaultView({ project }: { project?: string }) {
             void openUrl(`obsidian://open?path=${encodeURIComponent(`${vault}/${open?.path ?? 'Home.md'}`)}`)
           }
         >
-          <ExternalLink />
+          <ArrowSquareOutIcon />
         </IconButton>
       </div>
       <div className="relative mx-2 mb-1.5">
@@ -190,7 +199,7 @@ export function VaultView({ project }: { project?: string }) {
             onClick={() => setFilter('')}
             className="absolute top-1/2 right-1.5 -translate-y-1/2 text-faint hover:text-foreground"
           >
-            <X className="size-3.5" />
+            <XIcon className="size-3.5" />
           </button>
         )}
       </div>
@@ -242,7 +251,7 @@ export function VaultView({ project }: { project?: string }) {
             Note
           </ModeButton>
           <ModeButton on={mode === 'graph'} onClick={() => setMode('graph')}>
-            <Network className="size-3.5" /> Graph
+            <TreeStructureIcon className="size-3.5" /> Graph
           </ModeButton>
           <span className="flex-1" />
           <button
@@ -250,7 +259,8 @@ export function VaultView({ project }: { project?: string }) {
             onClick={() => setSwitching(true)}
             className="flex h-6 items-center gap-1.5 rounded-md border border-border px-2 text-xs text-muted hover:bg-hover hover:text-foreground"
           >
-            <Search className="size-3" /> Go to a note <kbd className="font-sans text-faint">{keyLabel('⌘O')}</kbd>
+            <MagnifyingGlassIcon className="size-3" /> Go to a note{' '}
+            <kbd className="font-sans text-faint">{keyLabel('⌘O')}</kbd>
           </button>
           <IconButton
             label={showPanel ? 'Hide the notes' : 'Show the notes'}
@@ -258,7 +268,7 @@ export function VaultView({ project }: { project?: string }) {
             aria-pressed={showPanel}
             onClick={togglePanel}
           >
-            <PanelRight />
+            <SidebarSimpleIcon className="-scale-x-100" />
           </IconButton>
         </div>
         <ClaudeMemoryImport onMoved={load} />

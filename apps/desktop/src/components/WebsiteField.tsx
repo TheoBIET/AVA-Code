@@ -1,5 +1,5 @@
+import { GlobeIcon, PencilSimpleIcon, PlusIcon } from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Globe, Pencil, Plus } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 
 import type { Project } from '@/lib/api';
@@ -44,14 +44,14 @@ export function WebsiteField({ project, actions }: { project: Project; actions: 
   if (!project.website) {
     return (
       <Button variant="ghost" className="-ml-2.5 self-start" onClick={() => setEditing(true)}>
-        <Plus className="size-3.5" /> Add website
+        <PlusIcon className="size-3.5" /> Add website
       </Button>
     );
   }
 
   return (
     <div className="group flex items-center gap-1.5 text-muted">
-      <Globe className="size-3.5 shrink-0" />
+      <GlobeIcon className="size-3.5 shrink-0" />
       <button
         type="button"
         onClick={() => void openUrl(project.website ?? '')}
@@ -68,7 +68,7 @@ export function WebsiteField({ project, actions }: { project: Project; actions: 
           setEditing(true);
         }}
       >
-        <Pencil className="size-3.5" />
+        <PencilSimpleIcon className="size-3.5" />
       </IconButton>
     </div>
   );

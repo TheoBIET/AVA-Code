@@ -1,17 +1,17 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
 import {
-  BadgeCheck,
-  ChevronRight,
-  ExternalLink,
-  Plus,
-  RotateCw,
-  Search,
-  ShieldAlert,
-  ShieldCheck,
-  ShieldQuestion,
-  ShieldX,
-  X,
-} from 'lucide-react';
+  ArrowClockwiseIcon,
+  ArrowSquareOutIcon,
+  CaretRightIcon,
+  MagnifyingGlassIcon,
+  PlusIcon,
+  SealCheckIcon,
+  ShieldCheckIcon,
+  ShieldIcon,
+  ShieldSlashIcon,
+  ShieldWarningIcon,
+  XIcon,
+} from '@getnothing/icons';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import {
@@ -101,10 +101,10 @@ export function SkillsView({ project, actions }: Props) {
             </div>
             <div className="ml-auto flex shrink-0 gap-2">
               <IconButton label="Read the lock file again" onClick={() => void load()}>
-                <RotateCw className="size-4" />
+                <ArrowClockwiseIcon className="size-4" />
               </IconButton>
               <Button variant={browsing ? 'secondary' : 'primary'} onClick={() => setBrowsing((b) => !b)}>
-                <Search className="size-3.5" /> Browse skills.sh
+                <MagnifyingGlassIcon className="size-3.5" /> Browse skills.sh
               </Button>
             </div>
           </header>
@@ -123,7 +123,7 @@ export function SkillsView({ project, actions }: Props) {
               </p>
               {canEdit ? (
                 <Button onClick={() => setBrowsing(true)}>
-                  <Plus className="size-3.5" /> Add a skill
+                  <PlusIcon className="size-3.5" /> Add a skill
                 </Button>
               ) : (
                 <Button onClick={() => void actions.pickProjectPath(project.id)}>Choose folder</Button>
@@ -227,7 +227,7 @@ function SkillRow({
         onContextMenu={onContextMenu}
         className="flex min-h-12 w-full items-center gap-3 px-3 py-2 text-left transition-colors duration-100 hover:bg-hover/60"
       >
-        <ChevronRight
+        <CaretRightIcon
           className={`size-3.5 shrink-0 text-faint transition-transform duration-150 ${expanded ? 'rotate-90' : ''}`}
         />
         <span className="flex min-w-0 flex-1 flex-col">
@@ -294,13 +294,13 @@ function BrowsePanel({
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
         {picked ? (
           <Button variant="ghost" className="-ml-1" onClick={() => setPicked(null)}>
-            <ChevronRight className="size-3.5 rotate-180" /> Results
+            <CaretRightIcon className="size-3.5 rotate-180" /> Results
           </Button>
         ) : (
           <span className="font-medium">skills.sh</span>
         )}
         <IconButton label="Close" className="ml-auto" onClick={onClose}>
-          <X className="size-4" />
+          <XIcon className="size-4" />
         </IconButton>
       </div>
 
@@ -316,7 +316,7 @@ function BrowsePanel({
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="p-3">
             <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
+              <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
               <Input
                 autoFocus
                 aria-label="Search skills"
@@ -410,7 +410,7 @@ function Leaderboard({ installed, onPick }: { installed: ReadonlySet<string>; on
           onClick={() => void openUrl(`https://skills.sh/${board === 'all' ? '' : board}`)}
           className="ml-auto grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-foreground"
         >
-          <ExternalLink className="size-3.5" />
+          <ArrowSquareOutIcon className="size-3.5" />
         </button>
       </div>
       {error && !list && <p className="px-2 text-danger">{error}</p>}
@@ -468,7 +468,7 @@ function HitRow({
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1">
             <span className="truncate">{hit.name}</span>
-            {hit.isOfficial && <BadgeCheck className="size-3.5 shrink-0 text-accent" aria-label="Official" />}
+            {hit.isOfficial && <SealCheckIcon className="size-3.5 shrink-0 text-accent" title="Official" />}
           </span>
           <span className="truncate font-mono text-xs text-muted">{hit.source}</span>
         </span>
@@ -504,12 +504,12 @@ function SkillDetail({
       <div className="mt-4 flex gap-2">
         {installed && (
           <Button disabled>
-            <ShieldCheck className="size-3.5" /> Installed
+            <ShieldCheckIcon className="size-3.5" /> Installed
           </Button>
         )}
         {!installed && canAdd && (
           <Button variant={verdict === 'flagged' ? 'secondary' : 'primary'} onClick={() => void onAdd()}>
-            <Plus className="size-3.5" /> {verdict === 'flagged' ? 'Add anyway' : 'Add to project'}
+            <PlusIcon className="size-3.5" /> {verdict === 'flagged' ? 'Add anyway' : 'Add to project'}
           </Button>
         )}
         {!installed && !canAdd && <Button onClick={onPickFolder}>Choose the project’s folder first</Button>}
@@ -517,7 +517,7 @@ function SkillDetail({
           variant="ghost"
           onClick={() => void openUrl(`https://skills.sh/${hit.source}/${encodeURIComponent(hit.skillId)}`)}
         >
-          skills.sh <ExternalLink className="size-3.5" />
+          skills.sh <ArrowSquareOutIcon className="size-3.5" />
         </Button>
       </div>
       {!installed && canAdd && (
@@ -534,11 +534,11 @@ const SUGGESTIONS = ['react', 'testing', 'design', 'git', 'docs', 'pdf', 'browse
 
 type Verdict = 'clean' | 'review' | 'flagged' | 'unscanned';
 
-const VERDICTS: Record<Verdict, { label: string; icon: typeof ShieldCheck; tone: string }> = {
-  clean: { label: 'Clean', icon: ShieldCheck, tone: 'text-success' },
-  review: { label: 'Review', icon: ShieldAlert, tone: 'text-warning' },
-  flagged: { label: 'Flagged', icon: ShieldX, tone: 'text-danger' },
-  unscanned: { label: 'Not scanned', icon: ShieldQuestion, tone: 'text-muted' },
+const VERDICTS: Record<Verdict, { label: string; icon: typeof ShieldCheckIcon; tone: string }> = {
+  clean: { label: 'Clean', icon: ShieldCheckIcon, tone: 'text-success' },
+  review: { label: 'Review', icon: ShieldWarningIcon, tone: 'text-warning' },
+  flagged: { label: 'Flagged', icon: ShieldSlashIcon, tone: 'text-danger' },
+  unscanned: { label: 'Not scanned', icon: ShieldIcon, tone: 'text-muted' },
 };
 
 /** The worst of what the scanners said. */
@@ -591,7 +591,7 @@ function Report({ audit }: { audit: AuditState }) {
                     onClick={() => void openUrl(`${audit.url}/security/${a.slug}`)}
                     className="flex items-center gap-1 font-medium hover:underline"
                   >
-                    {a.provider} <ExternalLink className="size-3 text-faint" />
+                    {a.provider} <ArrowSquareOutIcon className="size-3 text-faint" />
                   </button>
                   <span className={`text-xs ${tone}`}>{riskText(a)}</span>
                 </p>
@@ -613,7 +613,7 @@ function Report({ audit }: { audit: AuditState }) {
         onClick={() => void openUrl(audit.url)}
         className="flex items-center gap-1 self-start text-xs text-muted hover:text-foreground"
       >
-        The skill on skills.sh <ExternalLink className="size-3.5" />
+        The skill on skills.sh <ArrowSquareOutIcon className="size-3.5" />
       </button>
     </div>
   );

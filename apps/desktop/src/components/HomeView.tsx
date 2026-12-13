@@ -1,17 +1,16 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
 import {
-  Brain,
-  CalendarClock,
-  ChevronRight,
-  GitPullRequest,
-  Inbox,
-  LayoutGrid,
-  type LucideIcon,
-  MessagesSquare,
-  Plus,
-  Users,
-  Workflow,
-} from 'lucide-react';
+  BrainIcon,
+  CalendarDotsIcon,
+  CaretRightIcon,
+  ChatsIcon,
+  FlowArrowIcon,
+  GitPullRequestIcon,
+  PlusIcon,
+  SquaresFourIcon,
+  TrayIcon,
+  UsersIcon,
+} from '@getnothing/icons';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { END_EVENTS, WAIT_EVENTS, type Doing, doingOf, lastEventIn } from '@/lib/agentDoing';
@@ -28,6 +27,7 @@ import {
 import { keep, peek } from '@/lib/cache';
 import { commandShortcut, useCommand, VIEW_SLOTS } from '@/lib/commands';
 import { baseName } from '@/lib/format';
+import type { IconComponent } from '@/lib/icons';
 import { useInbox } from '@/lib/inbox';
 import { useInterval } from '@/lib/interval';
 import { useSessionStates } from '@/lib/sessionActivity';
@@ -72,14 +72,14 @@ type HomeProps = {
 };
 
 type HomeTab = 'overview' | 'inbox' | 'team' | 'automations' | 'chat' | 'memory';
-type HomeTabOption = { id: HomeTab; label: string; icon: LucideIcon; disabled?: boolean };
+type HomeTabOption = { id: HomeTab; label: string; icon: IconComponent; disabled?: boolean };
 const HOME_TABS: HomeTabOption[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutGrid },
-  { id: 'inbox', label: 'Inbox', icon: Inbox },
-  { id: 'team', label: 'Team', icon: Users },
-  { id: 'automations', label: 'Automations', icon: Workflow },
-  { id: 'chat', label: 'Chat', icon: MessagesSquare },
-  { id: 'memory', label: 'Memory', icon: Brain },
+  { id: 'overview', label: 'Overview', icon: SquaresFourIcon },
+  { id: 'inbox', label: 'Inbox', icon: TrayIcon },
+  { id: 'team', label: 'Team', icon: UsersIcon },
+  { id: 'automations', label: 'Automations', icon: FlowArrowIcon },
+  { id: 'chat', label: 'Chat', icon: ChatsIcon },
+  { id: 'memory', label: 'Memory', icon: BrainIcon },
 ];
 /**
  * Tabs saved under older names: Hermes's, before it was removed (2026-12-12). Its dashboard is the overview, its jobs
@@ -173,7 +173,7 @@ export function HomeView(props: HomeProps) {
       <TitleBarSlot>
         <nav aria-label="Where you are" className="flex min-w-0 items-center gap-1.5 pl-1 font-medium text-muted">
           <span className="shrink-0 font-semibold text-foreground">Home</span>
-          <ChevronRight aria-hidden className="size-3 shrink-0 text-faint" />
+          <CaretRightIcon aria-hidden className="size-3 shrink-0 text-faint" />
           <span className="truncate">{HOME_TABS.find((o) => o.id === shown)?.label}</span>
         </nav>
         <Button
@@ -181,7 +181,7 @@ export function HomeView(props: HomeProps) {
           title={newProject ? `New project (${newProject})` : 'New project'}
           onClick={props.onCreate}
         >
-          <Plus /> New project
+          <PlusIcon /> New project
         </Button>
       </TitleBarSlot>
       {shown === 'overview' && <HomeOverview {...props} />}
@@ -297,7 +297,7 @@ function HomeOverview({ user, projects, loadingIcons, onOpen, onCreate }: HomePr
           <h1 className="text-title font-semibold">No projects yet</h1>
           <p className="text-muted">A project gathers the services it is made of and the repositories behind them.</p>
           <Button variant="primary" onClick={onCreate}>
-            <Plus /> New project
+            <PlusIcon /> New project
           </Button>
         </div>
       </div>
@@ -479,7 +479,7 @@ function needsOf(projects: Project[], atWork: AtWork[], onOpen: (projectId: stri
       needs.push({
         key: `review:${task.id}`,
         project,
-        lead: <GitPullRequest className="size-4" />,
+        lead: <GitPullRequestIcon className="size-4" />,
         title: `Review ${pr ? `#${pr} · ` : ''}${task.title}`,
         meta: [project.name, keyOf(project, task), 'in review'].filter(Boolean).join(' · '),
         action: 'Review',
@@ -494,7 +494,7 @@ function needsOf(projects: Project[], atWork: AtWork[], onOpen: (projectId: stri
       needs.push({
         key: `late:${task.id}`,
         project,
-        lead: <CalendarClock className="size-4 text-danger" />,
+        lead: <CalendarDotsIcon className="size-4 text-danger" />,
         title: task.title,
         meta: (
           <>

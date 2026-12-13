@@ -1,4 +1,4 @@
-import { Plus, TriangleAlert } from 'lucide-react';
+import { PlusIcon, WarningIcon } from '@getnothing/icons';
 import { useEffect, useMemo, useState } from 'react';
 
 import { AGENT_NAMES, api, type Bot, type BotInput, type Project, type TeamMessage, logFailure } from '@/lib/api';
@@ -131,7 +131,7 @@ export function WorkforceView({
         {blockers.length > 0 && (
           <section className="flex flex-col gap-2">
             <h2 className="flex items-center gap-2 font-medium">
-              <TriangleAlert className="size-4 text-danger" /> Blocked
+              <WarningIcon className="size-4 text-danger" /> Blocked
             </h2>
             <ul className="divide-y divide-border rounded-lg border border-border">
               {blockers.map((m) => {
@@ -217,7 +217,7 @@ export function WorkforceView({
               Bots <span className="text-muted tabular-nums">{bots?.length ?? ''}</span>
             </h2>
             <Button onClick={() => setEditing(blankBot())}>
-              <Plus /> New bot
+              <PlusIcon /> New bot
             </Button>
           </div>
           {bots === null && <SkeletonList rows={3} label="Loading the bots" />}
@@ -228,7 +228,7 @@ export function WorkforceView({
                 on in every project, with its own memory there.
               </p>
               <Button onClick={() => setEditing(blankBot())}>
-                <Plus /> New bot
+                <PlusIcon /> New bot
               </Button>
             </div>
           )}

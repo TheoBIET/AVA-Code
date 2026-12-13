@@ -1,6 +1,6 @@
+import { ArrowSquareOutIcon, RocketIcon } from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import DOMPurify from 'dompurify';
-import { ExternalLink, Rocket } from 'lucide-react';
 import { marked } from 'marked';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -155,7 +155,7 @@ export function ReleasesView({ project, actions }: { project: Project; actions: 
         {switcher}
         <div className="grid flex-1 place-items-center p-8">
           <div className="flex max-w-sm flex-col items-center gap-2 text-center">
-            <Rocket className="size-6 text-faint" />
+            <RocketIcon className="size-6 text-faint" />
             <p className="font-medium">No release yet</p>
             <p className="text-[13px] text-muted">
               Releases published on GitHub by the project's services show here, with the tasks that set their version.
@@ -288,7 +288,7 @@ function ReleaseDetail({
                   onClick={() => void openUrl(r.url)}
                   className="ml-auto flex items-center gap-1 text-xs text-muted hover:text-foreground"
                 >
-                  On GitHub <ExternalLink className="size-3" />
+                  On GitHub <ArrowSquareOutIcon className="size-3" />
                 </button>
               </header>
               <div

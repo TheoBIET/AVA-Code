@@ -1,4 +1,4 @@
-import { Bell } from 'lucide-react';
+import { BellIcon } from '@getnothing/icons';
 
 import type { Activity } from '@/lib/activity';
 
@@ -50,7 +50,7 @@ export function ActivityBadge({
         style={style}
         className={`${base} bg-warning text-window`}
       >
-        <Bell aria-hidden style={{ width: size * 0.62, height: size * 0.62 }} strokeWidth={2.75} />
+        <BellIcon aria-hidden style={{ width: size * 0.62, height: size * 0.62 }} variant="bold" />
       </span>
     );
   }

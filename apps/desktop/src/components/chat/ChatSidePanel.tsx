@@ -1,4 +1,4 @@
-import { Check, CircleDashed, Loader2 } from 'lucide-react';
+import { CheckIcon, CircleDashedIcon, CircleNotchIcon } from '@getnothing/icons';
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -193,9 +193,9 @@ export function ChatSidePanel({
                     // oxlint-disable-next-line react/no-array-index-key -- the checklist's lines, in their order.
                     <li key={i} className={`flex items-start gap-2 ${item.done ? 'text-foreground' : ''}`}>
                       {item.done ? (
-                        <Check className="mt-[3px] size-3 shrink-0 text-success" aria-label="Done" />
+                        <CheckIcon className="mt-[3px] size-3 shrink-0 text-success" title="Done" />
                       ) : (
-                        <CircleDashed className="mt-[3px] size-3 shrink-0 text-faint" aria-label="To do" />
+                        <CircleDashedIcon className="mt-[3px] size-3 shrink-0 text-faint" title="To do" />
                       )}
                       <span className="min-w-0">{withCode(item.text)}</span>
                     </li>
@@ -344,11 +344,11 @@ function ToolList({ tools, onJump }: { tools: ToolRow[]; onJump: (id: string) =>
               }`}
             >
               {live ? (
-                <Loader2 className="size-3.5 animate-spin text-accent-text" aria-label="Running" />
+                <CircleNotchIcon className="size-3.5 animate-spin text-accent-text" title="Running" />
               ) : (
                 <Icon
                   className={`size-3.5 ${tool.status === 'failed' ? 'text-danger' : ''}`}
-                  aria-label={tool.status === 'failed' ? 'Failed' : undefined}
+                  title={tool.status === 'failed' ? 'Failed' : undefined}
                 />
               )}
               <span className="truncate">{kind.verb}</span>

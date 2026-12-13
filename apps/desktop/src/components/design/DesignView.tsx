@@ -1,4 +1,4 @@
-import { Moon, PenTool, Redo2, Sun, TriangleAlert, Undo2 } from 'lucide-react';
+import { ArrowUUpLeftIcon, ArrowUUpRightIcon, MoonIcon, PenNibIcon, SunIcon, WarningIcon } from '@getnothing/icons';
 import { useEffect, useMemo, useState } from 'react';
 
 import { type Project, api } from '@/lib/api';
@@ -31,8 +31,8 @@ const PANELS = [
 ];
 
 const MODES = [
-  { id: 'light' as const, label: 'Light', icon: Sun },
-  { id: 'dark' as const, label: 'Dark', icon: Moon },
+  { id: 'light' as const, label: 'Light', icon: SunIcon },
+  { id: 'dark' as const, label: 'Dark', icon: MoonIcon },
 ];
 
 /** The view's message when there is no canvas to show: no design yet, no folder, or an error. */
@@ -40,7 +40,7 @@ function Notice({ title, children }: { title: string; children?: React.ReactNode
   return (
     <div className="grid flex-1 place-items-center p-8">
       <div className="flex max-w-sm flex-col items-center gap-2 text-center">
-        <PenTool className="size-6 text-faint" />
+        <PenNibIcon className="size-6 text-faint" />
         <p className="font-medium">{title}</p>
         {children}
       </div>
@@ -159,7 +159,7 @@ export function DesignView({
               role="status"
               className="absolute top-13 left-1/2 flex max-w-[80%] -translate-x-1/2 items-center gap-2 rounded-control px-3 py-1.5 text-[13px] glass-strong"
             >
-              <TriangleAlert className="size-4 shrink-0 text-warning" />
+              <WarningIcon className="size-4 shrink-0 text-warning" />
               <span className="min-w-0 truncate" title={state.broken}>
                 <span className="font-medium">Read-only.</span> {state.broken}
               </span>
@@ -262,10 +262,10 @@ export function DesignView({
           )}
           <div className="ml-auto flex items-center gap-1">
             <IconButton label="Undo" disabled={!state.canUndo || state.broken !== null} onClick={undo}>
-              <Undo2 />
+              <ArrowUUpLeftIcon />
             </IconButton>
             <IconButton label="Redo" disabled={!state.canRedo || state.broken !== null} onClick={redo}>
-              <Redo2 />
+              <ArrowUUpRightIcon />
             </IconButton>
             <Tabs label="The design's theme" value={mode} options={MODES} onChange={setMode} compact />
           </div>

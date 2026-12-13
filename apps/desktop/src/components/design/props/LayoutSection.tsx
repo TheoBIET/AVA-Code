@@ -1,4 +1,9 @@
-import { ArrowDown, ArrowRight, Link2, Link2Off } from 'lucide-react';
+import {
+  ArrowDownIcon,
+  ArrowRightIcon,
+  LinkSimpleHorizontalBreakIcon,
+  LinkSimpleHorizontalIcon,
+} from '@getnothing/icons';
 import { useState } from 'react';
 
 import { flowsIn } from '@/lib/design/edits';
@@ -140,8 +145,8 @@ export function LayoutSection({ doc, nodes, ids, disabled, commit }: SectionProp
               disabled={disabled}
               value={direction.mixed ? null : (direction.value ?? 'column')}
               options={[
-                { id: 'row', title: 'Row', label: <ArrowRight /> },
-                { id: 'column', title: 'Column', label: <ArrowDown /> },
+                { id: 'row', title: 'Row', label: <ArrowRightIcon /> },
+                { id: 'column', title: 'Column', label: <ArrowDownIcon /> },
               ]}
               onChange={(v) => patch('Change direction', { direction: v })}
             />
@@ -198,7 +203,7 @@ export function LayoutSection({ doc, nodes, ids, disabled, commit }: SectionProp
               onClick={() => setLinked(!linked)}
               className="mt-0.5"
             >
-              {linked ? <Link2 /> : <Link2Off />}
+              {linked ? <LinkSimpleHorizontalIcon /> : <LinkSimpleHorizontalBreakIcon />}
             </IconButton>
           </div>
           <Row label="Align">

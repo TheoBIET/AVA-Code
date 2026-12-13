@@ -1,4 +1,16 @@
-import { Circle, Eye, EyeOff, Frame, Image, Lock, LockOpen, Plus, Shapes, Square, Type } from 'lucide-react';
+import {
+  CircleIcon,
+  EyeIcon,
+  EyeSlashIcon,
+  HashStraightIcon,
+  ImageIcon,
+  LockIcon,
+  LockOpenIcon,
+  PlusIcon,
+  ShapesIcon,
+  SquareIcon,
+  TextTIcon,
+} from '@getnothing/icons';
 import { useState } from 'react';
 
 import { isLocked, moveInto } from '@/lib/design/edits';
@@ -8,13 +20,13 @@ import type { Change, Doc, Node, NodeType, Page } from '@/lib/design/types';
 import { IconButton } from '../ui';
 import { TextField } from './props/Fields';
 
-const ICONS: Record<NodeType, typeof Frame> = {
-  frame: Frame,
-  text: Type,
-  rect: Square,
-  ellipse: Circle,
-  image: Image,
-  icon: Shapes,
+const ICONS: Record<NodeType, typeof HashStraightIcon> = {
+  frame: HashStraightIcon,
+  text: TextTIcon,
+  rect: SquareIcon,
+  ellipse: CircleIcon,
+  image: ImageIcon,
+  icon: ShapesIcon,
 };
 
 /** Where on a row (0 top, 1 bottom) a drop lands: into a frame by its middle, else before or after the row. */
@@ -176,7 +188,7 @@ export function LayersPanel({
                 ]);
               }}
             >
-              {node.locked ? <Lock /> : <LockOpen />}
+              {node.locked ? <LockIcon /> : <LockOpenIcon />}
             </IconButton>
             <IconButton
               label={node.visible === false ? 'Show' : 'Hide'}
@@ -190,7 +202,7 @@ export function LayersPanel({
                 ]);
               }}
             >
-              {node.visible === false ? <EyeOff /> : <Eye />}
+              {node.visible === false ? <EyeSlashIcon /> : <EyeIcon />}
             </IconButton>
           </span>
         </div>
@@ -205,7 +217,7 @@ export function LayersPanel({
         <div className="flex h-6 items-center justify-between px-2">
           <h3 className="text-xs font-medium text-muted">Pages</h3>
           <IconButton label="Add a page" size="sm" disabled={readOnly} onClick={addPage}>
-            <Plus />
+            <PlusIcon />
           </IconButton>
         </div>
         {doc.pages.map((p) => (

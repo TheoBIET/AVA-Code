@@ -1,4 +1,6 @@
-import { GitBranch, GitMerge, type LucideIcon } from 'lucide-react';
+import { GitBranchIcon, GitMergeIcon } from '@getnothing/icons';
+
+import type { IconComponent } from '@/lib/icons';
 
 import type { Session } from './api';
 
@@ -7,7 +9,7 @@ export function sessionState(
   session: Session,
   defaultBranch: string | null,
 ): {
-  Icon: LucideIcon;
+  Icon: IconComponent;
   tone: string;
   /** The branch name's colour, when it is not the usual faint one. */
   branchTone: string;
@@ -16,16 +18,16 @@ export function sessionState(
 } {
   const target = defaultBranch ?? session.base ?? 'the default branch';
   if (session.state === 'merged')
-    return { Icon: GitMerge, tone: 'text-success', branchTone: '', title: `Merged into ${target}`, merged: true };
+    return { Icon: GitMergeIcon, tone: 'text-success', branchTone: '', title: `Merged into ${target}`, merged: true };
   if (session.state === 'stale') {
     const days = session.lastCommit ? Math.floor((Date.now() - session.lastCommit.time) / 86_400_000) : 14;
     return {
-      Icon: GitBranch,
+      Icon: GitBranchIcon,
       tone: 'text-faint',
       branchTone: 'opacity-60',
       title: `No commit for ${days} days`,
       merged: false,
     };
   }
-  return { Icon: GitBranch, tone: 'text-muted', branchTone: '', title: null, merged: false };
+  return { Icon: GitBranchIcon, tone: 'text-muted', branchTone: '', title: null, merged: false };
 }

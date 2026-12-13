@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, CloudUpload, GitBranch } from 'lucide-react';
+import { ArrowDownIcon, ArrowUpIcon, CloudArrowUpIcon, GitBranchIcon } from '@getnothing/icons';
 
 import { useBranchStatus } from '@/lib/branchStatus';
 import { runCommand } from '@/lib/commands';
@@ -16,7 +16,7 @@ export function BranchSegment() {
         onClick={() => runCommand('gitSwitchBranch')}
         className={`flex h-6 items-center gap-1.5 rounded-md px-2 text-muted hover:bg-hover hover:text-foreground ${repo ? 'max-w-72' : 'max-w-48'}`}
       >
-        <GitBranch className="size-3.5 shrink-0" />
+        <GitBranchIcon className="size-3.5 shrink-0" />
         {repo && <span className="shrink-0 truncate text-faint">{repo} ·</span>}
         <span className="truncate">{branch ?? 'Detached HEAD'}</span>
       </button>
@@ -29,13 +29,13 @@ export function BranchSegment() {
         >
           {upstream ? (
             <>
-              <ArrowDown className="size-3.5" />
+              <ArrowDownIcon className="size-3.5" />
               {behind}
-              <ArrowUp className="size-3.5" />
+              <ArrowUpIcon className="size-3.5" />
               {ahead}
             </>
           ) : (
-            <CloudUpload className="size-3.5" />
+            <CloudArrowUpIcon className="size-3.5" />
           )}
         </button>
       )}

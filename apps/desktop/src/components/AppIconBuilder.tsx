@@ -1,4 +1,4 @@
-import { Check, RotateCcw, Search, Shuffle, X } from 'lucide-react';
+import { ArrowCounterClockwiseIcon, CheckIcon, MagnifyingGlassIcon, ShuffleIcon, XIcon } from '@getnothing/icons';
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -284,7 +284,7 @@ export function AppIconBuilder({
           </div>
           <div className="flex gap-1.5">
             <Button className="flex-1 justify-center" onClick={() => setDraft(randomAva(kit))}>
-              <Shuffle />
+              <ShuffleIcon />
               Randomize
             </Button>
             <Button
@@ -292,7 +292,7 @@ export function AppIconBuilder({
               title="Back to the original AVA"
               onClick={() => setDraft(kit.original)}
             >
-              <RotateCcw />
+              <ArrowCounterClockwiseIcon />
               Reset
             </Button>
           </div>
@@ -302,7 +302,7 @@ export function AppIconBuilder({
             <Tabs label="Part" value={step} options={steps} onChange={setStep} />
             {step === 'accessories' && (
               <label className="relative ml-auto block w-56">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted" />
+                <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted" />
                 <Input
                   aria-label="Search accessories"
                   placeholder="Search accessories"
@@ -450,7 +450,7 @@ function Tile({
           {children}
           {selected && (
             <span className="absolute -right-1.5 -bottom-1.5 grid size-[18px] place-items-center rounded-full bg-accent text-on-accent ring-2 ring-panel">
-              <Check className="size-3" strokeWidth={3} />
+              <CheckIcon className="size-3" variant="bold" />
             </span>
           )}
         </span>
@@ -509,7 +509,7 @@ function Worn({ draft, kit, onRemove }: { draft: AvaRecipe; kit: AvaKit; onRemov
           className="inline-flex h-6 items-center gap-1 rounded-full bg-selected pr-1.5 pl-2.5 text-xs font-medium shadow-[inset_0_0_0_1px_var(--color-border-strong)] hover:text-danger"
         >
           {kit.byId.get(id)?.label ?? id}
-          <X className="size-3" />
+          <XIcon className="size-3" />
         </button>
       ))}
     </div>

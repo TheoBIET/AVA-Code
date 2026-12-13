@@ -1,4 +1,12 @@
-import { Activity, ArrowDownUp, ChevronRight, Cpu, DollarSign, Link2, MemoryStick } from 'lucide-react';
+import {
+  ArrowsDownUpIcon,
+  CaretRightIcon,
+  CpuIcon,
+  CurrencyDollarIcon,
+  LinkSimpleHorizontalIcon,
+  MemoryIcon,
+  PulseIcon,
+} from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import {
@@ -174,7 +182,7 @@ export function RailwayView({ project }: { project: Project }) {
               Last failure: <span className="font-medium text-foreground">{glance.last.service}</span>
               {glance.last.at ? `, ${timeAgo(glance.last.at)}` : ''}
             </span>
-            <ChevronRight className="size-3.5 shrink-0" />
+            <CaretRightIcon className="size-3.5 shrink-0" />
           </button>
         )}
         <div className="ml-auto flex items-center gap-2">
@@ -398,26 +406,31 @@ function UsageSection({ railwayId, environmentId }: { railwayId: string; environ
         <span className="text-xs text-faint">per day, this environment</span>
       </div>
       <div className="grid grid-cols-2 gap-2.5 @max-lg:grid-cols-1">
-        <Metric icon={Cpu} label="CPU" value={`${at(usage.cpu).toFixed(2)} vCPU`} detail={detail(total('cpu')?.cost)}>
+        <Metric
+          icon={CpuIcon}
+          label="CPU"
+          value={`${at(usage.cpu).toFixed(2)} vCPU`}
+          detail={detail(total('cpu')?.cost)}
+        >
           <Sparkline series={[usage.cpu]} hover={hover} onHover={setHover} />
         </Metric>
-        <Metric icon={MemoryStick} label="Memory" value={gb(at(usage.memory))} detail={detail(total('memory')?.cost)}>
+        <Metric icon={MemoryIcon} label="Memory" value={gb(at(usage.memory))} detail={detail(total('memory')?.cost)}>
           <Sparkline series={[usage.memory]} hover={hover} onHover={setHover} />
         </Metric>
         <Metric
-          icon={ArrowDownUp}
+          icon={ArrowsDownUpIcon}
           label="Network"
           value={`${gb(at(usage.networkTx))} out`}
           detail={`${detail(total('network')?.cost)} · dashed: ${gb(at(usage.networkRx))} in`}
         >
           <Sparkline series={[usage.networkTx, usage.networkRx]} hover={hover} onHover={setHover} />
         </Metric>
-        <Metric icon={DollarSign} label="Cost" value={money(at(usage.cost))} detail="Estimated per day">
+        <Metric icon={CurrencyDollarIcon} label="Cost" value={money(at(usage.cost))} detail="Estimated per day">
           <Sparkline series={[usage.cost]} hover={hover} onHover={setHover} />
         </Metric>
       </div>
       <div className="flex items-center gap-3 rounded-lg border border-border px-4 py-3">
-        <Activity className="size-4 text-faint" />
+        <PulseIcon className="size-4 text-faint" />
         <div className="flex flex-col">
           <span className="text-[13px] text-muted">Whole project, so far</span>
           <span className="text-lg font-medium tabular-nums">{money(spent)}</span>
@@ -540,7 +553,7 @@ export function RailwayLink({ project, variant }: { project: Project; variant: '
               <RailwayIcon className="size-4 shrink-0 text-faint" />
               <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
               <Button onClick={() => link(p.id)}>
-                <Link2 className="size-3.5" />
+                <LinkSimpleHorizontalIcon className="size-3.5" />
                 Link
               </Button>
             </li>

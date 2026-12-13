@@ -1,24 +1,24 @@
-import type { Editor } from '@tiptap/react';
 import {
-  AtSign,
-  BellOff,
-  Check,
-  ChevronRight,
-  CircleStop,
-  CircleX,
-  Clock,
-  CornerUpRight,
-  Gauge,
-  GitPullRequest,
-  type LucideIcon,
-  MessageCircleQuestion,
-  OctagonAlert,
-  Split,
-} from 'lucide-react';
+  ArrowElbowUpRightIcon,
+  ArrowsSplitIcon,
+  AtIcon,
+  BellSlashIcon,
+  CaretRightIcon,
+  ChatCircleDotsIcon,
+  CheckIcon,
+  ClockIcon,
+  GaugeIcon,
+  GitPullRequestIcon,
+  StopCircleIcon,
+  WarningOctagonIcon,
+  XCircleIcon,
+} from '@getnothing/icons';
+import type { Editor } from '@tiptap/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Bot, type InboxItem, type InboxKind, type Project, api } from '@/lib/api';
 import { openExternal } from '@/lib/externalLinks';
+import type { IconComponent } from '@/lib/icons';
 import {
   DECIDE,
   GROUPING_KEY,
@@ -55,15 +55,15 @@ import { Tabs } from './Tabs';
 import { hasAgentIn, sendToAgentIn } from './TerminalPane';
 import { Button, Input } from './ui';
 
-const KIND_ICONS: Record<InboxKind, LucideIcon> = {
-  question: MessageCircleQuestion,
-  blocker: OctagonAlert,
-  stopped: CircleStop,
-  review: GitPullRequest,
-  mention: AtSign,
-  ciFailed: CircleX,
-  delegation: Split,
-  limitHit: Gauge,
+const KIND_ICONS: Record<InboxKind, IconComponent> = {
+  question: ChatCircleDotsIcon,
+  blocker: WarningOctagonIcon,
+  stopped: StopCircleIcon,
+  review: GitPullRequestIcon,
+  mention: AtIcon,
+  ciFailed: XCircleIcon,
+  delegation: ArrowsSplitIcon,
+  limitHit: GaugeIcon,
 };
 
 /** The colour of a kind's icon: coral for what holds an agent up, amber for what stopped, quiet for the rest. */
@@ -412,8 +412,8 @@ export function InboxView({ projects, actions, onOpen }: Props) {
               onClick={() => setShowSnoozed((s) => !s)}
               className="ml-0.5 flex items-center gap-2 self-start text-[13px] font-semibold text-muted hover:text-foreground"
             >
-              <ChevronRight className={`size-3.5 transition-transform ${showSnoozed ? 'rotate-90' : ''}`} />
-              <BellOff className="size-4" />
+              <CaretRightIcon className={`size-3.5 transition-transform ${showSnoozed ? 'rotate-90' : ''}`} />
+              <BellSlashIcon className="size-4" />
               Snoozed <span className="num text-xs font-normal text-faint">{snoozed.length}</span>
             </button>
             {showSnoozed && (
@@ -540,7 +540,7 @@ function Row({
       <span className="flex min-w-0 flex-1 flex-col gap-px">
         <Title item={item} />
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
-          <Icon aria-label={KIND_LABELS[item.kind]} className={`size-3.5 shrink-0 ${KIND_TONE[item.kind]}`} />
+          <Icon title={KIND_LABELS[item.kind]} className={`size-3.5 shrink-0 ${KIND_TONE[item.kind]}`} />
           {item.who && item.taskTitle && <span className="shrink-0 text-foreground">{item.who.name}</span>}
           <span className="truncate">{item.summary}</span>
         </span>
@@ -565,7 +565,7 @@ function Row({
             onDecide();
           }}
         >
-          <Check /> {decision.label}
+          <CheckIcon /> {decision.label}
         </Button>
         <Button
           data-defer
@@ -577,7 +577,7 @@ function Row({
             onDefer(e.currentTarget);
           }}
         >
-          <Clock /> Defer
+          <ClockIcon /> Defer
         </Button>
         <Button
           className="h-6 px-2 text-xs"
@@ -587,7 +587,7 @@ function Row({
             onRedirect();
           }}
         >
-          <CornerUpRight /> Redirect
+          <ArrowElbowUpRightIcon /> Redirect
         </Button>
       </span>
     </li>
@@ -706,7 +706,7 @@ function RedirectDialog({
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" disabled={!text.trim() || !target || sending} onClick={() => void send()}>
-            <CornerUpRight /> Send
+            <ArrowElbowUpRightIcon /> Send
           </Button>
         </div>
       </div>
@@ -758,7 +758,7 @@ function PickTimeDialog({ onClose, onPick }: { onClose: () => void; onPick: (unt
             Cancel
           </Button>
           <Button type="submit" variant="primary" disabled={!valid}>
-            <Clock /> Snooze
+            <ClockIcon /> Snooze
           </Button>
         </div>
       </form>

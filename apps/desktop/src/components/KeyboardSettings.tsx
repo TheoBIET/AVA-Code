@@ -1,4 +1,12 @@
-import { CircleAlert, FileJson, Import, Plus, RotateCcw, Search, X } from 'lucide-react';
+import {
+  ArrowCounterClockwiseIcon,
+  ArrowSquareInIcon,
+  FileCodeIcon,
+  MagnifyingGlassIcon,
+  PlusIcon,
+  WarningCircleIcon,
+  XIcon,
+} from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import { type EditorKeybindings, api } from '@/lib/api';
@@ -93,14 +101,14 @@ export function KeyboardSettings() {
         )}
         action={
           <Button onClick={() => void api.openKeybindingsFile()}>
-            <FileJson className="size-3.5" />
+            <FileCodeIcon className="size-3.5" />
             Edit keybindings.json
           </Button>
         }
       >
         {problems.length > 0 && (
           <div className="flex gap-2 rounded-lg border border-warning/40 bg-warning/8 px-3 py-2 text-xs leading-[17px]">
-            <CircleAlert className="mt-px size-3.5 shrink-0 text-warning" />
+            <WarningCircleIcon className="mt-px size-3.5 shrink-0 text-warning" />
             <span className="flex flex-col">
               {problems.slice(0, 4).map((p) => (
                 <span key={p}>{p}</span>
@@ -111,7 +119,7 @@ export function KeyboardSettings() {
         )}
         <div className="flex items-center gap-2">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
+            <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
             <Input
               aria-label="Search shortcuts"
               placeholder="Search by command, id or key"
@@ -225,17 +233,17 @@ function CommandRow({
                 onClick={() => onRemove(k)}
                 className="absolute -top-1.5 -right-1.5 hidden size-3.5 place-items-center rounded-full bg-border-strong text-foreground group-hover/key:grid"
               >
-                <X className="size-2.5" />
+                <XIcon className="size-2.5" />
               </button>
             </span>
           ))}
           <span className="flex w-12 justify-end opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
             <IconButton label="Add a key" size="sm" onClick={() => onRecord(null)}>
-              <Plus className="size-3.5" />
+              <PlusIcon className="size-3.5" />
             </IconButton>
             {changed && (
               <IconButton label="Back to the default keys" size="sm" onClick={onReset}>
-                <RotateCcw className="size-3.5" />
+                <ArrowCounterClockwiseIcon className="size-3.5" />
               </IconButton>
             )}
           </span>
@@ -341,7 +349,7 @@ function ImportFromEditors({ entries, onSave }: { entries: unknown[]; onSave: (n
               disabled={Boolean(editor.error) || editor.entries.length === 0}
               onClick={() => void importFrom(editor)}
             >
-              <Import className="size-3.5" />
+              <ArrowSquareInIcon className="size-3.5" />
               Import
             </Button>
           </div>

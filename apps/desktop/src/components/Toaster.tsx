@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, Info, LoaderCircle, TriangleAlert, X } from 'lucide-react';
+import { CheckCircleIcon, CircleNotchIcon, InfoIcon, WarningCircleIcon, WarningIcon, XIcon } from '@getnothing/icons';
 import { Toaster as Sonner } from 'sonner';
 
 /**
@@ -14,12 +14,12 @@ export function Toaster() {
       visibleToasts={4}
       closeButton
       icons={{
-        error: <CircleAlert className="size-4 text-danger" />,
-        success: <CircleCheck className="size-4 text-success" />,
-        info: <Info className="size-4 text-muted" />,
-        warning: <TriangleAlert className="size-4 text-warning" />,
-        loading: <LoaderCircle className="size-4 animate-spin text-muted" />,
-        close: <X className="size-3" />,
+        error: <WarningCircleIcon className="size-4 text-danger" />,
+        success: <CheckCircleIcon className="size-4 text-success" />,
+        info: <InfoIcon className="size-4 text-muted" />,
+        warning: <WarningIcon className="size-4 text-warning" />,
+        loading: <CircleNotchIcon className="size-4 animate-spin text-muted" />,
+        close: <XIcon className="size-3" />,
       }}
       toastOptions={{
         unstyled: true,

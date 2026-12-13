@@ -1,4 +1,4 @@
-import { Folder, House } from 'lucide-react';
+import { FolderIcon, HouseIcon } from '@getnothing/icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { AGENT_NAMES, type AgentKind, type HomeChat as Conversation, api } from '@/lib/api';
@@ -290,7 +290,7 @@ function NewChatBar({
         title={chat.folder ?? 'It works in your home folder: choose another'}
         className="flex h-7 press items-center gap-1.5 rounded-control px-2 text-muted hover:bg-hover hover:text-foreground"
       >
-        {chat.folder ? <Folder className="size-4" /> : <House className="size-4" />}
+        {chat.folder ? <FolderIcon className="size-4" /> : <HouseIcon className="size-4" />}
         {chat.folder ? baseName(chat.folder) : 'Home folder'}
       </button>
       {chat.folder && (

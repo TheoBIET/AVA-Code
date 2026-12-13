@@ -275,6 +275,9 @@ importers:
       '@codemirror/view':
         specifier: ^6.44.2
         version: 6.44.2
+      '@getnothing/icons':
+        specifier: https://github.com/getnothing/icons/releases/download/v0.1.1/getnothing-icons-0.1.1.tgz
+        version: https://github.com/getnothing/icons/releases/download/v0.1.1/getnothing-icons-0.1.1.tgz(react@19.3.1)
       '@lezer/highlight':
         specifier: ^1.2.5
         version: 1.2.5
@@ -471,9 +474,9 @@ importers:
 
   packages/ui:
     dependencies:
-      lucide-react:
-        specifier: 1.77.0
-        version: 1.77.0(@types/react@19.3.3)(react@19.3.1)
+      '@getnothing/icons':
+        specifier: https://github.com/getnothing/icons/releases/download/v0.1.1/getnothing-icons-0.1.1.tgz
+        version: https://github.com/getnothing/icons/releases/download/v0.1.1/getnothing-icons-0.1.1.tgz(react@19.3.1)
     devDependencies:
       '@ava/typescript':
         specifier: workspace:*
@@ -884,6 +887,12 @@ packages:
 
   '@fontsource-variable/space-grotesk@5.3.1':
     resolution: {integrity: sha512-GhwnT6YFaclGwj/9pICM7l1TIXxlV1SH4m2hc0dFkkrmonervA/Hl88sMblYVYMFxfDVLaUQ7Hr4xw8lqM4+Dg==}
+
+  '@getnothing/icons@https://github.com/getnothing/icons/releases/download/v0.1.1/getnothing-icons-0.1.1.tgz':
+    resolution: {integrity: sha512-C5SuoITe7llAnYTy4GRgNgn4Z2ed/qR9RX0rY1WyFPW50dcfh56bnut0cMV3Rey6r4ice7NF3/xghA0bP5i/kg==, tarball: https://github.com/getnothing/icons/releases/download/v0.1.1/getnothing-icons-0.1.1.tgz}
+    version: 0.1.1
+    peerDependencies:
+      react: ^19.0.0
 
   '@iconify/types@2.0.0':
     resolution: {integrity: sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg==}
@@ -4621,6 +4630,10 @@ snapshots:
   '@fontsource-variable/schibsted-grotesk@5.3.1': {}
 
   '@fontsource-variable/space-grotesk@5.3.1': {}
+
+  '@getnothing/icons@https://github.com/getnothing/icons/releases/download/v0.1.1/getnothing-icons-0.1.1.tgz(react@19.3.1)':
+    dependencies:
+      react: 19.3.1
 
   '@iconify/types@2.0.0': {}
 

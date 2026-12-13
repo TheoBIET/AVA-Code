@@ -1,4 +1,4 @@
-import { Check, Copy, Plus, RefreshCw, SquareKanban } from 'lucide-react';
+import { ArrowsClockwiseIcon, CheckIcon, CopyIcon, KanbanIcon, PlusIcon } from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import { AGENT_NAMES, api } from '@/lib/api';
@@ -66,7 +66,7 @@ export function BoardsMcpCard() {
       <div className="flex flex-col gap-5 p-6">
         <div className="flex items-start gap-4">
           <span className="grid size-12 shrink-0 place-items-center rounded-[14px] bg-accent text-white shadow-[0_4px_14px_-4px] shadow-accent/60">
-            <SquareKanban className="size-6" strokeWidth={1.75} />
+            <KanbanIcon className="size-6" variant="regular" />
           </span>
           <div className="flex min-w-0 flex-col gap-1">
             <p className="text-xs font-medium text-accent-text">Built into AVA</p>
@@ -110,7 +110,7 @@ export function BoardsMcpCard() {
                   </span>
                 </span>
                 {added ? (
-                  <Check className="size-4 shrink-0 text-success" aria-hidden />
+                  <CheckIcon className="size-4 shrink-0 text-success" aria-hidden />
                 ) : (
                   <button
                     type="button"
@@ -118,7 +118,11 @@ export function BoardsMcpCard() {
                     onClick={() => void add(agent)}
                     className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[13px] font-medium text-white transition-opacity duration-100 hover:opacity-90 disabled:opacity-50"
                   >
-                    {state === 'outdated' ? <RefreshCw className="size-3.5" /> : <Plus className="size-3.5" />}
+                    {state === 'outdated' ? (
+                      <ArrowsClockwiseIcon className="size-3.5" />
+                    ) : (
+                      <PlusIcon className="size-3.5" />
+                    )}
                     {state === 'outdated' ? 'Update' : 'Add'}
                   </button>
                 )}
@@ -136,7 +140,7 @@ export function BoardsMcpCard() {
             onClick={() => copy('url', url)}
             className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
           >
-            {copied === 'url' ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
+            {copied === 'url' ? <CheckIcon className="size-3.5 text-success" /> : <CopyIcon className="size-3.5" />}
           </button>
           <span>with the header</span>
           {/* The token stays off the screen: copied, not shown. */}
@@ -147,7 +151,7 @@ export function BoardsMcpCard() {
             onClick={() => copy('header', header)}
             className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
           >
-            {copied === 'header' ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
+            {copied === 'header' ? <CheckIcon className="size-3.5 text-success" /> : <CopyIcon className="size-3.5" />}
           </button>
         </div>
       </div>

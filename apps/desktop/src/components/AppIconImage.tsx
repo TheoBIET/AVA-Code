@@ -1,4 +1,4 @@
-import { Check, X } from 'lucide-react';
+import { CheckIcon, XIcon } from '@getnothing/icons';
 import type { ReactNode } from 'react';
 
 import { useAppearance } from '@/lib/appearance';
@@ -106,7 +106,7 @@ export function IconChoice({
           {children}
           {selected && (
             <span className="absolute -right-1 -bottom-1 flex size-5 items-center justify-center rounded-full bg-accent text-on-accent ring-2 ring-panel">
-              <Check className="size-3" strokeWidth={3} />
+              <CheckIcon className="size-3" variant="bold" />
             </span>
           )}
         </span>
@@ -123,7 +123,7 @@ export function IconChoice({
           onClick={onRemove}
           className="absolute -top-1.5 right-0.5 hidden size-5 items-center justify-center rounded-full border border-border bg-panel text-muted group-hover:flex hover:text-foreground focus-visible:flex"
         >
-          <X className="size-3" />
+          <XIcon className="size-3" />
         </button>
       )}
     </div>

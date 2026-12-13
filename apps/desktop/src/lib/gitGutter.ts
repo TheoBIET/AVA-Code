@@ -228,15 +228,14 @@ function peekedChange(state: EditorState): { change: LineChange; index: number; 
 }
 
 const SVG = 'http://www.w3.org/2000/svg';
-/** A Lucide icon drawn by hand: widgets are plain DOM. */
+/**
+ * A `@getnothing/icons` icon drawn by hand, in AVA's style (bold, `ICON_DEFAULTS`): widgets are plain DOM. Its paths
+ * are Phosphor's, on a 256 grid.
+ */
 function icon(paths: string[]): SVGSVGElement {
   const svg = document.createElementNS(SVG, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('viewBox', '0 0 256 256');
+  svg.setAttribute('fill', 'currentColor');
   svg.setAttribute('aria-hidden', 'true');
   for (const d of paths) {
     const path = document.createElementNS(SVG, 'path');
@@ -246,11 +245,19 @@ function icon(paths: string[]): SVGSVGElement {
   return svg;
 }
 const ICONS = {
-  up: ['m18 15-6-6-6 6'],
-  down: ['m6 9 6 6 6-6'],
-  close: ['M18 6 6 18', 'm6 6 12 12'],
-  plus: ['M5 12h14', 'M12 5v14'],
-  undo: ['M9 14 4 9l5-5', 'M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11'],
+  up: [
+    'M216.49,168.49a12,12,0,0,1-17,0L128,97,56.49,168.49a12,12,0,0,1-17-17l80-80a12,12,0,0,1,17,0l80,80A12,12,0,0,1,216.49,168.49Z',
+  ],
+  down: ['M216.49,104.49l-80,80a12,12,0,0,1-17,0l-80-80a12,12,0,0,1,17-17L128,159l71.51-71.52a12,12,0,0,1,17,17Z'],
+  close: [
+    'M208.49,191.51a12,12,0,0,1-17,17L128,145,64.49,208.49a12,12,0,0,1-17-17L111,128,47.51,64.49a12,12,0,0,1,17-17L128,111l63.51-63.52a12,12,0,0,1,17,17L145,128Z',
+  ],
+  plus: [
+    'M228,128a12,12,0,0,1-12,12H140v76a12,12,0,0,1-24,0V140H40a12,12,0,0,1,0-24h76V40a12,12,0,0,1,24,0v76h76A12,12,0,0,1,228,128Z',
+  ],
+  undo: [
+    'M236,144a68.07,68.07,0,0,1-68,68H80a12,12,0,0,1,0-24h88a44,44,0,0,0,0-88H61l27.52,27.51a12,12,0,0,1-17,17l-48-48a12,12,0,0,1,0-17l48-48a12,12,0,1,1,17,17L61,76H168A68.08,68.08,0,0,1,236,144Z',
+  ],
 };
 
 const KIND_LABELS: Record<ChangeKind, string> = { added: 'Added', modified: 'Modified', deleted: 'Deleted' };

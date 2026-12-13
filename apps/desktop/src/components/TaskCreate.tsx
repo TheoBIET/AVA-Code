@@ -1,5 +1,13 @@
+import {
+  ArrowElbowDownRightIcon,
+  CaretRightIcon,
+  CheckIcon,
+  CubeIcon,
+  TShirtIcon,
+  UserPlusIcon,
+  XIcon,
+} from '@getnothing/icons';
 import type { Editor } from '@tiptap/react';
-import { Box, Check, ChevronRight, CornerDownRight, Shirt, UserPlus, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -129,11 +137,11 @@ export function TaskCreate({ project, actions, defaults, onOpen, onClose }: Prop
         <header className="flex h-10 shrink-0 items-center gap-1 pr-0.5 pl-3">
           <nav aria-label="Where" className="flex min-w-0 flex-1 items-center gap-1 text-[13px] text-muted">
             <span className="shrink-0">{project.name}</span>
-            <ChevronRight className="size-3.5 shrink-0 text-faint" />
+            <CaretRightIcon className="size-3.5 shrink-0 text-faint" />
             <span className="truncate font-medium text-foreground">New task</span>
           </nav>
           <IconButton label="Close" onClick={onClose}>
-            <X className="size-4" />
+            <XIcon className="size-4" />
           </IconButton>
         </header>
 
@@ -198,7 +206,7 @@ export function TaskCreate({ project, actions, defaults, onOpen, onClose }: Prop
               </PropertySelect>
             </Property>
             <Property label="Assignees">
-              <UserPlus className="size-3.5 shrink-0 text-muted" />
+              <UserPlusIcon className="size-3.5 shrink-0 text-muted" />
               <button
                 type="button"
                 aria-label="Assignees"
@@ -245,7 +253,7 @@ export function TaskCreate({ project, actions, defaults, onOpen, onClose }: Prop
               </PropertySelect>
             </Property>
             <Property label="Size">
-              <Shirt className="size-3.5 shrink-0 text-muted" />
+              <TShirtIcon className="size-3.5 shrink-0 text-muted" />
               <PropertySelect
                 label="Size"
                 value={size ?? ''}
@@ -261,7 +269,7 @@ export function TaskCreate({ project, actions, defaults, onOpen, onClose }: Prop
               </PropertySelect>
             </Property>
             <Property label="Parent">
-              <CornerDownRight className="size-3.5 shrink-0 text-muted" />
+              <ArrowElbowDownRightIcon className="size-3.5 shrink-0 text-muted" />
               <button
                 type="button"
                 aria-label="Parent task"
@@ -275,7 +283,7 @@ export function TaskCreate({ project, actions, defaults, onOpen, onClose }: Prop
               <TagsField tags={tags} known={tagsOf(project.tasks)} onSave={setTags} />
             </Property>
             <Property label="Service">
-              <Box className="size-3.5 shrink-0 text-muted" />
+              <CubeIcon className="size-3.5 shrink-0 text-muted" />
               <button
                 type="button"
                 aria-label="Service"
@@ -315,7 +323,7 @@ export function TaskCreate({ project, actions, defaults, onOpen, onClose }: Prop
           <span role="status" aria-live="polite" className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
             {made && (
               <>
-                <Check className="size-3.5 shrink-0 text-success" />
+                <CheckIcon className="size-3.5 shrink-0 text-success" />
                 <span className="shrink-0 text-muted">Created</span>
                 <button
                   type="button"

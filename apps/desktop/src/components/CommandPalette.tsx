@@ -1,19 +1,19 @@
 import {
-  Braces,
-  CircleDashed,
-  CornerDownLeft,
-  type LucideIcon,
-  Search,
-  SquareCheck,
-  SquareSlash,
-  Users,
-  X,
-} from 'lucide-react';
+  ArrowElbowDownLeftIcon,
+  BracketsCurlyIcon,
+  CheckSquareIcon,
+  CircleDashedIcon,
+  MagnifyingGlassIcon,
+  UsersIcon,
+  XIcon,
+} from '@getnothing/icons';
+import { SquareSlash } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Project, api } from '@/lib/api';
 import { COMMANDS, commandShortcut, runCommand, shortcutLabel, VIEW_SLOTS } from '@/lib/commands';
 import { baseName } from '@/lib/format';
+import type { IconComponent } from '@/lib/icons';
 import { openAbsolute } from '@/lib/lsp';
 import { recentFiles } from '@/lib/recent';
 import {
@@ -173,7 +173,7 @@ export function CommandPalette({
         group: 'symbols',
         label: `${'  '.repeat(symbol.depth)}${symbol.name}`.trimStart(),
         hint: `${symbol.kind}${symbol.detail ? ` · ${symbol.detail}` : ''} · line ${symbol.line}`,
-        icon: <TileIcon icon={Braces} />,
+        icon: <TileIcon icon={BracketsCurlyIcon} />,
         run: () => {
           if (view) revealSymbol(view, symbol);
         },
@@ -188,7 +188,7 @@ export function CommandPalette({
         group: 'workspace',
         label: symbol.name,
         hint: `${symbol.kind}${symbol.container ? ` · ${symbol.container}` : ''} · ${where}:${symbol.line}`,
-        icon: <TileIcon icon={Braces} />,
+        icon: <TileIcon icon={BracketsCurlyIcon} />,
         run: () => openAbsolute(symbol.path, symbol.line),
         weight: -index,
       });
@@ -201,7 +201,11 @@ export function CommandPalette({
           group: 'tasks',
           label: task.title,
           hint: project.name,
-          icon: isStarted(task.status) ? <TileIcon icon={CircleDashed} accent /> : <TileIcon icon={SquareCheck} />,
+          icon: isStarted(task.status) ? (
+            <TileIcon icon={CircleDashedIcon} accent />
+          ) : (
+            <TileIcon icon={CheckSquareIcon} />
+          ),
           run: () => onOpenTask(project.id),
           weight: isStarted(task.status) ? 1 : 0,
         });
@@ -291,7 +295,7 @@ export function CommandPalette({
       group: 'commands',
       label: 'Join shared project',
       hint: link,
-      icon: <TileIcon icon={Users} />,
+      icon: <TileIcon icon={UsersIcon} />,
       run: () => onJoinShared(link),
     };
     return [{ item: join, match: { score: Infinity, ranges: [], label: true } }, ...found];
@@ -340,7 +344,7 @@ export function CommandPalette({
         className="flex max-h-[70vh] w-[min(680px,92vw)] animate-enter flex-col overflow-hidden rounded-xl border border-border-strong bg-panel shadow-[0_24px_64px_rgb(0_0_0/0.45)]"
       >
         <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
-          <Search className="size-4 shrink-0 text-muted" />
+          <MagnifyingGlassIcon className="size-4 shrink-0 text-muted" />
           <input
             autoFocus
             role="combobox"
@@ -360,7 +364,7 @@ export function CommandPalette({
             onClick={onClose}
             className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
           >
-            <X className="size-4" />
+            <XIcon className="size-4" />
           </button>
         </div>
 
@@ -397,7 +401,7 @@ export function CommandPalette({
                       {item.group === 'commands' ? item.hint : highlight(item.hint, m.label ? [] : m.ranges)}
                     </span>
                   )}
-                  {i === active && <CornerDownLeft className="size-3.5 shrink-0 text-faint" />}
+                  {i === active && <ArrowElbowDownLeftIcon className="size-3.5 shrink-0 text-faint" />}
                 </div>
               </div>
             );
@@ -444,7 +448,7 @@ function isJoinLink(text: string): boolean {
   return /^https?:\/\/\S+\/join\/[^/\s]+\/?$/.test(text);
 }
 
-function TileIcon({ icon: Icon, accent = false }: { icon: LucideIcon; accent?: boolean }) {
+function TileIcon({ icon: Icon, accent = false }: { icon: IconComponent; accent?: boolean }) {
   return <Icon className={`size-4 ${accent ? 'text-accent' : 'text-muted'}`} />;
 }
 

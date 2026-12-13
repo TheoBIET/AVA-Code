@@ -1,4 +1,4 @@
-import { Mic } from 'lucide-react';
+import { MicrophoneIcon } from '@getnothing/icons';
 import { useEffect } from 'react';
 
 import { useDictation } from '@/lib/dictation';
@@ -29,7 +29,7 @@ export function DictationIndicator() {
       )}
       {dictation.phase === 'transcribing' && (
         <>
-          <Mic className="size-3.5 animate-pulse text-accent" aria-hidden />
+          <MicrophoneIcon className="size-3.5 animate-pulse text-accent" aria-hidden />
           Transcribing on this {MACHINE}…
         </>
       )}

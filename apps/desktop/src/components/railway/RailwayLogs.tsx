@@ -1,5 +1,5 @@
+import { ArrowLeftIcon, ArrowLineDownIcon, MagnifyingGlassIcon, RobotIcon } from '@getnothing/icons';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowDownToLine, ArrowLeft, Bot, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { type RailwayDeployment, type RailwayLogKind, type RailwayLogLine, api, errorMessage } from '@/lib/api';
@@ -146,7 +146,7 @@ export function RailwayLogs({
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-2 px-3 pt-3 pb-2">
         <IconButton label="Back to the deployments" size="sm" onClick={onBack}>
-          <ArrowLeft />
+          <ArrowLeftIcon />
         </IconButton>
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-2">
@@ -174,7 +174,7 @@ export function RailwayLogs({
           onChange={setKind}
         />
         <div className="relative min-w-0 flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint" />
+          <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint" />
           <Input
             aria-label="Search the logs"
             placeholder="Search"
@@ -189,7 +189,7 @@ export function RailwayLogs({
           disabled={!lines?.length}
           title="Copies the service, the commit and the end of these logs, to paste to Claude Code or Codex"
         >
-          <Bot />
+          <RobotIcon />
           Copy for an agent
         </Button>
       </div>
@@ -210,7 +210,7 @@ export function RailwayLogs({
             onClick={() => setStuck(true)}
             className={`flex items-center gap-1 text-muted hover:text-foreground ${live ? '' : 'ml-auto'}`}
           >
-            <ArrowDownToLine className="size-3" /> To the end
+            <ArrowLineDownIcon className="size-3" /> To the end
           </button>
         )}
       </div>

@@ -1,8 +1,9 @@
-import type { LucideIcon } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 
+import type { IconComponent } from '@/lib/icons';
+
 /** `disabled`: shown, but not yet open (what it shows is still starting). */
-export type TabOption<T extends string> = { id: T; label: string; icon?: LucideIcon; disabled?: boolean };
+export type TabOption<T extends string> = { id: T; label: string; icon?: IconComponent; disabled?: boolean };
 
 /**
  * A segmented row of tabs whose highlight slides from the old tab to the new one, a beat behind the click, as

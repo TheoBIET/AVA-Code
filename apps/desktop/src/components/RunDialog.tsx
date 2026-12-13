@@ -1,4 +1,4 @@
-import { CircleStop, TriangleAlert, Wrench } from 'lucide-react';
+import { StopCircleIcon, WarningIcon, WrenchIcon } from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import { AGENT_NAMES, api, errorMessage, type Project, type Run, type RunEntry } from '@/lib/api';
@@ -92,14 +92,14 @@ export function RunDialog({ run, project, onClose }: { run: Run; project: Projec
               variant="danger"
               onClick={() => void optimistic({ call: () => api.cancelRun(run.id), error: 'Couldn’t cancel the run' })}
             >
-              <CircleStop /> Cancel
+              <StopCircleIcon /> Cancel
             </Button>
           )}
         </header>
         <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 pb-5">
           {run.error && (
             <p className="flex items-start gap-2 rounded-plate bg-danger/8 px-3 py-2 text-danger">
-              <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+              <WarningIcon className="mt-0.5 size-3.5 shrink-0" />
               {run.error}
             </p>
           )}
@@ -153,7 +153,7 @@ function EntryView({ entry }: { entry: RunEntry }) {
     case 'tool':
       return (
         <p className="flex min-w-0 items-center gap-2 text-xs text-muted">
-          <Wrench className="size-3 shrink-0 text-faint" />
+          <WrenchIcon className="size-3 shrink-0 text-faint" />
           <span className="shrink-0 font-medium text-foreground">{entry.title}</span>
           <span className="truncate font-mono text-[11.5px]">{entry.text}</span>
         </p>

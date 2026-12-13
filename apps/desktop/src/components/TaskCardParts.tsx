@@ -1,4 +1,4 @@
-import { Check, Gauge, SlidersHorizontal } from 'lucide-react';
+import { CheckIcon, GaugeIcon, SlidersHorizontalIcon } from '@getnothing/icons';
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -219,7 +219,7 @@ export function AgentLine({ agents, projectId }: { agents: TaskAgent[]; projectI
         title={hit.message}
         className="-mx-3 mt-0.5 -mb-[11px] flex min-w-0 items-center gap-2 rounded-b-plate bg-warning/10 py-1.5 pr-1.5 pl-3 text-xs text-warning shadow-[0_-1px_0_var(--color-border)]"
       >
-        <Gauge className="size-4 shrink-0" />
+        <GaugeIcon className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate" title={limitLabel(hit)}>
           Limit hit
         </span>
@@ -320,7 +320,7 @@ export function CardFieldsButton({
         title="Card fields"
         className="flex h-7 press items-center gap-1.5 rounded-control px-2 text-[13px] font-medium text-muted hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground"
       >
-        <SlidersHorizontal className="size-4 shrink-0" />
+        <SlidersHorizontalIcon className="size-4 shrink-0" />
         <span className="max-[1280px]:hidden">Display</span>
       </button>
       {open && (
@@ -344,7 +344,7 @@ export function CardFieldsButton({
                 <span
                   className={`grid size-4 shrink-0 place-items-center rounded-[4px] border ${on ? 'border-accent bg-accent text-on-accent' : 'border-border-strong'}`}
                 >
-                  {on && <Check className="size-3" strokeWidth={3} />}
+                  {on && <CheckIcon className="size-3" variant="bold" />}
                 </span>
                 {field.label}
               </button>

@@ -1,24 +1,24 @@
 import {
-  Check,
-  ChevronRight,
-  Copy,
-  FileText,
-  Globe,
-  ListTodo,
-  Loader2,
-  type LucideIcon,
-  Search,
-  SquareKanban,
-  SquarePen,
-  SquareTerminal,
-  Users,
-  Wrench,
-  X,
-} from 'lucide-react';
+  CaretRightIcon,
+  CheckIcon,
+  CircleNotchIcon,
+  CopyIcon,
+  FileTextIcon,
+  GlobeIcon,
+  KanbanIcon,
+  ListChecksIcon,
+  MagnifyingGlassIcon,
+  NotePencilIcon,
+  TerminalWindowIcon,
+  UsersIcon,
+  WrenchIcon,
+  XIcon,
+} from '@getnothing/icons';
 import { useEffect, useRef, useState } from 'react';
 
 import type { ChatRow } from '@/lib/chatRows';
 import { baseName } from '@/lib/format';
+import type { IconComponent } from '@/lib/icons';
 
 import { FileIcon } from '../FileExplorer';
 import { MarkdownPreview } from '../MarkdownPreview';
@@ -50,9 +50,9 @@ export function grouped(rows: ChatRow[]): Group[] {
 }
 
 export function StatusIcon({ status }: { status: ToolRow['status'] }) {
-  if (status === 'running') return <Loader2 className="size-3.5 shrink-0 animate-spin text-muted" />;
-  if (status === 'failed') return <X className="size-3.5 shrink-0 text-danger" />;
-  return <Check className="size-3.5 shrink-0 text-success" />;
+  if (status === 'running') return <CircleNotchIcon className="size-3.5 shrink-0 animate-spin text-muted" />;
+  if (status === 'failed') return <XIcon className="size-3.5 shrink-0 text-danger" />;
+  return <CheckIcon className="size-3.5 shrink-0 text-success" />;
 }
 
 /** `0.4s`, `12s`, `2m 05s`. */
@@ -68,42 +68,48 @@ function clock(at: number) {
 }
 
 /** What a tool does, for its icon and the sentence a run of calls folds into. */
-type ToolKind = { id: string; icon: LucideIcon; verb: string; one: string; many: string };
+type ToolKind = { id: string; icon: IconComponent; verb: string; one: string; many: string };
 
 const KINDS: { test: RegExp; kind: ToolKind }[] = [
   {
     test: /^(read|view|cat|read_file)$/i,
-    kind: { id: 'read', icon: FileText, verb: 'Read', one: 'read', many: 'files' },
+    kind: { id: 'read', icon: FileTextIcon, verb: 'Read', one: 'read', many: 'files' },
   },
   {
     test: /edit|write|patch|notebook/i,
-    kind: { id: 'edit', icon: SquarePen, verb: 'Edit', one: 'edited', many: 'files' },
+    kind: { id: 'edit', icon: NotePencilIcon, verb: 'Edit', one: 'edited', many: 'files' },
   },
   {
     test: /^(bash|shell|exec|exec_command|local_shell|run|terminal)$/i,
-    kind: { id: 'run', icon: SquareTerminal, verb: 'Ran', one: 'ran', many: 'commands' },
+    kind: { id: 'run', icon: TerminalWindowIcon, verb: 'Ran', one: 'ran', many: 'commands' },
   },
   {
     test: /^(grep|glob|ls|search|find|file_search|search_files)$/i,
-    kind: { id: 'search', icon: Search, verb: 'Search', one: 'searched', many: 'searches' },
+    kind: { id: 'search', icon: MagnifyingGlassIcon, verb: 'Search', one: 'searched', many: 'searches' },
   },
-  { test: /^web/i, kind: { id: 'web', icon: Globe, verb: 'Web', one: 'looked up', many: 'pages' } },
-  { test: /todo|plan/i, kind: { id: 'plan', icon: ListTodo, verb: 'Plan', one: 'updated', many: 'plans' } },
+  { test: /^web/i, kind: { id: 'web', icon: GlobeIcon, verb: 'Web', one: 'looked up', many: 'pages' } },
+  { test: /todo|plan/i, kind: { id: 'plan', icon: ListChecksIcon, verb: 'Plan', one: 'updated', many: 'plans' } },
   // The boards' reading tools (list_tasks, get_messages…) change nothing.
   {
     test: /boards_(list|get)_/i,
-    kind: { id: 'boardRead', icon: SquareKanban, verb: 'Board', one: 'looked at', many: 'boards' },
+    kind: { id: 'boardRead', icon: KanbanIcon, verb: 'Board', one: 'looked at', many: 'boards' },
   },
   {
     test: /board|task_|tasks/i,
-    kind: { id: 'board', icon: SquareKanban, verb: 'Board', one: 'updated', many: 'tasks' },
+    kind: { id: 'board', icon: KanbanIcon, verb: 'Board', one: 'updated', many: 'tasks' },
   },
-  { test: /^(task|agent)$/i, kind: { id: 'agent', icon: Users, verb: 'Agent', one: 'started', many: 'agents' } },
+  { test: /^(task|agent)$/i, kind: { id: 'agent', icon: UsersIcon, verb: 'Agent', one: 'started', many: 'agents' } },
 ];
 
 export function toolKind(name: string): ToolKind {
   return (
-    KINDS.find((k) => k.test.test(name))?.kind ?? { id: name, icon: Wrench, verb: name, one: 'called', many: 'tools' }
+    KINDS.find((k) => k.test.test(name))?.kind ?? {
+      id: name,
+      icon: WrenchIcon,
+      verb: name,
+      one: 'called',
+      many: 'tools',
+    }
   );
 }
 
@@ -159,12 +165,12 @@ export function Tools({ tools, focus }: { tools: ToolRow[]; focus: Focus }) {
         onClick={() => setOpen(!open)}
         className="inline-flex max-w-full min-w-0 cursor-default items-center gap-1.5 rounded-[7px] py-[3px] pr-2 pl-1 text-left text-[12.5px] text-muted transition-colors duration-100 hover:bg-hover hover:text-foreground"
       >
-        <ChevronRight
+        <CaretRightIcon
           className={`size-3.5 shrink-0 text-faint transition-transform duration-150 ${open ? 'rotate-90' : ''}`}
         />
         <span className="truncate">{toolSentence(tools)}</span>
-        {running && <Loader2 className="size-3.5 shrink-0 animate-spin" />}
-        {failed && !running && <X className="size-3.5 shrink-0 text-danger" aria-label="A call failed" />}
+        {running && <CircleNotchIcon className="size-3.5 shrink-0 animate-spin" />}
+        {failed && !running && <XIcon className="size-3.5 shrink-0 text-danger" title="A call failed" />}
       </button>
       {open && (
         <div className="mt-1 ml-[11px] flex w-[calc(100%-11px)] flex-col border-l border-border pl-2">
@@ -253,7 +259,7 @@ function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) 
         setCopied(true);
       }}
     >
-      {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+      {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
     </IconButton>
   );
 }
@@ -269,7 +275,7 @@ function Thinking({ text }: { text: string }) {
         onClick={() => setOpen(!open)}
         className="inline-flex cursor-default items-center gap-1.5 rounded-[7px] py-[3px] pr-2 pl-1 text-[12.5px] text-muted hover:bg-hover hover:text-foreground"
       >
-        <ChevronRight
+        <CaretRightIcon
           className={`size-3.5 shrink-0 text-faint transition-transform duration-150 ${open ? 'rotate-90' : ''}`}
         />
         <span>Thought</span>
@@ -417,7 +423,7 @@ export function Row({
         </div>
       ) : (
         <p className="flex items-center gap-2 pl-1 text-[12.5px] text-muted">
-          {row.answer ? <Check className="size-3.5 text-success" /> : <X className="size-3.5 text-danger" />}
+          {row.answer ? <CheckIcon className="size-3.5 text-success" /> : <XIcon className="size-3.5 text-danger" />}
           <span>{row.answer ? 'Allowed' : 'Denied'}</span>
           <span className="shrink-0 font-medium text-foreground">{row.tool}</span>
           <span className="min-w-0 truncate font-mono text-[12px]">{row.summary}</span>

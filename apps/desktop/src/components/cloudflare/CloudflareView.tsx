@@ -1,4 +1,11 @@
-import { Boxes, Database, ExternalLink, Globe, LayoutGrid, Network } from 'lucide-react';
+import {
+  ArrowSquareOutIcon,
+  DatabaseIcon,
+  GlobeIcon,
+  PackageIcon,
+  SquaresFourIcon,
+  TreeStructureIcon,
+} from '@getnothing/icons';
 import { useState } from 'react';
 
 import { type Project, api } from '@/lib/api';
@@ -26,10 +33,10 @@ import { R2Section } from './R2';
 type Section = 'overview' | 'dns' | 'r2' | 'workers';
 
 const SECTIONS: TabOption<Section>[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutGrid },
-  { id: 'dns', label: 'DNS', icon: Network },
-  { id: 'r2', label: 'R2', icon: Database },
-  { id: 'workers', label: 'Workers & Pages', icon: Boxes },
+  { id: 'overview', label: 'Overview', icon: SquaresFourIcon },
+  { id: 'dns', label: 'DNS', icon: TreeStructureIcon },
+  { id: 'r2', label: 'R2', icon: DatabaseIcon },
+  { id: 'workers', label: 'Workers & Pages', icon: PackageIcon },
 ];
 const SECTION_KEY = 'ava.cloudflare.section';
 
@@ -81,7 +88,7 @@ function Connect() {
         <>
           <Button onClick={() => openExternal('https://dash.cloudflare.com/profile/api-tokens')}>
             Create a token
-            <ExternalLink />
+            <ArrowSquareOutIcon />
           </Button>
           <Button variant="primary" onClick={() => window.dispatchEvent(new Event(OPEN_PROJECT_INTEGRATIONS))}>
             Add it in Integrations
@@ -158,7 +165,7 @@ function Zones({ project }: { project: Project }) {
             label="Open in Cloudflare"
             onClick={() => openExternal(`https://dash.cloudflare.com/${zone.accountId}/${zone.name}`)}
           >
-            <ExternalLink />
+            <ArrowSquareOutIcon />
           </IconButton>
         </div>
       </header>
@@ -189,7 +196,7 @@ function PickZone({
         list.zones.length === 0 ? (
           <Button onClick={() => openExternal('https://dash.cloudflare.com/?to=/:account/add-site')}>
             Add a site on Cloudflare
-            <ExternalLink />
+            <ArrowSquareOutIcon />
           </Button>
         ) : undefined
       }
@@ -205,7 +212,7 @@ function PickZone({
         <div className={`${PLATE_ROWS} mt-3 text-left`}>
           {list.zones.map((z: CloudflareZone) => (
             <div key={z.id} className={ROW}>
-              <Globe className="size-4 shrink-0 text-faint" />
+              <GlobeIcon className="size-4 shrink-0 text-faint" />
               <span className="min-w-0 flex-1 truncate font-medium text-foreground">{z.name}</span>
               <span className="text-xs text-faint">{z.plan}</span>
               <Button onClick={() => onPick(z.id)}>Use</Button>

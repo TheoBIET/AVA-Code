@@ -1,4 +1,4 @@
-import { Pencil, RotateCcw, Sparkles } from 'lucide-react';
+import { ArrowCounterClockwiseIcon, PencilSimpleIcon, SparkleIcon } from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import {
@@ -166,7 +166,7 @@ export function HomeDashboard({
             <span className="num">{today.format(new Date())}</span>
             {layout.origin === 'agent' && (
               <span className="flex items-center gap-1 text-muted" title="Your agent arranged this morning’s Home">
-                <Sparkles className="size-3.5 text-accent-text" /> Arranged by your agent
+                <SparkleIcon className="size-3.5 text-accent-text" /> Arranged by your agent
               </span>
             )}
             {!editing && (
@@ -176,7 +176,7 @@ export function HomeDashboard({
                 onClick={startEditing}
                 title={keyLabel('Customize Home (⌘E)')}
               >
-                <Pencil /> Customize
+                <PencilSimpleIcon /> Customize
               </Button>
             )}
           </div>
@@ -238,7 +238,7 @@ export function HomeDashboard({
           onDone={finish}
         >
           <Button variant="ghost" onClick={() => void reset()}>
-            <RotateCcw /> Reset
+            <ArrowCounterClockwiseIcon /> Reset
           </Button>
         </EditBar>
       )}

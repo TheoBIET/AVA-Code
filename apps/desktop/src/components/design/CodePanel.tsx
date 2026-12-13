@@ -1,4 +1,4 @@
-import { Check, Copy } from 'lucide-react';
+import { CheckIcon, CopyIcon } from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import { api } from '@/lib/api';
@@ -66,7 +66,7 @@ export function CodePanel({
             });
           }}
         >
-          {copied ? <Check /> : <Copy />}
+          {copied ? <CheckIcon /> : <CopyIcon />}
           {copied ? 'Copied' : 'Copy'}
         </Button>
       </div>

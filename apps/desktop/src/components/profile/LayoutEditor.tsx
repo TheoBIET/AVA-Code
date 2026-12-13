@@ -1,4 +1,4 @@
-import { Check, Plus, Undo2 } from 'lucide-react';
+import { ArrowUUpLeftIcon, CheckIcon, PlusIcon } from '@getnothing/icons';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 import { keyLabel } from '@/lib/platform';
@@ -181,7 +181,7 @@ export function EditBar({
             Removed <b className="font-medium">{removed.label}</b>
           </span>
           <Button variant="ghost" onClick={onUndo}>
-            <Undo2 /> Undo
+            <ArrowUUpLeftIcon /> Undo
           </Button>
         </div>
       )}
@@ -191,15 +191,15 @@ export function EditBar({
         className="pointer-events-auto flex animate-sheet items-center gap-1 rounded-2xl border border-border-strong bg-panel p-1.5 shadow-[0_12px_40px_rgb(0_0_0/0.22)]"
       >
         <Button onClick={onAdd}>
-          <Plus /> Add widget
+          <PlusIcon /> Add widget
         </Button>
         {children}
         <span className="mx-1 h-4 w-px bg-border" />
         <IconButton label={keyLabel('Undo (⌘Z)')} onClick={onUndo} disabled={!canUndo}>
-          <Undo2 className="size-4" />
+          <ArrowUUpLeftIcon className="size-4" />
         </IconButton>
         <Button variant="primary" onClick={onDone} title={keyLabel('Done arranging (⌘E)')}>
-          <Check /> Done
+          <CheckIcon /> Done
         </Button>
       </div>
     </div>

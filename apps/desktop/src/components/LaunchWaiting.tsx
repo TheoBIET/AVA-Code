@@ -1,4 +1,4 @@
-import { Hourglass } from 'lucide-react';
+import { HourglassIcon } from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import { formatDuration } from '@/lib/format';
@@ -22,7 +22,7 @@ export function LaunchWaiting({ wait }: { wait: LaunchWait }) {
     <div className="absolute inset-0 z-20 grid place-items-center bg-panel p-6" role="status">
       <div className="flex max-w-sm animate-enter flex-col items-center gap-3 text-center">
         <span className="grid size-9 place-items-center rounded-full bg-warning/12 text-warning">
-          <Hourglass className="size-4" />
+          <HourglassIcon className="size-4" />
         </span>
         <div className="flex flex-col gap-1">
           <p className="font-medium">Waiting for resources</p>

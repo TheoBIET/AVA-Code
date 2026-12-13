@@ -1,6 +1,6 @@
 import { getChunks, getOriginalDoc } from '@codemirror/merge';
 import type { EditorView } from '@codemirror/view';
-import { Check, GitCompare, GitMerge, Minus, Plus } from 'lucide-react';
+import { CheckIcon, GitDiffIcon, GitMergeIcon, MinusIcon, PlusIcon } from '@getnothing/icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type LineChange, type MergeSides, api } from '@/lib/api';
@@ -129,7 +129,7 @@ export function ChangesBody({
   return (
     <>
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 text-[13px]">
-        <GitCompare className="size-4 shrink-0 text-muted" />
+        <GitDiffIcon className="size-4 shrink-0 text-muted" />
         <span className="min-w-0 truncate" title={`${file}${note}`}>
           <span className="font-medium">{file}</span>
           <span className="text-muted">{note}</span>
@@ -142,7 +142,7 @@ export function ChangesBody({
               title={staged ? 'Take the selected lines out of the index' : 'Stage only the selected lines'}
               onClick={applySelection}
             >
-              {staged ? <Minus /> : <Plus />}
+              {staged ? <MinusIcon /> : <PlusIcon />}
               {staged ? 'Unstage selected lines' : 'Stage selected lines'}
             </Button>
           )}
@@ -339,7 +339,7 @@ export function MergeBody({
   return (
     <>
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 text-[13px]">
-        <GitMerge className="size-4 shrink-0 text-muted" />
+        <GitMergeIcon className="size-4 shrink-0 text-muted" />
         <span className="min-w-0 truncate">
           <span className="font-medium">{file}</span>
           <span className="text-muted">
@@ -371,7 +371,7 @@ export function MergeBody({
             title={left > 0 ? 'Conflict markers are still in the file' : 'Save and stage the file'}
             onClick={() => void markResolved()}
           >
-            <Check />
+            <CheckIcon />
             Mark resolved
           </Button>
         </div>

@@ -1,5 +1,5 @@
+import { SignInIcon, TerminalWindowIcon, TrashIcon } from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { LogIn, SquareTerminal, Trash2 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 
 import { AGENT_NAMES, type Agent, type AgentAccount, type QuotaWindow, hasAccounts, tracksUsage } from '@/lib/api';
@@ -117,7 +117,7 @@ function AccountRow({ account, agents, tracking }: { account: AgentAccount; agen
       <div className="flex shrink-0 items-center gap-1">
         {account.signedIn ? (
           <IconButton label="Open in Terminal" onClick={() => void agents.open(account.id)}>
-            <SquareTerminal className="size-4" />
+            <TerminalWindowIcon className="size-4" />
           </IconButton>
         ) : (
           <Button variant="primary" onClick={() => void agents.signIn(account.id)}>
@@ -126,7 +126,7 @@ function AccountRow({ account, agents, tracking }: { account: AgentAccount; agen
         )}
         {account.signedIn && (
           <IconButton label="Sign in again" onClick={() => void agents.signIn(account.id)}>
-            <LogIn className="size-4" />
+            <SignInIcon className="size-4" />
           </IconButton>
         )}
         {!account.isDefault &&
@@ -141,7 +141,7 @@ function AccountRow({ account, agents, tracking }: { account: AgentAccount; agen
             </Button>
           ) : (
             <IconButton label="Remove account" onClick={() => setConfirmRemove(true)}>
-              <Trash2 className="size-4" />
+              <TrashIcon className="size-4" />
             </IconButton>
           ))}
       </div>

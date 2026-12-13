@@ -1,4 +1,4 @@
-import { Search } from 'lucide-react';
+import { MagnifyingGlassIcon } from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import { type VaultHit, type VaultNote, api } from '@/lib/api';
@@ -63,7 +63,7 @@ export function VaultSwitcher({
         className="flex max-h-[60vh] w-full max-w-lg animate-pop flex-col overflow-hidden rounded-xl border border-border-strong bg-panel shadow-[0_16px_48px_rgb(0_0_0/0.3)]"
       >
         <label className="flex items-center gap-2 border-b border-border px-3 py-2.5">
-          <Search className="size-4 shrink-0 text-faint" />
+          <MagnifyingGlassIcon className="size-4 shrink-0 text-faint" />
           <input
             autoFocus
             value={query}

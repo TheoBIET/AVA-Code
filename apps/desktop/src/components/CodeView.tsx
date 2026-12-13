@@ -1,29 +1,29 @@
 import { getChunks, getOriginalDoc, goToNextChunk, goToPreviousChunk } from '@codemirror/merge';
 import { Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
-import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import {
-  Code2,
-  Columns2,
-  Eye,
-  FileSearch,
-  GitCompare,
-  GitMerge,
-  Globe,
-  MessagesSquare,
-  Smartphone,
-  LayoutGrid,
-  Plus,
-  Rows2,
-  Search,
-  Sparkles,
-  SquareTerminal,
-  X,
-  Pin,
-  PinOff,
-  Loader2,
-  Puzzle,
-} from 'lucide-react';
+  ChatsIcon,
+  CircleNotchIcon,
+  CodeIcon,
+  SquareSplitHorizontalIcon,
+  DeviceMobileIcon,
+  EyeIcon,
+  FileMagnifyingGlassIcon,
+  GitDiffIcon,
+  GitMergeIcon,
+  GlobeIcon,
+  MagnifyingGlassIcon,
+  PlusIcon,
+  PushPinIcon,
+  PushPinSlashIcon,
+  PuzzlePieceIcon,
+  SquareSplitVerticalIcon,
+  SparkleIcon,
+  SquaresFourIcon,
+  TerminalWindowIcon,
+  XIcon,
+} from '@getnothing/icons';
+import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import {
   type CSSProperties,
   type DragEvent,
@@ -648,17 +648,19 @@ export function CodeView({
     return [
       {
         label: 'New terminal',
-        icon: SquareTerminal,
+        icon: TerminalWindowIcon,
         shortcut: commandShortcut('newTerminal'),
         onSelect: () => editor.openTerminal(),
       },
       {
         label: 'New browser tab',
-        icon: Globe,
+        icon: GlobeIcon,
         shortcut: commandShortcut('newBrowser'),
         onSelect: () => editor.openBrowser(browserHomePage(), 'New tab'),
       },
-      ...(hasSimulators ? [{ label: 'New simulator', icon: Smartphone, onSelect: () => editor.openSimulator() }] : []),
+      ...(hasSimulators
+        ? [{ label: 'New simulator', icon: DeviceMobileIcon, onSelect: () => editor.openSimulator() }]
+        : []),
       ...(installedAgents.length > 0 ? ['separator' as const] : []),
       ...installedAgents.map((kind) => ({
         label: AGENT_NAMES[kind],
@@ -679,21 +681,21 @@ export function CodeView({
     openMenu(event, [
       {
         label: 'Split right',
-        icon: Columns2,
+        icon: SquareSplitHorizontalIcon,
         shortcut: commandShortcut('splitRight'),
         disabled: full,
         onSelect: () => editor.split('columns'),
       },
       {
         label: 'Split down',
-        icon: Rows2,
+        icon: SquareSplitVerticalIcon,
         shortcut: commandShortcut('splitDown'),
         disabled: full,
         onSelect: () => editor.split('rows'),
       },
-      { label: 'Grid of four', icon: LayoutGrid, disabled: full, onSelect: () => editor.split('grid') },
+      { label: 'Grid of four', icon: SquaresFourIcon, disabled: full, onSelect: () => editor.split('grid') },
       ...(editor.groups.length > 1
-        ? ['separator' as const, { label: 'Close this group', icon: X, onSelect: () => void closeGroup(at) }]
+        ? ['separator' as const, { label: 'Close this group', icon: XIcon, onSelect: () => void closeGroup(at) }]
         : []),
     ]);
   }
@@ -733,7 +735,7 @@ export function CodeView({
         ? [
             {
               label: 'Open to the side',
-              icon: Columns2,
+              icon: SquareSplitHorizontalIcon,
               onSelect: () => {
                 editor.activate(at, path);
                 editor.split('columns');
@@ -752,7 +754,7 @@ export function CodeView({
     ];
     const pinning = {
       label: tab?.pinned ? 'Unpin' : 'Pin',
-      icon: tab?.pinned ? PinOff : Pin,
+      icon: tab?.pinned ? PushPinSlashIcon : PushPinIcon,
       onSelect: () => editor.togglePinned(path),
     };
     if (tab && !isFilePath(path)) {
@@ -761,7 +763,7 @@ export function CodeView({
           ? [
               {
                 label: tab.kind === 'chat' ? 'Open as terminal' : 'Open as chat',
-                icon: tab.kind === 'chat' ? SquareTerminal : MessagesSquare,
+                icon: tab.kind === 'chat' ? TerminalWindowIcon : ChatsIcon,
                 disabled: !tab.conversation && !(tab.agent === 'codex' && tab.started),
                 hint:
                   !tab.conversation && !(tab.agent === 'codex' && tab.started)
@@ -1629,7 +1631,7 @@ function GroupStrip({
                     }}
                     className="grid size-5 shrink-0 place-items-center rounded-chip text-muted hover:bg-active hover:text-foreground"
                   >
-                    <Pin className="size-3.5" />
+                    <PushPinIcon className="size-3.5" />
                   </button>
                 ) : (
                   <button
@@ -1644,7 +1646,7 @@ function GroupStrip({
                     }`}
                   >
                     {changed ? <span className="size-1.5 rounded-full bg-foreground/60 group-hover:hidden" /> : null}
-                    <X className={`size-3.5 ${changed ? 'hidden group-hover:block' : ''}`} />
+                    <XIcon className={`size-3.5 ${changed ? 'hidden group-hover:block' : ''}`} />
                   </button>
                 )}
               </div>
@@ -1659,7 +1661,7 @@ function GroupStrip({
             onClick={onAdd}
             className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
           >
-            <Plus className="size-4" />
+            <PlusIcon className="size-4" />
           </button>
         </div>
       </div>
@@ -1671,7 +1673,7 @@ function GroupStrip({
           onClick={onSplit}
           className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
         >
-          <Columns2 className="size-4" />
+          <SquareSplitHorizontalIcon className="size-4" />
         </button>
         {onCloseGroup && (
           <button
@@ -1681,7 +1683,7 @@ function GroupStrip({
             onClick={onCloseGroup}
             className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
           >
-            <X className="size-4" />
+            <XIcon className="size-4" />
           </button>
         )}
         {tools && (
@@ -1958,13 +1960,13 @@ function Empty({ canOpen, items }: { canOpen: boolean; items: MenuItem[] }) {
     ? [
         {
           label: 'Go to file',
-          icon: FileSearch,
+          icon: FileMagnifyingGlassIcon,
           shortcut: commandShortcut('quickOpen'),
           onSelect: () => runCommand('quickOpen'),
         },
         {
           label: 'Search in files',
-          icon: Search,
+          icon: MagnifyingGlassIcon,
           shortcut: commandShortcut('search'),
           onSelect: () => runCommand('search'),
         },
@@ -2028,9 +2030,9 @@ const EMPTY: LintResult = { linters: [], diagnostics: [] };
 type MarkdownMode = 'code' | 'split' | 'preview';
 
 const MARKDOWN_MODES: TabOption<MarkdownMode>[] = [
-  { id: 'code', label: 'Code', icon: Code2 },
-  { id: 'split', label: 'Side by side', icon: Columns2 },
-  { id: 'preview', label: 'Preview', icon: Eye },
+  { id: 'code', label: 'Code', icon: CodeIcon },
+  { id: 'split', label: 'Side by side', icon: SquareSplitHorizontalIcon },
+  { id: 'preview', label: 'Preview', icon: EyeIcon },
 ];
 
 let simulatorProbe: Promise<boolean> | null = null;
@@ -2058,14 +2060,14 @@ function TabIcon({ tab, botOf }: { tab: EditorTab; botOf: (memberId: string | nu
   const agent = Object.values(AGENT_KINDS).find((kind) => kind === tab.agent) ?? null;
   const bot = tab.kind === 'terminal' || tab.kind === 'chat' ? botOf(tab.member) : null;
   if (agent || bot) return <AgentMark kind={agent} bot={bot} size={16} />;
-  if (tab.kind === 'terminal') return <SquareTerminal className="size-4 shrink-0 text-muted" />;
-  if (tab.kind === 'chat') return <MessagesSquare className="size-4 shrink-0 text-muted" />;
-  if (tab.kind === 'simulator') return <Smartphone className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'terminal') return <TerminalWindowIcon className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'chat') return <ChatsIcon className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'simulator') return <DeviceMobileIcon className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'docker') return <DockerIcon className="size-4 shrink-0" style={{ color: BRAND_COLORS.docker }} />;
-  if (tab.kind === 'browser') return <Globe className="size-4 shrink-0 text-muted" />;
-  if (tab.kind === 'diff') return <GitCompare className="size-4 shrink-0 text-accent" />;
-  if (tab.kind === 'changes') return <GitCompare className="size-4 shrink-0 text-muted" />;
-  if (tab.kind === 'merge') return <GitMerge className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'browser') return <GlobeIcon className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'diff') return <GitDiffIcon className="size-4 shrink-0 text-accent" />;
+  if (tab.kind === 'changes') return <GitDiffIcon className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'merge') return <GitMergeIcon className="size-4 shrink-0 text-muted" />;
   return <FileIcon name={baseName(tab.path)} className="size-4" />;
 }
 
@@ -2219,7 +2221,7 @@ function InlineEdit({
       style={{ top: request.top, left: request.left }}
     >
       <div className="flex items-center gap-2 px-1.5">
-        <Sparkles className={`size-3.5 shrink-0 ${busy ? 'animate-pulse text-accent' : 'text-muted'}`} />
+        <SparkleIcon className={`size-3.5 shrink-0 ${busy ? 'animate-pulse text-accent' : 'text-muted'}`} />
         <input
           ref={input}
           autoFocus
@@ -2304,7 +2306,7 @@ function DiffBody({
   return (
     <>
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-accent/5 px-3 text-[13px]">
-        <GitCompare className="size-4 shrink-0 text-accent" />
+        <GitDiffIcon className="size-4 shrink-0 text-accent" />
         <span className="min-w-0 truncate">
           <span className="text-muted">Claude Code proposes changes to </span>
           <span className="font-medium">{file}</span>
@@ -2450,9 +2452,9 @@ function ServerNotice({ session }: { session: Extract<LspSession, { kind: 'missi
       className="flex h-8 shrink-0 items-center gap-2 border-y border-border bg-plate-2 px-4 text-xs text-muted"
     >
       {install.state === 'running' ? (
-        <Loader2 className="size-3.5 shrink-0 animate-spin text-accent-text motion-reduce:animate-none" />
+        <CircleNotchIcon className="size-3.5 shrink-0 animate-spin text-accent-text motion-reduce:animate-none" />
       ) : (
-        <Puzzle className={`size-3.5 shrink-0 ${install.state === 'failed' ? 'text-danger' : 'text-faint'}`} />
+        <PuzzlePieceIcon className={`size-3.5 shrink-0 ${install.state === 'failed' ? 'text-danger' : 'text-faint'}`} />
       )}
       <span className={`min-w-0 flex-1 truncate ${install.state === 'failed' ? 'text-danger' : ''}`}>
         {noticeText(session, install)}
@@ -2507,7 +2509,7 @@ function ServerStatus({ session }: { session: LspSession | undefined }) {
   if (install.state === 'running') {
     return (
       <span className="flex items-center gap-1.5" title={install.message}>
-        <Loader2 className="size-3 animate-spin motion-reduce:animate-none" />
+        <CircleNotchIcon className="size-3 animate-spin motion-reduce:animate-none" />
         Installing {session.name}
       </span>
     );

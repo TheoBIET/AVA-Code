@@ -1,14 +1,13 @@
 import {
-  CircleCheck,
-  CircleDashed,
-  CircleMinus,
-  CircleX,
-  ExternalLink,
-  GitMerge,
-  type LucideIcon,
-  RotateCw,
-  Wrench,
-} from 'lucide-react';
+  ArrowClockwiseIcon,
+  ArrowSquareOutIcon,
+  CheckCircleIcon,
+  CircleDashedIcon,
+  GitMergeIcon,
+  MinusCircleIcon,
+  WrenchIcon,
+  XCircleIcon,
+} from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import { type CheckState, type PullCi, type Run, api } from '@/lib/api';
@@ -23,6 +22,7 @@ import {
   sortChecks,
 } from '@/lib/ci';
 import { openExternal } from '@/lib/externalLinks';
+import type { IconComponent } from '@/lib/icons';
 import { notify } from '@/lib/notify';
 
 import { hasAgentIn, sendToAgentIn } from './TerminalPane';
@@ -46,12 +46,12 @@ export function CiDot({ pull, className = '' }: { pull: PullCi; className?: stri
   );
 }
 
-const CHECK_ICONS: Record<CheckState, LucideIcon> = {
-  none: CircleDashed,
-  pending: CircleDashed,
-  passing: CircleCheck,
-  failing: CircleX,
-  skipped: CircleMinus,
+const CHECK_ICONS: Record<CheckState, IconComponent> = {
+  none: CircleDashedIcon,
+  pending: CircleDashedIcon,
+  passing: CheckCircleIcon,
+  failing: XCircleIcon,
+  skipped: MinusCircleIcon,
 };
 
 /**
@@ -97,7 +97,7 @@ export function CiChecks({ pull, ready }: { pull: PullCi; ready: boolean }) {
           className="ml-auto size-5! text-faint"
           onClick={() => refreshCi(pull.url)}
         >
-          <RotateCw className="size-3!" />
+          <ArrowClockwiseIcon className="size-3!" />
         </IconButton>
       </div>
       <div className={`flex items-center gap-1.5 text-[13px] ${CHECK_TONES[pull.state]}`}>
@@ -107,7 +107,7 @@ export function CiChecks({ pull, ready }: { pull: PullCi; ready: boolean }) {
       <span className="text-xs text-muted">{checksSummary(pull.checks)}</span>
       {ready && (
         <span className="flex items-center gap-1.5 rounded-chip bg-success/10 px-1.5 py-1 text-xs text-success">
-          <GitMerge className="size-3.5 shrink-0" aria-hidden />
+          <GitMergeIcon className="size-3.5 shrink-0" aria-hidden />
           Ready to merge
         </span>
       )}
@@ -122,7 +122,7 @@ export function CiChecks({ pull, ready }: { pull: PullCi; ready: boolean }) {
             setFixing(false);
           }}
         >
-          <Wrench /> {fixing ? 'Reading the log…' : 'Fix it'}
+          <WrenchIcon /> {fixing ? 'Reading the log…' : 'Fix it'}
         </Button>
       )}
       {checks.length > 0 && (
@@ -132,11 +132,7 @@ export function CiChecks({ pull, ready }: { pull: PullCi; ready: boolean }) {
             const name = checkName(check);
             return (
               <li key={`${check.workflow ?? ''}/${check.name}`} className="flex h-6 min-w-0 items-center gap-1.5 px-1">
-                <CheckIcon
-                  role="img"
-                  aria-label={CHECK_WORDS[check.state]}
-                  className={`size-3 shrink-0 ${CHECK_TONES[check.state]}`}
-                />
+                <CheckIcon title={CHECK_WORDS[check.state]} className={`size-3 shrink-0 ${CHECK_TONES[check.state]}`} />
                 <span className="min-w-0 flex-1 truncate text-xs" title={name}>
                   {name}
                 </span>
@@ -147,7 +143,7 @@ export function CiChecks({ pull, ready }: { pull: PullCi; ready: boolean }) {
                     className="size-5! shrink-0 text-faint"
                     onClick={() => openExternal(check.url ?? '')}
                   >
-                    <ExternalLink className="size-3!" />
+                    <ArrowSquareOutIcon className="size-3!" />
                   </IconButton>
                 )}
               </li>

@@ -1,4 +1,4 @@
-import { Folder } from 'lucide-react';
+import { FolderIcon } from '@getnothing/icons';
 import { type ReactNode, useMemo, useState } from 'react';
 
 import type { Agent, Project, UsageGroup, UsageReport } from '@/lib/api';
@@ -273,7 +273,7 @@ function ProjectsCard({ groups, projects }: { groups: UsageGroup[]; projects: Pr
                 r.project ? (
                   <ProjectLogo project={r.project} className="size-4 text-[9px]" />
                 ) : (
-                  <Folder className="size-4 shrink-0 text-faint" />
+                  <FolderIcon className="size-4 shrink-0 text-faint" />
                 )
               }
               name={r.name}

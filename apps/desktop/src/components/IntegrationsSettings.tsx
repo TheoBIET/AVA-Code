@@ -1,5 +1,15 @@
+import {
+  ArrowLeftIcon,
+  ArrowSquareOutIcon,
+  CheckIcon,
+  CopyIcon,
+  EyeIcon,
+  EyeSlashIcon,
+  GlobeIcon,
+  KeyIcon,
+  MagnifyingGlassIcon,
+} from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { ArrowLeft, Check, Copy, ExternalLink, Eye, EyeOff, Globe, KeyRound, Search } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { SimpleIcon } from 'simple-icons';
 
@@ -186,7 +196,7 @@ export function IntegrationsSettings({ project }: { project: Project | null }) {
           )}
         </p>
         <label className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
+          <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
           <Input
             className="w-full pl-8"
             placeholder="Search integrations"
@@ -266,10 +276,10 @@ export function IntegrationsSettings({ project }: { project: Project | null }) {
                       <span className="flex items-center gap-2 font-medium">
                         {item.name}
                         {source === 'inherited' && (
-                          <Globe className="ml-auto size-3.5 shrink-0 text-muted" aria-label="Inherited" />
+                          <GlobeIcon className="ml-auto size-3.5 shrink-0 text-muted" title="Inherited" />
                         )}
                         {source !== undefined && source !== 'inherited' && (
-                          <Check className="ml-auto size-4 shrink-0 text-success" aria-label="Connected" />
+                          <CheckIcon className="ml-auto size-4 shrink-0 text-success" title="Connected" />
                         )}
                       </span>
                       <span className="line-clamp-2 text-[12.5px] leading-snug text-muted">{item.description}</span>
@@ -366,7 +376,7 @@ function Detail({
         onClick={onBack}
         className="flex w-fit items-center gap-1.5 text-[13px] text-muted transition-colors hover:text-foreground"
       >
-        <ArrowLeft className="size-4" />
+        <ArrowLeftIcon className="size-4" />
         Integrations
       </button>
 
@@ -385,14 +395,14 @@ function Detail({
             className="flex w-fit items-center gap-1 text-[12.5px] text-faint transition-colors hover:text-foreground"
           >
             {item.domain}
-            <ExternalLink className="size-3" />
+            <ArrowSquareOutIcon className="size-3" />
           </button>
         </div>
       </header>
 
       {source === 'inherited' && !overriding && (
         <p className="flex items-start gap-2.5 rounded-plate bg-plate-2 px-3.5 py-3 text-[13px] text-muted">
-          <Globe className="mt-0.5 size-4 shrink-0" />
+          <GlobeIcon className="mt-0.5 size-4 shrink-0" />
           <span>
             Inherited from the integrations of all projects: its keys are read-only here. Override it to give{' '}
             {project?.name} keys of its own.
@@ -401,7 +411,7 @@ function Detail({
       )}
       {source === 'override' && (
         <p className="flex items-start gap-2.5 rounded-plate bg-plate-2 px-3.5 py-3 text-[13px] text-muted">
-          <Globe className="mt-0.5 size-4 shrink-0" />
+          <GlobeIcon className="mt-0.5 size-4 shrink-0" />
           <span>{project?.name} uses keys of its own in place of those for all projects.</span>
         </p>
       )}
@@ -551,12 +561,12 @@ function KeyField({
             className="ml-auto flex items-center gap-1 text-[12.5px] font-normal text-accent-text hover:underline"
           >
             Create one
-            <ExternalLink className="size-3" />
+            <ArrowSquareOutIcon className="size-3" />
           </button>
         )}
       </span>
       <span className="relative flex items-center">
-        <KeyRound className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
+        <KeyIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
         <Input
           type={shown !== null ? 'text' : 'password'}
           autoComplete="off"
@@ -575,10 +585,10 @@ function KeyField({
               disabled={busy}
               onClick={() => void toggle()}
             >
-              {shown !== null ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+              {shown !== null ? <EyeSlashIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
             </IconButton>
             <IconButton size="sm" label={copied ? 'Copied' : 'Copy'} disabled={busy} onClick={() => void copy()}>
-              {copied ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
+              {copied ? <CheckIcon className="size-3.5 text-success" /> : <CopyIcon className="size-3.5" />}
             </IconButton>
           </span>
         )}

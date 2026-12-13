@@ -1,4 +1,4 @@
-import { Check, ChevronRight, type LucideIcon } from 'lucide-react';
+import { CaretRightIcon, CheckIcon } from '@getnothing/icons';
 import {
   createContext,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -13,6 +13,7 @@ import {
   useState,
 } from 'react';
 
+import type { IconComponent } from '@/lib/icons';
 import { keyLabel } from '@/lib/platform';
 
 import { Button } from './ui';
@@ -24,7 +25,7 @@ export type MenuItem =
       label: string;
       /** A second, quieter line, e.g. the current value. */
       hint?: string;
-      icon?: LucideIcon;
+      icon?: IconComponent;
       /** A drawn mark instead of `icon`, e.g. an agent's logo. */
       mark?: ReactNode;
       /** A shortcut written on the right, as the Mac writes it: ⌘⌥C. */
@@ -275,7 +276,7 @@ function MenuList({ items, onClose, className = '' }: { items: MenuItem[]; onClo
               } ${open === i ? 'bg-hover' : ''}`}
             >
               {item.mark ??
-                (Icon && <Icon className={`size-4 shrink-0 ${item.danger ? '' : 'text-muted'}`} strokeWidth={1.75} />)}
+                (Icon && <Icon className={`size-4 shrink-0 ${item.danger ? '' : 'text-muted'}`} variant="regular" />)}
               <span className="flex min-w-0 flex-1 items-baseline gap-2">
                 <span className="truncate">{item.label}</span>
                 {item.hint && <span className="truncate text-xs text-faint">{item.hint}</span>}
@@ -283,12 +284,12 @@ function MenuList({ items, onClose, className = '' }: { items: MenuItem[]; onClo
               {item.shortcut && (
                 <span className="ml-4 shrink-0 text-xs tracking-wider text-faint">{keyLabel(item.shortcut)}</span>
               )}
-              {sub && <ChevronRight className="ml-2 size-3.5 shrink-0 text-faint" />}
+              {sub && <CaretRightIcon className="ml-2 size-3.5 shrink-0 text-faint" />}
               {item.checked !== undefined && (
                 <span
                   className={`grid size-4 place-items-center rounded-[4px] border ${item.checked ? 'border-accent bg-accent text-on-accent' : 'border-border-strong'}`}
                 >
-                  {item.checked && <Check className="size-3" strokeWidth={3} />}
+                  {item.checked && <CheckIcon className="size-3" variant="bold" />}
                 </span>
               )}
             </button>

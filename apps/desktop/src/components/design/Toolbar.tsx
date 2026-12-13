@@ -1,18 +1,18 @@
 import {
-  ChevronDown,
-  Circle,
-  Frame,
-  Image,
-  type LucideIcon,
-  MousePointer2,
-  Smartphone,
-  Square,
-  Star,
-  Type,
-} from 'lucide-react';
+  CaretDownIcon,
+  CircleIcon,
+  CursorIcon,
+  DeviceMobileIcon,
+  HashStraightIcon,
+  ImageIcon,
+  SquareIcon,
+  StarIcon,
+  TextTIcon,
+} from '@getnothing/icons';
 import { useState } from 'react';
 
 import { PRESETS, type InsertKind, type Preset } from '@/lib/design/edits';
+import type { IconComponent } from '@/lib/icons';
 
 import { useOverlay } from '../Overlay';
 import { IconPicker } from './IconPicker';
@@ -21,14 +21,14 @@ import { IconPicker } from './IconPicker';
 export type Tool = 'select' | InsertKind;
 
 /** The tools in the bar's order, each with its key. */
-export const TOOLS: { id: Tool; label: string; key: string; icon: LucideIcon }[] = [
-  { id: 'select', label: 'Select', key: 'V', icon: MousePointer2 },
-  { id: 'frame', label: 'Frame', key: 'F', icon: Frame },
-  { id: 'rect', label: 'Rectangle', key: 'R', icon: Square },
-  { id: 'ellipse', label: 'Ellipse', key: 'O', icon: Circle },
-  { id: 'text', label: 'Text', key: 'T', icon: Type },
-  { id: 'image', label: 'Image', key: 'I', icon: Image },
-  { id: 'icon', label: 'Icon', key: 'K', icon: Star },
+export const TOOLS: { id: Tool; label: string; key: string; icon: IconComponent }[] = [
+  { id: 'select', label: 'Select', key: 'V', icon: CursorIcon },
+  { id: 'frame', label: 'Frame', key: 'F', icon: HashStraightIcon },
+  { id: 'rect', label: 'Rectangle', key: 'R', icon: SquareIcon },
+  { id: 'ellipse', label: 'Ellipse', key: 'O', icon: CircleIcon },
+  { id: 'text', label: 'Text', key: 'T', icon: TextTIcon },
+  { id: 'image', label: 'Image', key: 'I', icon: ImageIcon },
+  { id: 'icon', label: 'Icon', key: 'K', icon: StarIcon },
 ];
 
 const PRESET_IDS: Preset[] = ['iphone', 'android', 'tablet', 'desktop'];
@@ -116,8 +116,8 @@ export function Toolbar({
           );
         }}
       >
-        <Smartphone className="size-4" />
-        <ChevronDown className="size-3" />
+        <DeviceMobileIcon className="size-4" />
+        <CaretDownIcon className="size-3" />
       </button>
       {iconOpen && <IconPicker anchor={iconButton} onPick={onIcon} onClose={() => onIconOpen(false)} />}
     </div>

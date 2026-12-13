@@ -1,15 +1,12 @@
 import {
-  BookOpen,
-  CaseSensitive,
-  ChevronRight,
-  Ellipsis,
-  ListCollapse,
-  Regex,
-  Replace,
-  ReplaceAll,
-  WholeWord,
-  X,
-} from 'lucide-react';
+  ArrowsInLineVerticalIcon,
+  BookOpenIcon,
+  CaretRightIcon,
+  DotsThreeIcon,
+  TextAaIcon,
+  XIcon,
+} from '@getnothing/icons';
+import { Regex, Replace, ReplaceAll, WholeWord } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Project, type SearchHit, type SearchResult, api, errorMessage } from '@/lib/api';
@@ -230,7 +227,7 @@ export function SearchPanel({
             onClick={() => setReplacing((v) => !v)}
             className="grid h-7 w-4 shrink-0 place-items-center rounded text-faint hover:bg-hover hover:text-foreground"
           >
-            <ChevronRight className={`size-3.5 transition-transform duration-100 ${replacing ? 'rotate-90' : ''}`} />
+            <CaretRightIcon className={`size-3.5 transition-transform duration-100 ${replacing ? 'rotate-90' : ''}`} />
           </button>
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <div className="flex h-7 items-center rounded-control border border-border-strong bg-panel pr-0.5 focus-within:border-accent">
@@ -248,7 +245,7 @@ export function SearchPanel({
                 on={caseSensitive}
                 onClick={() => setCaseSensitive((v) => !v)}
               >
-                <CaseSensitive />
+                <TextAaIcon />
               </Toggle>
               <Toggle label={keyLabel('Match whole word (⌥⌘W)')} on={wholeWord} onClick={() => setWholeWord((v) => !v)}>
                 <WholeWord />
@@ -283,19 +280,19 @@ export function SearchPanel({
         </div>
         <div className="flex items-center gap-1">
           <Toggle label="Files to include" on={showInclude} onClick={() => setShowInclude((v) => !v)}>
-            <Ellipsis />
+            <DotsThreeIcon />
           </Toggle>
           <span className="flex-1 truncate text-[11px] text-muted" aria-live="polite">
             {summary(result, groups.length)}
           </span>
           {groups.length > 0 && (
             <Toggle label="Collapse all" on={false} onClick={() => setCollapsed(new Set(groups.map(([path]) => path)))}>
-              <ListCollapse />
+              <ArrowsInLineVerticalIcon />
             </Toggle>
           )}
           {query && (
             <Toggle label="Clear" on={false} onClick={() => setQuery('')}>
-              <X />
+              <XIcon />
             </Toggle>
           )}
         </div>
@@ -310,7 +307,7 @@ export function SearchPanel({
                 className="h-full min-w-0 flex-1 bg-transparent px-2 text-xs outline-none placeholder:text-faint"
               />
               <Toggle label="Search only in open editors" on={openOnly} onClick={() => setOpenOnly((v) => !v)}>
-                <BookOpen />
+                <BookOpenIcon />
               </Toggle>
             </div>
             <input
@@ -346,7 +343,7 @@ export function SearchPanel({
                 }
                 className="flex h-6 w-full cursor-pointer items-center gap-1.5 pr-2 pl-1.5 text-left hover:bg-hover/70"
               >
-                <ChevronRight
+                <CaretRightIcon
                   className={`size-3.5 shrink-0 text-faint transition-transform duration-100 ${closed ? '' : 'rotate-90'}`}
                 />
                 <FileIcon name={baseName(path)} />

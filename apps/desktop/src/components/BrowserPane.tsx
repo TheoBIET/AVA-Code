@@ -1,17 +1,17 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
 import {
-  ArrowLeft,
-  ArrowRight,
-  Bug,
-  Copy,
-  ExternalLink,
-  Globe,
-  Lock,
-  RotateCw,
-  SquareDashedMousePointer,
-  Trash2,
-  X,
-} from 'lucide-react';
+  ArrowClockwiseIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ArrowSquareOutIcon,
+  BugIcon,
+  CopyIcon,
+  GlobeIcon,
+  LockIcon,
+  SelectionIcon,
+  TrashIcon,
+  XIcon,
+} from '@getnothing/icons';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { type FormEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type PickerEvent, elementLabel, pickerEvents, samePage, syncPicker } from '@/lib/annotations';
@@ -246,23 +246,23 @@ export function BrowserPane({
         className={`h-9 shrink-0 items-center gap-1 border-b border-border px-2 ${bare ? 'hidden' : 'flex'}`}
       >
         <IconButton label="Back" onClick={() => void browserGo(label, 'back')} disabled={!native}>
-          <ArrowLeft className="size-4" />
+          <ArrowLeftIcon className="size-4" />
         </IconButton>
         <IconButton label="Forward" onClick={() => void browserGo(label, 'forward')} disabled={!native}>
-          <ArrowRight className="size-4" />
+          <ArrowRightIcon className="size-4" />
         </IconButton>
         <IconButton
           label={loading ? 'Stop' : 'Reload'}
           onClick={() => void browserGo(label, loading ? 'stop' : 'reload')}
           disabled={!native}
         >
-          {loading ? <X className="size-4" /> : <RotateCw className="size-4" />}
+          {loading ? <XIcon className="size-4" /> : <ArrowClockwiseIcon className="size-4" />}
         </IconButton>
         <label className="mx-1 flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md bg-hover px-2.5 focus-within:ring-1 focus-within:ring-accent">
           {secure ? (
-            <Lock className="size-3.5 shrink-0 text-faint" />
+            <LockIcon className="size-3.5 shrink-0 text-faint" />
           ) : (
-            <Globe className="size-3.5 shrink-0 text-faint" />
+            <GlobeIcon className="size-3.5 shrink-0 text-faint" />
           )}
           <input
             value={address}
@@ -292,14 +292,14 @@ export function BrowserPane({
             onClick={() => setSelecting((on) => !on)}
             className={selecting ? 'bg-accent-soft text-accent-text hover:bg-accent-soft hover:text-accent-text' : ''}
           >
-            <SquareDashedMousePointer className="size-4" />
+            <SelectionIcon className="size-4" />
           </IconButton>
         )}
         <IconButton label="Developer tools" onClick={() => void browserGo(label, 'devtools')} disabled={!native}>
-          <Bug className="size-4" />
+          <BugIcon className="size-4" />
         </IconButton>
         <IconButton label="Open in your browser" onClick={() => void openUrl(url)}>
-          <ExternalLink className="size-4" />
+          <ArrowSquareOutIcon className="size-4" />
         </IconButton>
       </form>
       {error && <p className="px-4 py-2 text-danger">{error}</p>}
@@ -399,7 +399,7 @@ function NotesPanel({
         <span className="flex-1" />
         {notes.length > 0 && (
           <IconButton label="Remove all notes" size="sm" onClick={() => onChange([])}>
-            <Trash2 className="size-3.5" />
+            <TrashIcon className="size-3.5" />
           </IconButton>
         )}
       </header>
@@ -459,7 +459,7 @@ function NotesPanel({
               onClick={() => onChange(notes.filter((n) => n.id !== note.id))}
               className="opacity-0 group-hover/note:opacity-100 focus-visible:opacity-100"
             >
-              <X className="size-3.5" />
+              <XIcon className="size-3.5" />
             </IconButton>
           </li>
         ))}
@@ -475,7 +475,7 @@ function NotesPanel({
           <span className="truncate">{agents.length === 1 && only ? `Send to ${only.name}` : 'Send to agent…'}</span>
         </Button>
         <IconButton label="Copy the notes as Markdown" disabled={notes.length === 0} onClick={() => void copy()}>
-          <Copy className="size-4" />
+          <CopyIcon className="size-4" />
         </IconButton>
       </footer>
     </aside>

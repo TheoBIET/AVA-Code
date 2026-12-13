@@ -1,4 +1,4 @@
-import { Plus, X } from 'lucide-react';
+import { PlusIcon, XIcon } from '@getnothing/icons';
 import { useState } from 'react';
 
 import { own } from '@/lib/design/own';
@@ -95,7 +95,7 @@ export function TokensPanel({
               <div key={f} className="flex items-center gap-1">
                 <span className="min-w-0 flex-1 truncate font-mono text-xs">{f}</span>
                 <IconButton label={`Remove ${f}`} size="sm" onClick={() => setFiles(themeFiles.filter((x) => x !== f))}>
-                  <X />
+                  <XIcon />
                 </IconButton>
               </div>
             ))}
@@ -109,7 +109,7 @@ export function TokensPanel({
                 className="h-7 min-w-0 flex-1 px-1.5 font-mono text-xs"
               />
               <IconButton label="Add the file" size="sm" onClick={addFile}>
-                <Plus />
+                <PlusIcon />
               </IconButton>
             </div>
           </div>
@@ -156,7 +156,7 @@ export function TokensPanel({
                   void apply('Delete a token', [setToken('light', name, null), setToken('dark', name, null)])
                 }
               >
-                <X />
+                <XIcon />
               </IconButton>
             </div>
             <div className="grid grid-cols-2 gap-1">
@@ -187,7 +187,7 @@ export function TokensPanel({
             className="h-7 min-w-0 flex-1 px-1.5 font-mono text-xs"
           />
           <IconButton label="Add a token" size="sm" disabled={readOnly || !newName.trim()} onClick={addToken}>
-            <Plus />
+            <PlusIcon />
           </IconButton>
         </div>
         {repoNames.filter(matches).length > 0 && (

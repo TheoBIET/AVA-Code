@@ -1,17 +1,17 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
 import {
-  Archive,
-  CircleDot,
-  Eye,
-  GitFork,
-  GitPullRequest,
-  Globe,
-  Lock,
-  RotateCw,
-  Scale,
-  Star,
-  Tag,
-} from 'lucide-react';
+  ArchiveIcon,
+  ArrowClockwiseIcon,
+  EyeIcon,
+  GitForkIcon,
+  GitPullRequestIcon,
+  GlobeIcon,
+  LockIcon,
+  RecordIcon,
+  ScalesIcon,
+  StarIcon,
+  TagIcon,
+} from '@getnothing/icons';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { type MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { type ProfileReadme, type RepoOverview, type RepoSummary, api, errorMessage } from '@/lib/api';
@@ -105,16 +105,16 @@ export function RepoStats({
   onBrowse?: (url: string, title: string) => void;
 }) {
   const site = (url: string, title: string) => (onBrowse ? () => onBrowse(url, title) : () => void openUrl(url));
-  const items: { icon: typeof Star; label: string; title: string; href: string }[] = [
-    { icon: GitPullRequest, label: 'Pull requests', title: 'Pull requests', href: `${repo.url}/pulls` },
+  const items: { icon: typeof StarIcon; label: string; title: string; href: string }[] = [
+    { icon: GitPullRequestIcon, label: 'Pull requests', title: 'Pull requests', href: `${repo.url}/pulls` },
   ];
   return (
     <div className="contents">
       <Chip href={repo.url} title={`Open ${repo.path} on GitHub`}>
         <GitHubMark className="size-3.5" />
         <span className="font-mono text-[11.5px]">{repo.path}</span>
-        {repo.private && <Lock className="size-3.5" aria-label="Private" />}
-        {repo.archived && <Archive className="size-3.5" aria-label="Archived" />}
+        {repo.private && <LockIcon className="size-3.5" title="Private" />}
+        {repo.archived && <ArchiveIcon className="size-3.5" title="Archived" />}
       </Chip>
       {items.map(({ icon: Icon, label, title, href }) => (
         <Chip key={title} href={href} title={title}>
@@ -124,19 +124,19 @@ export function RepoStats({
       ))}
       {repo.pages && (
         <Chip href={repo.pages} title="Open its GitHub Pages site in AVA" onClick={site(repo.pages, 'GitHub Pages')}>
-          <Globe className="size-3.5" />
+          <GlobeIcon className="size-3.5" />
           GitHub Pages
         </Chip>
       )}
       {repo.homepage && repo.homepage !== repo.pages && siteKey(repo.homepage) !== siteKey(website) && (
         <Chip href={repo.homepage} title={`Open ${repo.homepage} in AVA`} onClick={site(repo.homepage, 'Website')}>
-          <Globe className="size-3.5" />
+          <GlobeIcon className="size-3.5" />
           <span className="max-w-48 truncate">{repo.homepage.replace(/^https?:\/\//, '').replace(/\/$/, '')}</span>
         </Chip>
       )}
       {repo.license && (
         <Chip href={`${repo.url}/blob/${repo.defaultBranch}/LICENSE`} title="License">
-          <Scale className="size-3.5" />
+          <ScalesIcon className="size-3.5" />
           {repo.license}
         </Chip>
       )}
@@ -149,7 +149,7 @@ export function RepoStats({
           onClick={state.reload}
           className="grid size-5 place-items-center rounded-chip text-faint transition-colors duration-[120ms] hover:bg-hover hover:text-foreground"
         >
-          <RotateCw className={`size-3.5 ${state.loading ? 'animate-spin' : ''}`} />
+          <ArrowClockwiseIcon className={`size-3.5 ${state.loading ? 'animate-spin' : ''}`} />
         </button>
       </span>
     </div>
@@ -306,16 +306,16 @@ export function RepoNumbers({ repo }: { repo: RepoOverview }) {
   return (
     <NumberTiles
       tiles={[
-        { icon: Star, label: 'Stars', value: repo.stars, href: `${repo.url}/stargazers` },
-        { icon: GitFork, label: 'Forks', value: repo.forks, href: `${repo.url}/forks` },
-        { icon: Eye, label: 'Watching', value: repo.watchers, href: `${repo.url}/watchers` },
-        { icon: CircleDot, label: 'Open issues', value: repo.openIssues, href: `${repo.url}/issues` },
+        { icon: StarIcon, label: 'Stars', value: repo.stars, href: `${repo.url}/stargazers` },
+        { icon: GitForkIcon, label: 'Forks', value: repo.forks, href: `${repo.url}/forks` },
+        { icon: EyeIcon, label: 'Watching', value: repo.watchers, href: `${repo.url}/watchers` },
+        { icon: RecordIcon, label: 'Open issues', value: repo.openIssues, href: `${repo.url}/issues` },
       ]}
     />
   );
 }
 
-type Tile = { icon: typeof Star; label: string; value: number; href: string; title?: string };
+type Tile = { icon: typeof StarIcon; label: string; value: number; href: string; title?: string };
 
 function NumberTiles({ tiles }: { tiles: Tile[] }) {
   return (
@@ -481,7 +481,7 @@ export function Releases({ repo }: { repo: RepoOverview }) {
               onClick={() => void openUrl(`${repo.url}/releases/tag/${encodeURIComponent(t)}`)}
               className="flex items-center gap-1 rounded-chip bg-hover px-1.5 py-0.5 font-mono text-[11px] text-muted hover:bg-active hover:text-foreground"
             >
-              <Tag className="size-3.5" />
+              <TagIcon className="size-3.5" />
               {t}
             </button>
           ))}
@@ -503,7 +503,7 @@ export function Releases({ repo }: { repo: RepoOverview }) {
         onClick={() => void openUrl(latest.url)}
         className="flex items-center gap-2.5 rounded-control bg-plate-2 px-3 py-2 text-left transition-colors duration-[120ms] hover:bg-hover"
       >
-        <Tag className="size-4 shrink-0 text-success" />
+        <TagIcon className="size-4 shrink-0 text-success" />
         <span className="flex min-w-0 flex-col">
           <span className="flex items-center gap-2">
             <span className="font-mono text-[13px] font-medium">{latest.tag}</span>
@@ -705,7 +705,7 @@ export function AllReposStats({ repos, state }: { repos: RepoSummary[]; state: K
   return (
     <div className="contents">
       <Chip href={searchOpen(repos, 'pr')} title={each(repos, (r) => r.openPullRequests)}>
-        <GitPullRequest className="size-3.5" />
+        <GitPullRequestIcon className="size-3.5" />
         <span className="num">
           {pulls} open pull {pulls === 1 ? 'request' : 'requests'}
         </span>
@@ -719,7 +719,7 @@ export function AllReposStats({ repos, state }: { repos: RepoSummary[]; state: K
           onClick={state.reload}
           className="grid size-5 place-items-center rounded-chip text-faint transition-colors duration-[120ms] hover:bg-hover hover:text-foreground"
         >
-          <RotateCw className={`size-3.5 ${state.loading ? 'animate-spin' : ''}`} />
+          <ArrowClockwiseIcon className={`size-3.5 ${state.loading ? 'animate-spin' : ''}`} />
         </button>
       </span>
     </div>
@@ -735,12 +735,12 @@ export function RepoList({ repos }: { repos: RepoSummary[] }) {
           <Chip href={r.url} title={`Open ${r.path} on GitHub`}>
             <GitHubMark className="size-3.5" />
             <span className="font-mono text-[11.5px]">{r.path}</span>
-            {r.private && <Lock className="size-3.5" aria-label="Private" />}
-            {r.archived && <Archive className="size-3.5" aria-label="Archived" />}
+            {r.private && <LockIcon className="size-3.5" title="Private" />}
+            {r.archived && <ArchiveIcon className="size-3.5" title="Archived" />}
           </Chip>
           {r.pushedAt && <span className="text-faint">Pushed {timeAgo(r.pushedAt)}</span>}
           <Chip href={`${r.url}/pulls`} title={`Open pull requests of ${r.path}`}>
-            <GitPullRequest className="size-3.5" />
+            <GitPullRequestIcon className="size-3.5" />
             <span className="num">{r.openPullRequests}</span>
           </Chip>
         </li>
@@ -756,17 +756,29 @@ export function AllRepoNumbers({ repos }: { repos: RepoSummary[] }) {
   return (
     <NumberTiles
       tiles={[
-        { icon: Star, label: 'Stars', value: sum((r) => r.stars), href: listed, title: each(repos, (r) => r.stars) },
-        { icon: GitFork, label: 'Forks', value: sum((r) => r.forks), href: listed, title: each(repos, (r) => r.forks) },
         {
-          icon: CircleDot,
+          icon: StarIcon,
+          label: 'Stars',
+          value: sum((r) => r.stars),
+          href: listed,
+          title: each(repos, (r) => r.stars),
+        },
+        {
+          icon: GitForkIcon,
+          label: 'Forks',
+          value: sum((r) => r.forks),
+          href: listed,
+          title: each(repos, (r) => r.forks),
+        },
+        {
+          icon: RecordIcon,
           label: 'Open issues',
           value: sum((r) => r.openIssues),
           href: searchOpen(repos, 'issue'),
           title: each(repos, (r) => r.openIssues),
         },
         {
-          icon: GitPullRequest,
+          icon: GitPullRequestIcon,
           label: 'Pull requests',
           value: sum((r) => r.openPullRequests),
           href: searchOpen(repos, 'pr'),
@@ -808,7 +820,7 @@ export function LatestReleases({ repos, onOpen }: { repos: RepoSummary[]; onOpen
               onClick={() => void openUrl(release.url)}
               className="flex w-full items-center gap-2 text-left text-muted hover:text-foreground"
             >
-              <Tag className="size-3.5 shrink-0 text-faint" />
+              <TagIcon className="size-3.5 shrink-0 text-faint" />
               <span className="truncate">{repo.path.slice(repo.path.indexOf('/') + 1)}</span>
               <span className="font-mono text-foreground">{release.tag}</span>
               <span className="ml-auto shrink-0 text-faint">{release.publishedAt && timeAgo(release.publishedAt)}</span>

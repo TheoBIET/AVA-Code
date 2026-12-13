@@ -1,4 +1,4 @@
-import { Play, RotateCw, Search } from 'lucide-react';
+import { ArrowClockwiseIcon, MagnifyingGlassIcon, PlayIcon } from '@getnothing/icons';
 import { useEffect, useMemo, useState } from 'react';
 
 import { type Project, type Script, api, errorMessage } from '@/lib/api';
@@ -54,7 +54,7 @@ export function RunPanel({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-1 px-2 pb-1.5">
         <div className="relative flex-1">
-          <Search className="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint" />
+          <MagnifyingGlassIcon className="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint" />
           <input
             aria-label="Filter scripts"
             placeholder="Filter scripts"
@@ -70,7 +70,7 @@ export function RunPanel({
           onClick={() => setRead((n) => n + 1)}
           className="grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-foreground"
         >
-          <RotateCw className="size-3.5" />
+          <ArrowClockwiseIcon className="size-3.5" />
         </button>
       </div>
       {lastScript && !query && (
@@ -80,7 +80,7 @@ export function RunPanel({
           className="mx-2 mb-2 flex items-center gap-2 rounded-md border border-border px-2 py-1.5 text-left text-xs hover:bg-hover"
           title={lastScript.command}
         >
-          <Play className="size-3.5 shrink-0 text-success" />
+          <PlayIcon className="size-3.5 shrink-0 text-success" />
           <span className="min-w-0 flex-1 truncate">
             Run again: <span className="font-medium">{lastScript.name}</span>
           </span>
@@ -105,7 +105,7 @@ export function RunPanel({
                 title={`${s.command}${s.dir ? ` (in ${s.dir})` : ''}`}
                 className="group flex h-7 w-full items-center gap-2 px-3 text-left text-[13px] hover:bg-hover/70"
               >
-                <Play className="size-3.5 shrink-0 text-faint group-hover:text-success" />
+                <PlayIcon className="size-3.5 shrink-0 text-faint group-hover:text-success" />
                 <span className="shrink-0 font-medium">{s.name}</span>
                 <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-faint">{s.detail}</span>
               </button>

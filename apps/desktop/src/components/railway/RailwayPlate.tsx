@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react';
+import { CaretRightIcon } from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import { type Project, type RailwayOverview, api } from '@/lib/api';
@@ -39,7 +39,7 @@ export function RailwayPlate({ project, onOpen }: { project: Project; onOpen: ()
         <RailwayIcon className="size-4 shrink-0 text-muted" />
         <span className="font-semibold">Railway</span>
         <span className="truncate text-faint">{overview.name}</span>
-        <ChevronRight className="ml-auto size-3.5 shrink-0 text-faint transition-transform duration-150 group-hover/railway:translate-x-0.5" />
+        <CaretRightIcon className="ml-auto size-3.5 shrink-0 text-faint transition-transform duration-150 group-hover/railway:translate-x-0.5" />
       </button>
       <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
         {glance.failing > 0 && (

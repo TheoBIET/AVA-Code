@@ -1,14 +1,11 @@
 import {
-  ChevronRight,
-  Ellipsis,
-  PanelLeft,
-  PanelLeftClose,
-  PanelRight,
-  PanelRightClose,
-  Pencil,
-  Plus,
-  Trash2,
-} from 'lucide-react';
+  CaretRightIcon,
+  DotsThreeIcon,
+  PencilSimpleIcon,
+  PlusIcon,
+  SidebarSimpleIcon,
+  TrashIcon,
+} from '@getnothing/icons';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAgentInterface } from '@/lib/agentInterface';
@@ -738,20 +735,20 @@ export function ProjectView({
         onClick={(e) => {
           const box = e.currentTarget.getBoundingClientRect();
           openMenuAt(box.right - 220, box.bottom + 6, [
-            { label: 'Rename…', icon: Pencil, onSelect: rename },
-            ...(project.path ? [{ label: 'New session…', icon: Plus, onSelect: sessionTools.newSession }] : []),
+            { label: 'Rename…', icon: PencilSimpleIcon, onSelect: rename },
+            ...(project.path ? [{ label: 'New session…', icon: PlusIcon, onSelect: sessionTools.newSession }] : []),
             {
               label: rail ? 'Hide sessions' : 'Show sessions',
-              icon: rail ? PanelLeftClose : PanelLeft,
+              icon: SidebarSimpleIcon,
               shortcut: commandShortcut('toggleSessions'),
               onSelect: toggleRail,
             },
             'separator',
-            { label: 'Delete project…', icon: Trash2, danger: true, onSelect: onDelete },
+            { label: 'Delete project…', icon: TrashIcon, danger: true, onSelect: onDelete },
           ]);
         }}
       >
-        <Ellipsis className="size-4" />
+        <DotsThreeIcon className="size-4" />
       </IconButton>
     </>
   );
@@ -771,7 +768,7 @@ export function ProjectView({
                 <ProjectLogo project={project} className="size-4 bg-active text-[9px]" />
                 <span className="truncate font-semibold">{project.name}</span>
               </button>
-              <ChevronRight aria-hidden className="size-3 shrink-0 text-faint" />
+              <CaretRightIcon aria-hidden className="size-3 shrink-0 text-faint" />
               <span className="truncate">{PROJECT_TABS.find((t) => t.id === tab)?.label}</span>
             </nav>
             {tab === 'team' && (
@@ -990,10 +987,14 @@ export function ProjectView({
   );
 }
 
-/** The explorer's toggle: the panel on its side, open or closed. */
+/** The explorer's toggle: the panel on its side (getnothing draws it on the left), tinted while open. */
 function ExplorerIcon({ side, open }: { side: 'left' | 'right'; open: boolean }) {
-  if (side === 'left') return open ? <PanelLeftClose className="size-4" /> : <PanelLeft className="size-4" />;
-  return open ? <PanelRightClose className="size-4" /> : <PanelRight className="size-4" />;
+  return (
+    <SidebarSimpleIcon
+      variant={open ? 'duotone' : undefined}
+      className={`size-4 ${side === 'left' ? '' : '-scale-x-100'}`}
+    />
+  );
 }
 
 /**

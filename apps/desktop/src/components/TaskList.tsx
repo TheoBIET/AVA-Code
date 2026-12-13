@@ -1,23 +1,23 @@
 import {
-  Archive,
-  ArrowDown,
-  ArrowUp,
-  ChevronDown,
-  ChevronRight,
-  CircleDashed,
-  CircleDot,
-  GitBranch,
-  GitPullRequest,
-  Plus,
-  Settings2,
-  Shapes,
-  SignalHigh,
-  Shirt,
-  Tag,
-  Trash2,
-  User,
-  X,
-} from 'lucide-react';
+  ArchiveIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
+  CaretDownIcon,
+  CaretRightIcon,
+  CellSignalHighIcon,
+  CircleDashedIcon,
+  GitBranchIcon,
+  GitPullRequestIcon,
+  PlusIcon,
+  RecordIcon,
+  ShapesIcon,
+  SlidersHorizontalIcon,
+  TShirtIcon,
+  TagIcon,
+  TrashIcon,
+  UserIcon,
+  XIcon,
+} from '@getnothing/icons';
 import { type CSSProperties, type MouseEvent, type ReactNode, useState } from 'react';
 
 import type { NewTask, Project, Task, TaskFields, TaskGroupBy } from '@/lib/api';
@@ -260,7 +260,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }
           className={`-ml-1 flex h-6 items-center gap-1 rounded px-1 hover:bg-hover hover:text-foreground ${active ? 'text-foreground' : ''}`}
         >
           {label}
-          {active && (sort.desc ? <ArrowDown className="size-3" /> : <ArrowUp className="size-3" />)}
+          {active && (sort.desc ? <ArrowDownIcon className="size-3" /> : <ArrowUpIcon className="size-3" />)}
         </button>
       </span>
     );
@@ -281,7 +281,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }
                 onClick={() => toggle(group.id)}
                 className="flex h-7 press items-center gap-2 rounded-control pr-2 pl-1 text-[13px] font-semibold hover:bg-hover"
               >
-                <ChevronRight
+                <CaretRightIcon
                   className={`size-3.5 text-faint transition-transform duration-150 ${closed ? '' : 'rotate-90'}`}
                 />
                 {group.icon}
@@ -300,7 +300,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }
                   onClick={() => onNewTask(group.add)}
                   className="opacity-0 group-hover/header:opacity-100 focus-visible:opacity-100"
                 >
-                  <Plus />
+                  <PlusIcon />
                 </IconButton>
               )}
             </header>
@@ -326,7 +326,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }
                       onClick={columnsMenu}
                       className="absolute right-1 grid size-6 place-items-center rounded-control text-faint opacity-0 group-hover/columns:opacity-100 hover:bg-hover hover:text-foreground focus-visible:opacity-100"
                     >
-                      <Settings2 className="size-3.5" />
+                      <SlidersHorizontalIcon className="size-3.5" />
                     </button>
                   </div>
                 )}
@@ -395,7 +395,7 @@ export function BulkBar({
           )
         }
       >
-        <CircleDashed className="size-3.5" /> Status
+        <CircleDashedIcon className="size-3.5" /> Status
       </button>
       <button
         type="button"
@@ -408,7 +408,7 @@ export function BulkBar({
           ])
         }
       >
-        <SignalHigh className="size-3.5" /> Priority
+        <CellSignalHighIcon className="size-3.5" /> Priority
       </button>
       <button
         type="button"
@@ -420,7 +420,7 @@ export function BulkBar({
           )
         }
       >
-        <Shirt className="size-3.5" /> Size
+        <TShirtIcon className="size-3.5" /> Size
       </button>
       <button
         type="button"
@@ -436,7 +436,7 @@ export function BulkBar({
           )
         }
       >
-        <Shapes className="size-3.5" /> Type
+        <ShapesIcon className="size-3.5" /> Type
       </button>
       <button
         type="button"
@@ -462,7 +462,7 @@ export function BulkBar({
           ])
         }
       >
-        <User className="size-3.5" /> Assignees
+        <UserIcon className="size-3.5" /> Assignees
       </button>
       <button
         type="button"
@@ -475,7 +475,7 @@ export function BulkBar({
           ])
         }
       >
-        <Tag className="size-3.5" /> Version
+        <TagIcon className="size-3.5" /> Version
       </button>
       <button
         type="button"
@@ -485,7 +485,7 @@ export function BulkBar({
           void all({ archived }).then(onDone);
         }}
       >
-        <Archive className="size-3.5" /> {tasks.every((t) => t.archived) ? 'Restore' : 'Archive'}
+        <ArchiveIcon className="size-3.5" /> {tasks.every((t) => t.archived) ? 'Restore' : 'Archive'}
       </button>
       <button
         type="button"
@@ -503,7 +503,7 @@ export function BulkBar({
           })
         }
       >
-        <Trash2 className="size-3.5" /> Delete
+        <TrashIcon className="size-3.5" /> Delete
       </button>
       <button
         type="button"
@@ -511,7 +511,7 @@ export function BulkBar({
         onClick={onDone}
         className="grid size-7 press place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
       >
-        <X className="size-3.5" />
+        <XIcon className="size-3.5" />
       </button>
     </div>
   );
@@ -616,7 +616,7 @@ function Rows({
             {service.repo?.provider === 'github' ? (
               <GitHubMark className="size-3.5 shrink-0" />
             ) : (
-              <GitBranch className="size-3.5 shrink-0" />
+              <GitBranchIcon className="size-3.5 shrink-0" />
             )}
             <span className="truncate" title={services.map((s) => s.name).join(', ')}>
               {services.map((s) => s.name).join(', ')}
@@ -643,8 +643,8 @@ function Rows({
     ),
     links: (
       <span key="links" role="cell" className="flex items-center gap-1.5 text-muted">
-        {task.issue && <CircleDot className="size-3.5" aria-label="Linked issue" />}
-        {task.pullRequest && <GitPullRequest className="size-3.5 text-accent" aria-label="Linked pull request" />}
+        {task.issue && <RecordIcon className="size-3.5" title="Linked issue" />}
+        {task.pullRequest && <GitPullRequestIcon className="size-3.5 text-accent" title="Linked pull request" />}
         {pull && <CiDot pull={pull} />}
         {!task.issue && !task.pullRequest && <span className="text-faint">—</span>}
       </span>
@@ -696,7 +696,7 @@ function Rows({
               }}
               className="grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-active hover:text-foreground"
             >
-              {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+              {open ? <CaretDownIcon className="size-3.5" /> : <CaretRightIcon className="size-3.5" />}
             </button>
           ) : (
             <span className="size-5 shrink-0" />
@@ -763,7 +763,7 @@ export function groupsOf(
         .map((tag) => ({
           id: tag,
           label: tag,
-          icon: <Tag className="size-3.5 text-muted" />,
+          icon: <TagIcon className="size-3.5 text-muted" />,
           tasks: tasks.filter((t) => first(t) === tag),
           add: {},
         }))
@@ -862,7 +862,7 @@ export function groupsOf(
         .map((s) => ({
           id: s.id,
           label: s.name,
-          icon: <GitBranch className="size-3.5 text-muted" />,
+          icon: <GitBranchIcon className="size-3.5 text-muted" />,
           tasks: tasks.filter((t) => t.serviceIds.includes(s.id)),
           add: { serviceId: s.id },
         }))

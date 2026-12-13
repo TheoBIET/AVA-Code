@@ -1,5 +1,5 @@
+import { ArrowSquareOutIcon, MagnifyingGlassIcon } from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { ExternalLink, Search } from 'lucide-react';
 import { useState } from 'react';
 
 import { useSettingValue } from '@/lib/appearance';
@@ -116,14 +116,14 @@ export function CommitSettings() {
             onClick={() => void openUrl(GITMOJI_SITE)}
             className="inline-flex items-center gap-0.5 text-accent hover:underline"
           >
-            gitmoji.dev <ExternalLink className="size-3" />
+            gitmoji.dev <ArrowSquareOutIcon className="size-3" />
           </button>
           .
         </>
       }
     >
       <label className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+        <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
         <input
           type="search"
           aria-label="Search the gitmojis"
