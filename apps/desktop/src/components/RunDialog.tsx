@@ -2,7 +2,7 @@ import { CircleStop, TriangleAlert, Wrench } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { AGENT_NAMES, api, errorMessage, type Project, type Run, type RunEntry } from '@/lib/api';
-import { finished, RUN_STATUS_LABELS, RUN_STATUS_TONES, runDuration } from '@/lib/automations';
+import { finished, RUN_STATUS_LABELS, RUN_STATUS_TONES, runDuration, skipReason } from '@/lib/automations';
 import { formatAgo, formatCost, formatCount, shortPath } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
 import { keyOf } from '@/lib/tasks';
@@ -48,7 +48,9 @@ export function RunDialog({ run, project, onClose }: { run: Run; project: Projec
   const task = project && run.taskId ? project.tasks.find((t) => t.id === run.taskId) : undefined;
   const facts = [
     [AGENT_NAMES[run.agent], run.model].filter(Boolean).join(' · '),
-    `started ${formatAgo((run.startedAt ?? run.createdAt) / 1000)}`,
+    run.status === 'skipped'
+      ? formatAgo(run.createdAt / 1000)
+      : `started ${formatAgo((run.startedAt ?? run.createdAt) / 1000)}`,
     runDuration(run),
     run.costUsd !== null ? formatCost(run.costUsd) : null,
     run.inputTokens !== null ? `${formatCount(run.inputTokens)} in, ${formatCount(run.outputTokens ?? 0)} out` : null,
@@ -103,37 +105,47 @@ export function RunDialog({ run, project, onClose }: { run: Run; project: Projec
               {run.error}
             </p>
           )}
-          {run.result && (
+          {run.status === 'skipped' && (
+            <p className="rounded-plate bg-plate-2 px-3 py-2 text-muted">
+              Skipped: {skipReason(run)}. Its precheck found it, so no agent ran and no token was spent
+              {(run.skips ?? 1) > 1 ? `, ${run.skips} times in a row` : ''}.
+            </p>
+          )}
+          {run.result && run.status !== 'skipped' && (
             <section className="rounded-plate bg-panel px-4 py-3 shadow-[inset_0_0_0_1px_var(--color-border)]">
               <MarkdownEditor readOnly label="The final message" value={run.result} />
             </section>
           )}
-          <details className="group">
-            <summary className="cursor-default text-xs text-muted select-none hover:text-foreground">
-              The prompt
-            </summary>
-            <div className="mt-2 rounded-plate bg-plate-2 px-4 py-3">
-              <MarkdownEditor readOnly label="The prompt" value={run.prompt} />
-            </div>
-          </details>
-          <section className="flex flex-col gap-2">
-            <h3 className="text-xs text-muted">Transcript</h3>
-            {error && <p className="text-danger">{error}</p>}
-            {!entries && !error && <SkeletonList rows={4} label="Reading the transcript" />}
-            {entries?.length === 0 && (
-              <p className="text-muted">{live ? 'Nothing yet: it is starting.' : 'Nothing was written.'}</p>
-            )}
-            {entries && entries.length > 0 && (
-              <ol className="flex flex-col gap-2">
-                {entries.map((entry, i) => (
-                  // oxlint-disable-next-line react/no-array-index-key -- a transcript only grows: its order is its identity
-                  <li key={i}>
-                    <EntryView entry={entry} />
-                  </li>
-                ))}
-              </ol>
-            )}
-          </section>
+          {run.status !== 'skipped' && (
+            <>
+              <details className="group">
+                <summary className="cursor-default text-xs text-muted select-none hover:text-foreground">
+                  The prompt
+                </summary>
+                <div className="mt-2 rounded-plate bg-plate-2 px-4 py-3">
+                  <MarkdownEditor readOnly label="The prompt" value={run.prompt} />
+                </div>
+              </details>
+              <section className="flex flex-col gap-2">
+                <h3 className="text-xs text-muted">Transcript</h3>
+                {error && <p className="text-danger">{error}</p>}
+                {!entries && !error && <SkeletonList rows={4} label="Reading the transcript" />}
+                {entries?.length === 0 && (
+                  <p className="text-muted">{live ? 'Nothing yet: it is starting.' : 'Nothing was written.'}</p>
+                )}
+                {entries && entries.length > 0 && (
+                  <ol className="flex flex-col gap-2">
+                    {entries.map((entry, i) => (
+                      // oxlint-disable-next-line react/no-array-index-key -- a transcript only grows: its order is its identity
+                      <li key={i}>
+                        <EntryView entry={entry} />
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </section>
+            </>
+          )}
         </div>
       </div>
     </div>

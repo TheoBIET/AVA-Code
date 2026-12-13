@@ -1,6 +1,9 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
 
-import { describeTrigger, nextAfter, runDuration, whenLabel } from './automations';
+import { describePrecheck, describeTrigger, nextAfter, parseTemplate, runDuration, whenLabel } from './automations';
 
 /** Saturday 12 December 2026, 10:00 local time. */
 const saturday = new Date(2026, 11, 12, 10, 0);
@@ -42,5 +45,36 @@ describe('words', () => {
     expect(whenLabel(new Date(2026, 11, 13, 3, 0).getTime(), now)).toBe('tomorrow at 03:00');
     expect(runDuration({ startedAt: now - 5 * 60_000, endedAt: null }, now)).toBe('5m');
     expect(runDuration({ startedAt: null, endedAt: null }, now)).toBeNull();
+  });
+});
+
+describe('automation templates', () => {
+  const dir = fileURLToPath(new URL('../../src-tauri/resources/automation-templates/', import.meta.url));
+  const files = readdirSync(dir).filter((f) => f.endsWith('.md'));
+
+  it('reads every template file as the backend does', () => {
+    expect(files.length).toBeGreaterThanOrEqual(5);
+    for (const file of files) {
+      const template = parseTemplate(file.replace(/\.md$/, ''), readFileSync(dir + file, 'utf8'));
+      expect(template, file).not.toBeNull();
+      expect(template?.prompt).toContain('{{project.name}}');
+      expect(template?.summary).not.toBe('');
+      expect(nextAfter(template?.trigger ?? { kind: 'manual' }, saturday), file).not.toBeNull();
+    }
+    const triage = parseTemplate('issue-triage', readFileSync(`${dir}issue-triage.md`, 'utf8'));
+    expect(triage?.precheck).toEqual({ kind: 'newIssues' });
+    expect(describePrecheck(triage?.precheck)).toBe('skips without new issues');
+    expect(describePrecheck({ kind: 'none' })).toBeNull();
+  });
+
+  it('refuses a file without front matter or trigger', () => {
+    expect(parseTemplate('x', 'Just a prompt.')).toBeNull();
+    expect(parseTemplate('x', '---\nname: X\n---\nDo it.')).toBeNull();
+    expect(parseTemplate('x', '---\nname: X: Y\ntrigger: {"kind": "manual"}\nretries: 2\n---\nDo it.')).toMatchObject({
+      name: 'X: Y',
+      retries: 2,
+      place: 'project',
+      precheck: { kind: 'none' },
+    });
   });
 });

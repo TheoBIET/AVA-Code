@@ -4,6 +4,23 @@
 
 ### Latest (December 2026)
 
+- Automation templates and prechecks (2026-12-13). **Templates** (`automation_templates.rs`, one Markdown file each
+  in `src-tauri/resources/automation-templates/`: a front matter of `key: value` lines, JSON when it reads as JSON,
+  then the prompt): Dependency updates (weekly, a session, full access, opens a PR), Issue triage (daily, tasks on the
+  board, GitHub left alone unless its step 4 is changed), Flaky tests (nightly, CI failures then repeated runs, a task
+  per flaky test), Stale branches and pull requests (weekly, one cleanup task), Daily standup (weekdays, board + git).
+  `automation_templates` serves them; a project's "New automation" opens on them (`AutomationDialog` `Templates`
+  step, "Start from scratch" last), a pick fills the form, nothing links the automation to its template afterwards.
+  The browser demo reads the same files (`import.meta.glob`, `parseTemplate` in `lib/automations.ts`). **Prechecks**
+  (`prechecks.rs`, `Automation::precheck`, `#[serde(default)]`): new GitHub issues (`gh issue list`), outdated
+  dependencies (pnpm/npm/Cargo/uv from the lockfiles), new CI failures (`gh run list`), new commits (after a fetch),
+  activity (commits or board changes), or a command (exit 0 work, 1 skip, its last line the reason; `AVA_SINCE`,
+  `AVA_SINCE_MS` in its env). "Since" is the last run of the automation that ended Done; the first run always runs.
+  Scheduled and board starts are prechecked in a thread (`automations::fire_checked`); by hand and CI fixes never.
+  A check that cannot tell lets the run go ahead. What it found fills `{{precheck}}`. Nothing to do: `runs::skip`
+  records a run with status `skipped` (reason in `result`, no transcript, no task activity, no inbox item); skips in a
+  row of one automation stay one run with a count (`Run::skips`), so they never push real runs out of the 40 kept.
+  Not yet: Home templates, bun/yarn/poetry for the outdated check, a precheck's own timeout setting.
 - Design view (`design/` in Rust, `components/design/`, `lib/design/`): a canvas of real HTML/CSS screens drawn from
   `design/*.design.json` in the project's repository, so what you see is what the code produces. Hand editing (select,
   move, resize, text, layout, fills, strokes, shadows, images, icons) with layers, properties, tokens, history and code

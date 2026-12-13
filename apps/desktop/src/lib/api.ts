@@ -1693,8 +1693,11 @@ export type WatchdogStatus = {
 };
 export type WatchdogAdmission = { ticket: number; queued: boolean };
 
-/** A headless run (runs.rs): queued for resources or a retry, running, then how it ended. */
-export type RunStatus = 'queued' | 'running' | 'done' | 'failed' | 'timedOut' | 'cancelled';
+/**
+ * A headless run (runs.rs): queued for resources or a retry, running, then how it ended; `skipped` when its
+ * automation's precheck found nothing to do (no agent ran).
+ */
+export type RunStatus = 'queued' | 'running' | 'done' | 'failed' | 'timedOut' | 'cancelled' | 'skipped';
 /** What a run may do without asking: read only, edit files in its folder, or run commands too. */
 export type RunAccess = 'readOnly' | 'edit' | 'full';
 /** Where a run works: the project's folder, a new session (worktree), the memory vault, the home folder. */
@@ -1756,6 +1759,8 @@ export type Run = {
   review?: boolean;
   /** A side question (`/btw`) on the session at this path. */
   aside?: string | null;
+  /** A skipped run: the skips in a row it stands for (its `result` says why the last one skipped). */
+  skips?: number;
 };
 
 /** A delegation's brief: what its child may change, must leave alone, must pass, and who hears how it went. */
@@ -1916,6 +1921,37 @@ export type AutomationTrigger =
   | { kind: 'ciFailed' }
   | { kind: 'manual' };
 
+/**
+ * What decides, before an agent starts, whether an automation has anything to do (prechecks.rs). Since the last run
+ * that went through; a run by hand is never prechecked.
+ */
+export type Precheck =
+  | { kind: 'none' }
+  | { kind: 'newIssues' }
+  | { kind: 'outdatedDeps' }
+  | { kind: 'ciFailures' }
+  | { kind: 'newCommits' }
+  /** New commits or board changes. */
+  | { kind: 'activity' }
+  /** Exit 0: work; 1: nothing to do (its last line says why). */
+  | { kind: 'command'; command: string };
+
+/** An automation to start from (automation_templates.rs): the dialog's fields, filled. */
+export type AutomationTemplate = {
+  id: string;
+  name: string;
+  summary: string;
+  trigger: AutomationTrigger;
+  precheck: Precheck;
+  place: RunPlace;
+  access: RunAccess;
+  effort: string | null;
+  timeoutMinutes: number | null;
+  retries: number;
+  /** Markdown, with `{{placeholders}}`. */
+  prompt: string;
+};
+
 export type AutomationRecord = {
   id: string;
   name: string;
@@ -1928,12 +1964,16 @@ export type AutomationRecord = {
   lastFired: number | null;
   /** `consolidation` for the memory's nightly consolidation. */
   builtin: string | null;
+  precheck: Precheck;
 };
 
 /** An automation as listed: when it runs next (null when off or not scheduled) and its last run. */
 export type Automation = AutomationRecord & { nextRun: number | null; lastRun: Run | null };
 
-export type AutomationInput = Pick<AutomationRecord, 'name' | 'projectId' | 'enabled' | 'trigger' | 'action'> & {
+export type AutomationInput = Pick<
+  AutomationRecord,
+  'name' | 'projectId' | 'enabled' | 'trigger' | 'action' | 'precheck'
+> & {
   /** Null makes one. */
   id: string | null;
 };
@@ -2453,6 +2493,7 @@ export type Backend = CloudflareBackend & {
   deleteAutomation: (id: string) => Promise<void>;
   /** Starts it now, whatever its trigger (on the task when given). */
   runAutomationNow: (id: string, taskId: string | null) => Promise<Run>;
+  automationTemplates: () => Promise<AutomationTemplate[]>;
   listeningPorts: () => Promise<Port[]>;
   /** The project's design files (`design/*.design.json`) with their screen counts. */
   designFiles: (projectId: string) => Promise<DesignFile[]>;
@@ -2894,6 +2935,7 @@ const tauriBackend: Backend = {
   setAutomationEnabled: (id, enabled) => invoke('set_automation_enabled', { id, enabled }),
   deleteAutomation: (id) => invoke('delete_automation', { id }),
   runAutomationNow: (id, taskId) => invoke('run_automation_now', { id, taskId }),
+  automationTemplates: () => invoke('automation_templates'),
   stopAgentProcess: (pid) => invoke('stop_agent_process', { pid }),
   listeningPorts: () => invoke('listening_ports'),
   designFiles: (projectId) => invoke('design_files', { projectId }),
