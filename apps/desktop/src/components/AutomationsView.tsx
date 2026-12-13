@@ -13,11 +13,13 @@ import { type ReactNode, useState } from 'react';
 import { AGENT_NAMES, type Automation, api, type Project, type Run } from '@/lib/api';
 import {
   agentLabel,
+  describePrecheck,
   describeTrigger,
   finished,
   RUN_STATUS_LABELS,
   RUN_STATUS_TONES,
   runDuration,
+  skipReason,
   whenLabel,
 } from '@/lib/automations';
 import { formatAgo, formatCost, formatCount } from '@/lib/format';
@@ -213,7 +215,14 @@ function AutomationRow({
           )}
         </span>
         <span className="truncate text-xs text-muted">
-          {[where, describeTrigger(automation.trigger), agentLabel(automation.action)].filter(Boolean).join(' · ')}
+          {[
+            where,
+            describeTrigger(automation.trigger),
+            describePrecheck(automation.precheck),
+            agentLabel(automation.action),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
         </span>
       </button>
       <span className="flex shrink-0 flex-col items-end gap-0.5 text-xs">
@@ -245,6 +254,7 @@ export function StatusWord({ run }: { run: Run }) {
 }
 
 function RunRow({ run, where, onOpen }: { run: Run; where: string | null; onOpen: () => void }) {
+  if (run.status === 'skipped') return <SkippedRow run={run} where={where} />;
   const duration = runDuration(run);
   const meta: ReactNode[] = [
     where,
@@ -277,6 +287,26 @@ function RunRow({ run, where, onOpen }: { run: Run; where: string | null; onOpen
       <IconButton label="Open the transcript" onClick={onOpen}>
         <ScrollIcon />
       </IconButton>
+    </li>
+  );
+}
+
+/** A start its precheck skipped: why, and how many times in a row. No agent ran, so no transcript to open. */
+function SkippedRow({ run, where }: { run: Run; where: string | null }) {
+  const times = run.skips ?? 1;
+  const meta = [where, formatAgo(run.createdAt / 1000), times > 1 ? `${times} times in a row` : null, 'no agent ran'];
+  return (
+    <li className="flex min-h-row items-center gap-3 px-4 py-2">
+      <span className="w-[74px] shrink-0 text-xs font-medium">
+        <StatusWord run={run} />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate">
+          <span className="font-medium">{run.title}</span>
+          <span className="text-muted">: {skipReason(run)}</span>
+        </span>
+        <span className="num truncate text-xs text-muted">{meta.filter(Boolean).join(' · ')}</span>
+      </span>
     </li>
   );
 }

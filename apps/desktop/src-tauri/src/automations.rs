@@ -6,6 +6,10 @@
 //! One thread carries them: it sleeps until the next schedule is due or the data change (`Store::wait_change`), then
 //! compares each board with what it saw last to find the events, and starts what is due. No polling.
 //!
+//! An automation may have a precheck (prechecks.rs): a cheap look, before any agent starts, at whether there is anything
+//! to do. Nothing to do: the run is recorded as skipped, with why. Templates to start from are in
+//! automation_templates.rs.
+//!
 //! Stored in `Data::automations` (not in the project, which a shared board sends to the team: automations run on this
 //! Mac). The memory's nightly consolidation is the first built-in one, made once a vault is set.
 
@@ -18,6 +22,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::agents::AgentKind;
 use crate::logging::LogErr;
+use crate::prechecks::{self, Decision, Precheck};
 use crate::projects::now;
 use crate::runs::{self, Access, NewRun, Place, RunSpec};
 use crate::store::{Data, Store};
@@ -84,6 +89,9 @@ pub struct Automation {
     /// Set on a built-in one (`consolidation`).
     #[serde(default)]
     pub builtin: Option<String>,
+    /// What decides, before an agent starts, whether there is anything to do (prechecks.rs). Not for a run by hand.
+    #[serde(default)]
+    pub precheck: Precheck,
 }
 
 fn yes() -> bool {
@@ -267,6 +275,9 @@ pub(crate) fn render(template: &str, values: &[(&str, String)]) -> String {
     out
 }
 
+/// What `{{precheck}}` says when nothing was checked.
+const NOT_PRECHECKED: &str = "nothing checked (started by hand, or no precheck).";
+
 /// The values a prompt may use: the automation, the date, the vault, the project and the task when there is one.
 fn values(
     automation: &Automation,
@@ -280,6 +291,7 @@ fn values(
         ("date", now.format("%Y-%m-%d").to_string()),
         ("time", now.format("%H:%M").to_string()),
         ("vault", vault.map(|v| v.display().to_string()).unwrap_or_default()),
+        ("precheck", NOT_PRECHECKED.to_owned()),
     ];
     let project = automation
         .project_id
@@ -318,8 +330,9 @@ pub(crate) fn fire(app: &AppHandle, automation: &Automation, task_id: Option<&st
         .try_state::<crate::user_settings::SettingsPath>()
         .and_then(|s| crate::memory::vault(&s.0));
     let (prompt, title) = store.read(|d| {
-        let mut values = values(automation, d, task_id, vault.as_deref());
-        values.extend(extra.values);
+        // The first of a name wins: what the caller knows before the defaults.
+        let mut values = extra.values;
+        values.extend(self::values(automation, d, task_id, vault.as_deref()));
         let prompt = render(&automation.action.prompt, &values);
         let key = automation
             .project_id
@@ -353,6 +366,81 @@ pub(crate) fn fire(app: &AppHandle, automation: &Automation, task_id: Option<&st
             review: false,
         },
     )
+}
+
+/// What a precheck of the automation knows from the data: the project's folder, when its last run that went through
+/// started, and how many of the board's tasks were made or changed since.
+pub(crate) fn precheck_inputs(
+    data: &Data,
+    automation: &Automation,
+) -> (Option<std::path::PathBuf>, Option<u64>, usize) {
+    let since = data
+        .runs
+        .iter()
+        .rev()
+        .find(|r| r.automation_id.as_deref() == Some(automation.id.as_str()) && r.status == runs::RunStatus::Done)
+        .map(|r| r.created_at);
+    let project = automation
+        .project_id
+        .as_deref()
+        .and_then(|id| data.projects.iter().find(|p| p.id == id));
+    let dir = project
+        .and_then(|p| p.path.as_deref())
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_dir());
+    let changes = match (project, since) {
+        (Some(project), Some(since)) => project
+            .tasks
+            .iter()
+            .filter(|t| t.created_at > since || t.activity.iter().any(|a| a.at > since))
+            .count(),
+        _ => 0,
+    };
+    (dir, since, changes)
+}
+
+/// Starts an automation its schedule or its board started: its precheck first, in a thread of its own (an `outdated`
+/// may take a minute), then the run, or a skipped run when there is nothing to do.
+fn fire_checked(app: &AppHandle, automation: Automation, task_id: Option<String>) {
+    if automation.precheck == Precheck::None {
+        fire(app, &automation, task_id.as_deref(), Extra::default())
+            .log_err(format!("could not start the automation {}", automation.name));
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let (dir, since, board_changes) = app.state::<Store>().read(|d| precheck_inputs(d, &automation));
+        let inputs = prechecks::Inputs {
+            dir: dir.as_deref(),
+            since,
+            board_changes,
+        };
+        match prechecks::decide(&automation.precheck, &inputs, &prechecks::exec) {
+            Some(Decision::Skip(reason)) => runs::skip(
+                &app,
+                runs::Skipped {
+                    project_id: automation.project_id.clone(),
+                    automation_id: automation.id.clone(),
+                    task_id,
+                    title: automation.name.clone(),
+                    agent: automation.action.agent,
+                    reason,
+                },
+            ),
+            found => {
+                let values = match found {
+                    Some(Decision::Work(found)) => vec![("precheck", found)],
+                    _ => Vec::new(),
+                };
+                let extra = Extra {
+                    values,
+                    ..Extra::default()
+                };
+                fire(&app, &automation, task_id.as_deref(), extra)
+                    .log_err(format!("could not start the automation {}", automation.name));
+            }
+        }
+    });
 }
 
 /// The project's automations a failing pull request starts (its task's tags for a tagged trigger), unless a run of
@@ -406,8 +494,7 @@ fn fire_due(app: &AppHandle, store: &Store) {
         let _ = app.emit(EVENT, ());
     }
     for automation in claimed {
-        fire(app, &automation, None, Extra::default())
-            .log_err(format!("could not start the automation {}", automation.name));
+        fire_checked(app, automation, None);
     }
 }
 
@@ -445,8 +532,7 @@ fn fire_events(app: &AppHandle, store: &Store, events: &[(String, String, BoardE
         starts
     });
     for (automation, task_id) in starts {
-        fire(app, &automation, Some(&task_id), Extra::default())
-            .log_err(format!("could not start the automation {}", automation.name));
+        fire_checked(app, automation, Some(task_id));
     }
 }
 
@@ -517,6 +603,7 @@ pub(crate) fn consolidation(agent: AgentKind, created_at: u64) -> Automation {
         created_at,
         last_fired: None,
         builtin: Some(CONSOLIDATION.into()),
+        precheck: Precheck::None,
     }
 }
 
@@ -602,9 +689,40 @@ pub struct AutomationInput {
     pub enabled: bool,
     pub trigger: Trigger,
     pub action: RunSpec,
+    #[serde(default)]
+    pub precheck: Precheck,
 }
 
-fn check(input: &AutomationInput) -> Result<()> {
+#[cfg(test)]
+impl AutomationInput {
+    /// What the page sends for a new automation made from a template, untouched.
+    pub(crate) fn from_template(template: &crate::automation_templates::Template, project_id: &str) -> Self {
+        Self {
+            id: None,
+            name: template.name.clone(),
+            project_id: Some(project_id.to_owned()),
+            enabled: true,
+            trigger: template.trigger.clone(),
+            action: RunSpec {
+                agent: AgentKind::Claude,
+                account: None,
+                model: None,
+                effort: template.effort.clone(),
+                place: template.place,
+                access: template.access,
+                prompt: template.prompt.clone(),
+                timeout_minutes: template.timeout_minutes,
+                retries: template.retries,
+                max_turns: None,
+                max_budget_usd: None,
+                fallback: false,
+            },
+            precheck: template.precheck.clone(),
+        }
+    }
+}
+
+pub(crate) fn check(input: &AutomationInput) -> Result<()> {
     if input.name.trim().is_empty() {
         return Err("Name the automation.".into());
     }
@@ -633,6 +751,16 @@ fn check(input: &AutomationInput) -> Result<()> {
     }
     if input.project_id.is_none() && matches!(input.action.place, Place::Project | Place::Session) {
         return Err("Home's automations run in the vault or the home folder.".into());
+    }
+    match &input.precheck {
+        Precheck::Command { command } if command.trim().is_empty() => {
+            return Err("Give the command that checks, or always run.".into());
+        }
+        Precheck::None | Precheck::Command { .. } => {}
+        _ if input.project_id.is_none() => {
+            return Err("Home's automations check with a command of yours: the others need a project.".into());
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -663,6 +791,7 @@ pub fn save_automation(app: AppHandle, store: State<'_, Store>, automation: Auto
                 existing.enabled = automation.enabled;
                 existing.trigger = automation.trigger;
                 existing.action = action;
+                existing.precheck = automation.precheck;
                 Ok(existing.clone())
             }
             None => {
@@ -676,6 +805,7 @@ pub fn save_automation(app: AppHandle, store: State<'_, Store>, automation: Auto
                     created_at: now(),
                     last_fired: None,
                     builtin: None,
+                    precheck: automation.precheck,
                 };
                 d.automations.push(made.clone());
                 Ok(made)
@@ -715,7 +845,7 @@ pub fn delete_automation(app: AppHandle, store: State<'_, Store>, id: String) ->
     Ok(())
 }
 
-/// Starts the automation now, whatever its trigger: on `task_id` when given.
+/// Starts the automation now, whatever its trigger and its precheck: on `task_id` when given.
 #[tauri::command]
 pub fn run_automation_now(
     app: AppHandle,
@@ -790,6 +920,7 @@ mod tests {
             created_at: millis(created).expect("a local time"),
             last_fired: last.and_then(millis),
             builtin: None,
+            precheck: Precheck::None,
         }
     }
 
@@ -918,6 +1049,78 @@ mod tests {
     }
 
     #[test]
+    fn loads_automations_saved_before_prechecks() {
+        let data: Data = serde_json::from_value(serde_json::json!({
+            "automations": [{
+                "id": "a", "name": "Nightly", "projectId": "p", "createdAt": 0,
+                "trigger": {"kind": "daily", "at": "03:00"},
+                "action": {"agent": "claude", "prompt": "Check."}
+            }],
+            "runs": [{"id": "r", "automationId": "a", "title": "Nightly", "agent": "claude", "createdAt": 5,
+                      "status": "failed"}]
+        }))
+        .expect("old data");
+        assert_eq!(data.automations[0].precheck, Precheck::None);
+        let with: Automation = serde_json::from_value(serde_json::json!({
+            "id": "b", "name": "Triage", "createdAt": 0, "trigger": {"kind": "manual"},
+            "action": {"agent": "codex", "prompt": "Triage."},
+            "precheck": {"kind": "command", "command": "test -s queue.txt"}
+        }))
+        .expect("an automation");
+        assert_eq!(
+            with.precheck,
+            Precheck::Command {
+                command: "test -s queue.txt".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_precheck_compares_with_the_last_run_that_went_through() {
+        let dir = std::env::temp_dir();
+        let mut data: Data = serde_json::from_value(serde_json::json!({
+            "projects": [{ "id": "p", "name": "Store", "createdAt": 0, "path": dir,
+                           "tasks": [
+                               { "id": "t1", "title": "Old", "createdAt": 10 },
+                               { "id": "t2", "title": "Moved", "createdAt": 10,
+                                 "activity": [{ "at": 250, "actor": "you", "action": "status" }] },
+                               { "id": "t3", "title": "New", "createdAt": 300 }
+                           ] }],
+            "runs": [
+                { "id": "r1", "automationId": "a", "title": "A", "agent": "claude", "createdAt": 100, "status": "done" },
+                { "id": "r2", "automationId": "a", "title": "A", "agent": "claude", "createdAt": 200, "status": "failed" },
+                { "id": "r3", "automationId": "a", "title": "A", "agent": "claude", "createdAt": 220, "status": "skipped" },
+                { "id": "r4", "automationId": "b", "title": "B", "agent": "claude", "createdAt": 240, "status": "done" }
+            ]
+        }))
+        .expect("data");
+        let a = Automation {
+            id: "a".into(),
+            project_id: Some("p".into()),
+            ..automation(daily("03:00"), at(2026, 12, 7, 12, 0), None)
+        };
+        // A failed or skipped run does not count: what it should have handled is still to do.
+        let (folder, since, changes) = precheck_inputs(&data, &a);
+        assert_eq!(folder.as_deref(), Some(dir.as_path()));
+        assert_eq!((since, changes), (Some(100), 2));
+        data.runs.clear();
+        assert_eq!(precheck_inputs(&data, &a).1, None, "never run: nothing to compare with");
+        // Home's command checks are fine; a project's checks are not, there.
+        let home = |precheck: Precheck| AutomationInput {
+            id: None,
+            name: "Check".into(),
+            project_id: None,
+            enabled: true,
+            trigger: daily("03:00"),
+            action: consolidation(AgentKind::Claude, 0).action,
+            precheck,
+        };
+        assert!(check(&home(Precheck::Command { command: "true".into() })).is_ok());
+        assert!(check(&home(Precheck::Command { command: " ".into() })).is_err());
+        assert!(check(&home(Precheck::NewIssues)).is_err());
+    }
+
+    #[test]
     fn fills_prompt_templates() {
         let values = [
             ("task.title", "Fix the cart".to_owned()),
@@ -943,6 +1146,7 @@ mod tests {
                 place,
                 ..consolidation(AgentKind::Codex, 0).action
             },
+            precheck: Precheck::None,
         };
         assert!(check(&input(daily("03:00"), None, Place::Vault)).is_ok());
         assert!(check(&input(daily("3am"), None, Place::Vault)).is_err());

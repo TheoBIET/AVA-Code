@@ -76,7 +76,7 @@ import {
   type Isolation,
   type SessionGoal,
 } from './api';
-import { defaultSpec, isScheduled, nextAfter } from './automations';
+import { defaultSpec, isScheduled, nextAfter, parseTemplate } from './automations';
 import { delegationStats } from './delegationItems';
 import { sampleHomeChats } from './demoHomeChat';
 import { browserDesign, browserDesignDev } from './design/browserDesign';
@@ -1251,6 +1251,13 @@ const sampleScm: Scm = {
 };
 
 let demoAutomations: AutomationRecord[] = sampleAutomations();
+/** The automation templates, read from the same files as the backend's (automation_templates.rs). */
+const TEMPLATE_FILES = import.meta.glob<string>('../../src-tauri/resources/automation-templates/*.md', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+});
+const TEMPLATE_ORDER = ['dependency-updates', 'issue-triage', 'flaky-tests', 'stale-branches', 'daily-standup'];
 
 // The nudge's demo, for its screenshots only (`localStorage['ava.demo.nudge']`): Partial refunds' Codex has run 31 minutes
 // without the user.
@@ -3085,6 +3092,12 @@ const sampleBackend: Backend = {
       automation.action,
     );
   },
+  automationTemplates: async () =>
+    TEMPLATE_ORDER.flatMap((id) => {
+      const text = Object.entries(TEMPLATE_FILES).find(([path]) => path.endsWith(`/${id}.md`))?.[1];
+      const template = text ? parseTemplate(id, text) : null;
+      return template ? [template] : [];
+    }),
   designFiles: (projectId) => browserDesign.files(projectId),
   designOpen: (projectId, file) => browserDesign.open(projectId, file),
   designPath: (_projectId, file) => browserDesign.path(file),

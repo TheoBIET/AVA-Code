@@ -1,3 +1,4 @@
+import triageTemplate from '../../src-tauri/resources/automation-templates/issue-triage.md?raw';
 /*
  * The demo projects of `pnpm dev:web`: Halden, a made-up company, and four projects a project manager would run there.
  * They are what the README and the website show (`pnpm capture`), so keep them believable and consistent.
@@ -20,6 +21,7 @@ import type {
   TaskPriority,
   TaskStatus,
 } from './api';
+import { parseTemplate } from './automations';
 import type { Doc, Node } from './design/types';
 
 const hour = 3_600_000;
@@ -1320,6 +1322,7 @@ export function sampleAutomations(): AutomationRecord[] {
       createdAt: Date.now() - 20 * day,
       lastFired: Date.now() - 10 * hour,
       builtin: 'consolidation',
+      precheck: { kind: 'none' },
     },
     {
       id: 'auto-dependencies',
@@ -1343,6 +1346,32 @@ export function sampleAutomations(): AutomationRecord[] {
       createdAt: Date.now() - 12 * day,
       lastFired: Date.now() - 6 * hour,
       builtin: null,
+      precheck: { kind: 'outdatedDeps' },
+    },
+    // Made from the Issue triage template: it skips the mornings without a new issue.
+    {
+      id: 'auto-triage',
+      name: 'Issue triage',
+      projectId: 'sample-checkout',
+      enabled: true,
+      trigger: { kind: 'daily', at: '09:00' },
+      action: {
+        agent: 'claude',
+        account: null,
+        model: 'sonnet',
+        effort: 'medium',
+        place: 'project',
+        access: 'full',
+        prompt: parseTemplate('issue-triage', triageTemplate)?.prompt ?? '',
+        timeoutMinutes: 20,
+        retries: 0,
+        maxTurns: null,
+        maxBudgetUsd: null,
+      },
+      createdAt: Date.now() - 5 * day,
+      lastFired: Date.now() - 2 * hour,
+      builtin: null,
+      precheck: { kind: 'newIssues' },
     },
     {
       id: 'auto-review',
@@ -1366,6 +1395,7 @@ export function sampleAutomations(): AutomationRecord[] {
       createdAt: Date.now() - 9 * day,
       lastFired: null,
       builtin: null,
+      precheck: { kind: 'none' },
     },
     {
       id: 'auto-changelog',
@@ -1390,6 +1420,7 @@ export function sampleAutomations(): AutomationRecord[] {
       createdAt: Date.now() - 30 * day,
       lastFired: Date.now() - 8 * day,
       builtin: null,
+      precheck: { kind: 'newCommits' },
     },
   ];
 }
@@ -1421,10 +1452,58 @@ function sampleRun(fields: Partial<Run> & Pick<Run, 'id' | 'title' | 'agent'>, a
   };
 }
 
+/** "Dec 12, 09:00", as prechecks.rs says when it compared from. */
+function sinceLabel(at: number): string {
+  const date = new Date(at);
+  const day = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return `${day}, ${date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+/** A start its automation's precheck skipped: no agent, no tokens (runs.rs `add_skip`). */
+function sampleSkip(
+  id: string,
+  automationId: string,
+  title: string,
+  agent: Run['agent'],
+  reason: string,
+  ago: number,
+  skips: number,
+): Run {
+  const at = Date.now() - ago;
+  return {
+    ...sampleRun({ id, title, agent, automationId, projectId: 'sample-checkout', result: reason }, ago, 0),
+    status: 'skipped',
+    attempt: 0,
+    createdAt: at,
+    startedAt: null,
+    endedAt: at,
+    skips,
+  };
+}
+
 /** The demo's past runs, newest last as the backend keeps them. */
 export function sampleRuns(): Run[] {
   const checkout = `${HOME}/dev/halden-store`;
   return [
+    sampleRun(
+      {
+        id: 'run-t1',
+        projectId: 'sample-checkout',
+        title: 'Issue triage',
+        agent: 'claude',
+        model: 'sonnet',
+        automationId: 'auto-triage',
+        cwd: checkout,
+        result:
+          '| Issue | Kind | Size | Priority | Task |\n| --- | --- | --- | --- | --- |\n| #212 Apple Pay button missing on iPad | bug | S | high | STO-31 |\n| #213 Gift cards at checkout | feature | L | low | STO-32 |\n| #214 Card declined twice | bug | S | medium | duplicate of STO-6 |',
+        costUsd: 0.38,
+        inputTokens: 158_000,
+        outputTokens: 4_100,
+        turns: 14,
+      },
+      2 * day + 15 * hour,
+      5,
+    ),
     sampleRun(
       {
         id: 'run-c3',
@@ -1516,23 +1595,25 @@ export function sampleRuns(): Run[] {
       10 * hour,
       6,
     ),
-    sampleRun(
-      {
-        id: 'run-d2',
-        projectId: 'sample-checkout',
-        title: 'Dependency check',
-        agent: 'codex',
-        model: 'gpt-5.5',
-        automationId: 'auto-dependencies',
-        cwd: checkout,
-        status: 'done',
-        result: 'Nothing to do.',
-        inputTokens: 120_000,
-        outputTokens: 900,
-        turns: 1,
-      },
+    // The Dependency check's precheck found pnpm up to date: no agent ran.
+    sampleSkip(
+      'run-d2',
+      'auto-dependencies',
+      'Dependency check',
+      'codex',
+      'dependencies up to date (pnpm)',
       6 * hour,
-      3,
+      1,
+    ),
+    // Two mornings without a new issue: one skipped run that counts them.
+    sampleSkip(
+      'run-t2',
+      'auto-triage',
+      'Issue triage',
+      'claude',
+      `no new issue since ${sinceLabel(Date.now() - 2 * day - 15 * hour)}`,
+      2 * hour,
+      2,
     ),
     sampleRun(
       {

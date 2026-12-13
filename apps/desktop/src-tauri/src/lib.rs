@@ -6,6 +6,7 @@ mod annotate;
 mod app_icon;
 mod aside;
 mod assignees;
+mod automation_templates;
 mod automations;
 mod ava_skills;
 mod board;
@@ -55,6 +56,7 @@ mod mcp_share;
 mod memory;
 mod memory_graph;
 mod memory_import;
+mod prechecks;
 mod pricing;
 mod profile;
 mod projects;
@@ -346,6 +348,7 @@ pub fn run() {
             automations::set_automation_enabled,
             automations::delete_automation,
             automations::run_automation_now,
+            automation_templates::automation_templates,
             events::member_states,
             inbox::inbox,
             inbox::inbox_snooze,
