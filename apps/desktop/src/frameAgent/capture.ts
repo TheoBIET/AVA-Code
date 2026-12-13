@@ -21,3 +21,12 @@ export function cannotCapture(box: {
   if (!(box.width > 0) || !(box.height > 0)) return `The element has no size (${box.width}×${box.height}).`;
   return null;
 }
+
+/**
+ * The computed properties a capture copies onto its clone. WebKit (Safari 26 and later) folds the radii and the
+ * `corner-*-shape` longhands into a `corner: 10px superellipse(1)` shorthand that it cannot read back, so the clone
+ * loses its rounded corners: the shapes stay out, and the radii come through as `border-radius`.
+ */
+export function copiedStyles(names: Iterable<string>): string[] {
+  return Array.from(names).filter((name) => !/^corner-.*-shape$/.test(name));
+}

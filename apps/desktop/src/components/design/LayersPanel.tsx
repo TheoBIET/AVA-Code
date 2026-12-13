@@ -5,6 +5,7 @@ import {
   FileIcon,
   HashStraightIcon,
   ImageIcon,
+  ImagesIcon,
   LockSimpleIcon,
   LockSimpleOpenIcon,
   PlusIcon,
@@ -54,13 +55,17 @@ export type LayersPanelProps = {
   /** A row dropped before a row (null: at the end of the list), on a section's row, or after the last row of a list. */
   onReorder: (id: string, to: { before: string | null } | { after: string }) => void;
   onMenu: (e: MouseEvent, id: string) => void;
+  /** The before/after proofs of this page's frames, newest first. */
+  proofs: { id: string; label: string; done: boolean }[];
+  onOpenProof: (id: string) => void;
 };
 
 /**
  * The Design view's left panel, a plate beside the canvas: the canvas's pages (add, rename with a double-click, remove
  * all but the last) and the page's layers: sections with their frames and images, twins under their main, top-most
  * first. A click selects (⇧ or ⌘ adds), a double-click renames, rows drag to restack or to move a frame into or out of
- * a section, and each row has an eye and a lock (shown on hover, and always when on). Its keys are the canvas's.
+ * a section, and each row has an eye and a lock (shown on hover, and always when on). Under them, the page's
+ * before/after proofs, each opening side by side. Its keys are the canvas's.
  */
 export function LayersPanel(props: LayersPanelProps) {
   const { pages, page, selected, renaming, onReorder } = props;
@@ -296,6 +301,31 @@ export function LayersPanel(props: LayersPanelProps) {
         })}
         {drop !== null && 'end' in drop && <div aria-hidden className="mx-1 mt-px h-0.5 rounded-full bg-accent" />}
       </div>
+      {props.proofs.length > 0 && (
+        <>
+          <div aria-hidden className="mx-3 h-px shrink-0 bg-border" />
+          <div className="flex h-9 shrink-0 items-center pl-3">
+            <h2 className="text-[11px] font-medium text-faint">Proofs</h2>
+          </div>
+          <ul aria-label="Proofs" className="max-h-[30%] shrink-0 overflow-auto px-1.5 pb-2">
+            {props.proofs.map((p) => (
+              <li key={p.id}>
+                <button
+                  type="button"
+                  onClick={() => props.onOpenProof(p.id)}
+                  className="flex h-row-tree w-full cursor-default items-center gap-1.5 rounded-[7px] px-2 text-left text-muted outline-none hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  <ImagesIcon className="size-3.5 shrink-0 text-faint" variant="regular" />
+                  <span className="min-w-0 flex-1 truncate">{p.label}</span>
+                  <span className={`shrink-0 text-[11px] ${p.done ? 'text-success' : 'text-faint'}`}>
+                    {p.done ? 'Before · after' : 'Before'}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {node}
     </aside>
   );

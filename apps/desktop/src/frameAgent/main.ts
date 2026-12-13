@@ -13,7 +13,7 @@ import {
   type FrameMessage,
   type FrameRect,
 } from '../lib/design/protocol';
-import { cannotCapture, captureScale } from './capture';
+import { cannotCapture, captureScale, copiedStyles } from './capture';
 import { elementFacts, fiberOf } from './facts';
 import { bands, labelPosition, labelText, outline, type Sides } from './overlay';
 import { candidates, isAllowed, parseParents, replyTarget } from './trust';
@@ -484,6 +484,8 @@ function start(): void {
         };
       }
       options.pixelRatio = captureScale(width, height, message.ratio);
+      // Only read where the computed style has no `cssText` (WebKit): see copiedStyles.
+      options.includeStyleProperties = copiedStyles(getComputedStyle(document.documentElement));
       const render = async () => {
         options.fontEmbedCSS = await fontEmbed();
         return toCanvas(node, options);

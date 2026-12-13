@@ -211,8 +211,23 @@ export type DesignServerConfig = {
   url?: string | null;
 };
 
-/** A screenshot the backend asks for (`ava://design-capture`). */
-export type CaptureRequest = { requestId: string; root: string; frameId: string; path: string | null; ratio: number };
+/** The frame a capture asks for, as the backend's canvas has it: the page and the viewport to load it at. */
+export type CaptureFrame = { url: string; width: number; height: number };
+
+/**
+ * A screenshot the backend asks for (`ava://design-capture`): of the element at the CSS `path` of a frame (null: the
+ * whole viewport), with the frame (null when the canvas has none of that id) and the root's design server, for loading
+ * it offscreen when it is not live on the canvas.
+ */
+export type CaptureRequest = {
+  requestId: string;
+  root: string;
+  frameId: string;
+  path: string | null;
+  ratio: number;
+  frame?: CaptureFrame | null;
+  server?: ServerStatus | null;
+};
 
 /** The backend asks the UI to run the design server in a terminal tab (`design-server-run`). */
 export type ServerRun = { projectId: string; folder: string; command: string; dir: string; action: 'start' };

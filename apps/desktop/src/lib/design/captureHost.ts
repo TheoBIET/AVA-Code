@@ -1,0 +1,87 @@
+// The captures an agent asks for (`ava://design-capture`, answered through `designCaptureDone`): taken in the frame
+// live on the canvas when there is one, else in the frame's page loaded offscreen for the time of the capture.
+import { type Bridge, captureFrame } from './captures';
+import { frameOrigin, frameSrc } from './frameUrl';
+import type { CaptureRequest } from './types';
+
+export type CaptureOutcome = { png: string; width: number; height: number } | { error: string };
+
+/** An offscreen frame to load: its id (the frame agent's name), address, origin and viewport. */
+export type OffscreenSpec = {
+  frameId: string;
+  src: string;
+  origin: string;
+  url: string;
+  width: number;
+  height: number;
+};
+
+/** An offscreen frame being loaded: its bridge once its page says it is ready, and taking it away. */
+export type Offscreen = { ready: Promise<Bridge>; dispose: () => void };
+
+export type CaptureHostDeps = {
+  /** The bridge of the frame live on the canvas (`liveFrame`), or null. */
+  live: (root: string, frameId: string) => Bridge | null;
+  mount: (spec: OffscreenSpec) => Offscreen;
+};
+
+const NOT_RUNNING = "The dev server isn't running: call design_server_start.";
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+function within<T>(promise: Promise<T>, ms: number, reason: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(reason)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      },
+    );
+  });
+}
+
+/**
+ * Takes the capture `request` asks for: in the live frame when the canvas has one, else in an offscreen frame at the
+ * frame's viewport size from the root's design server, which must say it is ready within `readyMs` and goes once the
+ * capture is taken or given up. The size answered is in CSS pixels: the frame's own for a whole frame, the PNG's
+ * divided by the ratio for an element. Never rejects: a failure is its reason.
+ */
+export async function serveCapture(
+  request: CaptureRequest,
+  deps: CaptureHostDeps,
+  { readyMs = 10_000, captureMs = 20_000 }: { readyMs?: number; captureMs?: number } = {},
+): Promise<CaptureOutcome> {
+  const { root, frameId, path, ratio, frame = null, server = null } = request;
+  const target = path === null ? ({ kind: 'frame' } as const) : ({ kind: 'element', path } as const);
+  const take = async (bridge: Bridge): Promise<CaptureOutcome> => {
+    const shot = await captureFrame(bridge, target, ratio, captureMs);
+    if (path === null && frame) return { png: shot.png, width: frame.width, height: frame.height };
+    return { png: shot.png, width: shot.width / ratio, height: shot.height / ratio };
+  };
+  try {
+    const live = deps.live(root, frameId);
+    if (live) return await take(live);
+    if (!frame) return { error: `There is no frame "${frameId}" on that canvas.` };
+    const src = frameSrc(server, root, frame.url);
+    const origin = frameOrigin(server);
+    if (!src || !origin) return { error: NOT_RUNNING };
+    const offscreen = deps.mount({ frameId, src, origin, url: frame.url, width: frame.width, height: frame.height });
+    try {
+      const bridge = await within(
+        offscreen.ready,
+        readyMs,
+        `The frame didn’t load in ${Math.round(readyMs / 1000)} s.`,
+      );
+      return await take(bridge);
+    } finally {
+      offscreen.dispose();
+    }
+  } catch (e) {
+    return { error: message(e) };
+  }
+}

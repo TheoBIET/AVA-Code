@@ -955,7 +955,15 @@ export function ProjectView({
             {tab === 'design' && (
               // Keyed by the copy it shows: picking another session or repository opens the design there afresh.
               <ErrorBoundary key={`${project.workspace ?? ''}|${project.repoFocus ?? ''}`} label="The design">
-                <DesignView project={project} actions={actions} visible={active} />
+                <DesignView
+                  project={project}
+                  actions={actions}
+                  visible={active}
+                  onBrowse={(url, title) => {
+                    editorState.openBrowser(url, title);
+                    onTab('code');
+                  }}
+                />
               </ErrorBoundary>
             )}
             {tab === 'memory' && (

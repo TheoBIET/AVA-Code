@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { api } from '@/lib/api';
+import { api, type Task } from '@/lib/api';
 import { type CommandId, isTextField, useCommand } from '@/lib/commands';
 import { authorColor, useTouched } from '@/lib/design/activity';
 import { menuEntries } from '@/lib/design/canvasMenu';
@@ -14,7 +14,7 @@ import {
   stepZoom,
 } from '@/lib/design/canvasView';
 import { EditQueue, type RunEdit } from '@/lib/design/editQueue';
-import { frameOrigin, frameSrc } from '@/lib/design/frameUrl';
+import { frameOrigin, frameSrc, realUrl } from '@/lib/design/frameUrl';
 import {
   type Camera,
   fitCamera,
@@ -26,6 +26,7 @@ import {
   screenToWorld,
   unionRect,
   wheelZoomFactor,
+  worldToScreen,
   zoomAt,
 } from '@/lib/design/geometry';
 import type { Placed } from '@/lib/design/images';
@@ -40,6 +41,7 @@ import {
 } from '@/lib/design/layers';
 import { pickLive } from '@/lib/design/liveFrames';
 import { planMounts } from '@/lib/design/mounts';
+import { proofLabel, proofTaskComment } from '@/lib/design/proofs';
 import {
   alignChanges,
   distributeChanges,
@@ -71,20 +73,28 @@ import { DEFAULT_PRESET } from '@/lib/design/types';
 import { notify } from '@/lib/notify';
 
 import { type MenuItem, useOverlay } from '../Overlay';
-import { canvasMenuItems } from './CanvasMenu';
+import { canvasMenuItems, type MenuActions } from './CanvasMenu';
 import { CanvasToolbar, type Tool, type ZoomAction } from './CanvasToolbar';
+import { CommentComposer } from './CommentComposer';
+import { CommentPins, pinScreen } from './CommentPins';
+import { CommentThread } from './CommentThread';
 import { EmptyCanvas } from './EmptyCanvas';
 import { FrameView } from './FrameView';
 import { Guides } from './Guides';
 import { ImageRefView } from './ImageRefView';
+import { Inspector } from './Inspector';
 import { LayersPanel } from './LayersPanel';
+import { ProofView } from './ProofView';
 import { SectionView } from './SectionView';
-import { AlignStrip, SelectionView } from './SelectionView';
+import { SelectionView } from './SelectionView';
 import { ServerBar } from './ServerBar';
 import { ShortcutSheet } from './ShortcutSheet';
+import { copyPng } from './shots';
 import { useCanvasCommands } from './useCanvasCommands';
 import { useCanvasInput } from './useCanvasInput';
+import { liveFrame } from './useFrameBridge';
 import { useImageImport } from './useImageImport';
+import { useReview } from './useReview';
 
 /** Each page's camera (by root and page), kept for the session so coming back shows the same place. */
 const cameras = new Map<string, Camera>();
@@ -142,6 +152,13 @@ export type CanvasProps = {
   onStart: () => void;
   onStop: () => void;
   onSaveConfig: (config: DesignServerConfig) => void;
+  /** The project's open tasks, newest first, a proof can be attached to. */
+  tasks: Task[];
+  taskKey: (task: Task) => string;
+  /** Leaves a comment on a board task (a proof attached to it). */
+  onTaskComment: (taskId: string, body: string) => void;
+  /** Opens an address in the built-in browser. */
+  onBrowse: ((url: string, title: string) => void) | null;
 };
 
 /**
@@ -165,6 +182,10 @@ export function Canvas({
   onStart,
   onStop,
   onSaveConfig,
+  tasks,
+  taskKey,
+  onTaskComment,
+  onBrowse,
 }: CanvasProps) {
   const { root, canvas } = state;
   const box = useRef<HTMLDivElement>(null);
@@ -237,6 +258,13 @@ export function Canvas({
   );
   const [sheet, setSheet] = useState(false);
   const closeSheet = useCallback(() => setSheet(false), []);
+  // The frames holding a live page, and those being captured on their way out.
+  const [mounts, setMounts] = useState<{ mounted: Set<string>; retiring: Set<string> }>(() => ({
+    mounted: new Set(),
+    retiring: new Set(),
+  }));
+  const review = useReview({ projectId, root, page, canvas, mounted: mounts.mounted, queue, newId, onTaskComment });
+  const { element, clearElement } = review;
   const input = useCanvasInput({ page, camera, selected, select, run, newId });
   const imports = useImageImport({ projectId, root, run, select, newId });
 
@@ -406,14 +434,19 @@ export function Canvas({
     [pickImage],
   );
 
-  /** Escape: back to the move tool, then out of interact mode, then nothing selected. */
+  /** Escape: the comment being written, the thread open, the element; back to the move tool, out of interact mode, then
+   * nothing selected. */
+  const { composer, thread, cancelComment, setThread } = review;
   const escape = useCallback(() => {
-    if (tool !== 'move') {
+    if (composer) cancelComment();
+    else if (thread) setThread(null);
+    else if (element) clearElement();
+    else if (tool !== 'move') {
       setTool('move');
       setPendingImage(null);
     } else if (interact) interactWith({ type: 'escape' });
     else select([]);
-  }, [tool, interact, select, interactWith]);
+  }, [tool, interact, select, interactWith, composer, cancelComment, thread, setThread, element, clearElement]);
 
   useCommand(CANVAS_COMMANDS, (id) => {
     if (!visible) return;
@@ -473,6 +506,32 @@ export function Canvas({
     };
   }, [local, moveCamera]);
 
+  /** The frame whose page is under the pointer (its shield), in move or comment mode. */
+  const shieldOf = (target: EventTarget | null): string | null =>
+    target instanceof Element ? (target.closest<HTMLElement>('[data-shield-id]')?.dataset.shieldId ?? null) : null;
+  const frameAt = (id: string | null) => (id && page ? page.frames.find((f) => f.id === id) : undefined);
+  /** The component a comment named at `path` of a frame's page, for a proof's label. */
+  const componentOf = (frameId: string, path: string | undefined): string | null =>
+    canvas.comments.find((c) => c.frame === frameId && c.anchor?.path === path && c.anchor?.component)?.anchor
+      ?.component ?? null;
+  /** A point of the canvas in the frame's page (its viewport's CSS pixels). */
+  const inFrame = (frame: Frame, at: Point): Point => {
+    const w = screenToWorld(at, camera);
+    return { x: w.x - frame.x, y: w.y - frame.y };
+  };
+  // The frame whose page draws the hover box, and a press on a frame's page that may be a click on an element.
+  const hoverFrame = useRef<string | null>(null);
+  const press = useRef<{ frameId: string; from: Point; additive: boolean } | null>(null);
+  /** The pointer over a frame's page: its agent outlines the element under it (the previous frame's lets go). */
+  const hoverElement = (target: EventTarget | null, at: Point | null) => {
+    const id = shieldOf(target);
+    if (hoverFrame.current && hoverFrame.current !== id)
+      liveFrame(root, hoverFrame.current)?.send({ type: 'clearHover' });
+    hoverFrame.current = id;
+    const frame = frameAt(id);
+    if (frame && at) liveFrame(root, frame.id)?.send({ type: 'hover', ...inFrame(frame, at) });
+  };
+
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const container = box.current;
     if (!container) return;
@@ -499,12 +558,29 @@ export function Canvas({
       setTool('move');
       return;
     }
-    // Comments come with their task; in interact mode the pointer is the pages', nothing is selected.
-    if (tool !== 'move' || interact) return;
+    // In interact mode the pointer is the pages', nothing is selected.
+    if (interact) return;
+    const shield = shieldOf(e.target);
+    if (tool === 'comment') {
+      // The comment tool: the element clicked is captured and the composer opens on it.
+      const frame = frameAt(shield);
+      if (frame) {
+        select([frame.id]);
+        review.pickElement(frame, inFrame(frame, at), false, true);
+      }
+      return;
+    }
+    if (tool !== 'move') return;
     // A notice's button over a frame keeps its click.
     if (e.target instanceof Element && e.target.closest('button, a, input')) return;
     setSheet(false);
-    if (input.down(e, at)) container.setPointerCapture(e.pointerId);
+    // A press on a frame's page selects the frame (a drag moves it); a click there selects the element, ⇧ adds one.
+    // Anywhere else (a title row, a section, the empty canvas) the element is let go.
+    press.current = shield ? { frameId: shield, from: at, additive: e.shiftKey } : null;
+    if (!shield) clearElement();
+    if (input.down({ target: e.target, shiftKey: shield ? false : e.shiftKey }, at)) {
+      container.setPointerCapture(e.pointerId);
+    }
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -512,8 +588,14 @@ export function Canvas({
     if (!d) {
       // No button down any more (the release was lost): the gesture ends where it was, unkept.
       if (input.busy() && e.buttons === 0) input.cancel();
-      else if (input.busy()) input.move(e, local(e));
-      else if (tool === 'move' && !space && !interact && e.buttons === 0) input.over(e.target);
+      else if (input.busy()) {
+        hoverElement(null, null);
+        input.move(e, local(e));
+      } else if ((tool === 'move' || tool === 'comment') && !space && !interact && e.buttons === 0) {
+        hoverElement(e.target, local(e));
+        // Over a frame's page the agent outlines the element: the frame itself is not outlined too.
+        if (tool === 'move') input.over(shieldOf(e.target) ? null : e.target);
+      }
       return;
     }
     const at = local(e);
@@ -539,6 +621,15 @@ export function Canvas({
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     drag.current = null;
+    const pressed = press.current;
+    press.current = null;
+    if (pressed) {
+      const at = local(e);
+      const frame = frameAt(pressed.frameId);
+      if (frame && Math.hypot(at.x - pressed.from.x, at.y - pressed.from.y) < DRAG_SLOP) {
+        review.pickElement(frame, inFrame(frame, pressed.from), pressed.additive, false);
+      }
+    }
     // Kept before the capture goes, so losing it does not cancel the gesture.
     if (!d && input.busy()) void input.up();
     if (box.current?.hasPointerCapture(e.pointerId)) box.current.releasePointerCapture(e.pointerId);
@@ -550,6 +641,7 @@ export function Canvas({
 
   const onPointerCancel = () => {
     drag.current = null;
+    press.current = null;
     setDraft(null);
     setPanning(false);
     input.cancel();
@@ -601,8 +693,23 @@ export function Canvas({
     if (id) startRename(id, 'canvas');
   };
 
-  /** The canvas menu for `ids` (the selection a right click made), or the small one of a row out of reach. */
-  const menuFor = (ids: string[]): MenuItem[] => (page ? canvasMenuItems(menuEntries(page, ids), perform) : []);
+  /**
+   * The canvas menu for `ids` (the selection a right click made). On one frame it also comments on the element at `at`
+   * (the canvas's pixels, a right click on its page), copies a 2× PNG of it, and opens its page in the browser.
+   */
+  const menuFor = (ids: string[], at: Point | null = null): MenuItem[] => {
+    if (!page) return [];
+    const frame = ids.length === 1 ? frameAt(ids[0] ?? null) : undefined;
+    const actions: MenuActions = {};
+    if (frame) {
+      const live = liveFrame(root, frame.id) !== null;
+      if (live && at) actions.commentHere = () => review.pickElement(frame, inFrame(frame, at), false, true);
+      if (live) actions.capturePng = () => void copyPng(root, frame, { kind: 'frame' }, frame.name);
+      const url = realUrl(server, frame.url);
+      if (url && onBrowse) actions.openInBrowser = () => onBrowse(url, frame.name);
+    }
+    return canvasMenuItems(menuEntries(page, ids), perform, actions);
+  };
 
   const onContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!page || interact || tool !== 'move') return;
@@ -612,7 +719,7 @@ export function Canvas({
     let ids: string[] = [];
     if (id) ids = selected.includes(id) ? selected : [id];
     select(ids);
-    openMenu(e, menuFor(ids));
+    openMenu(e, menuFor(ids, shieldOf(e.target) === id ? local(e) : null));
   };
 
   // Image files from Finder: the webview gives them to the page (`dragDropEnabled` is false), as in dev:web.
@@ -645,10 +752,6 @@ export function Canvas({
     if (viewport.width === 0 || !serving) return new Set<string>();
     return pickLive(frames, settled, viewport, { max: LIVE_MAX });
   }, [frames, settled, viewport, serving]);
-  const [mounts, setMounts] = useState<{ mounted: Set<string>; retiring: Set<string> }>(() => ({
-    mounted: new Set(),
-    retiring: new Set(),
-  }));
   useEffect(() => {
     setMounts((m) => {
       // No server: nothing to capture, every page goes at once.
@@ -721,6 +824,38 @@ export function Canvas({
     if (page) void run(`${verb} ${itemsLabel(page, selected)}`, build);
   };
   const shields = !interact || panning || space;
+  let agentMode: 'select' | 'interact' | 'comment' = tool === 'comment' ? 'comment' : 'select';
+  if (interact) agentMode = 'interact';
+
+  // An element stays selected while its frame does (a press on a locked frame's page selects no frame: it stays too).
+  const selectedKey = selected.join(',');
+  const elementRef = useRef(element);
+  elementRef.current = element;
+  useEffect(() => {
+    const e = elementRef.current;
+    if (e && selectedKey !== '' && !selectedKey.split(',').includes(e.frameId)) clearElement();
+  }, [selectedKey, clearElement]);
+  // Interacting with the pages: no element is outlined.
+  useEffect(() => {
+    if (!interact || !hoverFrame.current) return;
+    liveFrame(root, hoverFrame.current)?.send({ type: 'clearHover' });
+    hoverFrame.current = null;
+  }, [interact, root]);
+  const isLive = useCallback((id: string) => mounts.mounted.has(id) && liveFrame(root, id) !== null, [mounts, root]);
+  const proofRows = useMemo(() => {
+    if (!page) return [];
+    const frameIds = new Set(page.frames.map((f) => f.id));
+    return canvas.proofs
+      .filter((p) => frameIds.has(p.frame))
+      .sort((a, b) => b.at - a.at)
+      .map((p) => ({
+        id: p.id,
+        label: proofLabel(p, frameAt(p.frame), componentOf(p.frame, p.path)),
+        done: !!p.after,
+      }));
+    // `frameAt` and `componentOf` read the page and the comments, both in the deps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, canvas.proofs, canvas.comments]);
 
   let cursor = '';
   if (panning) cursor = 'cursor-grabbing';
@@ -730,6 +865,7 @@ export function Canvas({
   // The layers panel's actions: each one batch, one undo step.
   const selectRow = (id: string, add: boolean) => {
     if (!page) return;
+    clearElement();
     const found = itemOf(page, id);
     if (!found || !isSelectable(page, found.item)) return;
     select(add ? toggleId(selected, id) : [id]);
@@ -796,6 +932,24 @@ export function Canvas({
     openMenu(e, items);
   };
 
+  const openProof = review.proof ? canvas.proofs.find((p) => p.id === review.proof) : undefined;
+  const { setProof } = review;
+  const closeProof = useCallback(() => {
+    setProof(null);
+    box.current?.focus({ preventScroll: true });
+  }, [setProof]);
+  /** Attaches a proof to a board task, which gets a comment naming both captures once there is an after. */
+  const attachProof = async (id: string, taskId: string) => {
+    const proof = canvas.proofs.find((p) => p.id === id);
+    if (!proof) return;
+    const done = await queue.run('Attach the proof to a task', () => [
+      { op: 'updateProof', id, after: null, task: taskId },
+    ]);
+    if (!done) return;
+    const body = proofTaskComment(proof, proofLabel(proof, frameAt(proof.frame), componentOf(proof.frame, proof.path)));
+    if (body) onTaskComment(taskId, body);
+  };
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 gap-2">
       {page && (
@@ -818,6 +972,8 @@ export function Canvas({
           onToggle={toggleFlag}
           onReorder={reorder}
           onMenu={rowMenu}
+          proofs={proofRows}
+          onOpenProof={review.setProof}
         />
       )}
       <div
@@ -884,6 +1040,9 @@ export function Canvas({
               mounted={mounts.mounted.has(f.id)}
               retiring={mounts.retiring.has(f.id)}
               interact={!shields}
+              mode={agentMode}
+              anchors={review.anchorsOf(f.id)}
+              onMessage={review.onFrameMessage}
               camera={camera}
               picked={picks.has(f.id)}
               locked={page ? isLocked(page, f) : false}
@@ -924,17 +1083,6 @@ export function Canvas({
                 ghosts={input.preview.ghosts}
                 marquee={input.preview.marquee}
               />
-              {page && bounds && units >= 2 && !mode && !input.preview.marquee && tool === 'move' && (
-                <AlignStrip
-                  bounds={bounds}
-                  camera={camera}
-                  canDistribute={units >= 3}
-                  onAlign={(edge) => runAlign('Align', (p, picks) => alignChanges(p, picks, selected, edge))}
-                  onDistribute={(axis) =>
-                    runAlign('Distribute', (p, picks) => distributeChanges(p, picks, selected, axis))
-                  }
-                />
-              )}
             </div>
           )}
           {sections.map((s) => {
@@ -955,6 +1103,14 @@ export function Canvas({
               />
             );
           })}
+          {!interact && (
+            <CommentPins
+              pins={review.pins}
+              camera={camera}
+              open={review.thread}
+              onOpen={(id) => review.setThread((open) => (open === id ? null : id))}
+            />
+          )}
         </div>
 
         {empty && (
@@ -982,6 +1138,51 @@ export function Canvas({
         )}
 
         <div data-canvas-ui>
+          {review.composer && review.composerPoint && (
+            <CommentComposer
+              key={review.composer.key}
+              projectId={projectId}
+              root={root}
+              at={worldToScreen(review.composerPoint, camera)}
+              viewport={viewport}
+              what={review.composer.facts.component ?? `<${review.composer.facts.tag}>`}
+              capture={review.composer.capture}
+              captureError={review.composer.error}
+              onSend={(body) => {
+                void review.sendComment(body);
+                box.current?.focus({ preventScroll: true });
+              }}
+              onCancel={() => {
+                review.cancelComment();
+                box.current?.focus({ preventScroll: true });
+              }}
+            />
+          )}
+          {review.comment && review.threadActions && (
+            <CommentThread
+              key={review.comment.id}
+              projectId={projectId}
+              root={root}
+              comment={review.comment}
+              number={canvas.comments.indexOf(review.comment) + 1}
+              frame={frameAt(review.comment.frame)}
+              gone={review.pins.some((p) => p.id === review.comment?.id && p.gone)}
+              live={isLive(review.comment.frame)}
+              at={(() => {
+                const pin = review.pins.find((p) => p.id === review.comment?.id);
+                if (pin) return pinScreen(pin, camera);
+                const f = frameAt(review.comment.frame);
+                return f ? worldToScreen({ x: f.x + f.width, y: f.y }, camera) : { x: 24, y: 24 };
+              })()}
+              viewport={viewport}
+              {...review.threadActions}
+              onCaptureAfter={() => void review.threadActions?.onCaptureAfter()}
+              onClose={() => {
+                review.setThread(null);
+                box.current?.focus({ preventScroll: true });
+              }}
+            />
+          )}
           {sheet && <ShortcutSheet onClose={closeSheet} />}
           {interact && (
             <div
@@ -1033,8 +1234,55 @@ export function Canvas({
             framePreset={framePreset}
             onFramePreset={setFramePreset}
           />
+          {openProof && (
+            <ProofView
+              key={openProof.id}
+              projectId={projectId}
+              root={root}
+              proof={openProof}
+              label={proofLabel(openProof, frameAt(openProof.frame), componentOf(openProof.frame, openProof.path))}
+              tasks={tasks}
+              taskKey={taskKey}
+              onAttach={(taskId) => void attachProof(openProof.id, taskId)}
+              onClose={closeProof}
+            />
+          )}
         </div>
       </div>
+      {page && (
+        <Inspector
+          projectId={projectId}
+          root={root}
+          page={page}
+          picks={canvas.picks}
+          comments={canvas.comments}
+          proofs={canvas.proofs}
+          server={server}
+          selected={selected}
+          element={element}
+          live={isLive}
+          run={run}
+          newId={newId}
+          units={units}
+          onAlign={(edge) => runAlign('Align', (p, picks) => alignChanges(p, picks, selected, edge))}
+          onDistribute={(axis) => runAlign('Distribute', (p, picks) => distributeChanges(p, picks, selected, axis))}
+          onClearElement={clearElement}
+          onComment={() => element && review.startComment(element.frameId, element.facts)}
+          onOpenComment={(id) => review.setThread(id)}
+          onCaptureBefore={() => void review.captureBefore()}
+          onCaptureAfter={() => void review.captureAfter()}
+          onAsk={(ask) => void review.askAbout(ask)}
+          onBrowse={
+            onBrowse
+              ? (frame) => {
+                  const url = realUrl(server, frame.url);
+                  if (url) onBrowse(url, frame.name);
+                  else notify.info('The dev server’s address isn’t known yet', 'Start the server first.');
+                }
+              : null
+          }
+        />
+      )}
     </div>
   );
 }

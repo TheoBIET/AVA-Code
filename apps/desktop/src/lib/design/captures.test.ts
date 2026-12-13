@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
-import { type Bridge, base64ToBytes, captureFrame } from './captures';
+import { type Bridge, base64ToBytes, captureFrame, exportName } from './captures';
 import { type FrameMessage, PROTOCOL } from './protocol';
+import type { Frame } from './types';
 
 /** A bridge whose frame answers each capture with `answer` (or never, for null). */
 function fakeBridge(answer: ((requestId: string) => FrameMessage) | null) {
@@ -73,4 +74,19 @@ describe('captureFrame', () => {
 
 test('base64ToBytes decodes a PNG’s base64', () => {
   expect([...base64ToBytes('iVBORw==')]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+});
+
+describe('exportName', () => {
+  const frame = (name: string): Frame => ({ id: 'f', name, url: '/', x: 0, y: 0, width: 390, height: 844, z: 0 });
+  const facts = (component: string | null, tag = 'button') => ({ component, tag });
+
+  test('exportName names the frame, the component and the scale', () => {
+    expect(exportName(frame('B · Steps'), facts('PayButton'), 2)).toBe('B · Steps — PayButton@2x');
+    expect(exportName(frame('B · Steps'), null, 1)).toBe('B · Steps');
+    expect(exportName(frame('B · Steps'), null, 2)).toBe('B · Steps@2x');
+  });
+
+  test('an element without a component is named by its tag', () => {
+    expect(exportName(frame('Checkout'), facts(null, 'section'), 1)).toBe('Checkout — section');
+  });
 });

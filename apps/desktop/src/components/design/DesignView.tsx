@@ -1,6 +1,7 @@
 import { PenNibIcon } from '@getnothing/icons';
+import { useMemo } from 'react';
 
-import type { Project } from '@/lib/api';
+import type { Project, Task } from '@/lib/api';
 import { useCanvas, useServer } from '@/lib/design/useCanvas';
 import type { ProjectActions } from '@/lib/useProjects';
 
@@ -23,9 +24,29 @@ function Notice({ title, detail }: { title: string; detail?: string }) {
  * A project's design canvas: live pages of the app in frames, for the copy shown (the open session's worktree, else
  * the project's folder). The canvas and the design server come from the backend (`useCanvas`, `useServer`).
  */
-export function DesignView({ project, visible }: { project: Project; actions: ProjectActions; visible: boolean }) {
+export function DesignView({
+  project,
+  actions,
+  visible,
+  onBrowse = null,
+}: {
+  project: Project;
+  actions: ProjectActions;
+  visible: boolean;
+  /** Opens an address in the built-in browser (the Code tab). */
+  onBrowse?: ((url: string, title: string) => void) | null;
+}) {
   const { state, error, apply, undo, redo, addFrame } = useCanvas(project.id);
   const server = useServer(project.id);
+  // The tasks a before/after proof can be attached to: the open ones, newest first.
+  const tasks = useMemo(
+    () =>
+      project.tasks
+        .filter((t) => !t.archived && t.status !== 'done')
+        .sort((a, b) => (b.number ?? 0) - (a.number ?? 0) || b.createdAt - a.createdAt),
+    [project.tasks],
+  );
+  const taskKey = (task: Task) => (project.key && task.number ? `${project.key}-${task.number}` : task.title);
   let body;
   if (error) body = <Notice title="The design couldn’t be opened." detail={error} />;
   else if (!state) body = <div className="flex-1" />;
@@ -51,6 +72,10 @@ export function DesignView({ project, visible }: { project: Project; actions: Pr
           onStart={server.start}
           onStop={server.stop}
           onSaveConfig={server.setConfig}
+          tasks={tasks}
+          taskKey={taskKey}
+          onTaskComment={(taskId, body) => void actions.addTaskComment(project.id, taskId, body)}
+          onBrowse={onBrowse}
         />
       </>
     );

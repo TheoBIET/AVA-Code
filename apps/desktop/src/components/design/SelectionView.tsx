@@ -119,31 +119,20 @@ const ALIGN: { edge: AlignEdge; label: string; icon: IconComponent }[] = [
 const BUTTON =
   'grid size-7 place-items-center rounded-control text-muted transition-colors duration-100 outline-none hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent';
 
-/** The strip's height and its space from the selection's title rows. */
-const STRIP_H = 36;
-const STRIP_GAP = 30;
-
 /**
- * Align and distribute for two items or more, in a glass strip above the selection (below it when the top of the
- * canvas is too near); the right panel takes them over later. Distributing needs three.
+ * Align and distribute for two items or more, in the right panel: six align buttons, then distribute horizontally and
+ * vertically, which need three.
  */
-export function AlignStrip({
-  bounds,
-  camera,
+export function AlignButtons({
   canDistribute,
   onAlign,
   onDistribute,
 }: {
-  bounds: Rect;
-  camera: Camera;
   canDistribute: boolean;
   onAlign: (edge: AlignEdge) => void;
   onDistribute: (axis: 'x' | 'y') => void;
 }) {
-  const { tipProps, node } = useTooltip({ side: 'top', delay: 350 });
-  const r = rectToScreen(bounds, camera);
-  const above = r.y - STRIP_GAP - STRIP_H;
-  const top = above >= 56 ? above : r.y + r.height + 40;
+  const { tipProps, node } = useTooltip({ side: 'bottom', delay: 350 });
   const button = (label: string, Icon: IconComponent, run: () => void, disabled = false) => (
     <button
       key={label}
@@ -158,18 +147,8 @@ export function AlignStrip({
     </button>
   );
   return (
-    <div
-      role="toolbar"
-      aria-label="Align"
-      data-canvas-ui
-      className="glass pointer-events-auto absolute z-10 flex -translate-x-1/2 animate-fade items-center gap-0.5 rounded-glass p-1 glass-strong"
-      style={{ left: r.x + r.width / 2, top }}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      {ALIGN.slice(0, 3).map((a) => button(a.label, a.icon, () => onAlign(a.edge)))}
-      <div aria-hidden className="mx-0.5 h-4 w-px bg-border" />
-      {ALIGN.slice(3).map((a) => button(a.label, a.icon, () => onAlign(a.edge)))}
-      <div aria-hidden className="mx-0.5 h-4 w-px bg-border" />
+    <div role="toolbar" aria-label="Align" className="flex flex-wrap items-center gap-0.5">
+      {ALIGN.map((a) => button(a.label, a.icon, () => onAlign(a.edge)))}
       {button(
         canDistribute ? 'Distribute horizontally' : 'Distribute horizontally: select 3 or more',
         ColumnsIcon,

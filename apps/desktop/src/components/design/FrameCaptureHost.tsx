@@ -1,0 +1,89 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+
+import { api } from '@/lib/api';
+import { type Offscreen, type OffscreenSpec, serveCapture } from '@/lib/design/captureHost';
+import type { Bridge } from '@/lib/design/captures';
+import { onCaptureRequest } from '@/lib/design/events';
+import { frameName } from '@/lib/design/protocol';
+
+import { liveFrame, useFrameBridge } from './useFrameBridge';
+
+type Job = OffscreenSpec & { key: string; ready: (bridge: Bridge) => void; fail: (reason: string) => void };
+
+/** A frame's page loaded out of sight for a capture: it says it is ready (or that it left the app) once its agent does. */
+function OffscreenFrame({ job }: { job: Job }) {
+  const iframe = useRef<HTMLIFrameElement>(null);
+  const { bridge, status } = useFrameBridge(job.frameId, iframe, job.origin, { src: job.src, url: job.url });
+  useEffect(() => {
+    if (status.kind === 'live') job.ready(bridge);
+    else if (status.kind === 'left') job.fail('The frame’s page left the app.');
+  }, [status.kind, bridge, job]);
+  return (
+    <iframe
+      ref={iframe}
+      name={frameName(job.frameId)}
+      src={job.src}
+      title=""
+      aria-hidden
+      tabIndex={-1}
+      className="border-0"
+      style={{
+        position: 'fixed',
+        left: 0,
+        top: 0,
+        width: job.width,
+        height: job.height,
+        opacity: 0,
+        pointerEvents: 'none',
+        zIndex: -1,
+      }}
+    />
+  );
+}
+
+/**
+ * Answers the captures agents ask for (`ava://design-capture`, `designCaptureDone`), one at a time, whether or not the
+ * Design view is open: in the frame live on the canvas, else in its page loaded offscreen at the frame's viewport size
+ * (`serveCapture`). Mounted once, in the app's shell.
+ */
+export function FrameCaptureHost() {
+  const [jobs, setJobs] = useState<Job[]>([]);
+
+  useEffect(() => {
+    let tail: Promise<unknown> = Promise.resolve();
+    const mount = (spec: OffscreenSpec): Offscreen => {
+      const key = crypto.randomUUID();
+      let ready!: (bridge: Bridge) => void;
+      let fail!: (reason: string) => void;
+      const promise = new Promise<Bridge>((resolve, reject) => {
+        ready = resolve;
+        fail = (reason) => reject(new Error(reason));
+      });
+      setJobs((list) => [...list, { ...spec, key, ready, fail }]);
+      return { ready: promise, dispose: () => setJobs((list) => list.filter((j) => j.key !== key)) };
+    };
+    const off = onCaptureRequest((request) => {
+      tail = tail.then(async () => {
+        const outcome = await serveCapture(request, { live: liveFrame, mount });
+        const ok = 'png' in outcome ? outcome : null;
+        await api
+          .designCaptureDone(
+            request.requestId,
+            ok?.png ?? null,
+            'error' in outcome ? outcome.error : null,
+            ok?.width ?? null,
+            ok?.height ?? null,
+          )
+          .catch(() => {});
+      });
+    });
+    return off;
+  }, []);
+
+  if (jobs.length === 0) return null;
+  return createPortal(
+    jobs.map((job) => <OffscreenFrame key={job.key} job={job} />),
+    document.body,
+  );
+}

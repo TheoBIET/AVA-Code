@@ -10,7 +10,7 @@ import type { FrameStatus } from '@/lib/design/frameStatus';
 import { type Camera, rectToScreen } from '@/lib/design/geometry';
 import { putMedia, useMediaUrl } from '@/lib/design/media';
 import { TaskQueue } from '@/lib/design/mounts';
-import { frameName } from '@/lib/design/protocol';
+import { type FrameMessage, frameName } from '@/lib/design/protocol';
 import type { Frame, ServerStatus } from '@/lib/design/types';
 
 import { Button } from '../ui';
@@ -41,6 +41,12 @@ type Props = {
   retiring: boolean;
   /** The pointer goes to the page instead of the canvas. */
   interact: boolean;
+  /** What the frame agent's pointer means: selecting elements, the comment tool, or the page's own (interact). */
+  mode: 'select' | 'interact' | 'comment';
+  /** The comments' elements its agent tracks (`track`), for their pins. */
+  anchors: { id: string; path: string }[];
+  /** What its agent says of its elements: `hovered`, `selected`, `anchors` and `scroll`. */
+  onMessage: (frameId: string, message: FrameMessage) => void;
   camera: Camera;
   picked: boolean;
   /** Locked, itself or by its section: a press does not select it. */
@@ -111,15 +117,34 @@ export const FrameView = memo(function FrameView(props: Props) {
     if (ready) bridge.send({ type: 'zoom', zoom });
   }, [ready, zoom, bridge]);
 
-  // Escape inside the page is meant for the canvas.
+  // What the pointer does in the page, and the elements the comments' pins follow, told once the page is ready.
+  const { mode, anchors } = props;
+  useEffect(() => {
+    if (ready) bridge.send({ type: 'mode', mode });
+  }, [ready, mode, bridge]);
+  useEffect(() => {
+    if (ready) bridge.send({ type: 'track', anchors });
+  }, [ready, anchors, bridge]);
+
+  // Escape inside the page is meant for the canvas; what it says of its elements goes up.
   const onEscape = useRef(props.onEscape);
   onEscape.current = props.onEscape;
+  const onMessage = useRef(props.onMessage);
+  onMessage.current = props.onMessage;
   useEffect(
     () =>
       bridge.on((message) => {
         if (message.type === 'key') onEscape.current();
+        else if (
+          message.type === 'hovered' ||
+          message.type === 'selected' ||
+          message.type === 'anchors' ||
+          message.type === 'scroll'
+        ) {
+          onMessage.current(frame.id, message);
+        }
       }),
-    [bridge],
+    [bridge, frame.id],
   );
 
   // Where a page that left the app went, when the browser says.
@@ -209,8 +234,16 @@ const FrameBody = memo(function FrameBody({
       ) : (
         <Capture frame={frame} thumb={thumb} />
       )}
-      {/* In move mode the shield takes the pointer: a press selects the frame (unless it is locked). */}
-      {shield && <div aria-hidden data-select-id={locked ? undefined : frame.id} className="absolute inset-0" />}
+      {/* In move mode the shield takes the pointer: a press selects the frame (unless it is locked), a click an element
+          of its page, a drag moves the frame. */}
+      {shield && (
+        <div
+          aria-hidden
+          data-select-id={locked ? undefined : frame.id}
+          data-shield-id={frame.id}
+          className="absolute inset-0"
+        />
+      )}
     </div>
   );
 });

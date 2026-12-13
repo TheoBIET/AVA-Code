@@ -1,6 +1,7 @@
 // Talking to a live frame: the bridge a frame's view hands out (`components/design/useFrameBridge.ts`), and a capture
 // asked of its frame agent.
-import type { CanvasMessage, CaptureTarget, FrameMessage } from './protocol';
+import type { CanvasMessage, CaptureTarget, ElementFacts, FrameMessage } from './protocol';
+import type { Frame } from './types';
 
 /** A message for a frame agent, without the envelope the bridge adds. */
 export type CanvasOutgoing = CanvasMessage extends infer M
@@ -54,4 +55,13 @@ export function base64ToBytes(base64: string): Uint8Array {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
+}
+
+/**
+ * The file name of an export, without its extension: the frame's name, the element's component (else its tag) after a
+ * dash, and `@2x` at twice the size: `B · Steps — PayButton@2x`.
+ */
+export function exportName(frame: Frame, facts: Pick<ElementFacts, 'component' | 'tag'> | null, ratio: 1 | 2): string {
+  const what = facts ? (facts.component ?? facts.tag) : null;
+  return `${frame.name}${what ? ` — ${what}` : ''}${ratio === 2 ? '@2x' : ''}`;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { cloneItems, groupOf, withTwins } from './twins';
+import { addTwinChanges, cloneItems, groupOf, withTwins } from './twins';
 import type { Change, Frame, Page } from './types';
 
 const frame = (id: string, over: Partial<Frame> = {}): Frame => ({
@@ -81,5 +81,38 @@ describe('twins', () => {
   test('an id that is not a frame is its own group', () => {
     expect(groupOf(page, 'img')).toEqual(['img']);
     expect(withTwins(page, ['img', 's1'])).toEqual(['img', 's1']);
+  });
+});
+
+describe('addTwinChanges', () => {
+  test('a twin goes right of its group at the preset’s size, in its main’s section, which grows to hold it', () => {
+    const changes = addTwinChanges(page, 'a', 'tablet', () => 'new');
+    expect(changes).toEqual([
+      {
+        op: 'addFrame',
+        page: 'p1',
+        frame: {
+          id: 'new',
+          name: 'a · Tablet',
+          url: '/checkout',
+          x: 1990,
+          y: 0,
+          width: 834,
+          height: 1194,
+          z: 8,
+          section: 's1',
+          variant: 'A',
+          twinOf: 'a',
+        },
+      },
+      { op: 'updateSection', id: 's1', set: { height: 1258 } },
+    ]);
+  });
+
+  test('a loose main’s twin is loose; a twin cannot have twins', () => {
+    const [add] = addTwinChanges(page, 'live', 'desktop', () => 'new');
+    expect(add).toMatchObject({ op: 'addFrame', frame: { twinOf: 'live', x: 1520, width: 1440, height: 900 } });
+    expect(add?.op === 'addFrame' ? add.frame.section : 'x').toBeUndefined();
+    expect(addTwinChanges(page, 'a-phone', 'tablet', () => 'new')).toEqual([]);
   });
 });

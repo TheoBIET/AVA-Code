@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { elementPrompt, variantsPrompt } from './prompts';
+import { commentPrompt, elementPrompt, variantsPrompt } from './prompts';
 import type { ElementFacts } from './protocol';
 import type { Frame } from './types';
 
@@ -75,5 +75,37 @@ describe('prompts', () => {
     expect(text).toContain('the checkout’s payment step');
     expect(text).toContain('ava-design');
     expect(text).toMatch(/3 variants/);
+  });
+});
+
+describe('commentPrompt', () => {
+  test('commentPrompt quotes the comment and its replies, and names the element', () => {
+    const text = commentPrompt(
+      frame,
+      {
+        id: 'c1',
+        frame: frame.id,
+        anchor: {
+          path: 'button.pay',
+          component: 'PayButton',
+          owners: ['CheckoutForm'],
+          text: 'Pay',
+          rect: { x: 20, y: 600, width: 350, height: 48 },
+        },
+        capture: '.ava/design/captures/c1.png',
+        author: 'Inès',
+        body: 'Apple Pay first on phone',
+        at: 0,
+        replies: [{ id: 'r1', author: 'Kai', body: 'Agreed', at: 1 }],
+      },
+      'Do it',
+    );
+    expect(text.startsWith('Do it\n')).toBe(true);
+    expect(text).toContain('> Inès: Apple Pay first on phone');
+    expect(text).toContain('> Kai: Agreed');
+    expect(text).toContain('`PayButton` (inside `CheckoutForm`)');
+    expect(text).toContain('selector `button.pay`');
+    expect(text).toContain('`.ava/design/captures/c1.png`');
+    expect(text).toContain('variant B');
   });
 });

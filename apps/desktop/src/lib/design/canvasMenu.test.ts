@@ -19,8 +19,8 @@ describe('the canvas menu', () => {
     expect(menuEntries(page, [])).toEqual(['paste', 'selectAll']);
   });
 
-  test('on a frame or an image: everything, delete last', () => {
-    const full = [
+  test('on an image: everything, delete last', () => {
+    expect(menuEntries(page, ['i1'])).toEqual([
       'copy',
       'paste',
       'duplicate',
@@ -31,9 +31,29 @@ describe('the canvas menu', () => {
       'sendToBack',
       'separator',
       'delete',
-    ];
-    expect(menuEntries(page, ['f1'])).toEqual(full);
-    expect(menuEntries(page, ['i1'])).toEqual(full);
+    ]);
+  });
+
+  test('on one frame: comment here, capture it and open it in the browser too', () => {
+    expect(menuEntries(page, ['f1'])).toEqual([
+      'copy',
+      'paste',
+      'duplicate',
+      'separator',
+      'commentHere',
+      'capturePng',
+      'openInBrowser',
+      'separator',
+      'rename',
+      'separator',
+      'bringToFront',
+      'sendToBack',
+      'separator',
+      'delete',
+    ]);
+    // Several frames: none of the three.
+    const two = { ...page, frames: [...page.frames, ...page.frames.map((f) => ({ ...f, id: 'f2' }))] };
+    expect(menuEntries(two, ['f1', 'f2'])).not.toContain('capturePng');
   });
 
   test('on a section: its stacking comes with its frames', () => {

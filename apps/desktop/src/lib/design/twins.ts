@@ -1,5 +1,5 @@
 // Responsive twins: a main frame and the frames that show its URL at other sizes. They move, copy and go away together.
-import type { Change, Frame, ImageRef, Page, Section } from './types';
+import { type Change, type Frame, type ImageRef, type Page, PRESETS, type PresetId, type Section } from './types';
 
 /** The frame `id`'s group: its main first, then the main's twins. Anything that is not a frame is its own group. */
 export function groupOf(page: Page, id: string): string[] {
@@ -75,4 +75,43 @@ export function cloneItems(
   const mains = frames.filter((f) => f.twinOf === undefined || !ids2.has(f.twinOf));
   const twins = frames.filter((f) => !mains.includes(f));
   return [...sections.map(section), ...mains.map(frame), ...twins.map(frame), ...images.map(image)];
+}
+
+/** The space between a twin and the frames of its group, and between a section's edge and what it holds. */
+const TWIN_GAP = 80;
+const SECTION_PAD = 64;
+
+/**
+ * A new twin of the main frame `mainId` at `preset`'s size: right of its group, in its section (which grows to hold it)
+ * with its variant, above everything on the page. None for a frame that is itself a twin.
+ */
+export function addTwinChanges(page: Page, mainId: string, preset: PresetId, newId: () => string): Change[] {
+  const main = page.frames.find((f) => f.id === mainId);
+  if (!main || main.twinOf) return [];
+  const group = groupOf(page, main.id).flatMap((id) => page.frames.filter((f) => f.id === id));
+  const size = PRESETS[preset];
+  const frame: Frame = {
+    id: newId(),
+    name: `${main.name} · ${size.name}`,
+    url: main.url,
+    x: Math.max(...group.map((f) => f.x + f.width)) + TWIN_GAP,
+    y: main.y,
+    width: size.width,
+    height: size.height,
+    z: Math.max(0, ...page.frames.map((f) => f.z), ...page.images.map((i) => i.z)) + 1,
+    twinOf: main.id,
+  };
+  if (main.section !== undefined) frame.section = main.section;
+  if (main.variant !== undefined) frame.variant = main.variant;
+  const changes: Change[] = [{ op: 'addFrame', page: page.id, frame }];
+  const section = page.sections.find((s) => s.id === main.section);
+  if (section) {
+    const width = Math.max(section.width, frame.x + frame.width + SECTION_PAD - section.x);
+    const height = Math.max(section.height, frame.y + frame.height + SECTION_PAD - section.y);
+    const set: { width?: number; height?: number } = {};
+    if (width !== section.width) set.width = width;
+    if (height !== section.height) set.height = height;
+    if (set.width !== undefined || set.height !== undefined) changes.push({ op: 'updateSection', id: section.id, set });
+  }
+  return changes;
 }
