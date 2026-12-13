@@ -301,6 +301,11 @@ fn apply(c: &mut Canvas, change: &Change) -> Result<(), String> {
             set(&mut f.z, &p.z);
             set_opt(&mut f.section, &p.section);
             set_opt(&mut f.variant, &p.variant);
+            // A frame moved out of its section is no longer that section's pick.
+            if p.section.is_some() {
+                let now = f.section.clone();
+                c.picks.retain(|s, picked| picked != id || now.as_ref() == Some(s));
+            }
             set(&mut f.hidden, &p.hidden);
             set(&mut f.locked, &p.locked);
             let is_main = f.twin_of.is_none();
@@ -594,6 +599,78 @@ mod tests {
         let c = apply_batch(&c, &[Change::RemovePage { id: "p1".into() }]).unwrap();
         assert!(c.comments.is_empty());
         assert_eq!(c.pages.len(), 1);
+    }
+
+    #[test]
+    fn moving_a_picked_frame_out_of_its_section_drops_the_pick() {
+        let mut f = test_frame("f1", 0.0, 0.0);
+        f.section = Some("s1".into());
+        let sections = ["s1", "s2"].map(|id| Change::AddSection {
+            page: "p1".into(),
+            section: Section {
+                id: id.into(),
+                width: 3000.0,
+                height: 1000.0,
+                ..Default::default()
+            },
+        });
+        let mut batch = sections.to_vec();
+        batch.extend([
+            Change::AddFrame {
+                page: "p1".into(),
+                frame: f,
+            },
+            Change::SetPick {
+                section: "s1".into(),
+                frame: Some("f1".into()),
+            },
+        ]);
+        let c = apply_batch(&base(), &batch).unwrap();
+        let moved = |section: serde_json::Value| Change::UpdateFrame {
+            id: "f1".into(),
+            set: serde_json::from_value(json!({ "section": section })).unwrap(),
+        };
+        let out = apply_batch(&c, &[moved(json!(null))]).unwrap();
+        assert!(out.picks.is_empty());
+        let other = apply_batch(&c, &[moved(json!("s2"))]).unwrap();
+        assert!(other.picks.is_empty());
+        // Another change of the frame keeps it.
+        let kept = apply_batch(&c, &[moved(json!("s1"))]).unwrap();
+        assert_eq!(kept.picks.get("s1").map(String::as_str), Some("f1"));
+    }
+
+    #[test]
+    fn removing_a_frame_takes_its_proofs_and_comments() {
+        let c = apply_batch(
+            &base(),
+            &[
+                add_frame("f1"),
+                add_frame("f2"),
+                Change::AddComment {
+                    comment: comment("c1", "f1"),
+                },
+                Change::AddProof {
+                    proof: Proof {
+                        id: "pr1".into(),
+                        frame: "f1".into(),
+                        before: ".ava/design/captures/a-1.png".into(),
+                        ..Default::default()
+                    },
+                },
+                Change::AddProof {
+                    proof: Proof {
+                        id: "pr2".into(),
+                        frame: "f2".into(),
+                        before: ".ava/design/captures/b-1.png".into(),
+                        ..Default::default()
+                    },
+                },
+            ],
+        )
+        .unwrap();
+        let c = apply_batch(&c, &[Change::RemoveFrame { id: "f1".into() }]).unwrap();
+        assert!(c.comments.is_empty());
+        assert_eq!(c.proofs.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["pr2"]);
     }
 
     #[test]

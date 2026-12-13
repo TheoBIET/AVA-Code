@@ -2,6 +2,7 @@
 //! proofs. Pure data and validation; the file is `.ava/design/canvas.json` of the project.
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
 
 pub const CANVAS_FILE: &str = ".ava/design/canvas.json";
@@ -10,6 +11,9 @@ pub const ASSETS_DIR: &str = ".ava/design/assets";
 pub const VERSION: u32 = 1;
 
 const MAX_FRAMES: usize = 400;
+/// How far from the origin anything may sit: past it, sums of positions could overflow to a non-finite number, which
+/// the file cannot hold.
+const MAX_POSITION: f64 = 1e7;
 pub const MAX_NAME: usize = 120;
 pub const MAX_VARIANT: usize = 24;
 pub const MAX_BODY: usize = 10_000;
@@ -94,6 +98,9 @@ pub struct Canvas {
     pub comments: Vec<Comment>,
     #[serde(default)]
     pub proofs: Vec<Proof>,
+    /// Fields this build does not know (a newer one wrote them): kept as they are, so that its edits never erase them.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -142,6 +149,9 @@ pub struct Frame {
     pub hidden: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub locked: bool,
+    /// See [`Canvas::extra`].
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -200,6 +210,9 @@ pub struct Comment {
     pub replies: Vec<Reply>,
     #[serde(skip_serializing_if = "is_false")]
     pub resolved: bool,
+    /// See [`Canvas::extra`].
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -227,6 +240,9 @@ pub struct Proof {
     pub comment: Option<String>,
     pub author: String,
     pub at: u64,
+    /// See [`Canvas::extra`].
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 pub struct Preset {
@@ -299,6 +315,7 @@ impl Canvas {
             picks: BTreeMap::new(),
             comments: Vec::new(),
             proofs: Vec::new(),
+            extra: Map::new(),
         }
     }
 
@@ -339,12 +356,14 @@ impl Canvas {
                 claim("section", &s.id)?;
                 name_ok("section", &s.id, &s.name)?;
                 size_ok("section", &s.id, s.width, s.height, 0.0, 20000.0)?;
+                position_ok("section", &s.id, &[s.x, s.y])?;
             }
             for f in &page.frames {
                 frames += 1;
                 claim("frame", &f.id)?;
                 name_ok("frame", &f.id, &f.name)?;
                 size_ok("frame", &f.id, f.width, f.height, 200.0, 4096.0)?;
+                position_ok("frame", &f.id, &[f.x, f.y, f.z as f64])?;
                 url_ok(&f.id, &f.url)?;
                 if f.variant.as_ref().is_some_and(|v| v.chars().count() > MAX_VARIANT) {
                     return Err(format!("frame {:?}: variant is longer than {MAX_VARIANT}", f.id));
@@ -371,6 +390,7 @@ impl Canvas {
                 claim("image", &i.id)?;
                 name_ok("image", &i.id, &i.name)?;
                 size_ok("image", &i.id, i.width, i.height, 0.0, 20000.0)?;
+                position_ok("image", &i.id, &[i.x, i.y, i.z as f64])?;
                 if !asset_ok(&i.file) {
                     return Err(format!(
                         "image {:?}: file must be in {ASSETS_DIR} as png, jpg, gif, webp or svg",
@@ -448,6 +468,16 @@ fn size_ok(kind: &str, id: &str, w: f64, h: f64, min: f64, max: f64) -> Result<(
     } else {
         Err(format!(
             "{kind} {id:?}: width and height must be above 0 and at most {max}"
+        ))
+    }
+}
+
+fn position_ok(kind: &str, id: &str, values: &[f64]) -> Result<(), String> {
+    if values.iter().all(|v| v.is_finite() && v.abs() <= MAX_POSITION) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{kind} {id:?}: position must be a number between -{MAX_POSITION} and {MAX_POSITION}"
         ))
     }
 }
@@ -601,6 +631,228 @@ mod tests {
         t2.twin_of = Some("f2".into());
         c.pages[0].frames.push(t2);
         assert!(c.validate().unwrap_err().contains("twin"));
+    }
+
+    /// A page with a section `s1`, a desktop frame `f1` in it and its twin `t1`, plus a second page with a section `s2`.
+    fn rich() -> Canvas {
+        let mut c = Canvas::new();
+        c.pages[0].sections.push(Section {
+            id: "s1".into(),
+            width: 4000.0,
+            height: 1000.0,
+            ..Default::default()
+        });
+        let mut f = test_frame("f1", 0.0, 0.0);
+        f.section = Some("s1".into());
+        let mut t = test_frame("t1", 1500.0, 0.0);
+        t.width = 390.0;
+        t.twin_of = Some("f1".into());
+        c.pages[0].frames.extend([f, t]);
+        c.pages.push(Page {
+            id: "page-2".into(),
+            name: "Two".into(),
+            sections: vec![Section {
+                id: "s2".into(),
+                width: 10.0,
+                height: 10.0,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        c.picks.insert("s1".into(), "f1".into());
+        c.comments.push(Comment {
+            id: "c1".into(),
+            frame: "f1".into(),
+            replies: vec![Reply {
+                id: "r1".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        c.proofs.push(Proof {
+            id: "p1".into(),
+            frame: "f1".into(),
+            before: ".ava/design/captures/a-1.png".into(),
+            ..Default::default()
+        });
+        c
+    }
+
+    #[test]
+    fn validate_holds_every_rule() {
+        rich().validate().unwrap();
+        type Break = fn(&mut Canvas);
+        let cases: Vec<(&str, Break, &str)> = vec![
+            (
+                "a pick of a frame outside its section",
+                |c| {
+                    c.picks.insert("s1".into(), "t1".into());
+                },
+                "pick: frame \"t1\" is not in section \"s1\"",
+            ),
+            (
+                "a pick of a section that is not there",
+                |c| {
+                    c.picks.insert("nope".into(), "f1".into());
+                },
+                "pick: no section \"nope\"",
+            ),
+            (
+                "a frame in another page's section",
+                |c| {
+                    c.pages[0].frames[0].section = Some("s2".into());
+                },
+                "section \"s2\" is not on its page",
+            ),
+            (
+                "an image in another page's section",
+                |c| {
+                    c.pages[0].images.push(ImageRef {
+                        id: "i1".into(),
+                        file: ".ava/design/assets/a.png".into(),
+                        width: 1.0,
+                        height: 1.0,
+                        section: Some("s2".into()),
+                        ..Default::default()
+                    });
+                },
+                "section \"s2\" is not on its page",
+            ),
+            (
+                "a comment on a frame that is gone",
+                |c| c.comments[0].frame = "gone".into(),
+                "no frame \"gone\"",
+            ),
+            (
+                "a proof of a frame that is gone",
+                |c| c.proofs[0].frame = "gone".into(),
+                "no frame \"gone\"",
+            ),
+            (
+                "a twin with another url",
+                |c| c.pages[0].frames[1].url = "/other".into(),
+                "url of its main",
+            ),
+            (
+                "a twin of a frame on another page",
+                |c| {
+                    let t = c.pages[0].frames.remove(1);
+                    c.pages[1].frames.push(t);
+                },
+                "which is not on its page",
+            ),
+            (
+                "two comments with one id",
+                |c| {
+                    let again = c.comments[0].clone();
+                    c.comments.push(Comment {
+                        replies: vec![],
+                        ..again
+                    });
+                },
+                "id \"c1\" is used twice",
+            ),
+            (
+                "a reply with a comment's id",
+                |c| c.comments[0].replies[0].id = "c1".into(),
+                "is used twice",
+            ),
+            (
+                "a frame too narrow",
+                |c| c.pages[0].frames[0].width = 199.0,
+                "between 200 and 4096",
+            ),
+            (
+                "a frame too tall",
+                |c| c.pages[0].frames[0].height = 4097.0,
+                "between 200 and 4096",
+            ),
+            (
+                "a section of no size",
+                |c| c.pages[0].sections[0].width = 0.0,
+                "above 0",
+            ),
+            (
+                "a name too long",
+                |c| c.pages[0].frames[0].name = "x".repeat(MAX_NAME + 1),
+                "name is longer",
+            ),
+            (
+                "a variant too long",
+                |c| {
+                    c.pages[0].frames[0].variant = Some("x".repeat(MAX_VARIANT + 1));
+                },
+                "variant is longer",
+            ),
+            (
+                "a comment too long",
+                |c| c.comments[0].body = "x".repeat(MAX_BODY + 1),
+                "body is longer",
+            ),
+            (
+                "a reply too long",
+                |c| c.comments[0].replies[0].body = "x".repeat(MAX_BODY + 1),
+                "body is longer",
+            ),
+            (
+                "a url too long",
+                |c| {
+                    let url = format!("/{}", "x".repeat(MAX_URL));
+                    c.pages[0].frames[0].url.clone_from(&url);
+                    c.pages[0].frames[1].url = url;
+                },
+                "must be a path",
+            ),
+            (
+                "a proof's after outside the captures",
+                |c| c.proofs[0].after = Some("/etc/x.png".into()),
+                "capture must",
+            ),
+            (
+                "more than 400 frames",
+                |c| {
+                    for i in 0..400 {
+                        c.pages[1].frames.push(test_frame(&format!("m{i}"), 0.0, 0.0));
+                    }
+                },
+                "at most 400 frames",
+            ),
+            (
+                "a position that is not a number",
+                |c| c.pages[0].frames[0].x = f64::NAN,
+                "position",
+            ),
+            (
+                "a position past the canvas",
+                |c| c.pages[0].frames[0].y = 2e7,
+                "position",
+            ),
+            (
+                "a section past the canvas",
+                |c| c.pages[0].sections[0].x = -2e7,
+                "position",
+            ),
+            (
+                "an image past the canvas",
+                |c| {
+                    c.pages[0].images.push(ImageRef {
+                        id: "i1".into(),
+                        file: ".ava/design/assets/a.png".into(),
+                        width: 1.0,
+                        height: 1.0,
+                        x: f64::INFINITY,
+                        ..Default::default()
+                    });
+                },
+                "position",
+            ),
+        ];
+        for (what, broken, says) in cases {
+            let mut c = rich();
+            broken(&mut c);
+            let e = c.validate().expect_err(what);
+            assert!(e.contains(says), "{what}: {e}");
+        }
     }
 
     #[test]

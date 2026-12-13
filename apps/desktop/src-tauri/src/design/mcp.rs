@@ -236,7 +236,7 @@ pub fn run(name: &str, args: &Value, ctx: &Ctx) -> Result<Vec<Value>> {
                 None => frame.name.clone(),
             };
             Ok(vec![
-                image(&shot.png, "image/png"),
+                image(&shot.png, "image/png", &target.abs(&file)),
                 say(format!("{what} {}×{}, saved as {}", css(w), css(h), target.abs(&file))),
             ])
         }
@@ -258,7 +258,7 @@ pub fn run(name: &str, args: &Value, ctx: &Ctx) -> Result<Vec<Value>> {
             for (comment, capture) in shown.take(COMMENT_IMAGES) {
                 if let Ok((bytes, mime)) = media::read(&target.root, capture) {
                     blocks.push(say(format!("The capture of comment {}:", comment.id)));
-                    blocks.push(image(&bytes, mime));
+                    blocks.push(image(&bytes, mime, &target.abs(capture)));
                 }
             }
             Ok(blocks)
@@ -354,7 +354,7 @@ pub fn run(name: &str, args: &Value, ctx: &Ctx) -> Result<Vec<Value>> {
                     let (bytes, mime) = media::read(&target.root, &found.file)?;
                     Ok(vec![
                         say(format!("{} {}", found.name, target.abs(&found.file))),
-                        image(&bytes, mime),
+                        image(&bytes, mime, &target.abs(&found.file)),
                     ])
                 }
             }
@@ -1236,6 +1236,7 @@ fn proof(a: &Args, target: &Target, ctx: &Ctx) -> Result<Vec<Value>> {
                 comment: comment.map(|c| c.id.clone()),
                 author: target.author(ctx),
                 at: crate::projects::now(),
+                extra: Default::default(),
             };
             let (before, after) = match from_comment {
                 Some(before) => {
@@ -1285,11 +1286,12 @@ fn proof(a: &Args, target: &Target, ctx: &Ctx) -> Result<Vec<Value>> {
     }))?;
     if let Some(png) = before_png {
         blocks.push(say("Before:".into()));
-        blocks.push(image(&png, "image/png"));
+        blocks.push(image(&png, "image/png", &target.abs(&proof.before)));
     }
     if let Some(png) = after_png {
+        let after = proof.after.as_deref().unwrap_or_default();
         blocks.push(say("After:".into()));
-        blocks.push(image(&png, "image/png"));
+        blocks.push(image(&png, "image/png", &target.abs(after)));
     }
     Ok(blocks)
 }
@@ -1355,7 +1357,24 @@ fn text(value: Value) -> Result<Vec<Value>> {
     Ok(vec![say(value.to_string())])
 }
 
-fn image(bytes: &[u8], mime: &str) -> Value {
+/// The largest image sent to the model as an image block (its API refuses past about 5 MB once in base64).
+const IMAGE_BYTES: usize = 3_700_000;
+/// The longest side, in pixels, of a PNG sent to the model.
+const IMAGE_SIDE: u32 = 8000;
+
+/// An image block, or, for one the model cannot take (too heavy, too large, not a raster image), a sentence naming
+/// the file at `path`, so that a whole tool result is not refused for it.
+fn image(bytes: &[u8], mime: &str, path: &str) -> Value {
+    if mime == "image/svg+xml" {
+        return say(format!("The image is an SVG: read it at {path}."));
+    }
+    let side = png_size(bytes).map_or(0, |(w, h)| w.max(h));
+    if bytes.len() > IMAGE_BYTES || side > IMAGE_SIDE {
+        return say(format!(
+            "The image is too large to show here ({} KB, {side} px on its longest side): open it at {path}.",
+            bytes.len() / 1024
+        ));
+    }
     json!({
         "type": "image",
         "data": base64::engine::general_purpose::STANDARD.encode(bytes),
@@ -1679,6 +1698,23 @@ mod tests {
         bytes.extend_from_slice(&h.to_be_bytes());
         bytes.extend_from_slice(&[8, 6, 0, 0, 0]);
         bytes
+    }
+
+    #[test]
+    fn an_image_too_large_for_the_model_is_named_instead() {
+        let small = image(&png_header(1440, 900), "image/png", "/w/a.png");
+        assert_eq!(small["type"], "image");
+        let tall = image(&png_header(2880, 16000), "image/png", "/w/tall.png");
+        assert_eq!(tall["type"], "text");
+        assert!(tall["text"].as_str().unwrap().contains("/w/tall.png"), "{tall}");
+        let mut heavy = png_header(1440, 900);
+        heavy.resize(IMAGE_BYTES + 1, 0);
+        let heavy = image(&heavy, "image/png", "/w/heavy.png");
+        assert_eq!(heavy["type"], "text");
+        // The model reads raster images only: an SVG is named, to be read as text.
+        let svg = image(b"<svg/>", "image/svg+xml", "/w/a.svg");
+        assert_eq!(svg["type"], "text");
+        assert!(svg["text"].as_str().unwrap().contains("/w/a.svg"), "{svg}");
     }
 
     fn shot(_: &Path, _: &str, path: Option<&str>) -> Result<Shot> {

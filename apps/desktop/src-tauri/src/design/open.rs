@@ -120,13 +120,18 @@ impl Canvases {
     /// Opens the canvas of `root` (or reads it again when it changed on disk). A missing file is a blank canvas that
     /// the first batch writes.
     pub fn open(&self, root: &Path) -> Result<CanvasState> {
+        // The first open keeps `.ava/` out of git (outside the lock: it runs git), even for a file written by hand.
+        if !self.lock().contains_key(root) {
+            crate::isolation::exclude_entry(root, ".ava/");
+        }
         let mut map = self.lock();
         sync(&mut map, root)?;
         Ok(map[root].state(root, None))
     }
 
     /// Applies a batch all-or-nothing, writes the file and adds the batch to the history (dropping what was undone).
-    /// An empty batch changes nothing.
+    /// An empty batch changes nothing. On a canvas whose file was deleted, the batch starts over: it goes on a blank
+    /// canvas (shown even when the batch is refused) and its write is a new file.
     pub fn apply(
         &self,
         app: Option<&AppHandle>,
@@ -136,6 +141,15 @@ impl Canvases {
         changes: Vec<Change>,
     ) -> Result<CanvasState> {
         let mut map = self.lock();
+        if let Some(state) = sync(&mut map, root)? {
+            emit(app, &state);
+        }
+        if let Some(open) = map.get_mut(root)
+            && open.broken.as_deref() == Some(deleted().as_str())
+        {
+            open.start_over();
+            emit(app, &open.state(root, None));
+        }
         let open = ready(&mut map, app, root)?;
         if changes.is_empty() {
             return Ok(open.state(root, None));
@@ -159,14 +173,14 @@ impl Canvases {
         Ok(open.changed(app, root, made))
     }
 
-    /// Undoes the last batch in effect, whoever made it.
-    pub fn undo(&self, app: Option<&AppHandle>, root: &Path) -> Result<CanvasState> {
-        self.step(app, root, true)
+    /// Undoes the last batch in effect, whoever made it; the undo is `author`'s.
+    pub fn undo(&self, app: Option<&AppHandle>, root: &Path, author: &str) -> Result<CanvasState> {
+        self.step(app, root, author, true)
     }
 
-    /// Redoes the first undone batch.
-    pub fn redo(&self, app: Option<&AppHandle>, root: &Path) -> Result<CanvasState> {
-        self.step(app, root, false)
+    /// Redoes the first undone batch; the redo is `author`'s.
+    pub fn redo(&self, app: Option<&AppHandle>, root: &Path, author: &str) -> Result<CanvasState> {
+        self.step(app, root, author, false)
     }
 
     /// Reads the file again when its bytes changed: a good file becomes a batch authored `on disk`, a bad one marks
@@ -198,11 +212,17 @@ impl Canvases {
         })
     }
 
+    /// Forgets every canvas at or below `folder` (its session or project is going away): a folder later made at the
+    /// same path opens fresh, and their histories are freed.
+    pub fn forget(&self, folder: &Path) {
+        self.lock().retain(|root, _| !root.starts_with(folder));
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<PathBuf, Open>> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn step(&self, app: Option<&AppHandle>, root: &Path, back: bool) -> Result<CanvasState> {
+    fn step(&self, app: Option<&AppHandle>, root: &Path, author: &str, back: bool) -> Result<CanvasState> {
         let mut map = self.lock();
         let open = ready(&mut map, app, root)?;
         let index = if back {
@@ -218,9 +238,15 @@ impl Canvases {
         } else {
             (entry.after.clone(), "Redo")
         };
+        // The step is its asker's; the batch's own author stays in the label when it is someone else.
+        let label = if entry.author == author {
+            format!("{verb} {}", entry.label)
+        } else {
+            format!("{verb} {} ({})", entry.label, entry.author)
+        };
         let made = Made {
-            author: entry.author.clone(),
-            label: format!("{verb} {}", entry.label),
+            author: author.to_owned(),
+            label,
             touched: changed_ids(&open.canvas, &next),
         };
         open.save(root, &next)?;
@@ -242,6 +268,13 @@ impl Open {
             cursor: 0,
             revision: 0,
         }
+    }
+
+    /// Becomes a blank canvas never written, with no history; its revision still grows, so the UI takes the new state.
+    fn start_over(&mut self) {
+        let revision = self.revision + 1;
+        *self = Open::blank();
+        self.revision = revision;
     }
 
     fn state(&self, root: &Path, made: Option<Made>) -> CanvasState {
@@ -338,7 +371,7 @@ fn sync(map: &mut HashMap<PathBuf, Open>, root: &Path) -> Result<Option<CanvasSt
             return Ok(None);
         }
         // Deleted (a checkout of a branch without it, say): broken, and never written back behind the user's back.
-        let deleted = format!("{CANVAS_FILE} was deleted.");
+        let deleted = deleted();
         if open.broken.as_ref() == Some(&deleted) {
             return Ok(None);
         }
@@ -395,6 +428,11 @@ fn sync(map: &mut HashMap<PathBuf, Open>, root: &Path) -> Result<Option<CanvasSt
         touched,
     };
     Ok(Some(open.state(root, Some(made))))
+}
+
+/// Why a canvas whose file went away is not written: the next batch starts a new one.
+fn deleted() -> String {
+    format!("{CANVAS_FILE} was deleted; the next change starts a new canvas.")
 }
 
 /// The ids of what differs between two canvases (added or changed items, and comments, proofs, sections), sorted.
@@ -516,13 +554,26 @@ mod tests {
         assert_eq!(on_disk, state.canvas);
         assert_eq!(on_disk.pages[0].frames.len(), 1);
 
-        let undone = canvases.undo(None, &root).unwrap();
+        let undone = canvases.undo(None, &root, "you").unwrap();
         assert_eq!(undone.canvas, Canvas::new());
         assert!(undone.can_redo && !undone.can_undo);
         assert!(undone.revision > state.revision);
-        let redone = canvases.redo(None, &root).unwrap();
+        let redone = canvases.redo(None, &root, "you").unwrap();
         assert_eq!(redone.canvas, state.canvas);
         assert_eq!(redone.label.as_deref(), Some("Redo Add a frame"));
+    }
+
+    #[test]
+    fn an_undo_is_made_by_whoever_asked() {
+        let root = scratch("undo-author");
+        let canvases = Canvases::default();
+        let changes = add_frame(&canvases.open(&root).unwrap().canvas, "f1");
+        canvases.apply(None, &root, "Claude", "added a frame", changes).unwrap();
+        let undone = canvases.undo(None, &root, "you").unwrap();
+        assert_eq!(undone.author.as_deref(), Some("you"));
+        assert_eq!(undone.label.as_deref(), Some("Undo added a frame (Claude)"));
+        let redone = canvases.redo(None, &root, "you").unwrap();
+        assert_eq!(redone.label.as_deref(), Some("Redo added a frame (Claude)"));
     }
 
     #[test]
@@ -565,7 +616,7 @@ mod tests {
         assert_eq!(again.revision, state.revision);
         assert_eq!(canvases.history(&root).len(), 2);
 
-        let undone = canvases.undo(None, &root).unwrap();
+        let undone = canvases.undo(None, &root, "you").unwrap();
         assert_ne!(undone.canvas.pages[0].frames[0].name, "Login");
         assert_eq!(std::fs::read(file(&root)).unwrap(), earlier);
     }
@@ -612,17 +663,89 @@ mod tests {
     }
 
     #[test]
-    fn a_deleted_file_is_broken_and_never_written_back() {
+    fn a_deleted_file_is_never_written_back_and_the_next_batch_starts_over() {
         let root = scratch("deleted");
         let canvases = Canvases::default();
         let changes = add_frame(&canvases.open(&root).unwrap().canvas, "f1");
         canvases.apply(None, &root, "you", "Add a frame", changes).unwrap();
         std::fs::remove_file(file(&root)).unwrap();
         let state = canvases.refresh(None, &root).unwrap();
-        assert!(state.broken.unwrap().contains("was deleted"));
-        let changes = add_frame(&state.canvas, "f2");
-        assert!(canvases.apply(None, &root, "you", "More", changes).is_err());
+        assert!(state.broken.clone().unwrap().contains("was deleted"));
+        assert!(!state.can_undo);
+        assert!(canvases.undo(None, &root, "you").is_err());
         assert!(!file(&root).exists());
+
+        // A batch on the deleted design (an edit of its frames) is refused, and shows the new blank canvas.
+        let moved = vec![Change::RemoveFrame { id: "f1".into() }];
+        assert!(canvases.apply(None, &root, "you", "Remove", moved).is_err());
+        let blank = canvases.open(&root).unwrap();
+        assert_eq!((blank.broken.as_deref(), blank.exists), (None, false));
+        assert_eq!(blank.canvas, Canvas::new());
+        assert!(blank.revision > state.revision);
+        assert!(!file(&root).exists());
+
+        // The next good one writes a new canvas with only itself in it.
+        let changes = add_frame(&blank.canvas, "f2");
+        let fresh = canvases.apply(None, &root, "you", "Add a frame", changes).unwrap();
+        assert_eq!(fresh.canvas.pages[0].frames.len(), 1);
+        assert_eq!(fresh.canvas.pages[0].frames[0].id, "f2");
+        assert!(fresh.exists && file(&root).exists());
+        assert_eq!(canvases.history(&root).len(), 1);
+    }
+
+    #[test]
+    fn a_forgotten_folder_opens_fresh() {
+        let base = scratch("forget");
+        let (session, other) = (base.join("session"), base.join("other"));
+        std::fs::create_dir_all(&session).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let canvases = Canvases::default();
+        for root in [&session, &other] {
+            let changes = add_frame(&canvases.open(root).unwrap().canvas, "f1");
+            canvases.apply(None, root, "you", "Add a frame", changes).unwrap();
+        }
+        // The session is removed, and a new one later gets the same path.
+        canvases.forget(&session);
+        std::fs::remove_dir_all(&session).unwrap();
+        std::fs::create_dir_all(&session).unwrap();
+        let state = canvases.open(&session).unwrap();
+        assert_eq!((state.broken, state.exists), (None, false));
+        assert_eq!(state.canvas, Canvas::new());
+        assert!(canvases.history(&session).is_empty());
+        // Others are kept.
+        assert_eq!(canvases.history(&other).len(), 1);
+    }
+
+    #[test]
+    fn fields_of_a_newer_build_survive_an_edit() {
+        let root = scratch("newer");
+        let newer = json!({
+            "version": 1,
+            "asks": [{"id": "a1"}],
+            "pages": [{"id": "p1", "name": "Page 1", "frames": [
+                {"id": "f1", "name": "Home", "url": "/", "x": 0, "y": 0, "width": 1440, "height": 900, "z": 0,
+                 "review": {"state": "open"}}
+            ]}],
+            "comments": [{"id": "c1", "frame": "f1", "author": "you", "body": "Hi", "at": 1, "replies": [],
+                          "kind": "ask"}],
+            "proofs": [{"id": "pr1", "frame": "f1", "before": ".ava/design/captures/a-1.png", "author": "you",
+                        "at": 1, "checks": 3}]
+        });
+        std::fs::create_dir_all(file(&root).parent().unwrap()).unwrap();
+        std::fs::write(file(&root), serde_json::to_vec(&newer).unwrap()).unwrap();
+        let canvases = Canvases::default();
+        canvases.open(&root).unwrap();
+        let rename = Change::UpdateFrame {
+            id: "f1".into(),
+            set: serde_json::from_value(json!({"name": "Start"})).unwrap(),
+        };
+        canvases.apply(None, &root, "you", "Rename", vec![rename]).unwrap();
+        let written: Value = serde_json::from_slice(&std::fs::read(file(&root)).unwrap()).unwrap();
+        assert_eq!(written["asks"], json!([{"id": "a1"}]));
+        assert_eq!(written["pages"][0]["frames"][0]["name"], "Start");
+        assert_eq!(written["pages"][0]["frames"][0]["review"], json!({"state": "open"}));
+        assert_eq!(written["comments"][0]["kind"], "ask");
+        assert_eq!(written["proofs"][0]["checks"], 3);
     }
 
     #[test]
@@ -664,5 +787,21 @@ mod tests {
         }
         let exclude = std::fs::read_to_string(root.join(".git/info/exclude")).unwrap();
         assert_eq!(exclude.lines().filter(|l| l.trim() == ".ava/").count(), 1, "{exclude}");
+    }
+
+    #[test]
+    fn a_canvas_already_there_is_excluded_when_first_opened() {
+        let root = scratch("exclude-open");
+        let status = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        std::fs::create_dir_all(file(&root).parent().unwrap()).unwrap();
+        std::fs::write(file(&root), serde_json::to_vec(&Canvas::new()).unwrap()).unwrap();
+        Canvases::default().open(&root).unwrap();
+        let exclude = std::fs::read_to_string(root.join(".git/info/exclude")).unwrap_or_default();
+        assert!(exclude.lines().any(|l| l.trim() == ".ava/"), "{exclude}");
     }
 }

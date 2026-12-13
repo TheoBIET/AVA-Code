@@ -22,6 +22,13 @@ use open::{CanvasState, Canvases, HistoryItem, ui_root};
 
 type Result<T> = std::result::Result<T, String>;
 
+/// Lets go of what the design holds for `folder` and below, which is going away (a session removed, a project deleted):
+/// its servers stop, and its open canvases are forgotten so that a folder made later at the same path starts fresh.
+pub fn forget_folder(app: &AppHandle, folder: &Path) {
+    server::stop_folder(app, folder);
+    tauri::Manager::state::<Canvases>(app).forget(folder);
+}
+
 /// The root the UI shows, which must still be the one the project's design lives in.
 fn shown_root(store: &Store, project_id: &str, root: &str) -> Result<PathBuf> {
     let current = ui_root(store, project_id)?;
@@ -63,7 +70,7 @@ pub fn design_canvas_undo(
     project_id: String,
     root: String,
 ) -> Result<CanvasState> {
-    canvases.undo(Some(&app), &shown_root(&store, &project_id, &root)?)
+    canvases.undo(Some(&app), &shown_root(&store, &project_id, &root)?, "you")
 }
 
 #[tauri::command]
@@ -74,7 +81,7 @@ pub fn design_canvas_redo(
     project_id: String,
     root: String,
 ) -> Result<CanvasState> {
-    canvases.redo(Some(&app), &shown_root(&store, &project_id, &root)?)
+    canvases.redo(Some(&app), &shown_root(&store, &project_id, &root)?, "you")
 }
 
 /// Reads the file again, for when the UI suspects it changed on disk.

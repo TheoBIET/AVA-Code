@@ -649,13 +649,14 @@ pub async fn remove_session(
 ) -> Result<()> {
     let (roots, _) = roots_of(&store, &project_id)?;
     let target = path.clone();
-    // Its design server runs in a terminal of the session: stopped before the folder goes.
-    crate::design::server::stop_folder(&app, Path::new(&path));
     crate::github::blocking(move || {
         let (root, tree) = owner_of(&roots, &target)?;
         if Path::new(&tree.path) == root {
             return Err("This is the repository itself, not a session.".into());
         }
+        // Its design server runs in a terminal of the session: stopped before the folder goes. Its open canvas is
+        // forgotten, so that a new session made later at the same path starts with its own.
+        crate::design::forget_folder(&app, Path::new(&target));
         if tree.prunable || !Path::new(&tree.path).exists() {
             git(&root, &["worktree", "prune"])?;
         } else {

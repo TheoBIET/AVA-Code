@@ -478,9 +478,8 @@ the traffic lights sit at (20, 22) in a 44px bar.
 
 ## Next ideas (unordered, to try)
 
-- Design view, phase 2 (after v1 is tried): components (a main and its instances, overriding text and fills only), grid
-  layout, multi-style text, free paths, a "design to code" action that opens a session and implements a screen,
-  comments on nodes.
+- Design view, after v2 phase 1 is tried: phase 2, the inbox (typed asks: the agent asks the user to pick and review
+  there); phase 3, visual edit write-back (a change made on the canvas goes into the source).
 - Read repository metadata (default branch, last pipeline, open PRs/MRs) with the linked account.
 - Link a GitLab account too, with the same picker.
 - Service kinds (web, API, worker, DB) and environments.

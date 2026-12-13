@@ -13,6 +13,8 @@ type Result<T> = std::result::Result<T, String>;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 /// The largest image asset taken.
 const MAX_ASSET: usize = 20 * 1024 * 1024;
+/// The largest capture or thumbnail taken.
+const MAX_CAPTURE: usize = 25 * 1024 * 1024;
 
 /// `text` as a file name part: letters, digits, `-` and `_` only, at most 40 of them; `fallback` when nothing is left.
 fn slug(text: &str, fallback: &str) -> String {
@@ -37,7 +39,19 @@ fn check_png(png: &[u8]) -> Result<()> {
     }
 }
 
+/// A capture or thumbnail the UI rendered: a PNG of at most 25 MB.
+fn check_capture(png: &[u8]) -> Result<()> {
+    check_png(png)?;
+    if png.len() > MAX_CAPTURE {
+        return Err("That capture is over 25 MB: capture a smaller part of the page.".into());
+    }
+    Ok(())
+}
+
+/// Writes a design file; `.ava/` is kept out of git first, so that a capture made before any canvas write is never
+/// committed by an agent's `git add -A`.
 fn put(root: &Path, dir: &str, name: &str, bytes: &[u8]) -> Result<String> {
+    crate::isolation::exclude_entry(root, ".ava/");
     let folder = root.join(dir);
     std::fs::create_dir_all(&folder).map_err(|e| format!("Could not write {dir}: {e}"))?;
     std::fs::write(folder.join(name), bytes).map_err(|e| format!("Could not write {dir}/{name}: {e}"))?;
@@ -46,7 +60,7 @@ fn put(root: &Path, dir: &str, name: &str, bytes: &[u8]) -> Result<String> {
 
 /// Keeps a screenshot (`.ava/design/captures/<stem>-<8 hex>.png`) and gives its path below `root`.
 pub fn save_capture(root: &Path, png: &[u8], stem: &str) -> Result<String> {
-    check_png(png)?;
+    check_capture(png)?;
     let id = uuid::Uuid::new_v4().simple().to_string();
     put(
         root,
@@ -58,7 +72,7 @@ pub fn save_capture(root: &Path, png: &[u8], stem: &str) -> Result<String> {
 
 /// Keeps the thumbnail of a frame (`thumb-<frame id>.png`, replaced each time); it is never part of the canvas file.
 pub fn save_thumbnail(root: &Path, frame_id: &str, png: &[u8]) -> Result<String> {
-    check_png(png)?;
+    check_capture(png)?;
     put(
         root,
         CAPTURES_DIR,
@@ -233,6 +247,25 @@ mod tests {
                 .ends_with(".webp")
         );
         assert!(save_asset(&root, b"<", "a").is_err());
+    }
+
+    #[test]
+    fn a_capture_keeps_the_design_folder_out_of_git_and_is_capped() {
+        let root = scratch("exclude");
+        let status = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        save_capture(&root, PNG, "home").unwrap();
+        let exclude = std::fs::read_to_string(root.join(".git/info/exclude")).unwrap_or_default();
+        assert!(exclude.lines().any(|l| l.trim() == ".ava/"), "{exclude}");
+
+        let mut big = PNG.to_vec();
+        big.resize(MAX_CAPTURE + 1, 0);
+        assert!(save_capture(&root, &big, "big").unwrap_err().contains("25 MB"));
+        assert!(save_thumbnail(&root, "f1", &big).unwrap_err().contains("25 MB"));
     }
 
     #[test]
