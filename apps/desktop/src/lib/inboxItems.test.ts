@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, test } from 'vitest';
 
 import type { Ask, InboxItem } from './api';
 import {
@@ -7,6 +7,7 @@ import {
   chatQuestions,
   decisionOf,
   DECIDE,
+  dismissAction,
   KINDS,
   KIND_LABELS,
   groupItems,
@@ -17,6 +18,7 @@ import {
   projectOfFolder,
   snoozeUntil,
   stepTo,
+  summaryOf,
 } from './inboxItems';
 import { sampleAsks } from './sampleData';
 
@@ -209,5 +211,30 @@ describe('asks in the inbox', () => {
   it('groups asks first when grouped by kind', () => {
     const groups = groupItems([item('q', { kind: 'question' }), asked(refunds)], 'kind', []);
     expect(groups.map((g) => g.kind)).toEqual(['ask', 'question']);
+  });
+
+  const questionnaireItem = asked(refunds);
+  const mentionItem = item('message:m1', { kind: 'mention' });
+  const chatItem = item('chat:/dev/halden-store', { kind: 'question' });
+
+  test('an ask item dismisses as a skip', () => {
+    expect(dismissAction(questionnaireItem)).toBe('skip');
+    expect(dismissAction(asked(review))).toBe('skip');
+    expect(dismissAction(mentionItem)).toBe('dismiss');
+    expect(dismissAction(item('review:t1', { kind: 'review' }))).toBe('dismiss');
+    expect(dismissAction(chatItem)).toBe('none');
+  });
+
+  it('an ask reads by its own summary, the others by the backend’s', () => {
+    const plain = { ...asked(review), summary: 'Review of 1 section' };
+    expect(summaryOf(plain)).toBe('Review · Checkout · 3 variants');
+    expect(summaryOf({ ...questionnaireItem, summary: 'something else' })).toBe('3 questions');
+    expect(summaryOf(item('x', { kind: 'mention', summary: 'Jules mentioned you' }))).toBe('Jules mentioned you');
+    expect(summaryOf(item('x', { kind: 'ask', summary: 'An ask', ask: null }))).toBe('An ask');
+  });
+
+  it('a notification for an ask says its own summary', () => {
+    const plain = { ...asked(review), summary: 'Review of 1 section', projectId: 'store' };
+    expect(notificationOf([plain], projects)?.body).toBe('Review · Checkout · 3 variants\nHalden Store');
   });
 });

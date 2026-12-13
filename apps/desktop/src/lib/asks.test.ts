@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Ask, AskQuestion } from './api';
 import {
+  askBranch,
   askSummary,
   canSend,
   deliveryNote,
@@ -136,5 +137,14 @@ describe('deliveryNote', () => {
     expect(deliveryNote(typed, 'Claude Code')).toBe('AVA types it into Claude Code’s terminal when its turn ends.');
     const read: Ask = { ...open, returnedAt: 1 };
     expect(deliveryNote(read, 'Claude Code')).toBe('Claude Code reads it when it asks AVA.');
+  });
+});
+
+describe('askBranch', () => {
+  it('names the branch, an empty one as none', () => {
+    expect(askBranch(refunds())).toBe('partial-refunds');
+    expect(askBranch({ ...refunds(), branch: '' })).toBeNull();
+    expect(askBranch({ ...refunds(), branch: '  ' })).toBeNull();
+    expect(askBranch({ ...refunds(), branch: undefined })).toBeNull();
   });
 });

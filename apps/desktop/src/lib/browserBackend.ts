@@ -430,6 +430,20 @@ function sampleFallbacks(agent: AgentKind, account: string | null): LimitFallbac
 // The inbox: Halden's items as the app would derive them, with what the user did about them, in memory.
 const inboxItems: InboxItem[] = sampleInbox();
 const inboxDismissed = new Set<string>();
+/** The sample asks the user settled, as the backend refuses a second answer or skip. */
+const asksSettled = new Map<string, 'answered' | 'skipped'>();
+
+/** Settles a sample ask once, with the backend's errors; it then leaves the inbox and does not come back. */
+function settleAsk(id: string, as: 'answered' | 'skipped'): Inbox {
+  if (!inboxItems.some((i) => i.ask?.id === id))
+    throw new Error(`The ask ${id} is gone: the agent may have withdrawn it.`);
+  const settled = asksSettled.get(id);
+  if (settled) throw new Error(`This ask was already ${settled}.`);
+  asksSettled.set(id, as);
+  inboxSnoozed.delete(`ask:${id}`);
+  inboxDismissed.add(`ask:${id}`);
+  return sampleInboxNow();
+}
 const inboxSnoozed = new Map<string, number>(
   inboxItems.flatMap((i) => (i.snoozedUntil ? [[i.id, i.snoozedUntil] as const] : [])),
 );
@@ -2549,19 +2563,13 @@ const sampleBackend: Backend = {
     return sampleInboxNow();
   },
   inboxDismiss: async (id) => {
+    if (id.startsWith('ask:')) throw new Error('An agent waits on this ask: skip it instead.');
     inboxSnoozed.delete(id);
     inboxDismissed.add(id);
     return sampleInboxNow();
   },
-  // The sample ask is settled in memory: it leaves the inbox and does not come back.
-  askReply: async (id) => {
-    inboxDismissed.add(`ask:${id}`);
-    return sampleInboxNow();
-  },
-  askSkip: async (id) => {
-    inboxDismissed.add(`ask:${id}`);
-    return sampleInboxNow();
-  },
+  askReply: async (id) => settleAsk(id, 'answered'),
+  askSkip: async (id) => settleAsk(id, 'skipped'),
   inboxAlert: async () => {},
   ciStatus: async () => structuredClone(pulls),
   ciRefresh: async () => {},

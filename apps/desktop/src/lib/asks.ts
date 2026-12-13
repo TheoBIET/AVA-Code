@@ -75,6 +75,12 @@ export function askSummary(ask: Ask, sectionName?: (id: string) => string): stri
   return `Review of ${sections.length} section${sections.length === 1 ? '' : 's'}`;
 }
 
+/** The asker's branch, or none: an ask made outside a git repository carries an empty one. */
+export function askBranch(ask: Ask): string | null {
+  const branch = ask.branch?.trim();
+  return branch || null;
+}
+
 /** Where an answer goes, for the toast after Send: `agent` is the agent's name. */
 export function deliveryNote(ask: Ask, agent: string): string {
   if (ask.returnedAt === undefined) return `${agent} has it.`;

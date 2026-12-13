@@ -1,6 +1,7 @@
 import { AGENT_NAMES } from '@ava/ui/types.ts';
 
 import type { InboxItem, InboxKind, Project, TaskStatus } from './api';
+import { askSummary } from './asks';
 import { type LimitHit, resetsOf } from './limitState';
 import type { SessionState } from './sessionActivity';
 
@@ -131,6 +132,21 @@ export function whoName(item: InboxItem): string {
   return item.who?.name ?? 'An agent';
 }
 
+/** What an item needs, in one line: an ask says it itself (the backend's line names no review sections). */
+export function summaryOf(item: InboxItem): string {
+  return item.kind === 'ask' && item.ask ? askSummary(item.ask) : item.summary;
+}
+
+/**
+ * What dismissing an item does: an ask is skipped (an agent waits on it, the backend refuses to drop it), a chat's
+ * question waits for its answer, the rest leave the inbox.
+ */
+export function dismissAction(item: InboxItem): 'skip' | 'dismiss' | 'none' {
+  if (item.kind === 'ask') return 'skip';
+  if (item.id.startsWith('chat:')) return 'none';
+  return 'dismiss';
+}
+
 /** The item as a line that stands alone: a notification's title. */
 export function headline(item: InboxItem): string {
   const who = whoName(item);
@@ -166,7 +182,7 @@ export function notificationOf(
   if (fresh.length === 1) {
     const project = projects.find((p) => p.id === first.projectId)?.name;
     const task = first.taskKey ?? first.taskTitle;
-    return { title: headline(first), body: [first.summary, [project, task].filter(Boolean).join(' · ')].join('\n') };
+    return { title: headline(first), body: [summaryOf(first), [project, task].filter(Boolean).join(' · ')].join('\n') };
   }
   return { title: `${fresh.length} things need you`, body: fresh.map(headline).join('\n') };
 }

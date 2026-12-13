@@ -15,13 +15,14 @@ import {
   XCircleIcon,
 } from '@getnothing/icons';
 import type { Editor } from '@tiptap/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Bot, type InboxItem, type InboxKind, type Project, api } from '@/lib/api';
 import { openExternal } from '@/lib/externalLinks';
 import type { IconComponent } from '@/lib/icons';
 import {
   decisionOf,
+  dismissAction,
   GROUPING_KEY,
   type Grouping,
   KIND_LABELS,
@@ -34,7 +35,9 @@ import {
   setInbox,
   snoozeUntil,
   stepTo,
+  summaryOf,
   useInbox,
+  whoName,
 } from '@/lib/inbox';
 import { fallbacksOf } from '@/lib/limits';
 import { notify } from '@/lib/notify';
@@ -44,6 +47,7 @@ import type { ProjectActions } from '@/lib/useProjects';
 import { useBots } from '@/lib/workforce';
 
 import { AgentMark, type AgentState } from './AgentMark';
+import { AskCard } from './AskCard';
 import { AvaRig } from './ava/AvaRig';
 import { fixCi } from './CiStatus';
 import { continueItems, continueOn } from './LimitHandover';
@@ -138,13 +142,23 @@ export function InboxView({ projects, actions, onOpen }: Props) {
   };
 
   async function dismiss(item: InboxItem) {
-    // A chat's question is the UI's own: it leaves when the agent is answered.
-    if (item.id.startsWith('chat:')) return;
+    // A chat's question is the UI's own: it leaves when the agent is answered. An agent waits on an ask: it is skipped.
+    const action = dismissAction(item);
+    if (action === 'none') return;
     try {
-      setInbox(await api.inboxDismiss(item.id));
+      if (action === 'skip') setInbox(await api.askSkip(item.ask?.id ?? item.id.replace(/^ask:/, ''), null));
+      else setInbox(await api.inboxDismiss(item.id));
     } catch (e) {
       notify.error('Couldn’t update the inbox', e);
     }
+  }
+
+  /** Decide on a questionnaire: its row opens into its card, the caret on its first option. */
+  function answer(item: InboxItem) {
+    setSelected(item.id);
+    requestAnimationFrame(() =>
+      list.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(item.id)}"] [data-ask-option]`)?.focus(),
+    );
   }
 
   async function snooze(item: InboxItem, until: number) {
@@ -241,6 +255,10 @@ export function InboxView({ projects, actions, onOpen }: Props) {
         break;
       case 'limitHit':
         await continueMenu(item);
+        return;
+      case 'ask':
+        // A questionnaire is answered in place; a review is answered in the Design view.
+        if (item.ask?.body.kind === 'questionnaire') answer(item);
     }
   }
 
@@ -294,6 +312,8 @@ export function InboxView({ projects, actions, onOpen }: Props) {
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (target?.closest('input, textarea, select, [contenteditable="true"], .xterm, [role="dialog"], [role="menu"]'))
         return;
+      // In an ask's card, Enter presses the focused option or button.
+      if (event.key === 'Enter' && target?.closest('[data-ask-card]')) return;
       const { flat: rows, at: index, current: item } = latest.current;
       const move = (step: number) => {
         const next = rows[stepTo(index, step, rows.length)];
@@ -394,7 +414,11 @@ export function InboxView({ projects, actions, onOpen }: Props) {
                     onDecide={() => void decide(item)}
                     onDefer={(el) => deferFrom(item, el)}
                     onRedirect={() => setRedirecting(item)}
-                  />
+                  >
+                    {item.id === selected && item.ask?.body.kind === 'questionnaire' && (
+                      <AskCard key={item.ask.id} ask={item.ask} who={whoName(item)} onDone={() => {}} />
+                    )}
+                  </Row>
                 ))}
               </ul>
             </section>
@@ -513,6 +537,7 @@ function Row({
   onDecide,
   onDefer,
   onRedirect,
+  children,
 }: {
   item: InboxItem;
   project: Project | undefined;
@@ -524,6 +549,8 @@ function Row({
   onDecide: () => void;
   onDefer: (element: Element) => void;
   onRedirect: () => void;
+  /** What opens under the row: an ask's card. Its Send is then the view's primary action, not Decide. */
+  children?: ReactNode;
 }) {
   const Icon = KIND_ICONS[item.kind];
   const decision = decisionOf(item);
@@ -535,65 +562,70 @@ function Row({
       aria-current={selected ? 'true' : undefined}
       onClick={onSelect}
       onDoubleClick={onOpen}
-      className={`group relative flex min-h-[52px] cursor-default items-center gap-3 px-3.5 py-2 transition-colors duration-[120ms] ${
-        selected ? 'bg-active' : 'hover:bg-hover'
-      }`}
+      className="group flex cursor-default flex-col"
     >
-      {selected && <span aria-hidden className="absolute inset-y-2 left-0 w-0.5 rounded-r-full bg-accent" />}
-      <Lead item={item} bot={bot} />
-      <span className="flex min-w-0 flex-1 flex-col gap-px">
-        <Title item={item} />
-        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
-          <Icon title={KIND_LABELS[item.kind]} className={`size-3.5 shrink-0 ${KIND_TONE[item.kind]}`} />
-          {item.who && item.taskTitle && <span className="shrink-0 text-foreground">{item.who.name}</span>}
-          <span className="truncate">{item.summary}</span>
+      <div
+        className={`relative flex min-h-[52px] items-center gap-3 px-3.5 py-2 transition-colors duration-[120ms] ${
+          selected ? 'bg-active' : 'hover:bg-hover'
+        }`}
+      >
+        {selected && <span aria-hidden className="absolute inset-y-2 left-0 w-0.5 rounded-r-full bg-accent" />}
+        <Lead item={item} bot={bot} />
+        <span className="flex min-w-0 flex-1 flex-col gap-px">
+          <Title item={item} />
+          <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
+            <Icon title={KIND_LABELS[item.kind]} className={`size-3.5 shrink-0 ${KIND_TONE[item.kind]}`} />
+            {item.who && item.taskTitle && <span className="shrink-0 text-foreground">{item.who.name}</span>}
+            <span className="truncate">{summaryOf(item)}</span>
+          </span>
         </span>
-      </span>
-      {showProject && project && (
-        <span className="flex w-[8.5rem] shrink-0 items-center gap-1.5 text-xs text-muted">
-          <ProjectLogo project={project} className="size-3.5 text-[8px]" />
-          <span className="truncate">{project.name}</span>
+        {showProject && project && (
+          <span className="flex w-[8.5rem] shrink-0 items-center gap-1.5 text-xs text-muted">
+            <ProjectLogo project={project} className="size-3.5 text-[8px]" />
+            <span className="truncate">{project.name}</span>
+          </span>
+        )}
+        <span className="num w-8 shrink-0 text-right text-xs text-faint" title={new Date(item.at).toLocaleString()}>
+          {elapsedLabel(item.at)}
         </span>
-      )}
-      <span className="num w-8 shrink-0 text-right text-xs text-faint" title={new Date(item.at).toLocaleString()}>
-        {elapsedLabel(item.at)}
-      </span>
-      <span className={`flex shrink-0 items-center gap-1 transition-opacity duration-[120ms] ${actions}`}>
-        <Button
-          data-decide
-          variant={selected ? 'primary' : undefined}
-          className="h-6 w-[5.75rem] justify-center px-2 text-xs"
-          title={`${decision.detail} (D)`}
-          onClick={(e) => {
-            e.stopPropagation();
-            onDecide();
-          }}
-        >
-          <CheckIcon /> {decision.label}
-        </Button>
-        <Button
-          data-defer
-          className="h-6 px-2 text-xs"
-          disabled={chat}
-          title={chat ? 'A chat’s question waits for its answer' : 'Snooze: it comes back later (F)'}
-          onClick={(e) => {
-            e.stopPropagation();
-            onDefer(e.currentTarget);
-          }}
-        >
-          <ClockIcon /> Defer
-        </Button>
-        <Button
-          className="h-6 px-2 text-xs"
-          title="Re-brief the agent: a message to its session or a comment on its task (R)"
-          onClick={(e) => {
-            e.stopPropagation();
-            onRedirect();
-          }}
-        >
-          <ArrowElbowUpRightIcon /> Redirect
-        </Button>
-      </span>
+        <span className={`flex shrink-0 items-center gap-1 transition-opacity duration-[120ms] ${actions}`}>
+          <Button
+            data-decide
+            variant={selected && !children ? 'primary' : undefined}
+            className="h-6 w-[5.75rem] justify-center px-2 text-xs"
+            title={`${decision.detail} (D)`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDecide();
+            }}
+          >
+            <CheckIcon /> {decision.label}
+          </Button>
+          <Button
+            data-defer
+            className="h-6 px-2 text-xs"
+            disabled={chat}
+            title={chat ? 'A chat’s question waits for its answer' : 'Snooze: it comes back later (F)'}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDefer(e.currentTarget);
+            }}
+          >
+            <ClockIcon /> Defer
+          </Button>
+          <Button
+            className="h-6 px-2 text-xs"
+            title="Re-brief the agent: a message to its session or a comment on its task (R)"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRedirect();
+            }}
+          >
+            <ArrowElbowUpRightIcon /> Redirect
+          </Button>
+        </span>
+      </div>
+      {children}
     </li>
   );
 }
