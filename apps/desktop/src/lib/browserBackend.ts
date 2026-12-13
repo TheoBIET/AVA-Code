@@ -105,6 +105,7 @@ import {
   sampleSessions,
   sampleTexts,
 } from './sampleData';
+import { sampleDebug } from './sampleDebug';
 import { sampleDelegations } from './sampleDelegations';
 import {
   SAMPLE_EDITOR_KEYBINDINGS,
@@ -1623,6 +1624,7 @@ const sampleBackend: Backend = {
   },
   testRun: async (_projectId, runnerId, targets, onOutput) => sampleTestRun(runnerId, targets, onOutput),
   testStop: async () => {},
+  ...sampleDebug,
   syncSettings: async () => {},
   listFonts: async () =>
     ['Avenir Next', 'Futura', 'Helvetica Neue', 'Menlo', 'Monaco', 'SF Pro', 'Times New Roman'].map((name) => ({

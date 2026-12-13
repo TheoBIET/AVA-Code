@@ -143,6 +143,7 @@ import { AvaPet } from './ava/AvaPet';
 import { type AgentTarget, BrowserPane } from './BrowserPane';
 import { ChatPane, chatProcess, stopChat } from './ChatPane';
 import { CodeEditor } from './CodeEditor';
+import { DebugConsole } from './DebugConsole';
 import { DockerDashboard } from './DockerMonitor';
 import { FileIcon } from './FileExplorer';
 import { ChangesBody, MergeBody } from './GitViews';
@@ -1538,6 +1539,7 @@ export function CodeView({
           </span>
         </StatusBarSlot>
       )}
+      <DebugConsole visible={visible} />
       <TerminalPanel
         projectId={project.id}
         dir={null}

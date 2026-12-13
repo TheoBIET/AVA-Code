@@ -3,6 +3,7 @@ import {
   ArrowSquareOutIcon,
   ArrowsInLineVerticalIcon,
   BrowserIcon,
+  BugIcon,
   CaretRightIcon,
   ClipboardIcon,
   CopyIcon,
@@ -61,6 +62,7 @@ import { FILE_MANAGER, isMac } from '@/lib/platform';
 import { FILE_DRAG, type OpenOptions } from '@/lib/useEditor';
 import type { ProjectActions } from '@/lib/useProjects';
 
+import { DebugPanel } from './DebugPanel';
 import { DockerPanel } from './DockerPanel';
 import { type CommitTarget, SideSection, Timeline, useSectionOpen } from './GitHistory';
 import { Outline } from './Outline';
@@ -132,7 +134,7 @@ const MAX_WIDTH = 520;
  * status (a folder the colour of what changed inside it) and ignored files fade. A double click opens a file in the
  * editor found on this Mac; the context menu has the rest. Reloads when AVA comes back to the front.
  */
-export type ExplorerView = 'files' | 'changes' | 'search' | 'run' | 'tests' | 'docker';
+export type ExplorerView = 'files' | 'changes' | 'search' | 'run' | 'tests' | 'debug' | 'docker';
 
 /** Asks the explorer to show a view, and to put the focus in it (the filter or the search field). */
 /** `reveal`: a file to show in the tree, its folders opened; `branches`: the branch picker, in Changes. */
@@ -213,7 +215,12 @@ export function FileExplorer({
   const [width, setWidth] = useState(() => Number(localStorage.getItem('ava.explorer.width')) || 264);
   const [view, setView] = useState<ExplorerView>(() => {
     const saved = localStorage.getItem('ava.explorer.view');
-    return saved === 'changes' || saved === 'search' || saved === 'run' || saved === 'tests' || saved === 'docker'
+    return saved === 'changes' ||
+      saved === 'search' ||
+      saved === 'run' ||
+      saved === 'tests' ||
+      saved === 'debug' ||
+      saved === 'docker'
       ? saved
       : 'files';
   });
@@ -903,6 +910,7 @@ export function FileExplorer({
               { id: 'search', label: 'Search', icon: MagnifyingGlassIcon },
               { id: 'run', label: 'Run', icon: PlayIcon },
               { id: 'tests', label: 'Tests', icon: FlaskIcon },
+              { id: 'debug', label: 'Debug', icon: BugIcon },
               { id: 'docker', label: 'Docker', icon: DockerIcon },
             ]}
             onChange={show}
@@ -956,6 +964,14 @@ export function FileExplorer({
 
       {view === 'tests' && root && (
         <TestPanel project={project} onOpenFile={(path, line) => onOpenFile(path, { pin: true, line })} />
+      )}
+
+      {view === 'debug' && root && (
+        <DebugPanel
+          project={project}
+          activeFile={activeFile}
+          onOpenFile={(path, line) => onOpenFile(path, { pin: true, line })}
+        />
       )}
 
       {view === 'search' && root && (

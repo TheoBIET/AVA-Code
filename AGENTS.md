@@ -74,7 +74,11 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   editor holds,
   `scm_hunks.rs`: staging or unstaging a hunk or selected lines (a patch through `git apply --cached`),
   `scm_history.rs`: a file's Timeline, blame, the commit graph and a commit's files (cached per HEAD),
-  `editorconfig.rs`: `.editorconfig` for a file, `testing.rs`: the Tests view (Vitest, Jest, pytest and cargo test
+  `dap.rs`: the debugger, a Debug Adapter Protocol client (stdio or TCP, the handshake, `runInTerminal`, js-debug's
+  child sessions through `startDebugging`; events to `lib/debug.ts` through a Channel), `dap_config.rs`: its
+  configurations (`.vscode/launch.json` as JSONC, `${…}` variables, generated ones, CodeLLDB's `cargo`, a mappable
+  `preLaunchTask`) and the breakpoints in `ava.json`, `dap_adapters.rs`: js-debug, CodeLLDB and debugpy installed on
+  demand into `servers/`, `editorconfig.rs`: `.editorconfig` for a file, `testing.rs`: the Tests view (Vitest, Jest, pytest and cargo test
   found, listed, run and stopped), `themes.rs`: VS Code colour themes (installed ones listed, imported into `themes/`), `watch.rs`: the open folder's changes on disk, `scripts.rs`: the Run view (package.json scripts, Cargo, Makefile, justfile, Deno, `.vscode/tasks.json`), `updates.rs`: AVA's own updates (stable or experimental
   channel) and its GitHub releases as patch notes), `companion.rs`: the companion (AVA: the app icon's or one of its own,
   the desktop window it roams, time spent with it), `popout.rs`: pop-out windows (a session or a chat in a window of its
