@@ -4,6 +4,7 @@ import triageTemplate from '../../src-tauri/resources/automation-templates/issue
  * They are what the README and the website show (`pnpm capture`), so keep them believable and consistent.
  */
 import type {
+  Ask,
   AutomationRecord,
   Banner,
   CiCheck,
@@ -21,6 +22,7 @@ import type {
   TaskPriority,
   TaskStatus,
 } from './api';
+import { askSummary } from './asks';
 import { parseTemplate } from './automations';
 import type { Canvas, Frame } from './design/types';
 
@@ -1624,6 +1626,91 @@ export function sampleTranscript(run: Run): RunEntry[] {
 }
 
 /**
+ * The asks agents have put to Jules: Codex's questionnaire on partial refunds, and Claude's review of the checkout
+ * variants (the section is in the sample design canvas). The Codex one has no call holding it any more: it reads
+ * the answer when it asks AVA.
+ */
+export function sampleAsks(): Ask[] {
+  const minute = 60_000;
+  const now = Date.now();
+  return [
+    {
+      id: 'ask-refunds',
+      projectId: 'sample-checkout',
+      folder: `${SESSIONS}/halden-store/partial-refunds`,
+      branch: 'partial-refunds',
+      agent: 'codex',
+      taskId: 't3',
+      at: now - 20 * minute,
+      title: 'Partial refunds: three calls before I write the migration',
+      context:
+        'The refunds table needs a column for where the money goes and one for the shipping fee, and the notifications depend on both. Changing them after the migration ships means a backfill, so I would rather ask now.',
+      body: {
+        kind: 'questionnaire',
+        questions: [
+          {
+            id: 'to',
+            header: 'Refund to',
+            text: 'Where does a partial refund go?',
+            options: [
+              {
+                label: 'Original card',
+                description: 'Stripe refunds the charge; 5–10 days for the customer',
+                recommended: true,
+              },
+              { label: 'Store credit' },
+              { label: 'Customer chooses at checkout' },
+            ],
+          },
+          {
+            id: 'shipping',
+            header: 'Shipping',
+            text: 'Refund the shipping fee on a partial refund?',
+            options: [
+              { label: 'Never' },
+              { label: 'Only when every item comes back', recommended: true },
+              { label: 'Pro rata' },
+            ],
+          },
+          {
+            id: 'notify',
+            header: 'Notify',
+            text: 'Who hears about a partial refund?',
+            multiple: true,
+            options: [
+              { label: 'Customer, by email' },
+              { label: 'Support, in Slack' },
+              { label: 'Finance, in the weekly report' },
+            ],
+          },
+        ],
+      },
+      status: 'open',
+      returnedAt: now - 8 * minute,
+    },
+    {
+      id: 'ask-checkout',
+      projectId: 'sample-checkout',
+      folder: `${SESSIONS}/halden-store/stripe-elements`,
+      branch: 'stripe-elements',
+      agent: 'claude',
+      taskId: 't1',
+      at: now - 5 * minute,
+      title: 'Checkout: pick a variant',
+      body: {
+        kind: 'review',
+        page: 'page-checkout',
+        sections: ['sec-checkout-variants'],
+        sectionNames: ['Checkout · 3 variants'],
+        prompt:
+          'Three checkouts around the Payment Element. A puts Apple Pay first, B splits it into steps, C shows the summary first. Star one, and comment on what to keep from the others.',
+      },
+      status: 'open',
+    },
+  ];
+}
+
+/**
  * What waits on Jules across Halden's projects, as the inbox derives it in the app: agents asking, a blocker, reviews,
  * a run that failed, mentions. The same story as the sample events and messages; the task keys and titles are filled
  * from the projects. The last one is snoozed until tomorrow morning.
@@ -1671,7 +1758,15 @@ export function sampleInbox(): InboxItem[] {
     runtime,
   });
   const person = (name: string) => ({ name, memberId: null, botId: null, runtime: null });
+  const asks = sampleAsks();
+  const asked = (ask: Ask) =>
+    item(`ask:${ask.id}`, 'ask', ask.projectId, ask.taskId ?? null, Date.now() - ask.at, askSummary(ask), {
+      who: agent(ask.agent === 'codex' ? 'codex' : 'claude'),
+      folder: ask.folder,
+      ask,
+    });
   return [
+    ...asks.map(asked),
     item(
       'question:qa-tax',
       'question',

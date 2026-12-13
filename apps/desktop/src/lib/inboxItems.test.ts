@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import type { InboxItem } from './api';
+import type { Ask, InboxItem } from './api';
 import {
   arrivals,
   backLabel,
   chatQuestions,
+  decisionOf,
+  DECIDE,
+  KINDS,
+  KIND_LABELS,
   groupItems,
   headline,
   mergeItems,
@@ -14,6 +18,7 @@ import {
   snoozeUntil,
   stepTo,
 } from './inboxItems';
+import { sampleAsks } from './sampleData';
 
 function item(id: string, fields: Partial<InboxItem> = {}): InboxItem {
   return {
@@ -167,5 +172,42 @@ describe('chat questions', () => {
     expect(first).toHaveLength(1);
     expect(first[0]).toMatchObject({ id: 'chat:/dev/halden-store', projectId: 'store', at: 1000 });
     expect(chatQuestions(states, projects, () => [], 5000)[0]?.at).toBe(1000);
+  });
+});
+
+describe('asks in the inbox', () => {
+  const sample = (id: string): Ask => {
+    const ask = sampleAsks().find((a) => a.id === id);
+    if (!ask) throw new Error(`no sample ask ${id}`);
+    return ask;
+  };
+  const refunds = sample('ask-refunds');
+  const review = sample('ask-checkout');
+  const asked = (ask: Ask) =>
+    item(`ask:${ask.id}`, {
+      kind: 'ask',
+      ask,
+      who: {
+        name: ask.agent === 'codex' ? 'Codex' : 'Claude Code',
+        memberId: null,
+        botId: null,
+        runtime: ask.agent ?? null,
+      },
+    });
+
+  it('asks come first and a review decides by opening it', () => {
+    expect(KINDS[0]).toBe('ask');
+    expect(KIND_LABELS.ask).toBe('Asks');
+    expect(DECIDE.ask).toEqual({ label: 'Answer', detail: 'Answer the agent’s questions' });
+    expect(decisionOf(asked(review)).label).toBe('Open review');
+    expect(decisionOf(asked(review)).detail).toBe('Review the sections in the Design view');
+    expect(decisionOf(asked(refunds)).label).toBe('Answer');
+    expect(decisionOf(item('q', { kind: 'question' }))).toEqual(DECIDE.question);
+    expect(headline(asked(refunds))).toBe('Codex asks: Partial refunds: three calls before I write the migration');
+  });
+
+  it('groups asks first when grouped by kind', () => {
+    const groups = groupItems([item('q', { kind: 'question' }), asked(refunds)], 'kind', []);
+    expect(groups.map((g) => g.kind)).toEqual(['ask', 'question']);
   });
 });

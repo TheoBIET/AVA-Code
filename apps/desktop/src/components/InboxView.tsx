@@ -9,6 +9,7 @@ import {
   ClockIcon,
   GaugeIcon,
   GitPullRequestIcon,
+  ListChecksIcon,
   StopCircleIcon,
   WarningOctagonIcon,
   XCircleIcon,
@@ -20,7 +21,7 @@ import { type Bot, type InboxItem, type InboxKind, type Project, api } from '@/l
 import { openExternal } from '@/lib/externalLinks';
 import type { IconComponent } from '@/lib/icons';
 import {
-  DECIDE,
+  decisionOf,
   GROUPING_KEY,
   type Grouping,
   KIND_LABELS,
@@ -64,6 +65,7 @@ const KIND_ICONS: Record<InboxKind, IconComponent> = {
   ciFailed: XCircleIcon,
   delegation: ArrowsSplitIcon,
   limitHit: GaugeIcon,
+  ask: ListChecksIcon,
 };
 
 /** The colour of a kind's icon: coral for what holds an agent up, amber for what stopped, quiet for the rest. */
@@ -76,6 +78,7 @@ const KIND_TONE: Record<InboxKind, string> = {
   ciFailed: 'text-danger',
   delegation: 'text-warning',
   limitHit: 'text-warning',
+  ask: 'text-danger',
 };
 
 /** The state a mark shows for each kind. */
@@ -88,6 +91,7 @@ const MARK_STATE: Record<InboxKind, AgentState> = {
   ciFailed: 'stopped',
   delegation: 'waiting',
   limitHit: 'stopped',
+  ask: 'waiting',
 };
 
 type Props = {
@@ -522,7 +526,7 @@ function Row({
   onRedirect: () => void;
 }) {
   const Icon = KIND_ICONS[item.kind];
-  const decision = DECIDE[item.kind];
+  const decision = decisionOf(item);
   const chat = item.id.startsWith('chat:');
   const actions = selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100';
   return (

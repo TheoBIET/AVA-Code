@@ -2553,6 +2553,15 @@ const sampleBackend: Backend = {
     inboxDismissed.add(id);
     return sampleInboxNow();
   },
+  // The sample ask is settled in memory: it leaves the inbox and does not come back.
+  askReply: async (id) => {
+    inboxDismissed.add(`ask:${id}`);
+    return sampleInboxNow();
+  },
+  askSkip: async (id) => {
+    inboxDismissed.add(`ask:${id}`);
+    return sampleInboxNow();
+  },
   inboxAlert: async () => {},
   ciStatus: async () => structuredClone(pulls),
   ciRefresh: async () => {},

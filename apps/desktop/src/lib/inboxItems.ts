@@ -11,6 +11,7 @@ import type { SessionState } from './sessionActivity';
 
 /** The kinds in the order the inbox groups them: what blocks an agent first. */
 export const KINDS: InboxKind[] = [
+  'ask',
   'question',
   'blocker',
   'delegation',
@@ -30,6 +31,7 @@ export const KIND_LABELS: Record<InboxKind, string> = {
   ciFailed: 'CI failed',
   delegation: 'Delegations',
   limitHit: 'Usage limits',
+  ask: 'Asks',
 };
 
 export type Grouping = 'project' | 'kind';
@@ -149,6 +151,8 @@ export function headline(item: InboxItem): string {
       return `${who} waits for you`;
     case 'limitHit':
       return `${who} hit its usage limit`;
+    case 'ask':
+      return `${who} asks: ${item.ask?.title ?? item.summary}`;
   }
 }
 
@@ -180,7 +184,16 @@ export const DECIDE: Record<InboxKind, { label: string; detail: string }> = {
   ciFailed: { label: 'Fix it', detail: 'Send the failing log to the agent: its terminal, else a headless run' },
   delegation: { label: 'Go on', detail: 'Let the delegation go on past its cap, or accept its work as it is' },
   limitHit: { label: 'Continue', detail: 'Hand the work over to another account or agent, in the same folder' },
+  ask: { label: 'Answer', detail: 'Answer the agent’s questions' },
 };
+
+/** What Decide does for an item: an ask that is a review opens the review, the others follow their kind. */
+export function decisionOf(item: InboxItem): { label: string; detail: string } {
+  if (item.kind === 'ask' && item.ask?.body.kind === 'review') {
+    return { label: 'Open review', detail: 'Review the sections in the Design view' };
+  }
+  return DECIDE[item.kind];
+}
 
 /** A usage-limit item as the handover reads it (`lib/limits.ts`). */
 export function limitHitOf(item: InboxItem): LimitHit | null {
