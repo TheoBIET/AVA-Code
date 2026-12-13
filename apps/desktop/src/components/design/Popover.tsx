@@ -1,15 +1,20 @@
 import { CheckIcon } from '@getnothing/icons';
-import { type ReactNode, useEffect } from 'react';
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { IconComponent } from '@/lib/icons';
+import { menuStep } from '@/lib/menuNav';
 import type { Rect } from '@/lib/placement';
 
 import { useFloating } from '../Floating';
 
+const ROWS = '[role^="menuitem"]:not(:disabled)';
+
 /**
  * A menu of the canvas's toolbar: glass, above its button (it sits at the bottom of the canvas), kept in the window,
  * portalled out of the toolbar's glass. A press outside it (but on its button, which toggles it) or Escape closes it.
+ * Keyboard as the app's context menus: it opens on its checked row (or the first), the arrows move and wrap, Home and
+ * End jump to the ends, Enter and Space choose, and Escape gives the focus back to its button.
  */
 export function Popover({
   anchor,
@@ -27,7 +32,7 @@ export function Popover({
   children: ReactNode;
   className?: string;
 }) {
-  const { ref, style } = useFloating<HTMLDivElement>(anchor, { side: 'top', align: 'center', offset: 8 });
+  const { ref, style, placement } = useFloating<HTMLDivElement>(anchor, { side: 'top', align: 'center', offset: 8 });
   useEffect(() => {
     const outside = (e: PointerEvent) => {
       if (!(e.target instanceof Node)) return;
@@ -40,6 +45,7 @@ export function Popover({
       e.preventDefault();
       e.stopPropagation();
       onClose();
+      button?.focus({ preventScroll: true });
     };
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('keydown', escape, true);
@@ -48,11 +54,38 @@ export function Popover({
       document.removeEventListener('keydown', escape, true);
     };
   }, [onClose, button, ref]);
+
+  // Once placed (it is hidden until then, and a hidden row takes no focus).
+  const placed = placement !== null;
+  useLayoutEffect(() => {
+    if (!placed) return;
+    const menu = ref.current;
+    if (!menu) return;
+    const first =
+      menu.querySelector<HTMLElement>(`${ROWS}[aria-checked="true"]`) ?? menu.querySelector<HTMLElement>(ROWS);
+    first?.focus({ preventScroll: true });
+    return () => {
+      // A row chosen: the focus would fall to the page; it goes back to the menu's button.
+      const at = document.activeElement;
+      if (!at || at === document.body || menu.contains(at)) button?.focus({ preventScroll: true });
+    };
+  }, [placed, ref, button]);
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>(ROWS)];
+    const at = rows.findIndex((row) => row === document.activeElement);
+    const next = menuStep(at, rows.length, e.key);
+    if (next === null) return;
+    e.preventDefault();
+    rows[next]?.focus({ preventScroll: true });
+  };
+
   return createPortal(
     <div
       ref={ref}
       role="menu"
       aria-label={label}
+      onKeyDown={onKeyDown}
       style={style}
       className={`glass fixed z-[70] flex origin-bottom animate-lift flex-col rounded-plate p-[5px] text-[13px] glass-strong ${className}`}
     >

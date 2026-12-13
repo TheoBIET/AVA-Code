@@ -41,6 +41,7 @@ export function EmptyCanvas({
   return (
     <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center p-6">
       <div
+        data-canvas-ui
         className="pointer-events-auto flex w-full max-w-[440px] flex-col rounded-plate bg-panel text-[13px] shadow-[inset_0_0_0_1px_var(--color-border),0_12px_32px_rgb(0_0_0/0.12)]"
         onPointerDown={(e) => e.stopPropagation()}
       >

@@ -38,6 +38,7 @@ export function DesignView({ project, visible }: { project: Project; actions: Pr
           </p>
         )}
         <Canvas
+          key={state.root}
           projectId={project.id}
           state={state}
           server={server.status}

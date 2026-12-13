@@ -9,6 +9,7 @@ import { base64ToBytes, captureFrame } from '@/lib/design/captures';
 import type { FrameStatus } from '@/lib/design/frameStatus';
 import { type Camera, rectToScreen } from '@/lib/design/geometry';
 import { putMedia, useMediaUrl } from '@/lib/design/media';
+import { TaskQueue } from '@/lib/design/mounts';
 import { frameName } from '@/lib/design/protocol';
 import type { Frame, ServerStatus } from '@/lib/design/types';
 
@@ -22,6 +23,9 @@ const THUMB_MS = 8000;
 /** A frame smaller than this on screen shows no notice over it, only its dot. */
 const NOTICE_MIN = { width: 180, height: 110 };
 
+/** The captures of frames being let go, one at a time across the app: each takes a page's whole main thread. */
+const captures = new TaskQueue(1);
+
 type Props = {
   frame: Frame;
   projectId: string;
@@ -30,8 +34,10 @@ type Props = {
   src: string | null;
   /** The origin its frame agent speaks from (`frameOrigin`). */
   origin: string | null;
-  /** Whether it should hold a live page (`pickLive`); otherwise it shows its last capture. */
-  live: boolean;
+  /** Whether it holds a live page (the canvas's `planMounts`); otherwise it shows its last capture. */
+  mounted: boolean;
+  /** Mounted but no longer wanted: it captures its page to its thumbnail, then `onRetired`. */
+  retiring: boolean;
   /** The pointer goes to the page instead of the canvas. */
   interact: boolean;
   camera: Camera;
@@ -45,61 +51,55 @@ type Props = {
   onRestart: () => void;
   /** Escape pressed inside the page (interact mode). */
   onEscape: () => void;
+  /** Its page was captured (or could not be) and can go. */
+  onRetired: (frameId: string) => void;
 };
 
 /**
  * A frame of the canvas: its box (always white, the browser's default, whatever the canvas colour) at its viewport
  * size in the world, holding a live iframe of the app's page or its last capture, under a transparent shield that
  * takes the pointer unless the canvas is in interact mode. Its title row and notices go to the canvas's screen-space
- * layer, so they read the same at any zoom. A frame that stops being wanted live is captured to its thumbnail first.
+ * layer, so they read the same at any zoom. A frame being let go is captured to its thumbnail first, through a queue
+ * that runs one capture at a time and drops it if the frame is wanted again or goes.
  */
-export function FrameView(props: Props) {
-  const { frame, projectId, root, src, origin, live, camera, overlay } = props;
+export const FrameView = memo(function FrameView(props: Props) {
+  const { frame, projectId, root, src, origin, mounted, retiring, camera, overlay, onRetired } = props;
   const iframe = useRef<HTMLIFrameElement>(null);
-  const [mounted, setMounted] = useState(live && src !== null);
   const loaded = mounted ? src : null;
-  const bridge = useFrameBridge(frame.id, iframe, origin, { src: loaded, url: frame.url, root });
-  const statusRef = useRef(bridge.status);
-  statusRef.current = bridge.status;
+  const { bridge, status } = useFrameBridge(frame.id, iframe, origin, { src: loaded, url: frame.url, root });
+  const statusRef = useRef(status);
+  statusRef.current = status;
   const thumb = useMediaUrl(projectId, root, thumbPath(frame.id));
 
-  // Live when wanted; let go a little after it is not, with a capture of what it showed.
+  // Let go a little after it is no longer wanted, with a capture of what it showed.
   useEffect(() => {
-    if (src === null) {
-      setMounted(false);
-      return;
-    }
-    if (live) {
-      setMounted(true);
-      return;
-    }
-    if (!mounted) return;
-    let cancelled = false;
+    if (!retiring) return;
+    const key = `${root}\n${frame.id}`;
+    let gone = false;
     const timer = window.setTimeout(() => {
-      void (async () => {
-        if (statusRef.current.kind === 'live') {
-          try {
-            const shot = await captureFrame(bridge, { kind: 'frame' }, 1, THUMB_MS);
-            const file = await api.designMediaSave(projectId, 'thumbnail', base64ToBytes(shot.png), {
-              frame: frame.id,
-            });
-            putMedia(projectId, root, file, `data:image/png;base64,${shot.png}`);
-          } catch {
-            // No capture: the frame shows the previous one, or its name.
-          }
-        }
-        if (!cancelled) setMounted(false);
-      })();
+      void captures
+        .add(key, async (signal) => {
+          if (statusRef.current.kind !== 'live') return;
+          const shot = await captureFrame(bridge, { kind: 'frame' }, 1, THUMB_MS);
+          if (signal.aborted) return;
+          const file = await api.designMediaSave(projectId, 'thumbnail', base64ToBytes(shot.png), {
+            frame: frame.id,
+          });
+          putMedia(projectId, root, file, `data:image/png;base64,${shot.png}`);
+        })
+        // Captured or not (it then shows the previous capture, or its name), the page goes.
+        .then(() => !gone && onRetired(frame.id));
     }, IDLE_MS);
     return () => {
-      cancelled = true;
+      gone = true;
       window.clearTimeout(timer);
+      captures.cancel(key);
     };
-  }, [live, src, mounted, bridge, projectId, root, frame.id]);
+  }, [retiring, bridge, projectId, root, frame.id, onRetired]);
 
   // The agent draws its boxes 1 px wide at any zoom.
   const zoom = camera.zoom;
-  const ready = bridge.status.kind === 'live';
+  const ready = status.kind === 'live';
   useEffect(() => {
     if (ready) bridge.send({ type: 'zoom', zoom });
   }, [ready, zoom, bridge]);
@@ -117,7 +117,7 @@ export function FrameView(props: Props) {
 
   // Where a page that left the app went, when the browser says.
   const [leftHost, setLeftHost] = useState<string | null>(null);
-  const left = bridge.status.kind === 'left';
+  const left = status.kind === 'left';
   useEffect(() => {
     if (!left) return;
     try {
@@ -140,7 +140,7 @@ export function FrameView(props: Props) {
         createPortal(
           <FrameChrome
             {...props}
-            status={loaded ? bridge.status : null}
+            status={loaded ? status : null}
             thumbnail={!loaded}
             leftHost={leftHost}
             onBack={back}
@@ -149,7 +149,7 @@ export function FrameView(props: Props) {
         )}
     </>
   );
-}
+});
 
 /** The frame in the world: its white box, the page or its capture, and the shield. Kept still while the camera moves. */
 const FrameBody = memo(function FrameBody({
@@ -389,22 +389,8 @@ function FrameNotice({
       </>
     );
   } else if (status?.kind === 'error') {
-    body = (
-      <>
-        <p className="font-medium">{status.message}</p>
-        {exited && server.log.length > 0 && (
-          <pre className="mt-1.5 max-h-24 max-w-full overflow-hidden font-mono text-[11px] leading-4 whitespace-pre-wrap text-muted">
-            {server.log.slice(-3).join('\n')}
-          </pre>
-        )}
-        {exited && (
-          <Button className="pointer-events-auto mt-2" onClick={onRestart}>
-            <ArrowCounterClockwiseIcon />
-            Restart
-          </Button>
-        )}
-      </>
-    );
+    // A frame with an error has its page loaded, so the server runs: a stopped one shows the line above instead.
+    body = <p className="font-medium">{status.message}</p>;
   }
   if (!body) return null;
   const width = Math.min(rect.width - 24, 360);

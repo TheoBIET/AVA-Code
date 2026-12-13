@@ -1,4 +1,3 @@
-import { CheckIcon } from '@getnothing/icons';
 import { useEffect, useRef } from 'react';
 
 import { canvasColor, isHexColor } from '@/lib/design/canvasView';
@@ -85,29 +84,36 @@ export function BackgroundMenu({
         onSelect={() => pick('dark')}
       />
       <MenuSeparator />
-      <label className="relative flex h-[30px] w-full cursor-default items-center gap-2.5 rounded-[7px] px-2 transition-colors duration-[120ms] focus-within:bg-hover hover:bg-hover">
-        <Swatch color={custom ?? 'conic-gradient(#f87171, #fbbf24, #4ade80, #60a5fa, #c084fc, #f87171)'} />
-        <span className="flex min-w-0 flex-1 items-baseline gap-2">
-          <span className="truncate">Custom</span>
-          {custom && <span className="num truncate font-mono text-xs text-faint">{custom}</span>}
-        </span>
+      {/* The colour field is the picker only: the row is the menu's item, and opens it. */}
+      <div className="relative">
+        <MenuRow
+          label="Custom"
+          hint={custom ?? undefined}
+          mark={<Swatch color={custom ?? 'conic-gradient(#f87171, #fbbf24, #4ade80, #60a5fa, #c084fc, #f87171)'} />}
+          checked={custom !== null}
+          onSelect={() => {
+            const el = input.current;
+            if (!el) return;
+            try {
+              el.showPicker();
+            } catch {
+              el.click();
+            }
+          }}
+        />
         <input
           ref={input}
           type="color"
-          aria-label="Custom colour"
+          tabIndex={-1}
+          aria-hidden
           defaultValue={custom ?? '#808080'}
           onChange={(e) => {
             const value = e.currentTarget.value;
             if (isHexColor(value)) onPreview(value);
           }}
-          className="absolute inset-0 cursor-default opacity-0"
+          className="pointer-events-none absolute inset-0 size-full opacity-0"
         />
-        <CheckIcon
-          aria-hidden
-          variant="bold"
-          className={`size-3.5 shrink-0 text-accent-text ${custom ? '' : 'invisible'}`}
-        />
-      </label>
+      </div>
     </Popover>
   );
 }

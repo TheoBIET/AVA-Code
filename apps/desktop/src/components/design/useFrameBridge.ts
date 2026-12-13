@@ -1,9 +1,10 @@
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 
+import { acceptsFrameMessage } from '@/lib/design/acceptMessage';
 import type { Bridge, CanvasOutgoing } from '@/lib/design/captures';
 import { type FrameEvent, frameLoading, type FrameStatus, nextFrameStatus } from '@/lib/design/frameStatus';
 import type { Point } from '@/lib/design/geometry';
-import { type FrameMessage, frameIdFromName, parseFrameMessage, PROTOCOL } from '@/lib/design/protocol';
+import { type FrameMessage, PROTOCOL } from '@/lib/design/protocol';
 
 export type { Bridge } from '@/lib/design/captures';
 
@@ -25,14 +26,14 @@ const TICK_MS = 1000;
  * (`parseFrameMessage`) and names this frame, the iframe still carrying that frame's name. It keeps the frame's status
  * (`nextFrameStatus`, from the iframe's `load` and the agent's messages) and the page's scroll; `send` posts to the
  * agent at the frame's origin only. `src` is the address loaded (null while the frame shows its thumbnail): a new one
- * starts over at `loading`. Registered for `liveFrame` while it is loaded.
+ * starts over at `loading`. Registered for `liveFrame` while it is loaded. The bridge returned is stable for the frame.
  */
 export function useFrameBridge(
   frameId: string,
   iframe: RefObject<HTMLIFrameElement | null>,
   origin: string | null,
   { src, url, root }: { src: string | null; url: string; root?: string },
-): Bridge & { status: FrameStatus; scroll: Point } {
+): { bridge: Bridge; status: FrameStatus; scroll: Point } {
   const [status, setStatus] = useState<FrameStatus>(() => frameLoading(url, Date.now()));
   const [scroll, setScroll] = useState<Point>({ x: 0, y: 0 });
   const listeners = useRef(new Set<(message: FrameMessage) => void>());
@@ -77,10 +78,8 @@ export function useFrameBridge(
     const feed = (event: FrameEvent) => setStatus((s) => nextFrameStatus(s, event));
     const onLoad = () => feed({ type: 'load', at: Date.now() });
     const onMessage = (event: MessageEvent) => {
-      if (!origin || event.origin !== origin || event.source === null || event.source !== el.contentWindow) return;
-      if (frameIdFromName(el.name) !== frameId) return;
-      const message = parseFrameMessage(event.data);
-      if (!message || message.frameId !== frameId) return;
+      const message = acceptsFrameMessage(event, el, origin, frameId);
+      if (!message) return;
       const at = Date.now();
       switch (message.type) {
         case 'ready':
@@ -131,5 +130,6 @@ export function useFrameBridge(
     };
   }, [root, frameId, src, bridge]);
 
-  return useMemo(() => ({ ...bridge, status, scroll }), [bridge, status, scroll]);
+  // `bridge` stays the same object for the frame: effects that talk to the page key on it, not on the status.
+  return { bridge, status, scroll };
 }

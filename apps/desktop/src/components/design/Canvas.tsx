@@ -25,6 +25,7 @@ import {
   zoomAt,
 } from '@/lib/design/geometry';
 import { pickLive } from '@/lib/design/liveFrames';
+import { planMounts } from '@/lib/design/mounts';
 import type {
   Background,
   CanvasState,
@@ -50,6 +51,10 @@ const cameras = new Map<string, Camera>();
 
 /** How far a press moves before it is a drag, in pixels. */
 const DRAG_SLOP = 3;
+/** How long the camera must be still before frames come into view load their page. */
+const SETTLE_MS = 200;
+/** The most pages loaded at once, the ones being captured on their way out included. */
+const LIVE_MAX = 6;
 
 const TOOL_COMMANDS = new Map<CommandId, Tool>([
   ['design.tool.move', 'move'],
@@ -130,6 +135,9 @@ export function Canvas({
   const [draft, setDraft] = useState<Rect | null>(null);
   const [preview, setPreview] = useState<`#${string}` | null>(null);
   const drag = useRef<Drag | null>(null);
+  // A pan or wheel moves the camera once a frame, whatever the events' rate.
+  const pending = useRef<Camera | null>(null);
+  const raf = useRef(0);
   // The running scale of a WebKit pinch, between its gesturestart and gestureend.
   const gesture = useRef<number | null>(null);
 
@@ -142,6 +150,23 @@ export function Canvas({
     cameraRef.current = camera;
     cameras.set(root, camera);
   }, [camera, root]);
+
+  const moveCamera = useCallback((next: (c: Camera) => Camera) => {
+    pending.current = next(pending.current ?? cameraRef.current);
+    if (raf.current) return;
+    raf.current = requestAnimationFrame(() => {
+      raf.current = 0;
+      const to = pending.current;
+      pending.current = null;
+      if (to) setCamera(to);
+    });
+  }, []);
+  useEffect(() => () => cancelAnimationFrame(raf.current), []);
+
+  // The Design view shown: keys go to the canvas.
+  useEffect(() => {
+    if (visible) box.current?.focus({ preventScroll: true });
+  }, [visible]);
 
   // A kept colour ends its preview.
   useEffect(() => {
@@ -233,9 +258,9 @@ export function Canvas({
         if (gesture.current !== null) return;
         const at = local(e);
         const factor = wheelZoomFactor(e.deltaY * unit, e.ctrlKey);
-        setCamera((c) => zoomAt(c, at, factor));
+        moveCamera((c) => zoomAt(c, at, factor));
       } else {
-        setCamera((c) => ({ ...c, x: c.x - e.deltaX * unit, y: c.y - e.deltaY * unit }));
+        moveCamera((c) => ({ ...c, x: c.x - e.deltaX * unit, y: c.y - e.deltaY * unit }));
       }
     };
     const isGesture = (e: Event): e is Event & { scale: number; clientX: number; clientY: number } =>
@@ -250,7 +275,7 @@ export function Canvas({
       const factor = e.scale / (gesture.current ?? 1);
       gesture.current = e.scale;
       const at = local(e);
-      setCamera((c) => zoomAt(c, at, factor));
+      moveCamera((c) => zoomAt(c, at, factor));
     };
     const onGestureEnd = (e: Event) => {
       e.preventDefault();
@@ -266,7 +291,7 @@ export function Canvas({
       container.removeEventListener('gesturechange', onGestureChange);
       container.removeEventListener('gestureend', onGestureEnd);
     };
-  }, [local]);
+  }, [local, moveCamera]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const container = box.current;
@@ -294,7 +319,7 @@ export function Canvas({
     if (!d) return;
     const at = local(e);
     if (d.kind === 'pan') {
-      setCamera({ ...d.camera, x: d.camera.x + at.x - d.from.x, y: d.camera.y + at.y - d.from.y });
+      moveCamera(() => ({ ...d.camera, x: d.camera.x + at.x - d.from.x, y: d.camera.y + at.y - d.from.y }));
       return;
     }
     if (Math.hypot(at.x - d.from.x, at.y - d.from.y) >= DRAG_SLOP) setDraft(rectFromPoints(d.from, at));
@@ -334,12 +359,51 @@ export function Canvas({
     if (!e.repeat) setSpace(true);
   };
 
-  // Frames: only those `pickLive` keeps hold a live page; the server must run and serve this root.
+  // Frames: those `pickLive` keeps once the camera has been still a moment hold a live page, never more than
+  // `LIVE_MAX` counting the ones still being captured; the server must run and serve this root.
   const frames = useMemo(() => (page ? page.frames.filter((f) => !f.hidden) : []), [page]);
-  const live = useMemo(() => {
-    if (viewport.width === 0) return new Set<string>();
-    return pickLive(frames, camera, viewport);
-  }, [frames, camera, viewport]);
+  const [settled, setSettled] = useState(camera);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettled(camera), SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [camera]);
+  const serving = frameSrc(server, root, '/') !== null;
+  const wanted = useMemo(() => {
+    if (viewport.width === 0 || !serving) return new Set<string>();
+    return pickLive(frames, settled, viewport, { max: LIVE_MAX });
+  }, [frames, settled, viewport, serving]);
+  const [mounts, setMounts] = useState<{ mounted: Set<string>; retiring: Set<string> }>(() => ({
+    mounted: new Set(),
+    retiring: new Set(),
+  }));
+  useEffect(() => {
+    setMounts((m) => {
+      // No server: nothing to capture, every page goes at once.
+      if (!serving) return m.mounted.size === 0 ? m : { mounted: new Set(), retiring: new Set() };
+      const shown = new Set(frames.map((f) => f.id));
+      const mounted = new Set([...m.mounted].filter((id) => shown.has(id)));
+      const retiring = new Set([...m.retiring].filter((id) => mounted.has(id)));
+      const plan = planMounts(mounted, wanted, retiring, LIVE_MAX);
+      const changed =
+        mounted.size !== m.mounted.size || plan.mount.length + plan.retire.length + plan.revive.length > 0;
+      if (!changed) return m;
+      for (const id of plan.mount) mounted.add(id);
+      for (const id of plan.retire) retiring.add(id);
+      for (const id of plan.revive) retiring.delete(id);
+      return { mounted, retiring };
+    });
+  }, [wanted, frames, serving, mounts]);
+  const onRetired = useCallback((id: string) => {
+    setMounts((m) => {
+      if (!m.retiring.has(id)) return m;
+      const mounted = new Set(m.mounted);
+      const retiring = new Set(m.retiring);
+      mounted.delete(id);
+      retiring.delete(id);
+      return { mounted, retiring };
+    });
+  }, []);
+  const leaveInteract = useCallback(() => setInteract(false), []);
   const origin = frameOrigin(server);
   const picks = useMemo(() => new Set(Object.values(canvas.picks)), [canvas.picks]);
   const touched = useTouched(state.file);
@@ -357,6 +421,7 @@ export function Canvas({
     <div
       ref={box}
       tabIndex={0}
+      role="application"
       aria-label="Design canvas"
       data-command-scope="design"
       className={`relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden rounded-plate shadow-[inset_0_0_0_1px_var(--color-border)] outline-none select-none ${cursor}`}
@@ -395,7 +460,8 @@ export function Canvas({
             root={root}
             src={frameSrc(server, root, f.url)}
             origin={origin}
-            live={live.has(f.id)}
+            mounted={mounts.mounted.has(f.id)}
+            retiring={mounts.retiring.has(f.id)}
             interact={!shields}
             camera={camera}
             picked={picks.has(f.id)}
@@ -404,7 +470,8 @@ export function Canvas({
             ink={ink}
             touched={touched.get(f.id) ?? null}
             onRestart={onStart}
-            onEscape={() => setInteract(false)}
+            onEscape={leaveInteract}
+            onRetired={onRetired}
           />
         ))}
       </div>
