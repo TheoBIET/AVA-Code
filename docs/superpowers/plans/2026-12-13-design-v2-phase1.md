@@ -55,7 +55,7 @@ DOM) for pure TS.
 - `pnpm dev:web` keeps working without Rust: a fake design server whose frames are static Halden Store pages in
   `apps/desktop/public/design-demo/halden-store/` (3 checkout variants and the live checkout route).
 - The other branch `task/nothing-icons` edits v1's `IconPicker`/`NodeView`: v2 deletes them; new code uses the icon
-  import its neighbours use (`lucide-react` today).
+  import from `@getnothing/icons` (`XxxIcon` components, `IconComponent` type from `lib/icons.ts`), never `lucide-react`.
 
 ## Review Focus
 
