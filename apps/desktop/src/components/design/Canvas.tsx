@@ -473,14 +473,15 @@ export function Canvas({
     showInFocus(focus.page, focus.sections);
   }, [focus, canvas.pages, showInFocus]);
   useEffect(() => {
-    if (!fitTo || viewport.width === 0 || page?.id !== fitTo.page) return;
+    // A review's sections fit under its bar: while the inbox has not given the ask yet, the bar isn't there to measure.
+    if (!fitTo || viewport.width === 0 || page?.id !== fitTo.page || (focus && !reviewing)) return;
     setFitTo(null);
     const bounds = selectionBounds(page, fitTo.ids);
     // In the room the review bar leaves below it, above the toolbar.
     const bar = box.current?.querySelector<HTMLElement>('[data-review-bar]');
     const top = bar ? bar.offsetTop + bar.offsetHeight : 0;
     if (bounds) jump(fitBelow(bounds, viewport, top, TOOLBAR_ROOM));
-  }, [fitTo, page, viewport, jump]);
+  }, [fitTo, page, viewport, jump, focus, reviewing]);
   // The review bar sits top centre, under the server bar when the canvas is too narrow for both side by side. Read
   // again whenever the server bar or the canvas changes size (the server starts, its address shows, the window narrows).
   const [serverBar, setServerBar] = useState({ right: 0, bottom: 0 });
@@ -1422,6 +1423,7 @@ export function Canvas({
               canvas={canvas}
               top={barPlace.top}
               compact={barPlace.compact}
+              commenting={review.commenting}
               flush={async () => {
                 await queue.after(async () => null);
                 return (queue.state() ?? stateRef.current).canvas;

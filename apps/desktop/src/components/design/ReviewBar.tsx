@@ -1,10 +1,10 @@
 import { ChatCircleIcon, NotePencilIcon, PaperPlaneTiltIcon, StarIcon, XIcon } from '@getnothing/icons';
 import type { Editor } from '@tiptap/react';
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 
 import { type AgentKind, type Ask, api } from '@/lib/api';
 import { deliveryNote, draftOf, dropDraft, keepDraft, setNote as withNote } from '@/lib/asks';
-import { canSendReview, closeReview, reviewComments, reviewPicks } from '@/lib/design/reviewAsk';
+import { canSendReview, closeReview, reviewComments, reviewPicks, yourWords } from '@/lib/design/reviewAsk';
 import type { Canvas } from '@/lib/design/types';
 import { reloadInbox, setInbox } from '@/lib/inbox';
 import { notify } from '@/lib/notify';
@@ -36,7 +36,8 @@ const firstLine = (body: string) => body.split('\n').find((l) => l.trim() !== ''
  * An agent's review ask over the canvas, top centre (the toolbar owns the bottom): who asks and what, the prompt, a chip
  * per asked section with the frame starred in it (a click fits it), the comments you made since the ask (a click opens
  * the thread), a note, then Skip or Send review. The picks are read from the canvas when it is sent; `flush` waits
- * for the edits still on their way (a star just clicked) and gives the newest canvas.
+ * for the edits still on their way (a star just clicked) and gives the newest canvas. A comment still being written or
+ * saved (`commenting`) holds Send back: it would not go with the review. Why Send is off is written under the bar.
  */
 export function ReviewBar({
   ask,
@@ -46,6 +47,7 @@ export function ReviewBar({
   canvas,
   top,
   compact = false,
+  commenting = false,
   flush,
   onFitSection,
   onOpenComment,
@@ -61,6 +63,8 @@ export function ReviewBar({
   top: number;
   /** Under the server bar, on a narrow canvas: the prompt on one line, the actions on the chip row. */
   compact?: boolean;
+  /** A comment is open in its composer, or sent and not saved yet. */
+  commenting?: boolean;
   flush: () => Promise<Canvas>;
   onFitSection: (id: string) => void;
   onOpenComment: (id: string) => void;
@@ -72,15 +76,17 @@ export function ReviewBar({
   const [sending, setSending] = useState(false);
   const busy = useRef(false);
   const editor = useRef<Editor | null>(null);
+  const reasonId = useId();
+  const commentsHintId = useId();
   if (ask.body.kind !== 'review') return null;
-  const { sections, sectionNames, prompt } = ask.body;
-  const picks = reviewPicks(canvas, sections);
+  const { page, sections, sectionNames, prompt } = ask.body;
+  const picks = reviewPicks(canvas, page, sections);
   // The asked sections no longer on the canvas, by the names they had: Send is refused while one is gone.
   const gone = sections.flatMap((id, i) =>
     picks.some((p) => p.section.id === id) ? [] : [{ id, name: sectionNames?.[i] ?? id }],
   );
   const comments = reviewComments(canvas, sections, ask.at);
-  const ready = gone.length === 0 && canSendReview(picks, note, comments.length);
+  const ready = gone.length === 0 && !commenting && canSendReview(picks, note, comments.length);
   const frameName = (id: string) =>
     canvas.pages.flatMap((p) => p.frames).find((f) => f.id === id)?.name ?? 'A frame that is gone';
 
@@ -126,6 +132,7 @@ export function ReviewBar({
   let sendTitle = 'Star a frame, comment on one or write a note first';
   if (gone.length > 0)
     sendTitle = `${gone.map((g) => g.name).join(', ')} ${gone.length === 1 ? 'isn’t' : 'aren’t'} on the canvas anymore: skip this review, or ask the agent for a new one`;
+  else if (commenting) sendTitle = 'Finish your comment first: it goes with the review once saved';
   else if (ready)
     sendTitle = `Send ${who} the picks, your ${comments.length === 1 ? 'comment' : 'comments'} and the note`;
   return (
@@ -197,6 +204,7 @@ export function ReviewBar({
             className="min-w-0"
             disabled={comments.length === 0}
             aria-expanded={open?.what === 'comments'}
+            aria-describedby={comments.length === 0 ? commentsHintId : undefined}
             title={
               comments.length === 0
                 ? 'Comment on the frames (C): what you write now goes with the review'
@@ -211,6 +219,9 @@ export function ReviewBar({
               {comments.length > 1 && `${comments.length} comments`}
             </span>
           </Button>
+          <span id={commentsHintId} className="sr-only">
+            Comment on the frames (C): what you write now goes with the review.
+          </span>
         </div>
         <span className="ml-auto flex shrink-0 items-center gap-1.5 self-start">
           <Button
@@ -231,11 +242,23 @@ export function ReviewBar({
           >
             Skip
           </Button>
-          <Button variant="primary" disabled={!ready || sending} title={sendTitle} onClick={() => void settle(false)}>
+          <Button
+            variant="primary"
+            disabled={!ready || sending}
+            title={sendTitle}
+            aria-describedby={ready ? undefined : reasonId}
+            onClick={() => void settle(false)}
+          >
             <PaperPlaneTiltIcon /> Send review
           </Button>
         </span>
       </div>
+      {/* Why Send is off, for everyone (a disabled button's title reaches no keyboard); compact, for readers only. */}
+      {!ready && (
+        <p id={reasonId} className={compact ? 'sr-only' : 'truncate pl-7 text-xs text-faint'}>
+          {sendTitle}.
+        </p>
+      )}
 
       {open?.what === 'comments' && (
         <Popover
@@ -250,7 +273,7 @@ export function ReviewBar({
             <MenuRow
               key={c.id}
               label={frameName(c.frame)}
-              hint={firstLine(c.body)}
+              hint={firstLine(yourWords(c))}
               icon={ChatCircleIcon}
               onSelect={() => {
                 setOpen(null);

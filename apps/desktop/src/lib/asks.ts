@@ -96,6 +96,54 @@ export function askSummary(ask: Ask, sectionName?: (id: string) => string): stri
   return `Review of ${sections.length} section${sections.length === 1 ? '' : 's'}`;
 }
 
+/** Characters, as Rust counts them (`chars().count()`). */
+const chars = (s: string) => [...s].length;
+/** Rust's `{:?}` of a plain string. */
+const quoted = (s: string) => JSON.stringify(s);
+
+/**
+ * Rust's refusal of a questionnaire reply (`asks::model::settle`), for the browser backend, with its sentences: a reply
+ * of the other kind, a note too long, an unknown question or option, a single-choice question given more than one
+ * answer, or nothing at all. Null when it settles.
+ */
+export function questionnaireRefusal(ask: Ask, reply: AskReply): string | null {
+  if (ask.body.kind !== reply.kind)
+    return "This reply doesn't fit this ask: a questionnaire takes answers, a review takes comments.";
+  if (ask.body.kind !== 'questionnaire' || reply.kind !== 'questionnaire') return null;
+  const note = reply.note?.trim() ?? '';
+  if (chars(note) > MAX_NOTE) return `The note is ${chars(note)} characters: keep it to ${MAX_NOTE}.`;
+  const { questions } = ask.body;
+  const unknown = reply.answers.find((a) => !questions.some((q) => q.id === a.question || q.text === a.question));
+  if (unknown) return `${quoted(unknown.question)} isn't a question of this ask.`;
+  let given = false;
+  for (const q of questions) {
+    const a = reply.answers.find((x) => x.question === q.id || x.question === q.text);
+    if (!a) continue;
+    const wrong = a.choices.find((c) => !q.options.some((o) => o.label === c));
+    if (wrong !== undefined) return `${quoted(wrong)} isn't an option of ${quoted(q.text)}: pick one of its labels.`;
+    const choices = new Set(a.choices).size;
+    const other = a.other?.trim() ?? '';
+    if (chars(other) > MAX_OTHER)
+      return `An answer of your own is ${chars(other)} characters: keep it to ${MAX_OTHER}.`;
+    if (!q.multiple && choices + (other ? 1 : 0) > 1)
+      return `${quoted(q.text)} takes one option or an answer of your own, not both or several.`;
+    if (choices > 0 || other) given = true;
+  }
+  if (!note && !given) return 'Give at least one answer or write a note before sending.';
+  return null;
+}
+
+/** A skip's note, as Rust keeps it (`asks::model::skip`): trimmed, blank is none; refused when too long. */
+export function skipNote(note: string | null): string | null {
+  const text = note?.trim() ?? '';
+  if (chars(text) > MAX_NOTE) throw new Error(`The note is ${chars(text)} characters: keep it to ${MAX_NOTE}.`);
+  return text || null;
+}
+
+/** Rust's `MAX_NOTE` and `MAX_OTHER` (`asks::model`). */
+const MAX_NOTE = 10_000;
+const MAX_OTHER = 2000;
+
 /** The asker's branch, or none: an ask made outside a git repository carries an empty one. */
 export function askBranch(ask: Ask): string | null {
   const branch = ask.branch?.trim();

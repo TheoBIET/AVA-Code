@@ -487,6 +487,12 @@ export class BrowserCanvases {
     return this.state(root, this.get(root), null);
   }
 
+  /** The canvas of `root` if it was opened, without opening it (nor seeding it): null otherwise. */
+  peek(root: string): Canvas | null {
+    const open = this.open_.get(root);
+    return open ? structuredClone(open.canvas) : null;
+  }
+
   apply(root: string, author: string, label: string, changes: Change[]): CanvasState {
     const open = this.get(root);
     if (changes.length === 0) return this.state(root, open, null);

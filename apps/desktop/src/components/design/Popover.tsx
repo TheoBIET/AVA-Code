@@ -15,9 +15,10 @@ const ROWS = '[role^="menuitem"]:not(:disabled)';
  * bar at the top), kept in the window,
  * portalled out of the toolbar's glass. A press outside it (but on its button, which toggles it) or Escape closes it.
  * Keyboard as the app's context menus: it opens on its checked row (or the first), the arrows move and wrap, Home and
- * End jump to the ends, Enter and Space choose, and Escape gives the focus back to its button. The row with the focus is
- * lit while the keyboard leads (the menu opened from a focused button, or a key moved in it), whatever the browser
- * thinks of a focus set from code; the pointer moving takes the lead back, and then only the row under it is lit.
+ * End jump to the ends, Enter and Space choose, and Escape gives the focus back to its button, as closing a dialog
+ * does. The row with the focus is lit while the keyboard leads (the menu opened from a focused button, or a key moved
+ * in it), whatever the browser thinks of a focus set from code; the pointer moving takes the lead back, and then only
+ * the row under it is lit.
  */
 export function Popover({
   anchor,
@@ -74,14 +75,16 @@ export function Popover({
   // Once placed (it is hidden until then, and a hidden row takes no focus).
   const placed = placement !== null;
   useLayoutEffect(() => {
-    if (!placed || !isMenu) return;
+    if (!placed) return;
     const menu = ref.current;
     if (!menu) return;
-    const first =
-      menu.querySelector<HTMLElement>(`${ROWS}[aria-checked="true"]`) ?? menu.querySelector<HTMLElement>(ROWS);
-    first?.focus({ preventScroll: true });
+    if (isMenu) {
+      const first =
+        menu.querySelector<HTMLElement>(`${ROWS}[aria-checked="true"]`) ?? menu.querySelector<HTMLElement>(ROWS);
+      first?.focus({ preventScroll: true });
+    }
     return () => {
-      // A row chosen: the focus would fall to the page; it goes back to the menu's button.
+      // A row chosen, a dialog closed: the focus would fall to the page; it goes back to the button that opened it.
       const at = document.activeElement;
       if (!at || at === document.body || menu.contains(at)) button?.focus({ preventScroll: true });
     };

@@ -102,12 +102,25 @@ describe('reviewComments', () => {
     const c = canvas({ comments: [comment('orphan', 'gone', 'you', 30)] });
     expect(reviewComments(c, ['s1'], 10)).toEqual([]);
   });
+
+  test('your reply since the ask brings its thread in, at the reply’s time; an older reply or another’s does not', () => {
+    const reply = (author: string, at: number) => ({ id: `r-${author}-${at}`, author, body: 'Yes', at });
+    const c = canvas({
+      comments: [
+        { ...comment('agent-1', 'b', 'Claude', 2), replies: [reply('Claude', 3), reply('you', 35)] },
+        { ...comment('agent-2', 'a', 'Claude', 4), replies: [reply('you', 5)] },
+        { ...comment('agent-3', 'a', 'Claude', 6), replies: [reply('Claude', 40)] },
+        comment('you-20', 'a', 'you', 20),
+      ],
+    });
+    expect(reviewComments(c, ['s1'], 10).map((x) => x.id)).toEqual(['you-20', 'agent-1']);
+  });
 });
 
 describe('reviewPicks', () => {
   test('reviewPicks gives each asked section its picked frame or null, in the asked order', () => {
     const c = canvas({ picks: { s1: 'b' } });
-    const picks = reviewPicks(c, ['s3', 's1']);
+    const picks = reviewPicks(c, 'p1', ['s3', 's1']);
     expect(picks.map((p) => p.section.id)).toEqual(['s3', 's1']);
     expect(picks[0]?.frame).toBeNull();
     expect(picks[1]?.frame?.id).toBe('b');
@@ -116,10 +129,19 @@ describe('reviewPicks', () => {
 
   test('a section no longer on the canvas is left out, and a pick of a frame that is gone is none', () => {
     const c = canvas({ picks: { s1: 'removed' } });
-    const picks = reviewPicks(c, ['s1', 'gone']);
+    const picks = reviewPicks(c, 'p1', ['s1', 'gone']);
     expect(picks).toHaveLength(1);
     expect(picks[0]?.section.name).toBe('Checkout · 3 variants');
     expect(picks[0]?.frame).toBeNull();
+  });
+
+  test('only the ask’s page counts, as Rust reads it: a section of that id on another page is gone', () => {
+    const c = canvas({ picks: { s1: 'b' } });
+    const other = { id: 'p2', name: 'Other', sections: [section('s9', 'Elsewhere')], frames: [], images: [] };
+    c.pages.push(other);
+    expect(reviewPicks(c, 'p2', ['s1', 's9']).map((p) => p.section.id)).toEqual(['s9']);
+    expect(reviewPicks(c, 'p1', ['s9'])).toEqual([]);
+    expect(reviewPicks(c, 'gone', ['s1'])).toEqual([]);
   });
 });
 

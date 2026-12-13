@@ -16,7 +16,9 @@ import {
   mergeItems,
   nextStatus,
   notificationOf,
+  itemAfter,
   projectOfFolder,
+  rowSummary,
   snoozeUntil,
   stepTo,
   summaryOf,
@@ -239,8 +241,31 @@ describe('asks in the inbox', () => {
     expect(summaryOf(item('x', { kind: 'ask', summary: 'An ask', ask: null }))).toBe('An ask');
   });
 
+  it('an ask’s row names the ask, so two asks on one task read apart', () => {
+    expect(rowSummary(questionnaireItem)).toBe(
+      'Partial refunds: three calls before I write the migration · 3 questions',
+    );
+    const titled = { ...review, title: 'Which checkout?' };
+    expect(rowSummary(asked(titled))).toBe('Which checkout? · Review · Checkout · 3 variants');
+    // A review titled as by default ("Review <sections>") says its sections once.
+    const plain = { ...review, title: 'Review Checkout · 3 variants' };
+    expect(rowSummary(asked(plain))).toBe('Review · Checkout · 3 variants');
+    expect(rowSummary(item('x', { kind: 'mention', summary: 'Jules mentioned you' }))).toBe('Jules mentioned you');
+  });
+
   it('a notification for an ask says its own summary', () => {
     const plain = { ...asked(review), summary: 'Review of 1 section', projectId: 'store' };
     expect(notificationOf([plain], projects)?.body).toBe('Review · Checkout · 3 variants\nHalden Store');
+  });
+});
+
+describe('itemAfter', () => {
+  const rows = [item('a'), item('b'), item('c')];
+  test('the row after the one sent, else the one before, else none', () => {
+    expect(itemAfter(rows, 'a')).toBe('b');
+    expect(itemAfter(rows, 'c')).toBe('b');
+    expect(itemAfter([item('a')], 'a')).toBeNull();
+    expect(itemAfter(rows, 'gone')).toBe('a');
+    expect(itemAfter([], 'gone')).toBeNull();
   });
 });

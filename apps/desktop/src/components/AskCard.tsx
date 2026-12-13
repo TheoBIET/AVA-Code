@@ -254,7 +254,11 @@ function Question({
             option={option}
             multiple={Boolean(q.multiple)}
             pressed={picked.includes(option.label)}
-            onPick={() => onPick(option.label)}
+            onPick={() => {
+              onPick(option.label);
+              // On one choice the pick empties "Other…": it closes rather than stay open and blank.
+              if (!q.multiple) setOtherOpen(false);
+            }}
           />
         ))}
         {otherOpen ? (
@@ -308,7 +312,6 @@ function Option({
       type="button"
       data-ask-option
       aria-pressed={pressed}
-      title={option.description}
       onClick={onPick}
       className={`flex max-w-[22rem] min-w-0 press cursor-default items-start gap-2 rounded-control px-2.5 py-1.5 text-left text-[13px] transition-colors duration-[120ms] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
         pressed

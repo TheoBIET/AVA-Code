@@ -138,6 +138,26 @@ export function summaryOf(item: InboxItem): string {
 }
 
 /**
+ * An item's line under its title in the inbox. An ask names itself (its title) before what it asks, so two asks on one
+ * task read apart; a review titled as by default ("Review <sections>") says its sections once.
+ */
+export function rowSummary(item: InboxItem): string {
+  const ask = item.kind === 'ask' ? item.ask : null;
+  if (!ask) return summaryOf(item);
+  const summary = askSummary(ask);
+  const title = ask.title.trim();
+  const plain = ask.body.kind === 'review' && title === `Review ${(ask.body.sectionNames ?? []).join(' · ')}`;
+  return title && !plain ? `${title} · ${summary}` : summary;
+}
+
+/** The row to go on with once `id` leaves the list (sent, skipped): the one after it, else the one before. */
+export function itemAfter(items: Pick<InboxItem, 'id'>[], id: string): string | null {
+  const at = items.findIndex((i) => i.id === id);
+  if (at === -1) return items[0]?.id ?? null;
+  return items[at + 1]?.id ?? items[at - 1]?.id ?? null;
+}
+
+/**
  * What dismissing an item does: an ask is skipped (an agent waits on it, the backend refuses to drop it), a chat's
  * question waits for its answer, the rest leave the inbox.
  */

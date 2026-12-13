@@ -11,6 +11,7 @@ import {
   emptyDraft,
   isAnswered,
   keepDraft,
+  questionnaireRefusal,
   replyOf,
   setNote,
   setOther,
@@ -163,5 +164,47 @@ describe('askBranch', () => {
     expect(askBranch({ ...refunds(), branch: '' })).toBeNull();
     expect(askBranch({ ...refunds(), branch: '  ' })).toBeNull();
     expect(askBranch({ ...refunds(), branch: undefined })).toBeNull();
+  });
+});
+
+describe('questionnaireRefusal (the browser backend’s check, as Rust settles a questionnaire)', () => {
+  const reply = (answers: { question: string; choices: string[]; other?: string }[], note?: string) => ({
+    kind: 'questionnaire' as const,
+    answers,
+    ...(note === undefined ? {} : { note }),
+  });
+
+  it('takes one option or an answer of one’s own per single-choice question, several on a multiple one', () => {
+    const ask = refunds();
+    expect(questionnaireRefusal(ask, reply([{ question: 'to', choices: ['Store credit'] }]))).toBeNull();
+    expect(questionnaireRefusal(ask, reply([{ question: 'to', choices: [], other: 'Half and half' }]))).toBeNull();
+    expect(
+      questionnaireRefusal(
+        ask,
+        reply([{ question: 'notify', choices: ['Customer, by email', 'Support, in Slack'], other: 'Legal' }]),
+      ),
+    ).toBeNull();
+    expect(questionnaireRefusal(ask, reply([{ question: 'to', choices: ['Original card', 'Store credit'] }]))).toBe(
+      '"Where does a partial refund go?" takes one option or an answer of your own, not both or several.',
+    );
+    expect(questionnaireRefusal(ask, reply([{ question: 'to', choices: ['Store credit'], other: 'Cash' }]))).toBe(
+      '"Where does a partial refund go?" takes one option or an answer of your own, not both or several.',
+    );
+  });
+
+  it('needs an answer or a note, with Rust’s sentences', () => {
+    const ask = refunds();
+    const none = reply([{ question: 'to', choices: [], other: '  ' }]);
+    expect(questionnaireRefusal(ask, none)).toBe('Give at least one answer or write a note before sending.');
+    expect(questionnaireRefusal(ask, reply([], 'Ask Finance'))).toBeNull();
+    expect(questionnaireRefusal(ask, reply([{ question: 'nope', choices: [] }]))).toBe(
+      '"nope" isn\'t a question of this ask.',
+    );
+    expect(questionnaireRefusal(ask, reply([{ question: 'to', choices: ['Cash'] }]))).toBe(
+      '"Cash" isn\'t an option of "Where does a partial refund go?": pick one of its labels.',
+    );
+    expect(questionnaireRefusal(ask, { kind: 'review', comments: [] })).toBe(
+      "This reply doesn't fit this ask: a questionnaire takes answers, a review takes comments.",
+    );
   });
 });

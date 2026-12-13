@@ -933,6 +933,8 @@ export type AskAnswer =
         anchor?: unknown;
         body: string;
         capture?: string;
+        /** An agent's comment the user replied to comes with its thread's replies. */
+        replies?: { author: string; body: string }[];
       }[];
       note?: string;
     }

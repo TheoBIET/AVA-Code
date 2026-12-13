@@ -105,9 +105,16 @@ function sectionOf(page: Page, frame: Frame): string | undefined {
   return main?.section;
 }
 
+/** When you last wrote in a comment's thread after `since` (the comment itself or a reply), or null. */
+function yoursSince(c: Comment, since: number): number | null {
+  const times = [c, ...c.replies].filter((x) => x.author === 'you' && x.at > since).map((x) => x.at);
+  return times.length > 0 ? Math.min(...times) : null;
+}
+
 /**
- * The comments a review sends: yours, made after the ask (`since`), on frames of its sections; oldest first. The
- * agent's own and the ones from before are what it already knew.
+ * The comments a review sends, on frames of its sections: yours made after the ask (`since`), and the threads you
+ * replied to since (an agent's comment answered); oldest first, a thread at your first reply. Rust sends each with its
+ * replies. The agent's own and the ones from before are what it already knew.
  */
 export function reviewComments(canvas: Canvas, sections: string[], since: number): Comment[] {
   const wanted = new Set(sections);
@@ -119,21 +126,37 @@ export function reviewComments(canvas: Canvas, sections: string[], since: number
     }
   }
   return canvas.comments
-    .filter((c) => c.author === 'you' && c.at > since && inReview.has(c.frame))
-    .sort((a, b) => a.at - b.at);
+    .flatMap((c) => {
+      const at = inReview.has(c.frame) ? yoursSince(c, since) : null;
+      return at === null ? [] : [{ c, at }];
+    })
+    .sort((a, b) => a.at - b.at)
+    .map(({ c }) => c);
 }
 
-/** Each asked section still on the canvas, in the asked order, with the frame picked in it (null: none yet). */
-export function reviewPicks(canvas: Canvas, sections: string[]): { section: Section; frame: Frame | null }[] {
+/** What you last wrote in a review comment's thread: your newest reply, else the comment. */
+export function yourWords(c: Comment): string {
+  const reply = [...c.replies].reverse().find((r) => r.author === 'you');
+  return reply?.body ?? c.body;
+}
+
+/**
+ * Each asked section still on the ask's page (`pageId`), in the asked order, with the frame picked in it (null: none
+ * yet). Rust reads that page only: a section moved to another page is gone.
+ */
+export function reviewPicks(
+  canvas: Canvas,
+  pageId: string,
+  sections: string[],
+): { section: Section; frame: Frame | null }[] {
+  const page = canvas.pages.find((p) => p.id === pageId);
+  if (!page) return [];
   return sections.flatMap((id) => {
-    for (const page of canvas.pages) {
-      const section = page.sections.find((s) => s.id === id);
-      if (!section) continue;
-      const picked = canvas.picks[id];
-      const frame = (picked && page.frames.find((f) => f.id === picked)) || null;
-      return [{ section, frame }];
-    }
-    return [];
+    const section = page.sections.find((s) => s.id === id);
+    if (!section) return [];
+    const picked = canvas.picks[id];
+    const frame = (picked && page.frames.find((f) => f.id === picked)) || null;
+    return [{ section, frame }];
   });
 }
 
