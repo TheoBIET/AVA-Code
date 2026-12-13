@@ -12,7 +12,7 @@ import {
   StarIcon,
   XIcon,
 } from '@getnothing/icons';
-import { type ReactNode, useEffect, useState } from 'react';
+import { memo, type ReactNode, useEffect, useState } from 'react';
 
 import type { RunEdit } from '@/lib/design/editQueue';
 import { framePath } from '@/lib/design/frameUrl';
@@ -185,7 +185,7 @@ export type InspectorProps = {
  * distribute. An element of a frame's page: its facts (read only), its comments, Comment, Capture, Export PNG, Capture
  * before and after (a proof), and Ask an agent.
  */
-export function Inspector(props: InspectorProps) {
+function InspectorView(props: InspectorProps) {
   const { page, selected, element } = props;
   const frame = element ? page.frames.find((f) => f.id === element.frameId) : undefined;
   let body: ReactNode;
@@ -227,6 +227,9 @@ export function Inspector(props: InspectorProps) {
     </aside>
   );
 }
+
+/** Memoised: the canvas re-renders on every frame of a pan or zoom, this only when its props change. */
+export const Inspector = memo(InspectorView);
 
 function ManyPanel({ units, onAlign, onDistribute, selected }: InspectorProps) {
   return (

@@ -28,6 +28,18 @@ const NOTICE_MIN = { width: 180, height: 110 };
 
 /** The captures of frames being let go, one at a time across the app: each takes a page's whole main thread. */
 const captures = new TaskQueue(1);
+const captureKey = (root: string, frameId: string) => `${root}\n${frameId}`;
+
+/** The frames of `root` whose last capture runs now (the others on their way out have not started theirs). */
+export function capturingFrames(root: string): Set<string> {
+  const prefix = captureKey(root, '');
+  return new Set(
+    captures
+      .runningKeys()
+      .filter((k) => k.startsWith(prefix))
+      .map((k) => k.slice(prefix.length)),
+  );
+}
 
 type Props = {
   frame: Frame;
@@ -49,7 +61,10 @@ type Props = {
   anchors: { id: string; path: string }[];
   /** What its agent says: a page `ready`, and of its elements `hovered`, `selected`, `anchors` and `scroll`. */
   onMessage: (frameId: string, message: FrameMessage) => void;
-  camera: Camera;
+  /** The camera, while its title row and notices are near enough to the screen to be drawn; null otherwise. */
+  camera: Camera | null;
+  /** The zoom its agent draws its boxes for (only a live page needs it). */
+  zoom: number;
   picked: boolean;
   /** Selected on the canvas: its name takes the accent. */
   selected: boolean;
@@ -95,7 +110,7 @@ export const FrameView = memo(function FrameView(props: Props) {
   // Let go a little after it is no longer wanted, with a capture of what it showed.
   useEffect(() => {
     if (!retiring) return;
-    const key = `${root}\n${frame.id}`;
+    const key = captureKey(root, frame.id);
     let gone = false;
     const timer = window.setTimeout(() => {
       void captures
@@ -121,8 +136,7 @@ export const FrameView = memo(function FrameView(props: Props) {
   // The zoom (the agent draws its boxes 1 px wide at any zoom), what the pointer does in the page and the elements the
   // comments' pins follow: told to every page that says `ready` (a reload or a link followed starts a page that knows
   // nothing), then again as they change.
-  const zoom = camera.zoom;
-  const { mode, anchors } = props;
+  const { mode, anchors, zoom } = props;
   const setup = useRef<AgentSetup>({ zoom, mode, anchors });
   setup.current = { zoom, mode, anchors };
   useEffect(() => greetOnReady(bridge, () => setup.current), [bridge]);
@@ -187,9 +201,11 @@ export const FrameView = memo(function FrameView(props: Props) {
         locked={props.locked}
       />
       {overlay &&
+        camera &&
         createPortal(
           <FrameChrome
             {...props}
+            camera={camera}
             status={loaded ? status : null}
             thumbnail={!loaded}
             leftHost={leftHost}
@@ -313,7 +329,13 @@ function FrameChrome({
   leftHost,
   onBack,
   onRestart,
-}: Props & { status: FrameStatus | null; thumbnail: boolean; leftHost: string | null; onBack: () => void }) {
+}: Props & {
+  camera: Camera;
+  status: FrameStatus | null;
+  thumbnail: boolean;
+  leftHost: string | null;
+  onBack: () => void;
+}) {
   const r = rectToScreen(frame, camera);
   const dot = status ? DOT[status.kind] : '';
   const dotLabel = status ? DOT_LABEL[status.kind] : 'Last capture';

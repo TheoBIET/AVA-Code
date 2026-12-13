@@ -1,5 +1,5 @@
 import { ArrowCounterClockwiseIcon, PlayIcon, StopIcon, TerminalWindowIcon } from '@getnothing/icons';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 
 import { serverLabel, type Tone } from '@/lib/design/canvasView';
 import { showServerLog } from '@/lib/design/serverRuns';
@@ -62,7 +62,7 @@ export function CommandField({
  * at it. While it starts, a URL setting answered by another process (another session's server, a stale one) is said
  * under the bar rather than framed. When room is short, the address gives way first, then the command field narrows; the state keeps its word.
  */
-export function ServerBar({
+function ServerBarView({
   projectId,
   server,
   config,
@@ -154,3 +154,6 @@ export function ServerBar({
     </div>
   );
 }
+
+/** Memoised: the canvas re-renders on every frame of a pan or zoom, this only when its props change. */
+export const ServerBar = memo(ServerBarView);

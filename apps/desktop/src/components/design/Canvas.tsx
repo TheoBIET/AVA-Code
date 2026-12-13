@@ -19,6 +19,7 @@ import {
   type Camera,
   fitCamera,
   type Point,
+  intersects,
   type Rect,
   rectFromPoints,
   rectToScreen,
@@ -71,6 +72,7 @@ import type {
 } from '@/lib/design/types';
 import { DEFAULT_PRESET } from '@/lib/design/types';
 import { notify } from '@/lib/notify';
+import { useStable } from '@/lib/useStable';
 
 import { type MenuItem, useOverlay } from '../Overlay';
 import { canvasMenuItems, type MenuActions } from './CanvasMenu';
@@ -80,7 +82,7 @@ import { CommentComposer } from './CommentComposer';
 import { CommentPins, pinScreen } from './CommentPins';
 import { CommentThread } from './CommentThread';
 import { EmptyCanvas } from './EmptyCanvas';
-import { FrameView, PresenceOutline } from './FrameView';
+import { capturingFrames, FrameView, PresenceOutline } from './FrameView';
 import { Guides } from './Guides';
 import { ImageRefView } from './ImageRefView';
 import { Inspector } from './Inspector';
@@ -109,6 +111,8 @@ const SETTLE_MS = 200;
 const LIVE_MAX = 6;
 /** A canvas narrower than this tightens its toolbar and its server bar. */
 const NARROW = 480;
+/** How far outside the canvas a frame still draws its title row and notices, in pixels. */
+const CHROME_MARGIN = 200;
 
 const TOOL_COMMANDS = new Map<CommandId, Tool>([
   ['design.tool.move', 'move'],
@@ -196,6 +200,10 @@ export function Canvas({
   const [camera, setCamera] = useState<Camera>(() => cameras.get(camKey) ?? { x: 0, y: 0, zoom: 1 });
   const cameraRef = useRef(camera);
   const needsFit = useRef(!cameras.has(camKey));
+  // The camera frames load their pages for: it follows a glide (a pan, a wheel zoom) once it rests, and a jump (the
+  // first fit, a page switch, a zoom action) at once. Null until the page's first fit: no page loads for a camera
+  // that is about to move.
+  const [settled, setSettled] = useState<Camera | null>(() => cameras.get(camKey) ?? null);
   // Another page: its own camera, or all of it in view the first time.
   const [cameraFor, setCameraFor] = useState(camKey);
   if (cameraFor !== camKey) {
@@ -203,7 +211,15 @@ export function Canvas({
     const saved = cameras.get(camKey);
     needsFit.current = !saved;
     if (saved) setCamera(saved);
+    setSettled(saved ?? null);
   }
+  /** Moves the camera at once, frames following without waiting for it to rest. */
+  const jump = useCallback((next: Camera | ((c: Camera) => Camera)) => {
+    const to = typeof next === 'function' ? next(cameraRef.current) : next;
+    cameraRef.current = to;
+    setCamera(to);
+    setSettled(to);
+  }, []);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [tool, setTool] = useState<Tool>('move');
   const [interactState, setInteractState] = useState(INTERACT_OFF);
@@ -386,12 +402,12 @@ export function Canvas({
       const bounds = page ? pageBounds(page) : null;
       if (viewport.width === 0) return;
       if (!bounds) {
-        setCamera({ x: viewport.width / 2, y: viewport.height / 2, zoom: 1 });
+        jump({ x: viewport.width / 2, y: viewport.height / 2, zoom: 1 });
         return;
       }
-      setCamera(fitCamera(bounds, viewport, 80, maxZoom));
+      jump(fitCamera(bounds, viewport, 80, maxZoom));
     },
-    [page, viewport],
+    [page, viewport, jump],
   );
 
   // A canvas seen for the first time this session opens with all of it in view, at 100 % at most.
@@ -405,17 +421,17 @@ export function Canvas({
     (action: ZoomAction) => {
       const centre = { x: viewport.width / 2, y: viewport.height / 2 };
       if (action === 'in' || action === 'out') {
-        setCamera((c) => zoomAt(c, centre, stepZoom(c.zoom, action) / c.zoom));
+        jump((c) => zoomAt(c, centre, stepZoom(c.zoom, action) / c.zoom));
       } else if (action === 'actual') {
-        setCamera((c) => zoomAt(c, centre, 1 / c.zoom));
+        jump((c) => zoomAt(c, centre, 1 / c.zoom));
       } else {
         // To the selection, or everything when nothing is selected.
         const bounds = action === 'selection' && page ? selectionBounds(page, selected) : null;
-        if (bounds && viewport.width > 0) setCamera(fitCamera(bounds, viewport, 80));
+        if (bounds && viewport.width > 0) jump(fitCamera(bounds, viewport, 80));
         else fitAll();
       }
     },
-    [viewport, fitAll, page, selected],
+    [viewport, fitAll, page, selected, jump],
   );
 
   // The I tool: a file of the Mac is picked and kept at once, then a click places it.
@@ -758,16 +774,22 @@ export function Canvas({
   // Frames: those `pickLive` keeps once the camera has been still a moment hold a live page, never more than
   // `LIVE_MAX` counting the ones still being captured; the server must run and serve this root.
   const frames = useMemo(() => (page ? page.frames.filter((f) => !isHidden(page, f)) : []), [page]);
-  const [settled, setSettled] = useState(camera);
   useEffect(() => {
+    // Not before the page's first fit (its camera is still the last page's, or the origin).
+    if (needsFit.current) return;
     const timer = window.setTimeout(() => setSettled(camera), SETTLE_MS);
     return () => window.clearTimeout(timer);
   }, [camera]);
   const serving = frameSrc(server, root, '/') !== null;
+  // The frames the user works in stay live out of view: the element selected, the comment being written, the thread.
+  const keepKey = [element?.frameId, composer?.frameId, review.comment?.frame]
+    .filter((id): id is string => id !== undefined)
+    .join(',');
   const wanted = useMemo(() => {
-    if (viewport.width === 0 || !serving) return new Set<string>();
-    return pickLive(frames, settled, viewport, { max: LIVE_MAX });
-  }, [frames, settled, viewport, serving]);
+    if (viewport.width === 0 || !serving || !settled) return new Set<string>();
+    const keep = keepKey ? keepKey.split(',') : [];
+    return pickLive(frames, settled, viewport, { max: LIVE_MAX, keep });
+  }, [frames, settled, viewport, serving, keepKey]);
   useEffect(() => {
     setMounts((m) => {
       // No server: nothing to capture, every page goes at once.
@@ -775,16 +797,22 @@ export function Canvas({
       const shown = new Set(frames.map((f) => f.id));
       const mounted = new Set([...m.mounted].filter((id) => shown.has(id)));
       const retiring = new Set([...m.retiring].filter((id) => mounted.has(id)));
-      const plan = planMounts(mounted, wanted, retiring, LIVE_MAX);
+      const plan = planMounts(mounted, wanted, retiring, LIVE_MAX, capturingFrames(root));
       const changed =
-        mounted.size !== m.mounted.size || plan.mount.length + plan.retire.length + plan.revive.length > 0;
+        mounted.size !== m.mounted.size ||
+        plan.mount.length + plan.retire.length + plan.revive.length + plan.drop.length > 0;
       if (!changed) return m;
+      // Pages waiting for room take it from those on their way out whose capture has not started.
+      for (const id of plan.drop) {
+        mounted.delete(id);
+        retiring.delete(id);
+      }
       for (const id of plan.mount) mounted.add(id);
       for (const id of plan.retire) retiring.add(id);
       for (const id of plan.revive) retiring.delete(id);
       return { mounted, retiring };
     });
-  }, [wanted, frames, serving, mounts]);
+  }, [wanted, frames, serving, mounts, root]);
   const onRetired = useCallback((id: string) => {
     setMounts((m) => {
       if (!m.retiring.has(id)) return m;
@@ -966,28 +994,74 @@ export function Canvas({
     if (comment) onTaskComment(taskId, comment);
   };
 
+  // The panels' and the toolbar's handlers keep their identity: those memoised children skip a pan's or a zoom's
+  // renders.
+  const layers = {
+    onPage: useStable((id: string) => {
+      setPageId(id);
+      setRenaming(null);
+      box.current?.focus({ preventScroll: true });
+    }),
+    onAddPage: useStable(addPage),
+    onRemovePage: useStable((id: string) => void removePage(id)),
+    onRenamePage: useStable(renamePage),
+    onSelect: useStable(selectRow),
+    onRenameStart: useStable((id: string) => startRename(id, 'layers')),
+    onToggle: useStable(toggleFlag),
+    onReorder: useStable(reorder),
+    onMenu: useStable(rowMenu),
+  };
+  const toolbar = {
+    onInteract: useStable(() => interactWith({ type: 'toggle' })),
+    onZoom: useStable(zoom),
+    onBackground: useStable(
+      (next: Background) => void apply('Canvas background', [{ op: 'setBackground', background: next }]),
+    ),
+  };
+  const inspector = {
+    onAlign: useStable((edge: Parameters<typeof alignChanges>[3]) =>
+      runAlign('Align', (p, picks) => alignChanges(p, picks, selected, edge)),
+    ),
+    onDistribute: useStable((axis: Parameters<typeof distributeChanges>[3]) =>
+      runAlign('Distribute', (p, picks) => distributeChanges(p, picks, selected, axis)),
+    ),
+    onComment: useStable(() => element && review.startComment(element.frameId, element.facts)),
+    onCaptureBefore: useStable(() => void review.captureBefore()),
+    onCaptureAfter: useStable(() => void review.captureAfter()),
+    onAsk: useStable((ask: string) => void review.askAbout(ask)),
+    onBrowse: useStable((frame: Frame) => {
+      const url = realUrl(server, frame.url);
+      if (url && onBrowse) onBrowse(url, frame.name);
+      else notify.info('The dev server’s address isn’t known yet', 'Start the server first.');
+    }),
+  };
+  // A frame off screen draws no title row nor notice (its chrome), and only a live one hears the zoom: the others keep
+  // their props through a pan and skip its renders.
+  const chromeArea = {
+    x: -CHROME_MARGIN,
+    y: -CHROME_MARGIN,
+    width: viewport.width + 2 * CHROME_MARGIN,
+    height: viewport.height + 2 * CHROME_MARGIN,
+  };
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 gap-2">
       {page && (
         <LayersPanel
           pages={canvas.pages}
           page={page}
-          onPage={(id) => {
-            setPageId(id);
-            setRenaming(null);
-            box.current?.focus({ preventScroll: true });
-          }}
-          onAddPage={addPage}
-          onRemovePage={(id) => void removePage(id)}
-          onRenamePage={renamePage}
+          onPage={layers.onPage}
+          onAddPage={layers.onAddPage}
+          onRemovePage={layers.onRemovePage}
+          onRenamePage={layers.onRenamePage}
           selected={selected}
-          onSelect={selectRow}
+          onSelect={layers.onSelect}
           renaming={renaming?.place === 'layers' ? renaming.id : null}
-          onRenameStart={(id) => startRename(id, 'layers')}
+          onRenameStart={layers.onRenameStart}
           onRenameDone={finishRename}
-          onToggle={toggleFlag}
-          onReorder={reorder}
-          onMenu={rowMenu}
+          onToggle={layers.onToggle}
+          onReorder={layers.onReorder}
+          onMenu={layers.onMenu}
           proofs={proofRows}
           onOpenProof={review.setProof}
         />
@@ -1059,7 +1133,8 @@ export function Canvas({
               mode={agentMode}
               anchors={review.anchorsOf(f.id)}
               onMessage={review.onFrameMessage}
-              camera={camera}
+              camera={intersects(rectToScreen(f, camera), chromeArea) || renaming?.id === f.id ? camera : null}
+              zoom={mounts.mounted.has(f.id) ? camera.zoom : 1}
               picked={picks.has(f.id)}
               selected={selectedSet.has(f.id)}
               titleHidden={chrome.hidden.has(f.id)}
@@ -1249,11 +1324,11 @@ export function Canvas({
             tool={tool}
             onTool={chooseTool}
             interact={interact}
-            onInteract={() => interactWith({ type: 'toggle' })}
+            onInteract={toolbar.onInteract}
             zoom={camera.zoom}
-            onZoom={zoom}
+            onZoom={toolbar.onZoom}
             background={background}
-            onBackground={(next) => void apply('Canvas background', [{ op: 'setBackground', background: next }])}
+            onBackground={toolbar.onBackground}
             onPreviewBackground={setPreview}
             framePreset={framePreset}
             onFramePreset={setFramePreset}
@@ -1289,23 +1364,15 @@ export function Canvas({
           run={run}
           newId={newId}
           units={units}
-          onAlign={(edge) => runAlign('Align', (p, picks) => alignChanges(p, picks, selected, edge))}
-          onDistribute={(axis) => runAlign('Distribute', (p, picks) => distributeChanges(p, picks, selected, axis))}
+          onAlign={inspector.onAlign}
+          onDistribute={inspector.onDistribute}
           onClearElement={clearElement}
-          onComment={() => element && review.startComment(element.frameId, element.facts)}
-          onOpenComment={(id) => review.setThread(id)}
-          onCaptureBefore={() => void review.captureBefore()}
-          onCaptureAfter={() => void review.captureAfter()}
-          onAsk={(ask) => void review.askAbout(ask)}
-          onBrowse={
-            onBrowse
-              ? (frame) => {
-                  const url = realUrl(server, frame.url);
-                  if (url) onBrowse(url, frame.name);
-                  else notify.info('The dev server’s address isn’t known yet', 'Start the server first.');
-                }
-              : null
-          }
+          onComment={inspector.onComment}
+          onOpenComment={review.setThread}
+          onCaptureBefore={inspector.onCaptureBefore}
+          onCaptureAfter={inspector.onCaptureAfter}
+          onAsk={inspector.onAsk}
+          onBrowse={onBrowse ? inspector.onBrowse : null}
         />
       )}
     </div>

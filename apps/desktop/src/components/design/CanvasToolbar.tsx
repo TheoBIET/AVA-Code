@@ -8,7 +8,7 @@ import {
   HashStraightIcon,
   ImageIcon,
 } from '@getnothing/icons';
-import { type ReactNode, useState } from 'react';
+import { memo, type ReactNode, useState } from 'react';
 
 import { canvasColor, zoomLabel } from '@/lib/design/canvasView';
 import { type Background, PRESETS, type PresetId } from '@/lib/design/types';
@@ -65,7 +65,7 @@ const OFF = 'text-muted hover:bg-hover hover:text-foreground';
  * zoom. Tooltips open above the buttons with the tool's key; the menus open upward. On a narrow canvas it tightens
  * (28 px buttons, thinner gaps, the zoom without its caret), and past that it scrolls sideways rather than being cut.
  */
-export function CanvasToolbar({
+function CanvasToolbarView({
   tool,
   onTool,
   interact,
@@ -224,3 +224,6 @@ export function CanvasToolbar({
     </div>
   );
 }
+
+/** Memoised: the canvas re-renders on every frame of a pan or zoom, this only when its props change. */
+export const CanvasToolbar = memo(CanvasToolbarView);

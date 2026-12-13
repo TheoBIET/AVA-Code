@@ -7,7 +7,7 @@ const set = (...ids: string[]) => new Set(ids);
 describe('planMounts', () => {
   test('mounts wanted frames while there is room, in the order they are wanted', () => {
     const plan = planMounts(set('a'), set('a', 'b', 'c', 'd'), set(), 3);
-    expect(plan).toEqual({ mount: ['b', 'c'], retire: [], revive: [] });
+    expect(plan).toEqual({ mount: ['b', 'c'], retire: [], revive: [], drop: [] });
   });
 
   test('retires what is no longer wanted and waits for the room it frees', () => {
@@ -19,7 +19,25 @@ describe('planMounts', () => {
 
   test('a retiring frame wanted again is revived, not retired twice', () => {
     const plan = planMounts(set('a', 'b'), set('a', 'c'), set('a', 'b'), 2);
-    expect(plan).toEqual({ mount: [], retire: [], revive: ['a'] });
+    // b's capture has not started and c waits for room: b goes at once.
+    expect(plan).toEqual({ mount: [], retire: [], revive: ['a'], drop: ['b'] });
+  });
+
+  test('frames waiting for room let go the retiring ones whose capture has not started', () => {
+    // a and b are on their way out; c to h are wanted; a's capture runs.
+    const plan = planMounts(
+      set('a', 'b', 'c', 'd', 'e', 'f'),
+      set('c', 'd', 'e', 'f', 'g', 'h'),
+      set('a', 'b'),
+      6,
+      set('a'),
+    );
+    expect(plan.drop).toEqual(['b']);
+    // Only as many as are needed.
+    const one = planMounts(set('a', 'b', 'c'), set('c', 'd'), set('a', 'b'), 3);
+    expect(one.drop).toEqual(['a']);
+    // With room enough, they are captured as before.
+    expect(planMounts(set('a', 'b'), set('c'), set('a', 'b'), 6).drop).toEqual([]);
   });
 
   test('never more than max, even when more are mounted than allowed', () => {

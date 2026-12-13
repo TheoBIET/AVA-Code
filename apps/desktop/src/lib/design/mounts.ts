@@ -9,19 +9,28 @@ export type MountPlan = {
   retire: string[];
   /** Frames being retired that are wanted again: their capture is cancelled and they stay. */
   revive: string[];
+  /** Frames being retired whose capture has not started, let go at once: frames wanted live wait for their room. */
+  drop: string[];
 };
 
+/** `capturing`: the retiring frames whose capture runs (they finish it). */
 export function planMounts(
   mounted: ReadonlySet<string>,
   wanted: ReadonlySet<string>,
   retiring: ReadonlySet<string>,
   max: number,
+  capturing: ReadonlySet<string> = new Set(),
 ): MountPlan {
   const revive = [...retiring].filter((id) => wanted.has(id) && mounted.has(id));
   const retire = [...mounted].filter((id) => !wanted.has(id) && !retiring.has(id));
   const room = Math.max(0, max - mounted.size);
-  const mount = [...wanted].filter((id) => !mounted.has(id)).slice(0, room);
-  return { mount, retire, revive };
+  const waiting = [...wanted].filter((id) => !mounted.has(id));
+  const mount = waiting.slice(0, room);
+  const short = waiting.length - mount.length;
+  const drop = [...retiring]
+    .filter((id) => mounted.has(id) && !wanted.has(id) && !capturing.has(id))
+    .slice(0, Math.max(0, short));
+  return { mount, retire, revive, drop };
 }
 
 type Job = { key: string; run: (signal: AbortSignal) => Promise<void>; done: () => void; abort: AbortController };
@@ -41,6 +50,11 @@ export class TaskQueue {
       this.waiting.push({ key, run, done: resolve, abort: new AbortController() });
       this.pump();
     });
+  }
+
+  /** The keys of the tasks running now. */
+  runningKeys(): string[] {
+    return [...this.running.keys()];
   }
 
   has(key: string): boolean {

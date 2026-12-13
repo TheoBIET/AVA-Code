@@ -11,7 +11,7 @@ import {
   PlusIcon,
   TrashIcon,
 } from '@getnothing/icons';
-import { type DragEvent, type MouseEvent, useMemo, useState } from 'react';
+import { type DragEvent, memo, type MouseEvent, useMemo, useState } from 'react';
 
 import { type LayerRow, layerRows } from '@/lib/design/layers';
 import { isHidden, itemOf } from '@/lib/design/selection';
@@ -67,7 +67,7 @@ export type LayersPanelProps = {
  * a section, and each row has an eye and a lock (shown on hover, and always when on). Under them, the page's
  * before/after proofs, each opening side by side. Its keys are the canvas's.
  */
-export function LayersPanel(props: LayersPanelProps) {
+function LayersPanelView(props: LayersPanelProps) {
   const { pages, page, selected, renaming, onReorder } = props;
   const rows = useMemo(() => layerRows(page), [page]);
   const [drag, setDrag] = useState<string | null>(null);
@@ -337,6 +337,9 @@ export function LayersPanel(props: LayersPanelProps) {
     </aside>
   );
 }
+
+/** Memoised: the canvas re-renders on every frame of a pan or zoom, this only when its props change. */
+export const LayersPanel = memo(LayersPanelView);
 
 /** A row's eye or lock: shown on hover, and always while it is on. */
 function FlagButton({
