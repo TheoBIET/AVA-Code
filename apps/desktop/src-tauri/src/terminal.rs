@@ -533,7 +533,7 @@ pub(crate) fn stage_file(request: &tauri::ipc::Request<'_>) -> Result<std::path:
 }
 
 /// Decodes the `%xx` escapes of a header value (the UI sends the name through `encodeURIComponent`).
-fn urlencoding_decode(value: &str) -> String {
+pub(crate) fn urlencoding_decode(value: &str) -> String {
     let raw = value.as_bytes();
     let mut out = Vec::with_capacity(raw.len());
     let mut i = 0;

@@ -289,6 +289,7 @@ pub fn run() {
             board::start(app.handle().clone());
             sync::start(app.handle().clone());
             app.manage(browser::Servers::default());
+            app.manage(design::open::Canvases::default());
             app.manage(watch::Watches::default());
             app.manage(lsp::Servers::default());
             app.manage(copilot::Copilot::default());
@@ -654,6 +655,18 @@ pub fn run() {
             set_unsaved,
             watch::watch_folder,
             design::design_capture_done,
+            design::design_canvas_open,
+            design::design_canvas_apply,
+            design::design_canvas_undo,
+            design::design_canvas_redo,
+            design::design_canvas_refresh,
+            design::design_canvas_history,
+            design::design_frame_add,
+            design::design_media_save,
+            design::design_media_url,
+            design::design_pick_image,
+            design::design_asset_from_path,
+            design::design_export_png,
             format::format_file,
             editorconfig::editor_config,
             lsp::lsp_start,

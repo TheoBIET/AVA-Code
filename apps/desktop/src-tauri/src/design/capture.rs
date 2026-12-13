@@ -1,7 +1,7 @@
 //! Screenshots of a design, taken by the UI (it has the DOM): the backend asks the page with an `ava://design-capture`
 //! event and waits for its answer through `design_capture_done`.
 
-// `request` and `Shot` wait for Task 3, which asks for screenshots again.
+// `request` and `Shot` are used by the MCP tools of Task 4.
 #![allow(dead_code)]
 
 use std::collections::HashMap;
@@ -34,14 +34,28 @@ fn pending() -> MutexGuard<'static, Pending> {
     PENDING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Asks the UI for a PNG of `node` in the design file `file` and waits up to `timeout` for it. Call it without the
-/// `Designs` lock held: the UI reads the design while it renders.
-pub fn request(app: &AppHandle, file: &Path, node: &str, timeout: Duration) -> Result<Shot> {
+/// Asks the UI for a PNG of the frame `frame` of the canvas of `root` (of the page `path` of that frame when given,
+/// else its own URL) at the pixel `ratio`, and waits up to `timeout` for it. Call it without the canvas lock held: the
+/// UI reads the canvas while it renders.
+pub fn request(
+    app: &AppHandle,
+    root: &Path,
+    frame: &str,
+    path: Option<&str>,
+    ratio: f64,
+    timeout: Duration,
+) -> Result<Shot> {
     wait(
         |id| {
             app.emit(
                 "ava://design-capture",
-                json!({ "requestId": id, "file": file.to_string_lossy(), "node": node }),
+                json!({
+                    "requestId": id,
+                    "root": root.to_string_lossy(),
+                    "frameId": frame,
+                    "path": path,
+                    "ratio": ratio,
+                }),
             )
             .map_err(|e| e.to_string())
         },
