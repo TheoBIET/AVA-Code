@@ -838,7 +838,16 @@ pub(crate) fn placement_rule(project_path: Option<&str>, project_name: &str) -> 
     )
 }
 
-/// Adds the placement rule to an agent's own flags: to the system prompt it already has, or as one of its own. Cursor
+/// What every agent AVA starts in a project is told: the placement rule, then to ask the user with `ask_user`.
+pub(crate) fn agent_rules(project_path: Option<&str>, project_name: &str) -> String {
+    format!(
+        "{}\n\n{}",
+        placement_rule(project_path, project_name),
+        crate::asks::ASK_RULE
+    )
+}
+
+/// Adds the agent's rules (`agent_rules`) to its own flags: to the system prompt it already has, or as one of its own. Cursor
 /// and the like take none.
 pub(crate) fn with_placement_rule(kind: AgentKind, args: &mut Vec<String>, rule: &str) {
     match kind {
@@ -1509,5 +1518,19 @@ mod tests {
         assert_eq!(owner_of(&roots, &path).unwrap().0, dir.join("bookings-api"));
         git(&dir.join("bookings-api"), &["worktree", "remove", "--force", &path]).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn agent_rules_carry_the_placement_and_the_ask_rule() {
+        let r = agent_rules(Some("/Users/x/Development/shop"), "Shop");
+        assert!(r.contains("~/ava/sessions/shop") && r.contains("ask_user"), "{r}");
+        assert_eq!(
+            r,
+            format!(
+                "{}\n\n{}",
+                placement_rule(Some("/Users/x/Development/shop"), "Shop"),
+                crate::asks::ASK_RULE
+            )
+        );
     }
 }

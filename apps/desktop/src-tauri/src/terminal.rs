@@ -4,7 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -77,11 +77,49 @@ impl Terminals {
         }
     }
 
+    /// The open terminal a tag names (`AVA_TERMINAL_ID`, as an ask keeps it): one of this run's, still open.
+    #[allow(dead_code)] // The late answers are typed through it (next task).
+    pub(crate) fn by_tag(&self, tag: &str) -> Option<u32> {
+        let id = parse_tag(tag, run_nonce())?;
+        let open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        open.contains_key(&id).then_some(id)
+    }
+
+    /// Types `bytes` into the terminal, as if from its keyboard.
+    pub(crate) fn write(&self, id: u32, bytes: &[u8]) -> Result<()> {
+        self.with(id, |t| {
+            t.writer.write_all(bytes).map_err(|e| e.to_string())?;
+            t.writer.flush().map_err(|e| e.to_string())
+        })
+    }
+
     fn with<T>(&self, id: u32, f: impl FnOnce(&mut Terminal) -> Result<T>) -> Result<T> {
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
         let terminal = open.get_mut(&id).ok_or("This terminal has closed.")?;
         f(terminal)
     }
+}
+
+/// This run of AVA's nonce: 8 lowercase hex digits, new at each launch, so a tag from before a restart never names a
+/// terminal of this run.
+pub(crate) fn run_nonce() -> &'static str {
+    static NONCE: OnceLock<String> = OnceLock::new();
+    NONCE.get_or_init(|| uuid::Uuid::new_v4().simple().to_string()[..8].to_owned())
+}
+
+/// The PTY id a terminal's tag names (`<nonce>-<id>`, the shape the boards' server takes), when it is of the run with
+/// that `nonce`.
+pub(crate) fn parse_tag(tag: &str, nonce: &str) -> Option<u32> {
+    if !crate::board::terminal_tag_shape(tag) {
+        return None;
+    }
+    let (of, id) = tag.split_once('-')?;
+    (of == nonce).then(|| id.parse().ok()).flatten()
+}
+
+/// The tag of this run's terminal `id`, given to the agent in it as `AVA_TERMINAL_ID`.
+fn tag_of(id: u32) -> String {
+    format!("{}-{id}", run_nonce())
 }
 
 #[derive(Clone, Serialize)]
@@ -143,6 +181,8 @@ fn ambient_env(
         env.push((crate::board::AGENT_VARIABLE.to_owned(), Some(kind.slug().to_owned())));
     }
     env.push((crate::board::MEMBER_VARIABLE.to_owned(), member.map(str::to_owned)));
+    // No terminal of its own yet (a chat, a headless run): none inherited either. An agent terminal sets it after.
+    env.push((crate::board::TERMINAL_VARIABLE.to_owned(), None));
     // The project's integrations: their keys, for its agents' MCP servers and CLIs.
     if let Some(store) = app.try_state::<Store>() {
         env.extend(crate::integrations::env(&store, project_id));
@@ -240,12 +280,13 @@ pub(crate) fn agent_command_as(
         }
         _ => Vec::new(),
     };
-    // Every agent is told where worktrees and scratch files go: the user's projects folder stays clean.
+    // Every agent is told where worktrees and scratch files go (the user's projects folder stays clean), and to ask the
+    // user with `ask_user`.
     let rule = store.read(|d| {
         d.projects
             .iter()
             .find(|p| p.id == project_id)
-            .map(|p| crate::sessions::placement_rule(p.path.as_deref(), &p.name))
+            .map(|p| crate::sessions::agent_rules(p.path.as_deref(), &p.name))
     });
     if let Some(rule) = rule {
         // An agent takes one system prompt (Claude Code's `--append-system-prompt`, Codex's developer instructions):
@@ -422,6 +463,10 @@ pub fn terminal_open(
         .map_or_else(|| ambient_env(&app, &project_id, None, None), |c| c.env.clone());
     // In a session, its own ports and database (isolation.rs).
     env.extend(crate::isolation::env_for(&store, &cwd));
+    // Its id, taken before it starts: an agent knows its terminal by it (`AVA_TERMINAL_ID`), where a late answer to its
+    // ask is typed. A shell gets none, not even one AVA itself inherited.
+    let id = terminals.next.fetch_add(1, Ordering::Relaxed) + 1;
+    env.push((crate::board::TERMINAL_VARIABLE.to_owned(), agent.map(|_| tag_of(id))));
     for (variable, value) in env {
         match value {
             Some(value) => cmd.env(variable, value),
@@ -452,7 +497,6 @@ pub fn terminal_open(
         let account = crate::agents::account_id_for(&store, kind, account.as_deref(), project.as_deref());
         (kind, project, account, launch.map(|l| l.member.clone()))
     });
-    let id = terminals.next.fetch_add(1, Ordering::Relaxed) + 1;
     // An agent's start and end are events (events.rs).
     let started = agent.map(|kind| crate::events::NewEvent {
         project_id: Some(project_id.clone()),
@@ -577,10 +621,7 @@ pub fn terminal_attach(terminals: State<'_, Terminals>, id: u32, output: Channel
 
 #[tauri::command]
 pub fn terminal_write(terminals: State<'_, Terminals>, id: u32, data: String) -> Result<()> {
-    terminals.with(id, |t| {
-        t.writer.write_all(data.as_bytes()).map_err(|e| e.to_string())?;
-        t.writer.flush().map_err(|e| e.to_string())
-    })
+    terminals.write(id, data.as_bytes())
 }
 
 /// A file dropped on a terminal, kept in a temporary folder: the webview hands over the bytes, not the path (native
@@ -663,7 +704,36 @@ pub fn terminal_close(terminals: State<'_, Terminals>, id: u32) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{assemble_args, keep, quote, urlencoding_decode};
+    use super::{Terminals, assemble_args, keep, parse_tag, quote, run_nonce, tag_of, urlencoding_decode};
+
+    #[test]
+    fn a_tag_names_a_terminal_of_this_run_only() {
+        assert_eq!(parse_tag("0a1b2c3d-7", "0a1b2c3d"), Some(7));
+        assert_eq!(parse_tag("ffffffff-7", "0a1b2c3d"), None);
+        assert_eq!(parse_tag("0a1b2c3d-x", "0a1b2c3d"), None);
+        assert_eq!(parse_tag("", "0a1b2c3d"), None);
+        assert_eq!(parse_tag("0a1b2c3d-123456789", "0a1b2c3d"), Some(123_456_789));
+        assert_eq!(
+            parse_tag("0a1b2c3d-1234567890", "0a1b2c3d"),
+            None,
+            "the shape the server takes"
+        );
+        assert_eq!(parse_tag("0A1B2C3D-7", "0A1B2C3D"), None);
+    }
+
+    #[test]
+    fn this_runs_terminals_are_tagged_with_its_nonce() {
+        let nonce = run_nonce();
+        assert_eq!(nonce.len(), 8);
+        assert!(nonce.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')), "{nonce}");
+        assert_eq!(run_nonce(), nonce, "one nonce per run");
+        assert_eq!(tag_of(7), format!("{nonce}-7"));
+        assert_eq!(parse_tag(&tag_of(7), run_nonce()), Some(7));
+        // No terminal is open: no tag names one, and nothing is written.
+        let terminals = Terminals::default();
+        assert_eq!(terminals.by_tag(&tag_of(1)), None);
+        assert!(terminals.write(1, b"x").is_err());
+    }
 
     #[test]
     fn keeps_the_last_of_the_output() {

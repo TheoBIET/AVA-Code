@@ -109,7 +109,7 @@ fn project_of(args: &Value, ctx: &Ctx) -> Result<String> {
     }
 }
 
-/// Whether the caller may ask in, read or withdraw the asks of `project`: the boards' rules.
+/// Whether the caller may ask in `project`: the boards' rules.
 fn may_change(ctx: &Ctx, project: &str) -> Result<()> {
     ctx.store
         .read(|d| crate::design::mcp::may_change(d, ctx.caller, project, "asks"))
@@ -250,17 +250,25 @@ fn say(text: String) -> Value {
     json!({ "type": "text", "text": text })
 }
 
-/// The ask `id` of `project`, when the caller may see it.
-fn find(args: &Value, ctx: &Ctx, project: &str) -> Result<String> {
+/// The ask `id` of `project`, for a caller that may `verb` it (`read`, `withdraw`): an agent of the project itself, never
+/// one of a linked project or from outside AVA, whatever the boards allow them.
+fn find(args: &Value, ctx: &Ctx, project: &str, verb: &str) -> Result<String> {
     let id = text(args, "id")?.ok_or("Give the ask's `id`, as ask_user answered it.")?;
-    let found = ctx
-        .store
-        .read(|d| d.asks.iter().any(|a| a.id == id && a.project_id == project));
-    if !found {
-        return Err(format!("There is no ask {id} in your project."));
-    }
-    may_change(ctx, project)?;
-    Ok(id.to_owned())
+    let caller = ctx.caller;
+    ctx.store.read(|d| {
+        let name_of = |id: &str| d.projects.iter().find(|p| p.id == id).map(|p| p.name.clone());
+        let target = name_of(project).unwrap_or_else(|| project.to_owned());
+        if caller.project.as_deref() != Some(project) {
+            return Err(match caller.project.as_deref().and_then(name_of) {
+                Some(from) => format!("You work in {from}: you may {verb} its asks, not {target}'s."),
+                None => format!("Only {target}'s own agents, launched from it in AVA, may {verb} its asks."),
+            });
+        }
+        if !d.asks.iter().any(|a| a.id == id && a.project_id == project) {
+            return Err(format!("There is no ask {id} in {target}."));
+        }
+        Ok(id.to_owned())
+    })
 }
 
 fn ask_answer(args: &Value, ctx: &Ctx, project: &str) -> Result<Vec<Value>> {
@@ -271,7 +279,7 @@ fn ask_answer(args: &Value, ctx: &Ctx, project: &str) -> Result<Vec<Value>> {
         .unwrap_or(&json!(0))
         .clone();
     let limit = effective_wait(Some(&requested), ctx.caller.ask_wait)?;
-    let id = find(args, ctx, project)?;
+    let id = find(args, ctx, project, "read")?;
     if !limit.is_zero() {
         wait(ctx, &id, limit);
     }
@@ -279,7 +287,9 @@ fn ask_answer(args: &Value, ctx: &Ctx, project: &str) -> Result<Vec<Value>> {
 }
 
 fn ask_cancel(args: &Value, ctx: &Ctx, project: &str) -> Result<Vec<Value>> {
-    let id = find(args, ctx, project)?;
+    // A withdrawal is a write: a disabled team member's is refused, as on the boards.
+    ctx.store.read(|d| crate::board::check_member(d, ctx.caller))?;
+    let id = find(args, ctx, project, "withdraw")?;
     let reason = text(args, "reason")?.map(str::to_owned);
     if let Some(r) = &reason
         && r.chars().count() > model::MAX_REASON
@@ -296,7 +306,7 @@ fn ask_cancel(args: &Value, ctx: &Ctx, project: &str) -> Result<Vec<Value>> {
             .asks
             .iter_mut()
             .find(|a| a.id == id)
-            .ok_or_else(|| format!("There is no ask {id} in your project."))?;
+            .ok_or_else(|| format!("The ask {id} is gone."))?;
         model::cancel(ask, now)?;
         ask.reason = reason;
         Ok(())
@@ -726,7 +736,7 @@ mod tests {
         assert_eq!(v["status"], "answered", "{v}");
 
         let e = with(&env, &caller, |c| run("ask_answer", &json!({ "id": "ask-nope" }), c)).unwrap_err();
-        assert_eq!(e, "There is no ask ask-nope in your project.");
+        assert_eq!(e, "There is no ask ask-nope in Halden.");
     }
 
     /// Adds project `p2` ("Other"), not linked to p1.
@@ -760,18 +770,58 @@ mod tests {
 
         // p1's agent finds no such ask in its project, and may not read it by naming p2.
         let e = with(&env, &claude(), |c| run("ask_answer", &json!({ "id": id }), c)).unwrap_err();
-        assert_eq!(e, format!("There is no ask {id} in your project."));
+        assert_eq!(e, format!("There is no ask {id} in Halden."));
         let e = with(&env, &claude(), |c| {
             run("ask_answer", &json!({ "id": id, "project": "p2" }), c)
         })
         .unwrap_err();
         assert!(e.contains("You work in Halden") && e.contains("Other"), "{e}");
+        assert!(
+            e.contains("read") && !e.contains("change"),
+            "a read is refused as a read: {e}"
+        );
         let e = with(&env, &claude(), |c| {
             run("ask_cancel", &json!({ "id": id, "project": "Other" }), c)
         })
         .unwrap_err();
-        assert!(e.contains("You work in Halden"), "{e}");
+        assert!(e.contains("You work in Halden") && e.contains("withdraw"), "{e}");
         assert_eq!(ask_of(&env, &id).delivered, None, "nothing was read");
+
+        // A project linked to p2 writes on its board, but its asks are p2's own agents' alone.
+        env.store
+            .write(|d| {
+                d.settings.board_access.links.push(crate::board::BoardLink {
+                    from: "p1".into(),
+                    to: "p2".into(),
+                });
+                Ok(())
+            })
+            .unwrap();
+        let e = with(&env, &claude(), |c| {
+            run("ask_answer", &json!({ "id": id, "project": "p2" }), c)
+        })
+        .unwrap_err();
+        assert!(e.contains("You work in Halden") && e.contains("read"), "{e}");
+        let e = with(&env, &claude(), |c| {
+            run("ask_cancel", &json!({ "id": id, "project": "p2" }), c)
+        })
+        .unwrap_err();
+        assert!(e.contains("withdraw"), "{e}");
+        // An agent from outside AVA neither, though outside agents may write to the boards.
+        assert!(env.store.read(|d| d.settings.board_access.outside));
+        let outside = Caller::default();
+        let e = with(&env, &outside, |c| {
+            run("ask_answer", &json!({ "id": id, "project": "Other" }), c)
+        })
+        .unwrap_err();
+        assert!(e.contains("Other") && e.contains("read"), "{e}");
+        let e = with(&env, &outside, |c| {
+            run("ask_cancel", &json!({ "id": id, "project": "Other" }), c)
+        })
+        .unwrap_err();
+        assert!(e.contains("Other") && e.contains("withdraw"), "{e}");
+        assert_eq!(ask_of(&env, &id).delivered, None, "nothing was read");
+        assert_eq!(ask_of(&env, &id).status, AskStatus::Answered, "nor withdrawn");
 
         // Its own agent reads it.
         let v = json_of(&with(&env, &theirs, |c| run("ask_answer", &json!({ "id": id }), c)).unwrap());
