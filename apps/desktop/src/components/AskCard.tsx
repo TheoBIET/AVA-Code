@@ -156,10 +156,10 @@ export function AskCard({ ask, who, onDone }: { ask: Ask; who: string; onDone: (
 }
 
 /**
- * The agent’s context or a review’s prompt (Markdown, 14/22), two lines unless opened: "More" shows when there is more
- * to read.
+ * The agent’s context or a review’s prompt (Markdown, 14/22), two lines (or `lines`) unless opened: "More" shows when
+ * there is more to read.
  */
-export function AskContext({ projectId, text }: { projectId: string; text: string }) {
+export function AskContext({ projectId, text, lines = 2 }: { projectId: string; text: string; lines?: 1 | 2 }) {
   const [open, setOpen] = useState(false);
   const [long, setLong] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -173,10 +173,13 @@ export function AskContext({ projectId, text }: { projectId: string; text: strin
     const observer = new ResizeObserver(measure);
     for (const child of element.children) observer.observe(child);
     return () => observer.disconnect();
-  }, [open, text]);
+  }, [open, text, lines]);
   return (
     <div className="flex min-w-0 flex-col items-start gap-0.5">
-      <div ref={box} className={`chat-markdown w-full min-w-0 text-muted ${open ? '' : 'max-h-11 overflow-hidden'}`}>
+      <div
+        ref={box}
+        className={`chat-markdown w-full min-w-0 text-muted ${open ? '' : `${lines === 1 ? 'max-h-[22px]' : 'max-h-11'} overflow-hidden`}`}
+      >
         <MarkdownPreview projectId={projectId} text={text} path="" onOpenFile={() => {}} inline />
       </div>
       {(long || open) && (

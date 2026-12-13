@@ -48,6 +48,7 @@ export function ReviewBar({
   bot,
   canvas,
   top,
+  compact = false,
   flush,
   onFitSection,
   onOpenComment,
@@ -61,6 +62,8 @@ export function ReviewBar({
   canvas: Canvas;
   /** Its distance from the canvas's top, in pixels: under the server bar when they would overlap. */
   top: number;
+  /** Under the server bar, on a narrow canvas: the prompt on one line, the actions on the chip row. */
+  compact?: boolean;
   flush: () => Promise<Canvas>;
   onFitSection: (id: string) => void;
   onOpenComment: (id: string) => void;
@@ -79,7 +82,7 @@ export function ReviewBar({
     picks.some((p) => p.section.id === id) ? [] : [{ id, name: sectionNames?.[i] ?? id }],
   );
   const comments = reviewComments(canvas, sections, ask.at);
-  const ready = canSendReview(picks, note, comments.length);
+  const ready = gone.length === 0 && canSendReview(picks, note, comments.length);
   const frameName = (id: string) =>
     canvas.pages.flatMap((p) => p.frames).find((f) => f.id === id)?.name ?? 'A frame that is gone';
 
@@ -121,12 +124,16 @@ export function ReviewBar({
 
   const noted = note.trim() !== '';
   let sendTitle = 'Star a frame, comment on one or write a note first';
-  if (ready) sendTitle = `Send ${who} the picks, your ${comments.length === 1 ? 'comment' : 'comments'} and the note`;
+  if (gone.length > 0)
+    sendTitle = `${gone.map((g) => g.name).join(', ')} ${gone.length === 1 ? 'isn’t' : 'aren’t'} on the canvas anymore: skip this review, or ask the agent for a new one`;
+  else if (ready)
+    sendTitle = `Send ${who} the picks, your ${comments.length === 1 ? 'comment' : 'comments'} and the note`;
   return (
     <div
       role="region"
       aria-label={`${who} asks for a review`}
       data-command-scope="designOverlay"
+      data-review-bar
       className="glass absolute left-1/2 z-20 flex w-[min(720px,calc(100%-16px))] -translate-x-1/2 animate-lift flex-col gap-2 rounded-glass px-3 pt-2.5 pb-2 text-[13px] glass-strong"
       style={{ top }}
       onPointerDown={(e) => e.stopPropagation()}
@@ -146,68 +153,71 @@ export function ReviewBar({
 
       {prompt && (
         <div className="pl-7">
-          <AskContext projectId={ask.projectId} text={prompt} />
+          <AskContext projectId={ask.projectId} text={prompt} lines={compact ? 1 : 2} />
         </div>
       )}
 
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5 pl-7">
-        {gone.map(({ id, name }) => (
-          <span
-            key={id}
-            title={`${name} isn’t on the canvas anymore: skip this review, or ask the agent for a new one`}
-            className="flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-chip bg-danger/10 px-2"
+      <div className="flex min-w-0 items-center gap-1.5 pl-7">
+        <div className={`flex min-w-0 flex-1 items-center gap-1.5 ${compact ? 'overflow-hidden' : 'flex-wrap'}`}>
+          {gone.map(({ id, name }) => (
+            <span
+              key={id}
+              title={`${name} isn’t on the canvas anymore: skip this review, or ask the agent for a new one`}
+              className="flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-chip bg-danger/10 px-2"
+            >
+              <span className="truncate font-medium">{name}</span>
+              <span className="shrink-0 text-danger">Removed</span>
+            </span>
+          ))}
+          {picks.map(({ section, frame }) => (
+            <button
+              key={section.id}
+              type="button"
+              title={frame ? `${section.name}: ${frame.name} is starred` : `${section.name}: star the frame you pick`}
+              onClick={() => onFitSection(section.id)}
+              className="flex h-7 max-w-full min-w-0 press cursor-default items-center gap-1.5 rounded-chip bg-hover px-2 transition-colors duration-[120ms] hover:bg-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              <span className="truncate font-medium">{section.name}</span>
+              {frame ? (
+                <span className="flex min-w-0 items-center gap-1">
+                  <StarIcon variant="fill" aria-label="Starred" className="size-3.5 shrink-0 text-accent-text" />
+                  <span className="truncate">{frame.name}</span>
+                </span>
+              ) : (
+                <span className="shrink-0 text-warning">Pick one</span>
+              )}
+            </button>
+          ))}
+          <Button
+            variant="ghost"
+            className="min-w-0"
+            disabled={comments.length === 0}
+            aria-expanded={open?.what === 'comments'}
+            title={
+              comments.length === 0
+                ? 'Comment on the frames (C): what you write now goes with the review'
+                : 'The comments that go with the review'
+            }
+            onClick={(e) => toggle('comments', e.currentTarget)}
           >
-            <span className="truncate font-medium">{name}</span>
-            <span className="shrink-0 text-danger">Removed</span>
-          </span>
-        ))}
-        {picks.map(({ section, frame }) => (
-          <button
-            key={section.id}
-            type="button"
-            title={frame ? `${section.name}: ${frame.name} is starred` : `${section.name}: star the frame you pick`}
-            onClick={() => onFitSection(section.id)}
-            className="flex h-7 max-w-full min-w-0 press cursor-default items-center gap-1.5 rounded-chip bg-hover px-2 transition-colors duration-[120ms] hover:bg-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-          >
-            <span className="truncate font-medium">{section.name}</span>
-            {frame ? (
-              <span className="flex min-w-0 items-center gap-1">
-                <StarIcon variant="fill" aria-label="Starred" className="size-3.5 shrink-0 text-accent-text" />
-                <span className="truncate">{frame.name}</span>
-              </span>
-            ) : (
-              <span className="shrink-0 text-warning">Pick one</span>
-            )}
-          </button>
-        ))}
-        <Button
-          variant="ghost"
-          className="min-w-0"
-          disabled={comments.length === 0}
-          aria-expanded={open?.what === 'comments'}
-          title={
-            comments.length === 0
-              ? 'Comment on the frames (C): what you write now goes with the review'
-              : 'The comments that go with the review'
-          }
-          onClick={(e) => toggle('comments', e.currentTarget)}
-        >
-          <ChatCircleIcon />
-          <span className="num">
-            {comments.length === 0 && 'No comments'}
-            {comments.length === 1 && '1 comment'}
-            {comments.length > 1 && `${comments.length} comments`}
-          </span>
-        </Button>
-        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+            <ChatCircleIcon />
+            <span className="num">
+              {comments.length === 0 && 'No comments'}
+              {comments.length === 1 && '1 comment'}
+              {comments.length > 1 && `${comments.length} comments`}
+            </span>
+          </Button>
+        </div>
+        <span className="flex shrink-0 items-center gap-1.5 self-start">
           <Button
             variant="ghost"
             aria-expanded={open?.what === 'note'}
+            aria-label={compact ? 'Note' : undefined}
             title="A note for the agent"
             className={noted ? 'text-foreground' : ''}
             onClick={(e) => toggle('note', e.currentTarget)}
           >
-            <NotePencilIcon /> Note
+            <NotePencilIcon /> {!compact && 'Note'}
             {noted && <span role="img" aria-label="written" className="size-1.5 rounded-full bg-accent" />}
           </Button>
           <Button
@@ -263,7 +273,7 @@ export function ReviewBar({
               value={note}
               onChange={setNote}
               onSubmit={() => {
-                if (canSendReview(picks, note, comments.length)) void settle(false);
+                if (ready) void settle(false);
               }}
               editorRef={editor}
             />

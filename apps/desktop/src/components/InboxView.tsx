@@ -18,7 +18,8 @@ import type { Editor } from '@tiptap/react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Bot, type InboxItem, type InboxKind, type Project, api } from '@/lib/api';
-import { openReview, reviewWorkspace } from '@/lib/design/reviewAsk';
+import { askBranch } from '@/lib/asks';
+import { openReview, reviewMoves, reviewWorkspace } from '@/lib/design/reviewAsk';
 import { openExternal } from '@/lib/externalLinks';
 import type { IconComponent } from '@/lib/icons';
 import {
@@ -275,14 +276,19 @@ export function InboxView({ projects, actions, onOpen }: Props) {
     } catch {
       // Not a repository: only the project's own folder can be reviewed.
     }
-    const place = reviewWorkspace(ask.folder, project.path, sessions);
+    const place = reviewWorkspace(ask.folder, project, sessions);
     if (place === 'gone') {
-      notify.error('The session is gone', 'Skip this review, or ask the agent for a new one.');
+      const branch = askBranch(ask);
+      notify.error(
+        branch ? `The session ${branch} is gone` : 'The session is gone',
+        'Skip this review, or ask the agent for a new one.',
+      );
       return;
     }
-    if ((project.workspace ?? null) !== place.workspace) {
-      if (!(await actions.setWorkspace(project.id, place.workspace))) return;
-    }
+    // Its session, else the repository it was asked in (the focus may have moved since): the Design view shows it.
+    const moves = reviewMoves(project, place);
+    if (moves.repoFocus !== undefined && !(await actions.setRepoFocus(project.id, moves.repoFocus))) return;
+    if (moves.workspace !== undefined && !(await actions.setWorkspace(project.id, moves.workspace))) return;
     onOpen(project.id, 'design');
     openReview({
       askId: ask.id,

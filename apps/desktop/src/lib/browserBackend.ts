@@ -81,8 +81,8 @@ import { defaultSpec, isScheduled, nextAfter, parseTemplate } from './automation
 import { delegationStats } from './delegationItems';
 import { sampleHomeChats } from './demoHomeChat';
 import { BrowserCanvases, BrowserMedia, browserDesignEvents, demoServer, stoppedServer } from './design/browserCanvas';
-import { sameFolder } from './design/reviewAsk';
-import type { DesignServerConfig, ServerStatus } from './design/types';
+import { reviewRefusal, sameFolder } from './design/reviewAsk';
+import type { Canvas, DesignServerConfig, ServerStatus } from './design/types';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { applyTextEdits } from './lspProtocol';
 import { queueRun } from './memberRuns';
@@ -453,39 +453,23 @@ function settleAsk(id: string, as: 'answered' | 'skipped', reply: AskReply | nul
 }
 
 /**
- * A review reply against the canvas of the ask's folder, with Rust's sentences (`settle_review`): every asked section
- * still there, every comment sent still there, and something to say. A folder that is no session any more has a
- * blank canvas, as a missing file reads in Rust: its sections are gone.
+ * A review reply against the canvas of the ask's folder, with Rust's sentences (`reviewRefusal`). The folder is the
+ * project's, a top-level service's clone or a live session's; any other has a blank canvas, as a missing file reads in
+ * Rust: its sections are gone.
  */
 function checkReview(ask: Ask, reply: AskReply) {
-  if (ask.body.kind !== 'review' || reply.kind !== 'review') {
-    if (ask.body.kind !== reply.kind)
-      throw new Error("This reply doesn't fit this ask: a questionnaire takes answers, a review takes comments.");
-    return;
+  let canvas: Canvas | null = null;
+  if (ask.body.kind === 'review') {
+    const project = find(ask.projectId);
+    const known =
+      (project.path !== null && sameFolder(ask.folder, project.path)) ||
+      project.services.some((s) => s.parentId === null && s.folder && sameFolder(s.folder, ask.folder)) ||
+      sessionsOf(project).some((s) => !s.missing && sameFolder(s.path, ask.folder));
+    if (known && ask.projectId === SAMPLE_DESIGN_PROJECT) sampleDesignRoots.add(ask.folder);
+    canvas = known ? designCanvases.open(ask.folder).canvas : null;
   }
-  const { page: pageId, sections, sectionNames = [] } = ask.body;
-  const project = find(ask.projectId);
-  const known =
-    (project.path !== null && sameFolder(ask.folder, project.path)) ||
-    sessionsOf(project).some((s) => !s.missing && sameFolder(s.path, ask.folder));
-  if (known && ask.projectId === SAMPLE_DESIGN_PROJECT) sampleDesignRoots.add(ask.folder);
-  const canvas = known ? designCanvases.open(ask.folder).canvas : null;
-  const page = canvas?.pages.find((p) => p.id === pageId);
-  sections.forEach((section, i) => {
-    if (!page?.sections.some((s) => s.id === section)) {
-      const name = JSON.stringify(sectionNames[i] ?? section);
-      throw new Error(
-        `The section ${name} isn't on the canvas anymore: skip this review, or ask the agent for a new one.`,
-      );
-    }
-  });
-  for (const comment of reply.comments) {
-    if (!canvas?.comments.some((c) => c.id === comment))
-      throw new Error('A comment of this review was deleted: reopen the review.');
-  }
-  const picked = sections.some((s) => page?.frames.some((f) => f.id === canvas?.picks[s]));
-  if (!picked && reply.comments.length === 0 && !reply.note?.trim())
-    throw new Error('A review reply is empty: pick a frame, add a comment or write a note.');
+  const refusal = reviewRefusal(ask, reply, canvas);
+  if (refusal) throw new Error(refusal);
 }
 const inboxSnoozed = new Map<string, number>(
   inboxItems.flatMap((i) => (i.snoozedUntil ? [[i.id, i.snoozedUntil] as const] : [])),

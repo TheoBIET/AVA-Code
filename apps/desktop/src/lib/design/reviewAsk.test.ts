@@ -1,13 +1,18 @@
 import { afterEach, describe, expect, test } from 'vitest';
 
+import type { Ask, AskReply } from '../api';
 import {
   canSendReview,
   closeReview,
+  fitBelow,
   focusedReview,
   openReview,
+  reviewBarPlace,
   type ReviewFocus,
   reviewComments,
+  reviewMoves,
   reviewPicks,
+  reviewRefusal,
   reviewWorkspace,
   sameFolder,
 } from './reviewAsk';
@@ -158,16 +163,120 @@ describe('folders', () => {
     expect(sameFolder('/', '/')).toBe(true);
   });
 
+  const one = { path: '/dev/halden-store', services: [] };
+  const sessions = [
+    { path: '/s/halden-store/stripe-elements', missing: false },
+    { path: '/s/halden-store/old', missing: true },
+  ];
+
   test('reviewWorkspace: the project folder is no session, a known session is opened, a missing one is gone', () => {
-    const sessions = [
-      { path: '/s/halden-store/stripe-elements', missing: false },
-      { path: '/s/halden-store/old', missing: true },
-    ];
-    expect(reviewWorkspace('/dev/halden-store/', '/dev/halden-store', sessions)).toEqual({ workspace: null });
-    expect(reviewWorkspace('/s/halden-store/stripe-elements/', '/dev/halden-store', sessions)).toEqual({
+    expect(reviewWorkspace('/dev/halden-store/', one, sessions)).toEqual({ workspace: null });
+    expect(reviewWorkspace('/s/halden-store/stripe-elements/', one, sessions)).toEqual({
       workspace: '/s/halden-store/stripe-elements',
     });
-    expect(reviewWorkspace('/s/halden-store/old', '/dev/halden-store', sessions)).toBe('gone');
-    expect(reviewWorkspace('/s/halden-store/nowhere', '/dev/halden-store', sessions)).toBe('gone');
+    expect(reviewWorkspace('/s/halden-store/old', one, sessions)).toBe('gone');
+    expect(reviewWorkspace('/s/halden-store/nowhere', one, sessions)).toBe('gone');
+  });
+
+  test('a project of several repositories: its folder is a plain parent, an ask outside a session is in a clone', () => {
+    const several = {
+      path: '/dev/tidewater',
+      services: [
+        { id: 'web', parentId: null, folder: '/dev/tidewater/web' },
+        { id: 'api', parentId: null, folder: '/dev/tidewater/api/' },
+        // A package of web's monorepo: not a repository of its own.
+        { id: 'web-ui', parentId: 'web', folder: '/dev/tidewater/web/packages/ui' },
+        { id: 'docs', parentId: null, folder: null },
+      ],
+    };
+    expect(reviewWorkspace('/dev/tidewater/web/', several, [])).toEqual({ workspace: null, repoFocus: 'web' });
+    expect(reviewWorkspace('/dev/tidewater/api', several, [])).toEqual({ workspace: null, repoFocus: 'api' });
+    expect(reviewWorkspace('/dev/tidewater/web/packages/ui', several, [])).toBe('gone');
+  });
+
+  test('reviewMoves changes only what differs: the session, and the repository the focus moved off since the ask', () => {
+    // The ask was made in web; the user has since focused api, in a session.
+    const moved = { workspace: '/s/tidewater/offline', repoFocus: 'api' };
+    expect(reviewMoves(moved, { workspace: null, repoFocus: 'web' })).toEqual({ workspace: null, repoFocus: 'web' });
+    expect(reviewMoves({ workspace: null, repoFocus: 'web' }, { workspace: null, repoFocus: 'web' })).toEqual({});
+    expect(reviewMoves({ workspace: null }, { workspace: '/s/halden-store/stripe-elements' })).toEqual({
+      workspace: '/s/halden-store/stripe-elements',
+    });
+    expect(reviewMoves({}, { workspace: null })).toEqual({});
+  });
+});
+
+describe('the bar’s place', () => {
+  test('top centre beside the server bar when there is room, else under it and compact', () => {
+    // 1600 wide: a 720 bar starts at 440, past the server bar's 420 and the 8 between.
+    expect(reviewBarPlace(1600, { right: 420, bottom: 46 })).toEqual({ top: 8, compact: false });
+    // 1000 wide: a 720 bar starts at 140, inside the server bar's 420.
+    expect(reviewBarPlace(1000, { right: 420, bottom: 46 })).toEqual({ top: 54, compact: true });
+    // Before the server bar is measured.
+    expect(reviewBarPlace(1000, { right: 0, bottom: 0 })).toEqual({ top: 8, compact: false });
+  });
+
+  test('fitBelow frames the bounds in the room between the bar and the toolbar', () => {
+    const viewport = { width: 1000, height: 800 };
+    const bounds = { x: 0, y: 0, width: 900, height: 500 };
+    const camera = fitBelow(bounds, viewport, 200, 60, 20);
+    // Room: 960 wide, 800 - 200 - 60 - 40 = 500 high: the height limits it to 1.
+    expect(camera.zoom).toBeCloseTo(1);
+    // Its top edge sits at the room's top (200 + 20) and it is centred across.
+    expect(camera.y).toBeCloseTo(220);
+    expect(camera.x).toBeCloseTo(50);
+    const wide = fitBelow({ x: 0, y: 0, width: 6000, height: 1000 }, viewport, 200, 60, 20);
+    expect(wide.zoom).toBeCloseTo(960 / 6000);
+    // Centred vertically in the room below the bar, not in the whole canvas.
+    expect(wide.y + 500 * wide.zoom).toBeCloseTo(200 + (800 - 200 - 60) / 2);
+  });
+});
+
+describe('reviewRefusal (the browser backend’s check, as Rust settles a review)', () => {
+  const ask = (over: Partial<Ask> = {}): Ask => ({
+    id: 'ask-r',
+    projectId: 'p',
+    folder: '/r',
+    at: 10,
+    title: 'Checkout: pick a variant',
+    body: { kind: 'review', page: 'p1', sections: ['s1', 's3'], sectionNames: ['Checkout · 3 variants', 'Receipt'] },
+    status: 'open',
+    ...over,
+  });
+  const reply = (over: Partial<Extract<AskReply, { kind: 'review' }>> = {}): AskReply => ({
+    kind: 'review',
+    comments: [],
+    ...over,
+  });
+
+  test('a section gone is named as the ask named it', () => {
+    const c = canvas({ picks: { s1: 'b' } });
+    const page = c.pages[0];
+    if (!page) throw new Error('no page');
+    page.sections = page.sections.filter((x) => x.id !== 's3');
+    expect(reviewRefusal(ask(), reply(), c)).toBe(
+      'The section "Receipt" isn\'t on the canvas anymore: skip this review, or ask the agent for a new one.',
+    );
+  });
+
+  test('no canvas (a session gone) names the first section', () => {
+    expect(reviewRefusal(ask(), reply({ note: 'x' }), null)).toBe(
+      'The section "Checkout · 3 variants" isn\'t on the canvas anymore: skip this review, or ask the agent for a new one.',
+    );
+  });
+
+  test('a comment deleted, an empty reply, a reply of the wrong kind are refused; a pick is enough', () => {
+    const c = canvas({ comments: [comment('kept', 'a', 'you', 20)] });
+    expect(reviewRefusal(ask(), reply({ comments: ['kept', 'gone'] }), c)).toBe(
+      'A comment of this review was deleted: reopen the review.',
+    );
+    expect(reviewRefusal(ask(), reply(), c)).toBe(
+      'A review reply is empty: pick a frame, add a comment or write a note.',
+    );
+    expect(reviewRefusal(ask(), { kind: 'questionnaire', answers: [] }, c)).toBe(
+      "This reply doesn't fit this ask: a questionnaire takes answers, a review takes comments.",
+    );
+    expect(reviewRefusal(ask(), reply({ comments: ['kept'] }), c)).toBeNull();
+    expect(reviewRefusal(ask(), reply(), canvas({ picks: { s3: 'r' } }))).toBeNull();
   });
 });

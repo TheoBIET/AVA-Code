@@ -43,7 +43,7 @@ import {
 import { pickLive } from '@/lib/design/liveFrames';
 import { planMounts } from '@/lib/design/mounts';
 import { attachProof, proofLabel } from '@/lib/design/proofs';
-import { closeReview, openReview, useReviewAsk } from '@/lib/design/reviewAsk';
+import { closeReview, fitBelow, openReview, reviewBarPlace, useReviewAsk } from '@/lib/design/reviewAsk';
 import {
   alignChanges,
   distributeChanges,
@@ -113,6 +113,8 @@ const SETTLE_MS = 200;
 const LIVE_MAX = 6;
 /** A canvas narrower than this tightens its toolbar and its server bar. */
 const NARROW = 480;
+/** The room the toolbar takes at the canvas's foot, kept clear when a review fits its sections. */
+const TOOLBAR_ROOM = 56;
 /** How far outside the canvas a frame still draws its title row and notices, in pixels. */
 const CHROME_MARGIN = 200;
 
@@ -474,22 +476,32 @@ export function Canvas({
     if (!fitTo || viewport.width === 0 || page?.id !== fitTo.page) return;
     setFitTo(null);
     const bounds = selectionBounds(page, fitTo.ids);
-    if (bounds) jump(fitCamera(bounds, viewport, 80));
+    // In the room the review bar leaves below it, above the toolbar.
+    const bar = box.current?.querySelector<HTMLElement>('[data-review-bar]');
+    const top = bar ? bar.offsetTop + bar.offsetHeight : 0;
+    if (bounds) jump(fitBelow(bounds, viewport, top, TOOLBAR_ROOM));
   }, [fitTo, page, viewport, jump]);
-  // The review bar sits top centre, under the server bar when the canvas is too narrow for both side by side.
+  // The review bar sits top centre, under the server bar when the canvas is too narrow for both side by side. Read
+  // again whenever the server bar or the canvas changes size (the server starts, its address shows, the window narrows).
   const [serverBar, setServerBar] = useState({ right: 0, bottom: 0 });
   useLayoutEffect(() => {
-    const bar = box.current?.querySelector<HTMLElement>('[data-server-bar]');
-    if (!bar) return;
-    const read = () =>
-      setServerBar({ right: bar.offsetLeft + bar.offsetWidth, bottom: bar.offsetTop + bar.offsetHeight });
+    const container = box.current;
+    if (!container) return;
+    const read = () => {
+      const bar = container.querySelector<HTMLElement>('[data-server-bar]');
+      const next = bar
+        ? { right: bar.offsetLeft + bar.offsetWidth, bottom: bar.offsetTop + bar.offsetHeight }
+        : { right: 0, bottom: 0 };
+      setServerBar((now) => (now.right === next.right && now.bottom === next.bottom ? now : next));
+    };
     read();
     const observer = new ResizeObserver(read);
-    observer.observe(bar);
+    observer.observe(container);
+    const bar = container.querySelector('[data-server-bar]');
+    if (bar) observer.observe(bar);
     return () => observer.disconnect();
   }, []);
-  const reviewTop = (width: number) =>
-    (viewport.width - Math.min(width, viewport.width - 16)) / 2 >= serverBar.right + 8 ? 8 : serverBar.bottom + 8;
+  const barPlace = reviewBarPlace(viewport.width, serverBar);
   const offered = reviewing ? null : reviewAsks.find((r) => !r.snoozed && r.ask.body.kind === 'review');
 
   // The I tool: a file of the Mac is picked and kept at once, then a click places it.
@@ -1408,7 +1420,8 @@ export function Canvas({
               agent={reviewing.agent}
               bot={reviewing.bot}
               canvas={canvas}
-              top={reviewTop(720)}
+              top={barPlace.top}
+              compact={barPlace.compact}
               flush={async () => {
                 await queue.after(async () => null);
                 return (queue.state() ?? stateRef.current).canvas;
@@ -1432,7 +1445,7 @@ export function Canvas({
               type="button"
               title={`${offered.who} asks for a review: open it`}
               className="glass absolute left-1/2 z-20 flex h-7 max-w-[min(420px,calc(100%-16px))] -translate-x-1/2 press animate-lift cursor-default items-center gap-2 rounded-full pr-3 pl-2.5 text-[12px] whitespace-nowrap glass-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-              style={{ top: reviewTop(420) }}
+              style={{ top: reviewBarPlace(viewport.width, serverBar, 420).top }}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => {
                 const body = offered.ask.body;

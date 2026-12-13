@@ -3,6 +3,8 @@
 // agent queue of `asks.ts`, nor the canvas's own comments and picks (`components/design/useReview.ts`).
 import { useSyncExternalStore } from 'react';
 
+import type { Ask, AskReply } from '../api';
+import { type Camera, fitCamera, type Rect } from './geometry';
 import type { Canvas, Comment, Frame, Page, Section } from './types';
 
 /** The review the Design view of `root` shows: its ask, and the page and sections it is about. */
@@ -18,18 +20,36 @@ export function sameFolder(a: string, b: string): boolean {
   return folderKey(a) === folderKey(b);
 }
 
+/** Where an ask's folder opens: a session (its path), or no session, in the repository `repoFocus` when it is a clone. */
+export type ReviewPlace = { workspace: string | null; repoFocus?: string };
+
 /**
- * Where to open an ask's folder: the project's own (no session), one of its sessions (by its path), or `'gone'` when
- * no session has that folder any more.
+ * Where to open an ask's folder. Outside a session the backend gives the focused repository's root (`repos::main_root`):
+ * in a project of several, a top-level service's clone (its folder a plain parent), else the project's folder. Inside
+ * one, a session's worktree. `'gone'` when no session has that folder any more.
  */
 export function reviewWorkspace(
   folder: string,
-  projectPath: string | null,
+  project: { path: string | null; services: { id: string; parentId: string | null; folder?: string | null }[] },
   sessions: { path: string; missing: boolean }[],
-): { workspace: string | null } | 'gone' {
-  if (projectPath !== null && sameFolder(folder, projectPath)) return { workspace: null };
+): ReviewPlace | 'gone' {
+  const clone = project.services.find((s) => s.parentId === null && s.folder && sameFolder(s.folder, folder));
+  if (clone) return { workspace: null, repoFocus: clone.id };
+  if (project.path !== null && sameFolder(folder, project.path)) return { workspace: null };
   const session = sessions.find((s) => sameFolder(s.path, folder));
   return session && !session.missing ? { workspace: session.path } : 'gone';
+}
+
+/** What to switch to reach `place` from the project as it is: only what differs (the focus may have moved since). */
+export function reviewMoves(
+  project: { workspace?: string | null; repoFocus?: string | null },
+  place: ReviewPlace,
+): { workspace?: string | null; repoFocus?: string } {
+  const moves: { workspace?: string | null; repoFocus?: string } = {};
+  if ((project.workspace ?? null) !== place.workspace) moves.workspace = place.workspace;
+  if (place.repoFocus !== undefined && (project.repoFocus ?? null) !== place.repoFocus)
+    moves.repoFocus = place.repoFocus;
+  return moves;
 }
 
 // ---- The focus: one per root, the last opened wins -------------------------------------------------------------------
@@ -116,4 +136,63 @@ export function reviewPicks(canvas: Canvas, sections: string[]): { section: Sect
 /** A review goes with a pick, a comment or a non-blank note (the backend refuses an empty one). */
 export function canSendReview(picks: { frame: Frame | null }[], note: string, comments = 0): boolean {
   return picks.some((p) => p.frame !== null) || comments > 0 || note.trim() !== '';
+}
+
+/**
+ * Rust's refusal of a review reply (`asks::model::settle_review`), for the browser backend: a section asked that is not
+ * on the canvas (named as the ask named it), a comment sent that was deleted, nothing to say, or a reply of the other
+ * kind. No canvas (a folder gone) is a blank one, as a missing file reads in Rust. Null when it settles.
+ */
+export function reviewRefusal(ask: Ask, reply: AskReply, canvas: Canvas | null): string | null {
+  if (ask.body.kind !== reply.kind)
+    return "This reply doesn't fit this ask: a questionnaire takes answers, a review takes comments.";
+  if (ask.body.kind !== 'review' || reply.kind !== 'review') return null;
+  const { page: pageId, sections, sectionNames = [] } = ask.body;
+  const page = canvas?.pages.find((p) => p.id === pageId);
+  const missing = sections.findIndex((id) => !page?.sections.some((s) => s.id === id));
+  if (missing !== -1) {
+    const name = JSON.stringify(sectionNames[missing] ?? sections[missing]);
+    return `The section ${name} isn't on the canvas anymore: skip this review, or ask the agent for a new one.`;
+  }
+  if (reply.comments.some((id) => !canvas?.comments.some((c) => c.id === id)))
+    return 'A comment of this review was deleted: reopen the review.';
+  const picked = sections.some((s) => page?.frames.some((f) => f.id === canvas?.picks[s]));
+  if (!picked && reply.comments.length === 0 && !reply.note?.trim())
+    return 'A review reply is empty: pick a frame, add a comment or write a note.';
+  return null;
+}
+
+// ---- Where the bar sits, and what it leaves to see -------------------------------------------------------------------
+
+/** The bar's widest. */
+export const REVIEW_BAR_WIDTH = 720;
+
+/**
+ * The bar's place on a canvas `width` wide: top centre beside the server bar (its right and bottom edges) when there is
+ * room, else under it, compact (a one-line prompt, the actions on the chip row) so it hides less of the canvas.
+ */
+export function reviewBarPlace(
+  width: number,
+  serverBar: { right: number; bottom: number },
+  barWidth = REVIEW_BAR_WIDTH,
+): { top: number; compact: boolean } {
+  const left = (width - Math.min(barWidth, width - 16)) / 2;
+  if (serverBar.right === 0 || left >= serverBar.right + 8) return { top: 8, compact: false };
+  return { top: serverBar.bottom + 8, compact: true };
+}
+
+/**
+ * The camera that frames `bounds` in the room left between `top` (the bar's bottom edge) and `bottom` pixels above
+ * the canvas's foot (the toolbar), `padding` around it.
+ */
+export function fitBelow(
+  bounds: Rect,
+  viewport: { width: number; height: number },
+  top: number,
+  bottom: number,
+  padding = 24,
+): Camera {
+  const room = { width: viewport.width, height: Math.max(1, viewport.height - top - bottom) };
+  const camera = fitCamera(bounds, room, padding);
+  return { ...camera, y: camera.y + top };
 }
