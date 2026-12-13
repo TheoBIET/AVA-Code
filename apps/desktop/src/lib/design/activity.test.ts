@@ -9,10 +9,12 @@ import {
   getTouched,
   hasActivity,
   ingestState,
+  presenceOnFrames,
   recordActivity,
   rootOfFile,
 } from './activity';
 import type { DesignChanged } from './events';
+import type { Canvas } from './types';
 
 const FILE = '/work/app/.ava/design/canvas.json';
 
@@ -104,5 +106,58 @@ describe('ingestState', () => {
   it('records an agent', () => {
     ingestState(state('Claude'));
     expect(getTouched(FILE).has('n1')).toBe(true);
+  });
+});
+
+describe('presence of agents on frames', () => {
+  it('activity keys presence by the canvas file and its frames', () => {
+    ingestState({ file: '/s/x/.ava/design/canvas.json', author: 'Claude', touched: ['f1'] });
+    expect(getTouched('/s/x/.ava/design/canvas.json').get('f1')?.author).toBe('Claude');
+    expect(getActivity('/s/x')?.author).toBe('Claude');
+  });
+
+  const canvas: Canvas = {
+    version: 1,
+    background: 'auto',
+    pages: [
+      {
+        id: 'page-1',
+        name: 'Page 1',
+        sections: [],
+        images: [],
+        frames: [
+          { id: 'f1', name: 'A', url: '/a', x: 0, y: 0, width: 1440, height: 900, z: 0 },
+          { id: 'f2', name: 'B', url: '/b', x: 0, y: 0, width: 1440, height: 900, z: 0 },
+        ],
+      },
+    ],
+    picks: {},
+    comments: [{ id: 'c1', frame: 'f2', author: 'you', body: 'Bigger', at: 1, replies: [] }],
+    proofs: [{ id: 'p1', frame: 'f1', before: '.ava/design/captures/a.png', author: 'Claude', at: 1 }],
+  };
+
+  it('a reply, a resolve or a proof outlines the frame it is about', () => {
+    recordActivity(FILE, 'Claude', ['c1']);
+    expect(presenceOnFrames(getTouched(FILE), canvas).get('f2')?.author).toBe('Claude');
+    recordActivity(FILE, 'Codex', ['p1']);
+    const on = presenceOnFrames(getTouched(FILE), canvas);
+    expect(on.get('f1')?.author).toBe('Codex');
+    expect(on.has('c1')).toBe(false);
+  });
+
+  it('says when the outline flashes, so a frame that is not re-rendered otherwise still fades', () => {
+    recordActivity(FILE, 'Claude', ['f1']);
+    expect(presenceOnFrames(getTouched(FILE), canvas).get('f1')?.flash).toBe(true);
+    vi.advanceTimersByTime(FLASH_MS + 1);
+    const later = presenceOnFrames(getTouched(FILE), canvas).get('f1');
+    expect(later?.author).toBe('Claude');
+    expect(later?.flash).toBe(false);
+  });
+
+  it('the frame touched itself wins over what is about it', () => {
+    recordActivity(FILE, 'Codex', ['c1']);
+    vi.advanceTimersByTime(10);
+    recordActivity(FILE, 'Claude', ['f2']);
+    expect(presenceOnFrames(getTouched(FILE), canvas).get('f2')?.author).toBe('Claude');
   });
 });

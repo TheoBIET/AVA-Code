@@ -1,9 +1,6 @@
 //! Screenshots of a design, taken by the UI (it has the DOM): the backend asks the page with an `ava://design-capture`
 //! event and waits for its answer through `design_capture_done`.
 
-// `request` and `Shot` are used by the MCP tools of Task 4.
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{LazyLock, Mutex, MutexGuard, mpsc};
@@ -20,7 +17,7 @@ use super::server::{self, ServerStatus};
 type Result<T> = std::result::Result<T, String>;
 
 /// What a request gets when the UI never answers.
-const NO_ANSWER: &str = "AVA didn't answer: is it open?";
+pub(crate) const NO_ANSWER: &str = "AVA didn't answer: is it open?";
 
 /// A screenshot: the PNG and the node's size in CSS pixels as the UI measured it (the PNG is larger by the pixel ratio).
 #[derive(Debug, Clone, PartialEq)]

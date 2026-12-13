@@ -3,7 +3,7 @@ import { memo, type ReactNode, type RefObject, useEffect, useRef, useState } fro
 import { createPortal } from 'react-dom';
 
 import { api } from '@/lib/api';
-import { authorColor, FLASH_MS, type Presence } from '@/lib/design/activity';
+import { authorColor, type FramePresence } from '@/lib/design/activity';
 import { type CanvasInk, frameBadge, frameSize, leftMessage, thumbPath } from '@/lib/design/canvasView';
 import { type AgentSetup, base64ToBytes, captureFrame, greetOnReady } from '@/lib/design/captures';
 import type { FrameStatus } from '@/lib/design/frameStatus';
@@ -60,7 +60,7 @@ type Props = {
   overlay: HTMLElement | null;
   ink: CanvasInk;
   /** An agent's batch touched it a moment ago. */
-  touched: Presence | null;
+  touched: FramePresence | null;
   onRestart: () => void;
   /** Escape pressed inside the page (interact mode). */
   onEscape: () => void;
@@ -350,7 +350,7 @@ function FrameChrome({
         )}
         {r.width >= 380 && <span className="num ml-auto shrink-0 pl-2">{frameSize(frame)}</span>}
       </div>
-      {touched && <Touched rect={r} presence={touched} />}
+      {touched && <PresenceOutline rect={r} presence={touched} />}
       {notice && (
         <FrameNotice
           rect={r}
@@ -367,13 +367,13 @@ function FrameChrome({
   );
 }
 
-/** An agent's batch touched the frame: its outline in the author's colour for a moment, with the name. */
-function Touched({
+/** An agent's batch touched a frame or a section: its outline in the author's colour for a moment, with the name. */
+export function PresenceOutline({
   rect,
   presence,
 }: {
   rect: { x: number; y: number; width: number; height: number };
-  presence: Presence;
+  presence: FramePresence;
 }) {
   const color = authorColor(presence.author);
   return (
@@ -386,7 +386,7 @@ function Touched({
         height: rect.height,
         outline: `2px solid ${color}`,
         outlineOffset: 1,
-        opacity: Date.now() - presence.at < FLASH_MS ? 1 : 0,
+        opacity: presence.flash ? 1 : 0,
       }}
     >
       <span

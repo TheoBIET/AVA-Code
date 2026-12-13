@@ -7,6 +7,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
 
 import { type DesignChanged, onCanvasState } from './events';
+import type { Canvas } from './types';
 
 /** How long a file, a screen or a session counts as being edited after a batch. */
 export const ACTIVITY_MS = 5000;
@@ -92,6 +93,30 @@ export function getTouched(file: string): Map<string, Presence> {
   const now = Date.now();
   const out = new Map<string, Presence>();
   for (const [id, p] of files.get(file)?.touched ?? []) if (now - p.at <= ACTIVITY_MS) out.set(id, p);
+  return out;
+}
+
+/** An agent's mark on a frame, and whether its outline still flashes. */
+export type FramePresence = Presence & { flash: boolean };
+
+/**
+ * Who touched each frame: the frames themselves, and the frames of the comments and proofs an agent touched (a reply,
+ * a resolve, a proof), so the outline shows where the agent works. The newest mark wins. `flash` is read now: a
+ * memoised frame re-renders when it turns false, so its outline fades after `FLASH_MS`.
+ */
+export function presenceOnFrames(touched: Map<string, Presence>, canvas: Canvas): Map<string, FramePresence> {
+  const frameOf = new Map<string, string>();
+  for (const page of canvas.pages) for (const f of page.frames) frameOf.set(f.id, f.id);
+  for (const c of canvas.comments) frameOf.set(c.id, c.frame);
+  for (const p of canvas.proofs) frameOf.set(p.id, p.frame);
+  const now = Date.now();
+  const out = new Map<string, FramePresence>();
+  for (const [id, presence] of touched) {
+    const frame = frameOf.get(id);
+    if (frame === undefined) continue;
+    const before = out.get(frame);
+    if (!before || presence.at >= before.at) out.set(frame, { ...presence, flash: now - presence.at < FLASH_MS });
+  }
   return out;
 }
 

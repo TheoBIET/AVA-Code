@@ -1,19 +1,14 @@
 //! The Design view's backend: the code canvas (its model, its file with the history, captures and assets).
 
-// Used by the canvas commands and the MCP tools of Tasks 3 and 4.
-#[allow(dead_code)]
 pub mod canvas;
 pub mod capture;
+pub mod edit;
+pub mod layout;
+pub mod mcp;
 pub mod media;
 pub mod open;
 pub mod proxy;
 pub mod server;
-// Used by the canvas commands and the MCP tools of Tasks 3 and 4.
-#[allow(dead_code)]
-pub mod edit;
-// Used by the canvas commands and the MCP tools of Tasks 3 and 4.
-#[allow(dead_code)]
-pub mod layout;
 
 use std::path::{Path, PathBuf};
 

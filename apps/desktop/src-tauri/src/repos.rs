@@ -120,8 +120,6 @@ pub(crate) fn focus(store: &Store, project_id: &str) -> Result<Focus> {
 }
 
 /// The project's main copy, whatever session is open: the focused repository, else the project's folder.
-/// Unused until the v2 canvas (design/) picks its root again.
-#[allow(dead_code)]
 pub(crate) fn main_root(store: &Store, project_id: &str) -> Result<PathBuf> {
     let (path, repo_focus, services) = store
         .read(|d| {

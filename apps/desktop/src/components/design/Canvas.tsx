@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import { api, type Task } from '@/lib/api';
 import { type CommandId, isTextField, useCommand } from '@/lib/commands';
-import { authorColor, useTouched } from '@/lib/design/activity';
+import { FLASH_MS, presenceOnFrames, useTouched } from '@/lib/design/activity';
 import { menuEntries } from '@/lib/design/canvasMenu';
 import {
   canvasColor,
@@ -79,7 +79,7 @@ import { CommentComposer } from './CommentComposer';
 import { CommentPins, pinScreen } from './CommentPins';
 import { CommentThread } from './CommentThread';
 import { EmptyCanvas } from './EmptyCanvas';
-import { FrameView } from './FrameView';
+import { FrameView, PresenceOutline } from './FrameView';
 import { Guides } from './Guides';
 import { ImageRefView } from './ImageRefView';
 import { Inspector } from './Inspector';
@@ -805,6 +805,7 @@ export function Canvas({
   const origin = frameOrigin(server);
   const picks = useMemo(() => new Set(Object.values(canvas.picks)), [canvas.picks]);
   const touched = useTouched(state.file);
+  const onFrames = useMemo(() => presenceOnFrames(touched, canvas), [touched, canvas]);
   // Items at the place a gesture shows them, until it is kept.
   const { boxes } = input.preview;
   const placed = <T extends Frame | Section | ImageRef>(item: T): T => {
@@ -1065,7 +1066,7 @@ export function Canvas({
               server={server}
               overlay={overlay}
               ink={ink}
-              touched={touched.get(f.id) ?? null}
+              touched={onFrames.get(f.id) ?? null}
               onRestart={onStart}
               onEscape={leaveInteract}
               onRetired={onRetired}
@@ -1102,20 +1103,8 @@ export function Canvas({
           {sections.map((s) => {
             const p = touched.get(s.id);
             if (!p) return null;
-            const r = rectToScreen(s, camera);
-            return (
-              <div
-                key={`t-${s.id}`}
-                className="absolute rounded-[3px]"
-                style={{
-                  left: r.x,
-                  top: r.y,
-                  width: r.width,
-                  height: r.height,
-                  outline: `2px solid ${authorColor(p.author)}`,
-                }}
-              />
-            );
+            const presence = { ...p, flash: Date.now() - p.at < FLASH_MS };
+            return <PresenceOutline key={`t-${s.id}`} rect={rectToScreen(s, camera)} presence={presence} />;
           })}
           {!interact && (
             <CommentPins

@@ -10,10 +10,10 @@ pub const ASSETS_DIR: &str = ".ava/design/assets";
 pub const VERSION: u32 = 1;
 
 const MAX_FRAMES: usize = 400;
-const MAX_NAME: usize = 120;
-const MAX_VARIANT: usize = 24;
-const MAX_BODY: usize = 10_000;
-const MAX_URL: usize = 2048;
+pub const MAX_NAME: usize = 120;
+pub const MAX_VARIANT: usize = 24;
+pub const MAX_BODY: usize = 10_000;
+pub const MAX_URL: usize = 2048;
 
 fn is_false(b: &bool) -> bool {
     !*b
