@@ -9,6 +9,7 @@ import {
   CoinsIcon,
   FlameIcon,
   FolderIcon,
+  KanbanIcon,
   GaugeIcon,
   ImageIcon,
   LightningIcon,
@@ -654,7 +655,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   inflight: {
     label: 'Projects in flight',
     description: 'Each project’s open work and its last two weeks.',
-    icon: FolderIcon,
+    icon: KanbanIcon,
     group: 'Home',
     w: 3,
     h: 2,

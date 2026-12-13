@@ -181,7 +181,7 @@ export function SimulatorPane({ visible }: { visible: boolean }) {
         </Select>
         {booted ? (
           <IconButton label="Shut down" disabled={busy} onClick={() => void act('shutdown')}>
-            <PowerIcon />
+            <PowerIcon variant="fill" />
           </IconButton>
         ) : (
           <IconButton label="Boot" disabled={busy || stillStarting} onClick={() => void act('boot')}>

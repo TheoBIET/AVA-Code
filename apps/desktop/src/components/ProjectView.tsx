@@ -1,5 +1,6 @@
 import {
   CaretRightIcon,
+  type IconProps,
   DotsThreeIcon,
   PencilSimpleIcon,
   PlusIcon,
@@ -739,7 +740,7 @@ export function ProjectView({
             ...(project.path ? [{ label: 'New session…', icon: PlusIcon, onSelect: sessionTools.newSession }] : []),
             {
               label: rail ? 'Hide sessions' : 'Show sessions',
-              icon: SidebarSimpleIcon,
+              icon: rail ? SidebarOpenIcon : SidebarSimpleIcon,
               shortcut: commandShortcut('toggleSessions'),
               onSelect: toggleRail,
             },
@@ -985,6 +986,11 @@ export function ProjectView({
       </ProjectSettings>
     </ActiveProject>
   );
+}
+
+/** The sidebar glyph with its panel filled in: a panel that shows, as Hide sessions says. */
+function SidebarOpenIcon(props: IconProps) {
+  return <SidebarSimpleIcon {...props} variant="duotone" />;
 }
 
 /** The explorer's toggle: the panel on its side (getnothing draws it on the left), tinted while open. */

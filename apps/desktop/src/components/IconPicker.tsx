@@ -21,7 +21,6 @@ import {
   UserIcon,
   VolleyballIcon,
 } from '@getnothing/icons';
-import { Icon } from '@getnothing/icons/dynamic';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   type ChangeEvent,
@@ -43,7 +42,7 @@ import { type IconMeta, loadIconMeta } from '@/lib/iconSet';
 import { keyLabel } from '@/lib/platform';
 import { logoColor } from '@/lib/techIcons';
 
-import { NamedIcon } from './NamedIcon';
+import { LoadedIcon, NamedIcon } from './NamedIcon';
 import { Skeleton } from './Skeleton';
 import { type TabOption, Tabs } from './Tabs';
 import { Button, IconButton } from './ui';
@@ -324,7 +323,7 @@ export function IconPicker({
           label: i.name.replaceAll('-', ' '),
           icon: { kind: 'symbol', value: i.name, color },
           render: (
-            <Icon
+            <LoadedIcon
               name={i.name}
               className="size-[18px]"
               style={{ color: color ?? undefined }}

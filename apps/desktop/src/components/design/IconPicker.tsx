@@ -1,9 +1,9 @@
-import { Icon } from '@getnothing/icons/dynamic';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { type IconMeta, loadIconMeta } from '@/lib/iconSet';
 
+import { LoadedIcon } from '../NamedIcon';
 import { Input } from '../ui';
 
 /** The most icons shown at once: a search narrows them down. */
@@ -116,7 +116,7 @@ export function IconPicker({
             className="grid place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
             onClick={() => onPick(name)}
           >
-            <Icon name={name} variant="regular" className="size-4" fallback={<span className="size-4" />} />
+            <LoadedIcon name={name} variant="regular" className="size-4" fallback={<span className="size-4" />} />
           </button>
         ))}
         {all.length > 0 && shown.length === 0 && (

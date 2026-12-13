@@ -292,7 +292,8 @@ export function Sidebar(props: Props) {
         />
         <div data-tauri-drag-region className="h-full flex-1" />
         <SideButton label={toggleLabel} onClick={props.onToggle} tip={tipProps}>
-          <SidebarSimpleIcon className="size-4" />
+          {/* The sidebar is open: its panel drawn filled in, as the explorer's toggle (the folded rail's is empty). */}
+          <SidebarSimpleIcon variant="duotone" className="size-4" />
         </SideButton>
       </div>
 
