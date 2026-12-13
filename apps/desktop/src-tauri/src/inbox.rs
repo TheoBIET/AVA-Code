@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::agents::AgentKind;
+use crate::asks::model::{Ask, AskStatus};
 use crate::bots::{LEAD, MessageKind, ORCHESTRATOR, YOU};
 use crate::events::{AgentEvent, Events};
 use crate::sessions::Session;
@@ -55,6 +56,8 @@ pub enum Kind {
     Delegation,
     /// An agent hit a usage limit (limits.rs): it can go on with another account or agent.
     LimitHit,
+    /// An agent asks the user to choose (asks/): a questionnaire or a design review, answered from the inbox.
+    Ask,
 }
 
 /// Who an item comes from: a member (its bot's face), a plain agent (its provider's logo), the lead or a person.
@@ -97,6 +100,9 @@ pub struct Item {
     pub account: Option<String>,
     /// Set on a snoozed item: when it comes back.
     pub snoozed_until: Option<u64>,
+    /// For an ask: the ask itself, as the card answers it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<Box<Ask>>,
 }
 
 /// What the user did about the items: kept in `ava.json`.
@@ -147,6 +153,7 @@ const SOURCES: &[Source] = &[
     ci_failures,
     delegations,
     limits,
+    asks,
 ];
 
 /// Every item the sources give, snoozed and dismissed ones included, newest first.
@@ -208,7 +215,7 @@ pub(crate) fn prune(state: &mut InboxState, live: &HashSet<String>, now: u64) {
 
 // ---- Sources -------------------------------------------------------------------------------------------------------
 
-fn inside_of(path: &str, folder: &str) -> bool {
+pub(crate) fn inside_of(path: &str, folder: &str) -> bool {
     path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }
 
@@ -313,6 +320,7 @@ fn item(kind: Kind, id: String, project: &Project, task: Option<&Task>, at: u64,
         delegation_id: None,
         account: None,
         snoozed_until: None,
+        ask: None,
     }
 }
 
@@ -343,7 +351,7 @@ fn newest_by_folder<'a>(ctx: &Context<'a>, window: u64) -> Vec<&'a AgentEvent> {
 }
 
 /// Claude Code's reminder after a minute idle: it waits, but asks nothing.
-fn idle_reminder(detail: Option<&str>) -> bool {
+pub(crate) fn idle_reminder(detail: Option<&str>) -> bool {
     detail.is_some_and(|d| d.to_ascii_lowercase().contains("waiting for your input"))
 }
 
@@ -738,9 +746,42 @@ fn delegations(ctx: &Context) -> Vec<Item> {
         .collect()
 }
 
+/// The asks agents put to the user, while they are open: answered, skipped or withdrawn, they leave.
+fn asks(ctx: &Context) -> Vec<Item> {
+    ctx.data
+        .asks
+        .iter()
+        .filter(|a| a.status == AskStatus::Open)
+        .filter_map(|a| {
+            let project = ctx.data.projects.iter().find(|p| p.id == a.project_id)?;
+            let session = project
+                .sessions
+                .iter()
+                .filter(|s| inside_of(&a.folder, &s.path))
+                .max_by_key(|s| s.path.len());
+            let member = a.member_id.as_deref();
+            // The task the agent named wins over its session's.
+            let task =
+                task_of(project, None, a.task_id.as_deref(), None).or_else(|| task_of(project, session, None, member));
+            let mut out = item(
+                Kind::Ask,
+                format!("ask:{}", a.id),
+                project,
+                task,
+                a.at,
+                crate::asks::model::summary(a),
+            );
+            out.who = who(ctx.data, project, member, a.agent);
+            out.folder = Some(a.folder.clone());
+            out.ask = Some(Box::new(a.clone()));
+            Some(out)
+        })
+        .collect()
+}
+
 // ---- Commands ------------------------------------------------------------------------------------------------------
 
-fn read(store: &Store, events: &Events) -> Inbox {
+pub(crate) fn read(store: &Store, events: &Events) -> Inbox {
     let list = events.list();
     let now = crate::projects::now();
     store.read(|data| {
@@ -798,9 +839,18 @@ pub fn inbox_wake(app: AppHandle, store: State<'_, Store>, events: State<'_, Eve
     change(&app, &store, &events, |state| state.snoozed.retain(|s| s.id != id))
 }
 
+/// Whether the item `id` may be dismissed: an ask may not, an agent waits on it (Skip tells it).
+fn may_dismiss(id: &str) -> Result<()> {
+    if id.starts_with("ask:") {
+        return Err("An agent waits on this ask: skip it instead.".into());
+    }
+    Ok(())
+}
+
 /// Done with an item: it leaves the inbox for good.
 #[tauri::command]
 pub fn inbox_dismiss(app: AppHandle, store: State<'_, Store>, events: State<'_, Events>, id: String) -> Result<Inbox> {
+    may_dismiss(&id)?;
     change(&app, &store, &events, |state| dismiss(state, &id))
 }
 
@@ -890,6 +940,7 @@ mod tests {
             task_id: None,
             to: None,
             account: None,
+            terminal: None,
         }
     }
 
@@ -1061,6 +1112,98 @@ mod tests {
         // Green again, or merged: gone.
         data.ci.pulls[0].state = crate::ci::CheckState::Passing;
         assert!(derived(&data, &[]).iter().all(|i| i.kind != Kind::CiFailed));
+    }
+
+    /// An open questionnaire of three questions, from Codex in p1's session folder.
+    fn data_with_an_ask() -> Data {
+        let questions: Vec<serde_json::Value> = (1..=3)
+            .map(|n| {
+                serde_json::json!({ "id": format!("q{n}"), "text": format!("Question {n}?"),
+                    "options": [{ "label": "Yes" }, { "label": "No" }] })
+            })
+            .collect();
+        serde_json::from_value(serde_json::json!({
+            "projects": [{
+                "id": "p1", "name": "Halden", "key": "HAL", "createdAt": 1, "path": "/dev/halden",
+                "sessions": [{ "id": "s1", "name": "x", "path": "/s/p1/x", "branch": "x", "base": "main",
+                               "createdAt": 1, "taskId": "t1" }],
+                "tasks": [
+                    { "id": "t1", "number": 1, "title": "Refunds", "status": "inProgress", "createdAt": 1 },
+                    { "id": "t2", "number": 2, "title": "Tax", "status": "inProgress", "createdAt": 1 }
+                ]
+            }],
+            "asks": [{
+                "id": "ask-1", "projectId": "p1", "folder": "/s/p1/x", "branch": "x", "agent": "codex",
+                "at": NOW - HOUR, "title": "Refund rules",
+                "body": { "kind": "questionnaire", "questions": questions },
+                "status": "open"
+            }]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_open_ask_is_an_item_until_it_is_answered() {
+        let mut data = data_with_an_ask();
+        let items = derived(&data, &[]);
+        let asks: Vec<&Item> = items.iter().filter(|i| i.kind == Kind::Ask).collect();
+        assert_eq!(asks.len(), 1);
+        let item = asks[0];
+        assert_eq!(item.id, "ask:ask-1");
+        assert_eq!(item.project_id, "p1");
+        assert_eq!(item.at, NOW - HOUR);
+        assert_eq!(item.summary, "3 questions");
+        assert_eq!(item.folder.as_deref(), Some("/s/p1/x"));
+        let who = item.who.as_ref().unwrap();
+        assert_eq!((who.name.as_str(), who.runtime), ("Codex", Some(AgentKind::Codex)));
+        assert_eq!(item.task_key.as_deref(), Some("HAL-1"), "its session's task");
+        assert_eq!(item.ask.as_deref(), Some(&data.asks[0]));
+        let json = serde_json::to_value(item).unwrap();
+        assert_eq!(json["kind"], "ask");
+        assert_eq!(json["ask"]["id"], "ask-1");
+        // Other kinds carry no ask.
+        let mut other = item.clone();
+        other.ask = None;
+        assert!(serde_json::to_value(&other).unwrap().get("ask").is_none());
+        // The task the agent named wins over its session's.
+        data.asks[0].task_id = Some("t2".into());
+        let named = derived(&data, &[]);
+        assert_eq!(
+            named.iter().find(|i| i.kind == Kind::Ask).unwrap().task_key.as_deref(),
+            Some("HAL-2")
+        );
+        // Answered: gone.
+        let reply = crate::asks::model::Reply::Questionnaire {
+            answers: vec![crate::asks::model::QuestionAnswer {
+                question: "q1".into(),
+                choices: vec!["Yes".into()],
+                other: None,
+            }],
+            note: None,
+        };
+        crate::asks::model::settle(&mut data.asks[0], reply, None, std::path::Path::new("/"), NOW).unwrap();
+        assert!(derived(&data, &[]).iter().all(|i| i.kind != Kind::Ask));
+        // An ask of a project that is gone shows nothing.
+        let mut orphan = data_with_an_ask();
+        orphan.projects.clear();
+        assert!(derived(&orphan, &[]).is_empty());
+    }
+
+    #[test]
+    fn dismissing_an_ask_is_refused() {
+        assert_eq!(
+            may_dismiss("ask:ask-1"),
+            Err("An agent waits on this ask: skip it instead.".into())
+        );
+        assert_eq!(may_dismiss("message:m1"), Ok(()));
+        assert_eq!(may_dismiss("question:1:2"), Ok(()));
+        // Snoozing an ask is fine: it comes back.
+        let data = data_with_an_ask();
+        let mut state = InboxState::default();
+        snooze(&mut state, "ask:ask-1", NOW + HOUR);
+        let inbox = arrange(derived(&data, &[]), &state, NOW);
+        assert_eq!(inbox.snoozed.len(), 1);
+        assert_eq!(inbox.snoozed[0].id, "ask:ask-1");
     }
 
     #[test]

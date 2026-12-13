@@ -75,6 +75,8 @@ export function useReview({
   const [composer, setComposer] = useState<Composer | null>(null);
   const [thread, setThread] = useState<string | null>(null);
   const [proof, setProof] = useState<string | null>(null);
+  // Comments sent whose capture or save is still on its way: not in the edit queue yet.
+  const [posting, setPosting] = useState(0);
   // The comment tool (or "Comment here") clicked in this frame: its next selected element gets the composer.
   const pendingComment = useRef<string | null>(null);
   const capture = useRef<Promise<string | null> | null>(null);
@@ -184,14 +186,19 @@ export function useReview({
       const c = composer;
       if (!c) return;
       setComposer(null);
-      const file = c.capture !== undefined ? c.capture : await (capture.current ?? Promise.resolve(null));
-      const id = newId();
-      const done = await queue.run('Comment', () => [
-        { op: 'addComment', comment: newComment(id, c.frameId, c.facts, file, body, Date.now()) },
-      ]);
-      if (done) setThread(id);
-      // Refused: its text is not lost.
-      else setComposer((now) => reopenRefused(now, { ...c, capture: file }, body, newId()));
+      setPosting((n) => n + 1);
+      try {
+        const file = c.capture !== undefined ? c.capture : await (capture.current ?? Promise.resolve(null));
+        const id = newId();
+        const done = await queue.run('Comment', () => [
+          { op: 'addComment', comment: newComment(id, c.frameId, c.facts, file, body, Date.now()) },
+        ]);
+        if (done) setThread(id);
+        // Refused: its text is not lost.
+        else setComposer((now) => reopenRefused(now, { ...c, capture: file }, body, newId()));
+      } finally {
+        setPosting((n) => n - 1);
+      }
     },
     [composer, newId, queue],
   );
@@ -343,6 +350,8 @@ export function useReview({
     composer,
     composerPoint,
     sendComment,
+    /** A comment is being written, or sent and not saved yet: a review sent now would leave it out. */
+    commenting: composer !== null || posting > 0,
     cancelComment: () => setComposer(null),
     thread,
     setThread,

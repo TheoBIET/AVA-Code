@@ -31,11 +31,19 @@ Skip it for a one-line copy or colour fix: make it, then prove it (step 8).
    `design_frame_remove` change it. Never write `.ava/design/canvas.json` by hand.
 4. **Check.** `design_capture` every frame you add or change, and look at it. Fix overflow, crowding, contrast and
    broken layouts before you say it is ready.
-5. **Ask the user to pick.** Tell them in chat which section is ready and to star the variant they want. (A review in
-   the inbox comes later.) Read `design_picks`; a `null` frame means no pick yet: wait, do not choose for them.
+5. **Ask for a review.** `ask_user` with `kind: "review"`, `review.sections` = the sections that are ready (ids or
+   names), `review.prompt` = what to compare and what you need from them, `task` = the board task. The answer gives the
+   pick per section (`frame: null` = none), the comments made during the review with their element and capture (and
+   the replies, for a comment of yours the user answered), and a note. On `pending`, do what its `next` says: from an
+   AVA terminal (`delivery: "terminal"`) end your turn and the answer is typed in when it comes; otherwise (a chat, a
+   run, outside AVA: `delivery: "ask_answer"`) call `ask_answer` with the ask's `id` later. On `skipped`, the user won't
+   review: follow its `note` if it has one, else pick the variant you recommend and say which and why in a comment on
+   the task. If the review no longer makes sense (the variants changed, the question is settled), withdraw it with
+   `ask_cancel` and a `reason`. Never pick for the user while a review is open; `design_picks` still reads the stars
+   between reviews.
 6. **Iterate on comments.** `design_comments` gives the open ones, each with its element (CSS path, component, text)
    and a capture. Change the variants, `design_capture` again, answer with `design_comment_reply` (what you changed),
-   then `design_comment_resolve`. Ask for a new pick when the variants changed a lot.
+   then `design_comment_resolve`. Ask for a new review when the variants changed a lot.
 7. **Build the pick.** Put the picked variant into the real page with the real data: same components, no variant
    routes left behind. If the user mixes variants ("card = D with A's header"), build the combination as a new variant
    on the canvas, capture it, and ask again. If the request is unambiguous, build the mix directly.
@@ -64,6 +72,7 @@ The frame's `url` is that path (`/ava/variants/checkout-a`). A variant may also 
 - 3 variants per surface, as real pages: never static images, never one lone option for a design question.
 - Real components and fake data, in the app's own tokens (see `DESIGN.md` and the theme when the project has them).
 - Re-capture after every change before calling a frame fine.
+- Ask the user to choose with `ask_user`, never in chat.
 - The user chooses with the star; you build what is picked. Answer every comment with `design_comment_reply`, and
   resolve it only once it is handled.
 - Never merge variants into main.

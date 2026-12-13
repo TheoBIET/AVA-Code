@@ -885,7 +885,8 @@ export type InboxKind =
   | 'mention'
   | 'ciFailed'
   | 'delegation'
-  | 'limitHit';
+  | 'limitHit'
+  | 'ask';
 
 /** Who an inbox item comes from: a member (its bot's face), a plain agent, the lead or a person. */
 export type InboxWho = {
@@ -894,6 +895,85 @@ export type InboxWho = {
   botId: string | null;
   runtime: AgentKind | null;
 };
+
+/** One option of an ask's question. */
+export type AskChoice = { label: string; description?: string; recommended?: boolean };
+
+export type AskQuestion = { id: string; header?: string; text: string; options: AskChoice[]; multiple?: boolean };
+
+/** What an agent asks: a questionnaire, or a review of design sections (the sections are on one page). */
+export type AskBody =
+  | { kind: 'questionnaire'; questions: AskQuestion[] }
+  | {
+      kind: 'review';
+      page: string;
+      sections: string[];
+      /** The sections' names when the ask was made, in the same order. */
+      sectionNames?: string[];
+      prompt?: string;
+    };
+
+export type AskStatus = 'open' | 'answered' | 'skipped' | 'cancelled';
+
+export type AskFrame = { id: string; name: string; url: string; variant?: string };
+
+/** What a settled ask holds: the answers, as the agent reads them. */
+export type AskAnswer =
+  | {
+      kind: 'questionnaire';
+      answers: { question: string; choices: string[]; other?: string }[];
+      note?: string;
+    }
+  | {
+      kind: 'review';
+      picks: { section: { id: string; name: string }; frame: AskFrame | null }[];
+      comments: {
+        id: string;
+        frame: { id: string; name: string };
+        anchor?: unknown;
+        body: string;
+        capture?: string;
+        /** An agent's comment the user replied to comes with its thread's replies. */
+        replies?: { author: string; body: string }[];
+      }[];
+      note?: string;
+    }
+  | { kind: 'skipped'; note?: string };
+
+/** A question an agent put to the user (`ask_user`): it waits in the inbox until answered, skipped or withdrawn. */
+export type Ask = {
+  id: string;
+  projectId: string;
+  /** The asker's copy of the project: a session's worktree or the main root. */
+  folder: string;
+  branch?: string;
+  memberId?: string;
+  agent?: AgentKind;
+  /** The terminal that asked: where a late answer is typed. */
+  terminal?: string;
+  taskId?: string;
+  at: number;
+  title: string;
+  context?: string;
+  body: AskBody;
+  status: AskStatus;
+  settledAt?: number;
+  answer?: AskAnswer;
+  /** The blocking call gave up or the client left; absent while a call still holds the ask. */
+  returnedAt?: number;
+  delivered?: { by: 'call' | 'tool' | 'terminal'; at: number };
+  /** Why the agent withdrew it, when it said. */
+  reason?: string;
+};
+
+/** What the user sends back: a review's picks are read from the canvas, its comments are the ids included. */
+export type AskReply =
+  | {
+      kind: 'questionnaire';
+      answers: { question: string; choices: string[]; other?: string }[];
+      note?: string;
+    }
+  | { kind: 'review'; comments: string[]; note?: string };
 
 /** Something across the projects that waits on the user: derived from the agents' events, tasks and messages. */
 export type InboxItem = {
@@ -919,6 +999,8 @@ export type InboxItem = {
   account?: string | null;
   /** On a snoozed item: when it comes back. */
   snoozedUntil: number | null;
+  /** An `ask` item: what the agent asks. */
+  ask?: Ask | null;
 };
 
 /** What waits now, newest first, and what is snoozed, soonest back first. */
@@ -2522,6 +2604,10 @@ export type Backend = CloudflareBackend & {
   inboxWake: (id: string) => Promise<Inbox>;
   /** Done with an item: it leaves the inbox for good. */
   inboxDismiss: (id: string) => Promise<Inbox>;
+  /** Answer an open ask: the agent gets it. */
+  askReply: (id: string, reply: AskReply) => Promise<Inbox>;
+  /** Decline an open ask, with a note if any: the agent decides itself. */
+  askSkip: (id: string, note: string | null) => Promise<Inbox>;
   /** The count on the Dock icon, and a macOS notification when a title is given. */
   inboxAlert: (count: number, title: string | null, body: string | null) => Promise<void>;
   /** The pull requests the CI loop watches, with their checks. */
@@ -3040,6 +3126,8 @@ const tauriBackend: Backend = {
   inboxSnooze: (id, until) => invoke('inbox_snooze', { id, until }),
   inboxWake: (id) => invoke('inbox_wake', { id }),
   inboxDismiss: (id) => invoke('inbox_dismiss', { id }),
+  askReply: (id, reply) => invoke('asks_reply', { id, reply }),
+  askSkip: (id, note) => invoke('asks_skip', { id, note }),
   inboxAlert: (count, title, body) => invoke('inbox_alert', { count, title, body }),
   ciStatus: () => invoke('ci_status'),
   ciRefresh: (url) => invoke('ci_refresh', { url }),

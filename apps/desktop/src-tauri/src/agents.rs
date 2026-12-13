@@ -672,6 +672,60 @@ fn capitalize(text: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Changes an agent's own config file (`.claude.json`, Codex's `config.toml`) in place: read right before it is
+/// written, so the race with a running agent that writes it too stays small; `change` gives the new text, or `None` when
+/// there is nothing to change. Written to a temporary file of its own beside it (`temporary_beside`), made with the
+/// file's permissions before a byte goes in (a token in it is never readable by others), then renamed over it (the
+/// target of a link). A missing file stays missing. Says whether it wrote.
+pub(crate) fn rewrite_config(path: &Path, change: impl FnOnce(&str) -> Option<String>) -> std::io::Result<bool> {
+    use std::io::Write;
+    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let Some(changed) = change(&text) else {
+        return Ok(false);
+    };
+    let permissions = fs::metadata(&path)?.permissions();
+    let temporary = temporary_beside(&path);
+    let written = create_like(&temporary, &permissions)
+        .and_then(|mut file| {
+            file.write_all(changed.as_bytes())?;
+            file.sync_all()
+        })
+        // The umask may have taken bits off at creation: the file's own permissions, exactly.
+        .and_then(|()| fs::set_permissions(&temporary, permissions))
+        .and_then(|()| fs::rename(&temporary, &path));
+    if let Err(e) = written {
+        let _ = fs::remove_file(&temporary);
+        return Err(e);
+    }
+    Ok(true)
+}
+
+/// A temporary name beside `path` that no other writer uses: `.<name>.<uuid>.ava`.
+fn temporary_beside(path: &Path) -> std::path::PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!(".{name}.{}.ava", Uuid::new_v4().simple()))
+}
+
+/// Creates `path`, new (never an existing file or a link), with `permissions` from the start: it is never more open
+/// than they are, even empty.
+fn create_like(path: &Path, permissions: &fs::Permissions) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(permissions.mode() & 0o777);
+    }
+    #[cfg(not(unix))]
+    let _ = permissions;
+    options.open(path)
+}
+
 pub fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
@@ -1107,6 +1161,124 @@ pub fn run(command: &mut Command, timeout: Duration) -> Option<Output> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rewrites_a_config_file_in_place() {
+        let dir = std::env::temp_dir().join(format!("ava-rewrite-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(".claude.json");
+        fs::write(&file, "before").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        assert!(rewrite_config(&file, |text| Some(format!("{text}, after"))).unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "before, after");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+                0o600,
+                "kept for the user alone"
+            );
+        }
+        // Nothing to change: not written.
+        assert!(!rewrite_config(&file, |_| None).unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "before, after");
+        // A missing file stays missing.
+        assert!(!rewrite_config(&dir.join("none.json"), |_| Some("x".into())).unwrap());
+        assert!(!dir.join("none.json").exists());
+        let names: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(names, [".claude.json"], "no temporary file left behind");
+        // A linked file (dotfiles) stays a link: its target changes.
+        #[cfg(unix)]
+        {
+            let target = dir.join("real.json");
+            fs::write(&target, "a").unwrap();
+            let link = dir.join("link.json");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(rewrite_config(&link, |_| Some("b".into())).unwrap());
+            assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+            assert_eq!(fs::read_to_string(&target).unwrap(), "b");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_config_rewrite_uses_a_temporary_name_of_its_own() {
+        let path = Path::new("/u/.codex/config.toml");
+        let (one, two) = (temporary_beside(path), temporary_beside(path));
+        assert_ne!(one, two, "two writers never share a temporary file");
+        for t in [&one, &two] {
+            assert_eq!(
+                t.parent(),
+                Some(Path::new("/u/.codex")),
+                "beside it, so the rename stays on its disk"
+            );
+            let name = t.file_name().unwrap().to_str().unwrap();
+            let id = name
+                .strip_prefix(".config.toml.")
+                .and_then(|rest| rest.strip_suffix(".ava"))
+                .unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(id.len(), 32, "{name}");
+            assert!(id.chars().all(|c| c.is_ascii_hexdigit()), "{name}");
+        }
+        // A writer's temporary file left behind (a crash) is not another's: the rewrite still goes through.
+        let dir = std::env::temp_dir().join(format!("ava-rewrite-tmp-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("config.toml");
+        fs::write(&file, "a = 1").unwrap();
+        fs::write(dir.join("config.toml.ava"), "old fixed name").unwrap();
+        assert!(rewrite_config(&file, |_| Some("a = 2".into())).unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "a = 2");
+        assert_eq!(
+            fs::read_to_string(dir.join("config.toml.ava")).unwrap(),
+            "old fixed name"
+        );
+        // `create_like` never opens what is already there.
+        let taken = dir.join(".taken");
+        fs::write(&taken, "x").unwrap();
+        assert!(create_like(&taken, &fs::metadata(&file).unwrap().permissions()).is_err());
+        assert_eq!(fs::read_to_string(&taken).unwrap(), "x");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_config_rewrites_temporary_file_is_private_before_it_holds_anything() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ava-rewrite-mode-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let temporary = dir.join(".claude.json.x.ava");
+        let private = fs::Permissions::from_mode(0o600);
+        let file = create_like(&temporary, &private).unwrap();
+        // Empty, and already the user's alone: nothing is ever written to a file others can read.
+        let meta = file.metadata().unwrap();
+        assert_eq!(meta.len(), 0);
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        drop(file);
+        // A file others may read keeps that, at most (the umask may take bits off; the rewrite sets them after).
+        let shared = dir.join(".shared.x.ava");
+        let mode = create_like(&shared, &fs::Permissions::from_mode(0o644))
+            .unwrap()
+            .metadata()
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode & !0o644, 0, "never more open than the original: {mode:o}");
+        // Through the rewrite: a 0600 file stays 0600, a 0644 one 0644.
+        for want in [0o600, 0o644] {
+            let target = dir.join(format!("c-{want:o}.json"));
+            fs::write(&target, "{}").unwrap();
+            fs::set_permissions(&target, fs::Permissions::from_mode(want)).unwrap();
+            assert!(rewrite_config(&target, |_| Some("{\"token\":\"t\"}".into())).unwrap());
+            assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, want);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn quotes_for_sh() {

@@ -9,31 +9,39 @@ import {
   ClockIcon,
   GaugeIcon,
   GitPullRequestIcon,
+  ListChecksIcon,
   StopCircleIcon,
   WarningOctagonIcon,
   XCircleIcon,
 } from '@getnothing/icons';
 import type { Editor } from '@tiptap/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Bot, type InboxItem, type InboxKind, type Project, api } from '@/lib/api';
+import { askBranch, deliveryNote, dropDraft } from '@/lib/asks';
+import { closeReview, openReview, reviewMoves, reviewWorkspace } from '@/lib/design/reviewAsk';
 import { openExternal } from '@/lib/externalLinks';
 import type { IconComponent } from '@/lib/icons';
 import {
-  DECIDE,
+  askIdOf,
+  decisionOf,
+  dismissAction,
   GROUPING_KEY,
   type Grouping,
   KIND_LABELS,
   type SnoozeChoice,
   backLabel,
   groupItems,
+  itemAfter,
   limitHitOf,
   nextStatus,
   reloadInbox,
+  rowSummary,
   setInbox,
   snoozeUntil,
   stepTo,
   useInbox,
+  whoName,
 } from '@/lib/inbox';
 import { fallbacksOf } from '@/lib/limits';
 import { notify } from '@/lib/notify';
@@ -43,6 +51,7 @@ import type { ProjectActions } from '@/lib/useProjects';
 import { useBots } from '@/lib/workforce';
 
 import { AgentMark, type AgentState } from './AgentMark';
+import { AskCard } from './AskCard';
 import { AvaRig } from './ava/AvaRig';
 import { fixCi } from './CiStatus';
 import { continueItems, continueOn } from './LimitHandover';
@@ -64,6 +73,7 @@ const KIND_ICONS: Record<InboxKind, IconComponent> = {
   ciFailed: XCircleIcon,
   delegation: ArrowsSplitIcon,
   limitHit: GaugeIcon,
+  ask: ListChecksIcon,
 };
 
 /** The colour of a kind's icon: coral for what holds an agent up, amber for what stopped, quiet for the rest. */
@@ -76,6 +86,7 @@ const KIND_TONE: Record<InboxKind, string> = {
   ciFailed: 'text-danger',
   delegation: 'text-warning',
   limitHit: 'text-warning',
+  ask: 'text-danger',
 };
 
 /** The state a mark shows for each kind. */
@@ -88,6 +99,7 @@ const MARK_STATE: Record<InboxKind, AgentState> = {
   ciFailed: 'stopped',
   delegation: 'waiting',
   limitHit: 'stopped',
+  ask: 'waiting',
 };
 
 type Props = {
@@ -96,8 +108,11 @@ type Props = {
   onOpen: (projectId: string, tab: ProjectTab) => void;
 };
 
-/** Where the composer of Redirect sends: the agent's terminal, its member's messages, or a comment on its task. */
-type Target = 'session' | 'member' | 'comment';
+/**
+ * Where the composer of Redirect sends: the agent's terminal, its member's messages, a comment on its task, or, for an
+ * ask, the ask itself (skipped with the re-brief as its note: where the agent waits for an answer, it reads that).
+ */
+type Target = 'session' | 'member' | 'comment' | 'ask';
 
 /**
  * Home › Inbox: everything that waits on the user across the projects, newest first, grouped by project or by kind.
@@ -134,13 +149,46 @@ export function InboxView({ projects, actions, onOpen }: Props) {
   };
 
   async function dismiss(item: InboxItem) {
-    // A chat's question is the UI's own: it leaves when the agent is answered.
-    if (item.id.startsWith('chat:')) return;
+    // A chat's question is the UI's own: it leaves when the agent is answered. An agent waits on an ask: it is skipped.
+    const action = dismissAction(item);
+    if (action === 'none') return;
     try {
-      setInbox(await api.inboxDismiss(item.id));
+      if (action === 'skip') {
+        // Skipped from the row: the draft written in its card or bar is dropped with it.
+        const askId = askIdOf(item);
+        setInbox(await api.askSkip(askId, null));
+        dropDraft(askId);
+      } else setInbox(await api.inboxDismiss(item.id));
     } catch (e) {
       notify.error('Couldn’t update the inbox', e);
     }
+  }
+
+  /**
+   * An ask's card was sent or skipped: its row leaves, the next one is selected and takes the focus (its card's first
+   * option when it opens one, else its Decide), so the keyboard goes on from there.
+   */
+  function afterAnswer(item: InboxItem) {
+    const next = itemAfter(flat, item.id);
+    setSelected(next);
+    if (!next) return;
+    // Two frames: the list without the row sent, then the next row's card.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const row = list.current?.querySelector(`[data-item="${CSS.escape(next)}"]`);
+        const target =
+          row?.querySelector<HTMLElement>('[data-ask-option]') ?? row?.querySelector<HTMLElement>('[data-decide]');
+        target?.focus();
+      }),
+    );
+  }
+
+  /** Decide on a questionnaire: its row opens into its card, the caret on its first option. */
+  function answer(item: InboxItem) {
+    setSelected(item.id);
+    requestAnimationFrame(() =>
+      list.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(item.id)}"] [data-ask-option]`)?.focus(),
+    );
   }
 
   async function snooze(item: InboxItem, until: number) {
@@ -237,7 +285,46 @@ export function InboxView({ projects, actions, onOpen }: Props) {
         break;
       case 'limitHit':
         await continueMenu(item);
+        return;
+      case 'ask':
+        // A questionnaire is answered in place; a review is answered in the Design view.
+        if (item.ask?.body.kind === 'questionnaire') answer(item);
+        else await openReviewOf(item);
     }
+  }
+
+  /** A review ask: the Design view of its folder (the agent's session, or the project's), on its sections. */
+  async function openReviewOf(item: InboxItem) {
+    const project = projectOf(item);
+    const ask = item.ask;
+    if (!project || ask?.body.kind !== 'review') return;
+    let sessions: { path: string; missing: boolean }[] = [];
+    try {
+      sessions = (await api.projectSessions(project.id)).sessions;
+    } catch {
+      // Not a repository: only the project's own folder can be reviewed.
+    }
+    const place = reviewWorkspace(ask.folder, project, sessions);
+    if (place === 'gone') {
+      const branch = askBranch(ask);
+      notify.error(
+        branch ? `The session ${branch} is gone` : 'The session is gone',
+        'Skip this review, or ask the agent for a new one.',
+      );
+      return;
+    }
+    // Its session, else the repository it was asked in (the focus may have moved since): the Design view shows it.
+    const moves = reviewMoves(project, place);
+    if (moves.repoFocus !== undefined && !(await actions.setRepoFocus(project.id, moves.repoFocus))) return;
+    if (moves.workspace !== undefined && !(await actions.setWorkspace(project.id, moves.workspace))) return;
+    onOpen(project.id, 'design');
+    openReview({
+      askId: ask.id,
+      projectId: project.id,
+      root: ask.folder,
+      page: ask.body.page,
+      sections: ask.body.sections,
+    });
   }
 
   /** The accounts and agents to go on with, in a menu under the item's Continue. */
@@ -290,6 +377,8 @@ export function InboxView({ projects, actions, onOpen }: Props) {
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (target?.closest('input, textarea, select, [contenteditable="true"], .xterm, [role="dialog"], [role="menu"]'))
         return;
+      // In an ask's card, Enter presses the focused option or button.
+      if (event.key === 'Enter' && target?.closest('[data-ask-card]')) return;
       const { flat: rows, at: index, current: item } = latest.current;
       const move = (step: number) => {
         const next = rows[stepTo(index, step, rows.length)];
@@ -390,7 +479,11 @@ export function InboxView({ projects, actions, onOpen }: Props) {
                     onDecide={() => void decide(item)}
                     onDefer={(el) => deferFrom(item, el)}
                     onRedirect={() => setRedirecting(item)}
-                  />
+                  >
+                    {item.id === selected && item.ask?.body.kind === 'questionnaire' && (
+                      <AskCard key={item.ask.id} ask={item.ask} who={whoName(item)} onDone={() => afterAnswer(item)} />
+                    )}
+                  </Row>
                 ))}
               </ul>
             </section>
@@ -446,7 +539,8 @@ export function InboxView({ projects, actions, onOpen }: Props) {
           onSent={() => {
             const item = redirecting;
             setRedirecting(null);
-            void dismiss(item);
+            // An ask was skipped with the re-brief already; the rest leave the inbox.
+            if (dismissAction(item) !== 'skip') void dismiss(item);
           }}
         />
       )}
@@ -509,6 +603,7 @@ function Row({
   onDecide,
   onDefer,
   onRedirect,
+  children,
 }: {
   item: InboxItem;
   project: Project | undefined;
@@ -520,9 +615,11 @@ function Row({
   onDecide: () => void;
   onDefer: (element: Element) => void;
   onRedirect: () => void;
+  /** What opens under the row: an ask's card. Its Send is then the view's primary action, not Decide. */
+  children?: ReactNode;
 }) {
   const Icon = KIND_ICONS[item.kind];
-  const decision = DECIDE[item.kind];
+  const decision = decisionOf(item);
   const chat = item.id.startsWith('chat:');
   const actions = selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100';
   return (
@@ -531,65 +628,73 @@ function Row({
       aria-current={selected ? 'true' : undefined}
       onClick={onSelect}
       onDoubleClick={onOpen}
-      className={`group relative flex min-h-[52px] cursor-default items-center gap-3 px-3.5 py-2 transition-colors duration-[120ms] ${
-        selected ? 'bg-active' : 'hover:bg-hover'
-      }`}
+      className="group flex cursor-default flex-col"
     >
-      {selected && <span aria-hidden className="absolute inset-y-2 left-0 w-0.5 rounded-r-full bg-accent" />}
-      <Lead item={item} bot={bot} />
-      <span className="flex min-w-0 flex-1 flex-col gap-px">
-        <Title item={item} />
-        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
-          <Icon title={KIND_LABELS[item.kind]} className={`size-3.5 shrink-0 ${KIND_TONE[item.kind]}`} />
-          {item.who && item.taskTitle && <span className="shrink-0 text-foreground">{item.who.name}</span>}
-          <span className="truncate">{item.summary}</span>
+      <div
+        className={`flex min-h-[52px] items-center gap-3 px-3.5 py-2 transition-colors duration-[120ms] ${
+          selected ? 'bg-active' : 'hover:bg-hover'
+        }`}
+      >
+        <Lead item={item} bot={bot} />
+        <span className="flex min-w-0 flex-1 flex-col gap-px">
+          <Title item={item} />
+          <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
+            <Icon title={KIND_LABELS[item.kind]} className={`size-3.5 shrink-0 ${KIND_TONE[item.kind]}`} />
+            {item.who && item.taskTitle && <span className="shrink-0 text-foreground">{item.who.name}</span>}
+            <span className="truncate">{rowSummary(item)}</span>
+          </span>
         </span>
-      </span>
-      {showProject && project && (
-        <span className="flex w-[8.5rem] shrink-0 items-center gap-1.5 text-xs text-muted">
-          <ProjectLogo project={project} className="size-3.5 text-[8px]" />
-          <span className="truncate">{project.name}</span>
+        {showProject && project && (
+          <span className="flex w-[8.5rem] shrink-0 items-center gap-1.5 text-xs text-muted">
+            <ProjectLogo project={project} className="size-3.5 text-[8px]" />
+            <span className="truncate">{project.name}</span>
+          </span>
+        )}
+        <span className="num w-8 shrink-0 text-right text-xs text-faint" title={new Date(item.at).toLocaleString()}>
+          {elapsedLabel(item.at)}
         </span>
-      )}
-      <span className="num w-8 shrink-0 text-right text-xs text-faint" title={new Date(item.at).toLocaleString()}>
-        {elapsedLabel(item.at)}
-      </span>
-      <span className={`flex shrink-0 items-center gap-1 transition-opacity duration-[120ms] ${actions}`}>
-        <Button
-          data-decide
-          variant={selected ? 'primary' : undefined}
-          className="h-6 w-[5.75rem] justify-center px-2 text-xs"
-          title={`${decision.detail} (D)`}
-          onClick={(e) => {
-            e.stopPropagation();
-            onDecide();
-          }}
-        >
-          <CheckIcon /> {decision.label}
-        </Button>
-        <Button
-          data-defer
-          className="h-6 px-2 text-xs"
-          disabled={chat}
-          title={chat ? 'A chat’s question waits for its answer' : 'Snooze: it comes back later (F)'}
-          onClick={(e) => {
-            e.stopPropagation();
-            onDefer(e.currentTarget);
-          }}
-        >
-          <ClockIcon /> Defer
-        </Button>
-        <Button
-          className="h-6 px-2 text-xs"
-          title="Re-brief the agent: a message to its session or a comment on its task (R)"
-          onClick={(e) => {
-            e.stopPropagation();
-            onRedirect();
-          }}
-        >
-          <ArrowElbowUpRightIcon /> Redirect
-        </Button>
-      </span>
+        <span className={`flex shrink-0 items-center gap-1 transition-opacity duration-[120ms] ${actions}`}>
+          <Button
+            data-decide
+            variant={selected && !children ? 'primary' : undefined}
+            className="h-6 w-[6.75rem] justify-center px-2 text-xs whitespace-nowrap"
+            title={`${decision.detail} (D)`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDecide();
+            }}
+          >
+            <CheckIcon /> {decision.label}
+          </Button>
+          <Button
+            data-defer
+            className="h-6 px-2 text-xs"
+            disabled={chat}
+            title={chat ? 'A chat’s question waits for its answer' : 'Snooze: it comes back later (F)'}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDefer(e.currentTarget);
+            }}
+          >
+            <ClockIcon /> Defer
+          </Button>
+          <Button
+            className="h-6 px-2 text-xs"
+            title={
+              item.kind === 'ask'
+                ? 'Skip the ask with a note the agent goes on with (R)'
+                : 'Re-brief the agent: a message to its session or a comment on its task (R)'
+            }
+            onClick={(e) => {
+              e.stopPropagation();
+              onRedirect();
+            }}
+          >
+            <ArrowElbowUpRightIcon /> Redirect
+          </Button>
+        </span>
+      </div>
+      {children}
     </li>
   );
 }
@@ -631,16 +736,21 @@ function RedirectDialog({
     return () => window.clearTimeout(timer);
   }, []);
   const who = item.who?.name ?? 'the agent';
-  const targets: { id: Target; label: string }[] = [
-    ...(item.folder && hasAgentIn(item.folder) ? [{ id: 'session' as const, label: 'Its session' }] : []),
-    ...(item.who?.memberId ? [{ id: 'member' as const, label: `A message to ${who}` }] : []),
-    ...(item.taskId ? [{ id: 'comment' as const, label: `A comment on ${item.taskKey ?? 'the task'}` }] : []),
-  ];
+  // An agent that waits on its ask reads the answer, not a message or a comment: an ask's re-brief is its answer.
+  const asked = item.kind === 'ask';
+  const targets: { id: Target; label: string }[] = asked
+    ? [{ id: 'ask', label: 'The answer to its ask' }]
+    : [
+        ...(item.folder && hasAgentIn(item.folder) ? [{ id: 'session' as const, label: 'Its session' }] : []),
+        ...(item.who?.memberId ? [{ id: 'member' as const, label: `A message to ${who}` }] : []),
+        ...(item.taskId ? [{ id: 'comment' as const, label: `A comment on ${item.taskKey ?? 'the task'}` }] : []),
+      ];
   const [target, setTarget] = useState<Target | null>(targets[0]?.id ?? null);
   const hint: Record<Target, string> = {
     session: `Typed at ${who}’s prompt in its terminal, then sent.`,
     member: `${who} reads it through the boards’ messages (get_messages).`,
     comment: 'Agents read the task’s comments through the boards MCP server.',
+    ask: `The ask is skipped with this as its note: ${who} reads it where it waits for the answer, and goes on with it.`,
   };
 
   async function send() {
@@ -648,6 +758,15 @@ function RedirectDialog({
     if (!body || !target || !project) return;
     setSending(true);
     try {
+      if (target === 'ask') {
+        const askId = askIdOf(item);
+        setInbox(await api.askSkip(askId, body));
+        dropDraft(askId);
+        closeReview(askId);
+        notify.success(`Sent to ${who}`, item.ask ? deliveryNote(item.ask, who) : undefined);
+        onSent();
+        return;
+      }
       if (target === 'session') {
         if (!item.folder || !sendToAgentIn(item.folder, body)) throw new Error(`${who} has no terminal open anymore.`);
       } else if (target === 'member' && item.who?.memberId) {

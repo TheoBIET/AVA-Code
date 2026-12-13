@@ -880,16 +880,7 @@ pub(crate) fn trust(claude_json: &Path, vault: &Path) {
 /// covers the folders inside it, such as the project's folder in the vault. Leaves the file alone when it is missing,
 /// unreadable or already says so; Claude Code writes the file too, so it is written only when something changes.
 fn trust_folder(claude_json: &Path, folder: &Path) {
-    let Ok(text) = fs::read_to_string(claude_json) else {
-        return;
-    };
-    let Some(json) = trusted(&text, &folder.display().to_string()) else {
-        return;
-    };
-    let temporary = claude_json.with_extension("json.ava");
-    if fs::write(&temporary, json).is_ok() && fs::rename(&temporary, claude_json).is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
+    let _ = crate::agents::rewrite_config(claude_json, |text| trusted(text, &folder.display().to_string()));
 }
 
 /// `.claude.json` with the folder trusted, `None` when it already is or the text is not a JSON object.

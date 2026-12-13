@@ -8,6 +8,9 @@ import {
   type AgentKind,
   type AiProvider,
   type AppRelease,
+  type Ask,
+  type AskAnswer,
+  type AskReply,
   type BoardAccess,
   type McpHit,
   type MoveReport,
@@ -75,11 +78,13 @@ import {
   type SessionGoal,
   type SessionSubagents,
 } from './api';
+import { questionnaireRefusal, skipNote } from './asks';
 import { defaultSpec, isScheduled, nextAfter, parseTemplate } from './automations';
 import { delegationStats } from './delegationItems';
 import { sampleHomeChats } from './demoHomeChat';
 import { BrowserCanvases, BrowserMedia, browserDesignEvents, demoServer, stoppedServer } from './design/browserCanvas';
-import type { DesignServerConfig, ServerStatus } from './design/types';
+import { reviewRefusal, sameFolder } from './design/reviewAsk';
+import type { Canvas, DesignServerConfig, ServerStatus } from './design/types';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { applyTextEdits } from './lspProtocol';
 import { queueRun } from './memberRuns';
@@ -430,6 +435,55 @@ function sampleFallbacks(agent: AgentKind, account: string | null): LimitFallbac
 // The inbox: Halden's items as the app would derive them, with what the user did about them, in memory.
 const inboxItems: InboxItem[] = sampleInbox();
 const inboxDismissed = new Set<string>();
+/** The sample asks the user settled, as the backend refuses a second answer or skip. */
+const asksSettled = new Map<string, 'answered' | 'skipped'>();
+
+/**
+ * Settles a sample ask once, with the backend's errors; it then leaves the inbox and does not come back. A reply is
+ * checked first, as `asks::model::settle` does (a questionnaire's answers, a review against its folder's canvas):
+ * nothing is kept when it is refused. A skip keeps its note, as the agent reads it.
+ */
+function settleAsk(id: string, as: 'answered' | 'skipped', reply: AskReply | null, note: string | null = null): Inbox {
+  const item = inboxItems.find((i) => i.ask?.id === id);
+  const ask = item?.ask;
+  if (!item || !ask) throw new Error(`The ask ${id} is gone: the agent may have withdrawn it.`);
+  const settled = asksSettled.get(id);
+  if (settled) throw new Error(`This ask was already ${settled}.`);
+  let answer: AskAnswer | undefined;
+  if (reply) {
+    const refusal = questionnaireRefusal(ask, reply) ?? reviewRefusalOf(ask, reply);
+    if (refusal) throw new Error(refusal);
+    if (reply.kind === 'questionnaire') answer = { kind: 'questionnaire', answers: reply.answers, note: reply.note };
+  } else {
+    const kept = skipNote(note);
+    answer = { kind: 'skipped', ...(kept ? { note: kept } : {}) };
+  }
+  item.ask = { ...ask, status: as, settledAt: Date.now(), ...(answer ? { answer } : {}) };
+  asksSettled.set(id, as);
+  inboxSnoozed.delete(`ask:${id}`);
+  inboxDismissed.add(`ask:${id}`);
+  return sampleInboxNow();
+}
+
+/**
+ * A review reply against the canvas of the ask's folder, with Rust's sentences (`reviewRefusal`). The folder is the
+ * project's, a top-level service's clone or a live session's; any other has a blank canvas, as a missing file reads in
+ * Rust: its sections are gone.
+ */
+function reviewRefusalOf(ask: Ask, reply: AskReply): string | null {
+  let canvas: Canvas | null = null;
+  if (ask.body.kind === 'review') {
+    const project = find(ask.projectId);
+    const known =
+      (project.path !== null && sameFolder(ask.folder, project.path)) ||
+      project.services.some((s) => s.parentId === null && s.folder && sameFolder(s.folder, ask.folder)) ||
+      sessionsOf(project).some((s) => !s.missing && sameFolder(s.path, ask.folder));
+    // The canvas as it is, without opening it: a folder the Design view never showed has its file as it started.
+    const unopened = ask.projectId === SAMPLE_DESIGN_PROJECT ? sampleCanvas() : null;
+    canvas = known ? (designCanvases.peek(ask.folder) ?? unopened) : null;
+  }
+  return reviewRefusal(ask, reply, canvas);
+}
 const inboxSnoozed = new Map<string, number>(
   inboxItems.flatMap((i) => (i.snoozedUntil ? [[i.id, i.snoozedUntil] as const] : [])),
 );
@@ -2549,10 +2603,13 @@ const sampleBackend: Backend = {
     return sampleInboxNow();
   },
   inboxDismiss: async (id) => {
+    if (id.startsWith('ask:')) throw new Error('An agent waits on this ask: skip it instead.');
     inboxSnoozed.delete(id);
     inboxDismissed.add(id);
     return sampleInboxNow();
   },
+  askReply: async (id, reply) => settleAsk(id, 'answered', reply),
+  askSkip: async (id, note) => settleAsk(id, 'skipped', null, note),
   inboxAlert: async () => {},
   ciStatus: async () => structuredClone(pulls),
   ciRefresh: async () => {},

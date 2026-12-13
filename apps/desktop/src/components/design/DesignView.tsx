@@ -1,11 +1,14 @@
 import { PenNibIcon } from '@getnothing/icons';
 import { useMemo } from 'react';
 
-import type { Project, Task } from '@/lib/api';
+import type { InboxItem, Project, Task } from '@/lib/api';
+import { sameFolder } from '@/lib/design/reviewAsk';
 import { useCanvas, useServer } from '@/lib/design/useCanvas';
+import { useInbox, whoName } from '@/lib/inbox';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { Canvas } from './Canvas';
+import type { ReviewAskView } from './ReviewBar';
 
 /** The view's message when there is no canvas to show. */
 function Notice({ title, detail }: { title: string; detail?: string }) {
@@ -46,6 +49,25 @@ export function DesignView({
         .sort((a, b) => (b.number ?? 0) - (a.number ?? 0) || b.createdAt - a.createdAt),
     [project.tasks],
   );
+  // The agents' open review asks of the copy shown, newest first: the inbox's, deferred ones too (they show when
+  // opened, the canvas offers only the others).
+  const projects = useMemo(() => [project], [project]);
+  const inbox = useInbox(projects);
+  const root = state?.root ?? null;
+  const reviewAsks = useMemo((): ReviewAskView[] => {
+    if (root === null) return [];
+    const bots = project.team?.bots ?? [];
+    const view = (item: InboxItem, snoozed: boolean): ReviewAskView[] => {
+      const ask = item.ask;
+      if (item.kind !== 'ask' || !ask || ask.status !== 'open' || ask.body.kind !== 'review') return [];
+      if (!sameFolder(ask.folder, root)) return [];
+      const bot = bots.find((b) => b.id === item.who?.botId) ?? null;
+      return [{ ask, who: whoName(item), agent: item.who?.runtime ?? ask.agent ?? null, bot, snoozed }];
+    };
+    return [...inbox.items.flatMap((i) => view(i, false)), ...inbox.snoozed.flatMap((i) => view(i, true))].sort(
+      (a, b) => b.ask.at - a.ask.at,
+    );
+  }, [inbox, root, project.team]);
   const taskKey = (task: Task) => (project.key && task.number ? `${project.key}-${task.number}` : task.title);
   let body;
   if (error) body = <Notice title="The design couldn’t be opened." detail={error} />;
@@ -77,6 +99,7 @@ export function DesignView({
           taskKey={taskKey}
           onTaskComment={(taskId, body) => void actions.addTaskComment(project.id, taskId, body)}
           onBrowse={onBrowse}
+          reviewAsks={reviewAsks}
         />
       </>
     );

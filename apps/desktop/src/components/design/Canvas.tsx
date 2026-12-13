@@ -43,6 +43,7 @@ import {
 import { pickLive } from '@/lib/design/liveFrames';
 import { planMounts } from '@/lib/design/mounts';
 import { attachProof, proofLabel } from '@/lib/design/proofs';
+import { closeReview, fitBelow, openReview, reviewBarPlace, useReviewAsk } from '@/lib/design/reviewAsk';
 import {
   alignChanges,
   distributeChanges,
@@ -88,6 +89,7 @@ import { ImageRefView } from './ImageRefView';
 import { Inspector } from './Inspector';
 import { LayersPanel } from './LayersPanel';
 import { ProofView } from './ProofView';
+import { ReviewBar, type ReviewAskView } from './ReviewBar';
 import { SectionView } from './SectionView';
 import { SelectionView } from './SelectionView';
 import { ServerBar } from './ServerBar';
@@ -111,6 +113,8 @@ const SETTLE_MS = 200;
 const LIVE_MAX = 6;
 /** A canvas narrower than this tightens its toolbar and its server bar. */
 const NARROW = 480;
+/** The room the toolbar takes at the canvas's foot, kept clear when a review fits its sections. */
+const TOOLBAR_ROOM = 56;
 /** How far outside the canvas a frame still draws its title row and notices, in pixels. */
 const CHROME_MARGIN = 200;
 
@@ -161,6 +165,8 @@ export type CanvasProps = {
   onTaskComment: (taskId: string, body: string) => void;
   /** Opens an address in the built-in browser. */
   onBrowse: ((url: string, title: string) => void) | null;
+  /** The agents' open review asks of this root, newest first: the focused one shows its bar, else a pill offers one. */
+  reviewAsks?: ReviewAskView[];
 };
 
 /**
@@ -189,6 +195,7 @@ export function Canvas({
   taskKey,
   onTaskComment,
   onBrowse,
+  reviewAsks = [],
 }: CanvasProps) {
   const { root, canvas } = state;
   const box = useRef<HTMLDivElement>(null);
@@ -448,6 +455,55 @@ export function Canvas({
     },
     [viewport, fitAll, page, selected, jump],
   );
+
+  // An agent's review asked here (`openReview`, from the inbox or the pill): its page, its sections selected, then
+  // fitted once the viewport is known. Each focus is taken once: the canvas is free to move after.
+  const focus = useReviewAsk(root);
+  const reviewing = focus ? (reviewAsks.find((r) => r.ask.id === focus.askId) ?? null) : null;
+  const [fitTo, setFitTo] = useState<{ page: string; ids: string[] } | null>(null);
+  const takenFocus = useRef<typeof focus>(null);
+  const showInFocus = useCallback((pageOf: string, ids: string[]) => {
+    setPageId(pageOf);
+    setSelection({ page: pageOf, ids });
+    setFitTo({ page: pageOf, ids });
+  }, []);
+  useEffect(() => {
+    if (!focus || takenFocus.current === focus || !canvas.pages.some((p) => p.id === focus.page)) return;
+    takenFocus.current = focus;
+    showInFocus(focus.page, focus.sections);
+  }, [focus, canvas.pages, showInFocus]);
+  useEffect(() => {
+    // A review's sections fit under its bar: while the inbox has not given the ask yet, the bar isn't there to measure.
+    if (!fitTo || viewport.width === 0 || page?.id !== fitTo.page || (focus && !reviewing)) return;
+    setFitTo(null);
+    const bounds = selectionBounds(page, fitTo.ids);
+    // In the room the review bar leaves below it, above the toolbar.
+    const bar = box.current?.querySelector<HTMLElement>('[data-review-bar]');
+    const top = bar ? bar.offsetTop + bar.offsetHeight : 0;
+    if (bounds) jump(fitBelow(bounds, viewport, top, TOOLBAR_ROOM));
+  }, [fitTo, page, viewport, jump, focus, reviewing]);
+  // The review bar sits top centre, under the server bar when the canvas is too narrow for both side by side. Read
+  // again whenever the server bar or the canvas changes size (the server starts, its address shows, the window narrows).
+  const [serverBar, setServerBar] = useState({ right: 0, bottom: 0 });
+  useLayoutEffect(() => {
+    const container = box.current;
+    if (!container) return;
+    const read = () => {
+      const bar = container.querySelector<HTMLElement>('[data-server-bar]');
+      const next = bar
+        ? { right: bar.offsetLeft + bar.offsetWidth, bottom: bar.offsetTop + bar.offsetHeight }
+        : { right: 0, bottom: 0 };
+      setServerBar((now) => (now.right === next.right && now.bottom === next.bottom ? now : next));
+    };
+    read();
+    const observer = new ResizeObserver(read);
+    observer.observe(container);
+    const bar = container.querySelector('[data-server-bar]');
+    if (bar) observer.observe(bar);
+    return () => observer.disconnect();
+  }, []);
+  const barPlace = reviewBarPlace(viewport.width, serverBar);
+  const offered = reviewing ? null : reviewAsks.find((r) => !r.snoozed && r.ask.body.kind === 'review');
 
   // The I tool: a file of the Mac is picked and kept at once, then a click places it.
   const picking = useRef(false);
@@ -1357,6 +1413,61 @@ export function Canvas({
             onFramePreset={setFramePreset}
             compact={viewport.width > 0 && viewport.width < NARROW}
           />
+          {reviewing && (
+            <ReviewBar
+              key={reviewing.ask.id}
+              ask={reviewing.ask}
+              who={reviewing.who}
+              agent={reviewing.agent}
+              bot={reviewing.bot}
+              canvas={canvas}
+              top={barPlace.top}
+              compact={barPlace.compact}
+              commenting={review.commenting}
+              flush={async () => {
+                await queue.after(async () => null);
+                return (queue.state() ?? stateRef.current).canvas;
+              }}
+              onFitSection={(id) => focus && showInFocus(focus.page, [id])}
+              onOpenComment={(id) => {
+                const c = canvas.comments.find((x) => x.id === id);
+                const holder = c && canvas.pages.find((p) => p.frames.some((f) => f.id === c.frame));
+                if (!c || !holder) return;
+                showInFocus(holder.id, [c.frame]);
+                review.setThread(id);
+              }}
+              onClose={() => {
+                closeReview(reviewing.ask.id);
+                box.current?.focus({ preventScroll: true });
+              }}
+            />
+          )}
+          {offered && offered.ask.body.kind === 'review' && (
+            <button
+              type="button"
+              title={`${offered.who} asks for a review: open it`}
+              className="glass absolute left-1/2 z-20 flex h-7 max-w-[min(420px,calc(100%-16px))] -translate-x-1/2 press animate-lift cursor-default items-center gap-2 rounded-full pr-3 pl-2.5 text-[12px] whitespace-nowrap glass-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              style={{ top: reviewBarPlace(viewport.width, serverBar, 420).top }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                const body = offered.ask.body;
+                if (body.kind !== 'review') return;
+                openReview({
+                  askId: offered.ask.id,
+                  projectId: offered.ask.projectId,
+                  root,
+                  page: body.page,
+                  sections: body.sections,
+                });
+              }}
+            >
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
+              <span className="min-w-0 truncate">
+                <span className="font-medium">Review asked</span>
+                <span className="text-muted"> · {offered.ask.title}</span>
+              </span>
+            </button>
+          )}
           {shownProof && (
             <ProofView
               key={shownProof.id}

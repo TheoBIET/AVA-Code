@@ -1,19 +1,29 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, test } from 'vitest';
 
-import type { InboxItem } from './api';
+import type { Ask, InboxItem } from './api';
 import {
   arrivals,
+  askIdOf,
   backLabel,
   chatQuestions,
+  decisionOf,
+  DECIDE,
+  dismissAction,
+  KINDS,
+  KIND_LABELS,
   groupItems,
   headline,
   mergeItems,
   nextStatus,
   notificationOf,
+  itemAfter,
   projectOfFolder,
+  rowSummary,
   snoozeUntil,
   stepTo,
+  summaryOf,
 } from './inboxItems';
+import { sampleAsks } from './sampleData';
 
 function item(id: string, fields: Partial<InboxItem> = {}): InboxItem {
   return {
@@ -167,5 +177,95 @@ describe('chat questions', () => {
     expect(first).toHaveLength(1);
     expect(first[0]).toMatchObject({ id: 'chat:/dev/halden-store', projectId: 'store', at: 1000 });
     expect(chatQuestions(states, projects, () => [], 5000)[0]?.at).toBe(1000);
+  });
+});
+
+describe('asks in the inbox', () => {
+  const sample = (id: string): Ask => {
+    const ask = sampleAsks().find((a) => a.id === id);
+    if (!ask) throw new Error(`no sample ask ${id}`);
+    return ask;
+  };
+  const refunds = sample('ask-refunds');
+  const review = sample('ask-checkout');
+  const asked = (ask: Ask) =>
+    item(`ask:${ask.id}`, {
+      kind: 'ask',
+      ask,
+      who: {
+        name: ask.agent === 'codex' ? 'Codex' : 'Claude Code',
+        memberId: null,
+        botId: null,
+        runtime: ask.agent ?? null,
+      },
+    });
+
+  it('asks come first and a review decides by opening it', () => {
+    expect(KINDS[0]).toBe('ask');
+    expect(KIND_LABELS.ask).toBe('Asks');
+    expect(DECIDE.ask).toEqual({ label: 'Answer', detail: 'Answer the agent’s questions' });
+    expect(decisionOf(asked(review)).label).toBe('Open review');
+    expect(decisionOf(asked(review)).detail).toBe('Review the sections in the Design view');
+    expect(decisionOf(asked(refunds)).label).toBe('Answer');
+    expect(decisionOf(item('q', { kind: 'question' }))).toEqual(DECIDE.question);
+    expect(headline(asked(refunds))).toBe('Codex asks: Partial refunds: three calls before I write the migration');
+  });
+
+  it('groups asks first when grouped by kind', () => {
+    const groups = groupItems([item('q', { kind: 'question' }), asked(refunds)], 'kind', []);
+    expect(groups.map((g) => g.kind)).toEqual(['ask', 'question']);
+  });
+
+  const questionnaireItem = asked(refunds);
+  const mentionItem = item('message:m1', { kind: 'mention' });
+  const chatItem = item('chat:/dev/halden-store', { kind: 'question' });
+
+  test('an ask item dismisses as a skip', () => {
+    expect(dismissAction(questionnaireItem)).toBe('skip');
+    expect(dismissAction(asked(review))).toBe('skip');
+    expect(dismissAction(mentionItem)).toBe('dismiss');
+    expect(dismissAction(item('review:t1', { kind: 'review' }))).toBe('dismiss');
+    expect(dismissAction(chatItem)).toBe('none');
+  });
+
+  test('askIdOf: the ask an item is about, by its ask or by its id', () => {
+    expect(askIdOf(questionnaireItem)).toBe(questionnaireItem.ask?.id);
+    expect(askIdOf(item('ask:ask-gone', { kind: 'ask' }))).toBe('ask-gone');
+  });
+
+  it('an ask reads by its own summary, the others by the backend’s', () => {
+    const plain = { ...asked(review), summary: 'Review of 1 section' };
+    expect(summaryOf(plain)).toBe('Review · Checkout · 3 variants');
+    expect(summaryOf({ ...questionnaireItem, summary: 'something else' })).toBe('3 questions');
+    expect(summaryOf(item('x', { kind: 'mention', summary: 'Jules mentioned you' }))).toBe('Jules mentioned you');
+    expect(summaryOf(item('x', { kind: 'ask', summary: 'An ask', ask: null }))).toBe('An ask');
+  });
+
+  it('an ask’s row names the ask, so two asks on one task read apart', () => {
+    expect(rowSummary(questionnaireItem)).toBe(
+      'Partial refunds: three calls before I write the migration · 3 questions',
+    );
+    const titled = { ...review, title: 'Which checkout?' };
+    expect(rowSummary(asked(titled))).toBe('Which checkout? · Review · Checkout · 3 variants');
+    // A review titled as by default ("Review <sections>") says its sections once.
+    const plain = { ...review, title: 'Review Checkout · 3 variants' };
+    expect(rowSummary(asked(plain))).toBe('Review · Checkout · 3 variants');
+    expect(rowSummary(item('x', { kind: 'mention', summary: 'Jules mentioned you' }))).toBe('Jules mentioned you');
+  });
+
+  it('a notification for an ask says its own summary', () => {
+    const plain = { ...asked(review), summary: 'Review of 1 section', projectId: 'store' };
+    expect(notificationOf([plain], projects)?.body).toBe('Review · Checkout · 3 variants\nHalden Store');
+  });
+});
+
+describe('itemAfter', () => {
+  const rows = [item('a'), item('b'), item('c')];
+  test('the row after the one sent, else the one before, else none', () => {
+    expect(itemAfter(rows, 'a')).toBe('b');
+    expect(itemAfter(rows, 'c')).toBe('b');
+    expect(itemAfter([item('a')], 'a')).toBeNull();
+    expect(itemAfter(rows, 'gone')).toBe('a');
+    expect(itemAfter([], 'gone')).toBeNull();
   });
 });

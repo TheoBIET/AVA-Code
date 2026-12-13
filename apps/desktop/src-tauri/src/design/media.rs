@@ -132,7 +132,7 @@ pub fn asset_from_path(root: &Path, source: &Path, home: &Path) -> Result<String
     save_asset(root, &bytes, &name)
 }
 
-fn mime(ext: &str) -> Option<&'static str> {
+pub(crate) fn mime(ext: &str) -> Option<&'static str> {
     Some(match ext {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",

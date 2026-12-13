@@ -1,6 +1,7 @@
 import { AGENT_NAMES } from '@ava/ui/types.ts';
 
 import type { InboxItem, InboxKind, Project, TaskStatus } from './api';
+import { askSummary } from './asks';
 import { type LimitHit, resetsOf } from './limitState';
 import type { SessionState } from './sessionActivity';
 
@@ -11,6 +12,7 @@ import type { SessionState } from './sessionActivity';
 
 /** The kinds in the order the inbox groups them: what blocks an agent first. */
 export const KINDS: InboxKind[] = [
+  'ask',
   'question',
   'blocker',
   'delegation',
@@ -30,6 +32,7 @@ export const KIND_LABELS: Record<InboxKind, string> = {
   ciFailed: 'CI failed',
   delegation: 'Delegations',
   limitHit: 'Usage limits',
+  ask: 'Asks',
 };
 
 export type Grouping = 'project' | 'kind';
@@ -129,6 +132,46 @@ export function whoName(item: InboxItem): string {
   return item.who?.name ?? 'An agent';
 }
 
+/** What an item needs, in one line: an ask says it itself (the backend's line names no review sections). */
+export function summaryOf(item: InboxItem): string {
+  return item.kind === 'ask' && item.ask ? askSummary(item.ask) : item.summary;
+}
+
+/**
+ * An item's line under its title in the inbox. An ask names itself (its title) before what it asks, so two asks on one
+ * task read apart; a review titled as by default ("Review <sections>") says its sections once.
+ */
+export function rowSummary(item: InboxItem): string {
+  const ask = item.kind === 'ask' ? item.ask : null;
+  if (!ask) return summaryOf(item);
+  const summary = askSummary(ask);
+  const title = ask.title.trim();
+  const plain = ask.body.kind === 'review' && title === `Review ${(ask.body.sectionNames ?? []).join(' · ')}`;
+  return title && !plain ? `${title} · ${summary}` : summary;
+}
+
+/** The row to go on with once `id` leaves the list (sent, skipped): the one after it, else the one before. */
+export function itemAfter(items: Pick<InboxItem, 'id'>[], id: string): string | null {
+  const at = items.findIndex((i) => i.id === id);
+  if (at === -1) return items[0]?.id ?? null;
+  return items[at + 1]?.id ?? items[at - 1]?.id ?? null;
+}
+
+/**
+ * What dismissing an item does: an ask is skipped (an agent waits on it, the backend refuses to drop it), a chat's
+ * question waits for its answer, the rest leave the inbox.
+ */
+export function dismissAction(item: InboxItem): 'skip' | 'dismiss' | 'none' {
+  if (item.kind === 'ask') return 'skip';
+  if (item.id.startsWith('chat:')) return 'none';
+  return 'dismiss';
+}
+
+/** The ask an `ask` item is about: its own, or the one its id names when the item came without it. */
+export function askIdOf(item: InboxItem): string {
+  return item.ask?.id ?? item.id.replace(/^ask:/, '');
+}
+
 /** The item as a line that stands alone: a notification's title. */
 export function headline(item: InboxItem): string {
   const who = whoName(item);
@@ -149,6 +192,8 @@ export function headline(item: InboxItem): string {
       return `${who} waits for you`;
     case 'limitHit':
       return `${who} hit its usage limit`;
+    case 'ask':
+      return `${who} asks: ${item.ask?.title ?? item.summary}`;
   }
 }
 
@@ -162,7 +207,7 @@ export function notificationOf(
   if (fresh.length === 1) {
     const project = projects.find((p) => p.id === first.projectId)?.name;
     const task = first.taskKey ?? first.taskTitle;
-    return { title: headline(first), body: [first.summary, [project, task].filter(Boolean).join(' · ')].join('\n') };
+    return { title: headline(first), body: [summaryOf(first), [project, task].filter(Boolean).join(' · ')].join('\n') };
   }
   return { title: `${fresh.length} things need you`, body: fresh.map(headline).join('\n') };
 }
@@ -180,7 +225,16 @@ export const DECIDE: Record<InboxKind, { label: string; detail: string }> = {
   ciFailed: { label: 'Fix it', detail: 'Send the failing log to the agent: its terminal, else a headless run' },
   delegation: { label: 'Go on', detail: 'Let the delegation go on past its cap, or accept its work as it is' },
   limitHit: { label: 'Continue', detail: 'Hand the work over to another account or agent, in the same folder' },
+  ask: { label: 'Answer', detail: 'Answer the agent’s questions' },
 };
+
+/** What Decide does for an item: an ask that is a review opens the review, the others follow their kind. */
+export function decisionOf(item: InboxItem): { label: string; detail: string } {
+  if (item.kind === 'ask' && item.ask?.body.kind === 'review') {
+    return { label: 'Open review', detail: 'Review the sections in the Design view' };
+  }
+  return DECIDE[item.kind];
+}
 
 /** A usage-limit item as the handover reads it (`lib/limits.ts`). */
 export function limitHitOf(item: InboxItem): LimitHit | null {

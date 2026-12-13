@@ -410,29 +410,7 @@ impl Target {
     /// agent of another project unless the user linked them, nor an agent from outside AVA when the user said so).
     /// Every write checks it before touching a file; reads stay open, as the boards' do.
     fn writable(&self, ctx: &Ctx) -> Result<()> {
-        let caller = ctx.caller;
-        ctx.store.read(|d| {
-            crate::board::check_member(d, caller)?;
-            if crate::board::may_write(d, caller, &self.project) {
-                return Ok(());
-            }
-            if caller.lead() {
-                return Err(
-                    "The lead may not change designs: the user turned it off in AVA, Settings, Integrations.".into(),
-                );
-            }
-            let name_of = |id: &str| d.projects.iter().find(|p| p.id == id).map(|p| p.name.clone());
-            let target = name_of(&self.project).unwrap_or_else(|| self.project.clone());
-            Err(match caller.project.as_deref().and_then(name_of) {
-                Some(from) => format!(
-                    "You work in {from}: you may change its designs, not {target}'s. The user links projects in AVA, \
-                     Settings, Integrations."
-                ),
-                None => format!(
-                    "Only agents launched from a project in AVA may change designs; {target}'s are read-only here."
-                ),
-            })
-        })
+        ctx.store.read(|d| may_change(d, ctx.caller, &self.project, "designs"))
     }
 
     /// Applies one batch in the caller's name, labelled "<author> <what>" in the history, if it may write.
@@ -442,6 +420,29 @@ impl Target {
         ctx.canvases
             .apply(ctx.app, &self.root, &author, &format!("{author} {what}"), changes)
     }
+}
+
+/// Whether the caller may change the project's `what` (its designs, its asks): the boards' rules, a refusal that says
+/// why and how to fix it otherwise.
+pub(crate) fn may_change(d: &crate::store::Data, caller: &Caller, project: &str, what: &str) -> Result<()> {
+    crate::board::check_member(d, caller)?;
+    if crate::board::may_write(d, caller, project) {
+        return Ok(());
+    }
+    if caller.lead() {
+        return Err(format!(
+            "The lead may not change {what}: the user turned it off in AVA, Settings, Integrations."
+        ));
+    }
+    let name_of = |id: &str| d.projects.iter().find(|p| p.id == id).map(|p| p.name.clone());
+    let target = name_of(project).unwrap_or_else(|| project.to_owned());
+    Err(match caller.project.as_deref().and_then(name_of) {
+        Some(from) => format!(
+            "You work in {from}: you may change its {what}, not {target}'s. The user links projects in AVA, Settings, \
+             Integrations."
+        ),
+        None => format!("Only agents launched from a project in AVA may change {what}; {target}'s are read-only here."),
+    })
 }
 
 /// Who a batch is from, as the history and the live presence show it: the team member's name, else the agent AVA
@@ -1140,7 +1141,7 @@ fn proof(a: &Args, target: &Target, ctx: &Ctx) -> Result<Vec<Value>> {
     target.writable(ctx)?;
     let canvas = target.canvas(ctx)?;
     let task = match a.given("task") {
-        Some(given) => Some(task_of(ctx, &target.project, given)?),
+        Some(given) => Some(task_of(ctx.store, &target.project, given)?),
         None => None,
     };
     let (proof, change, before_png, after_png) = match a.given("proof") {
@@ -1297,8 +1298,8 @@ fn proof(a: &Args, target: &Target, ctx: &Ctx) -> Result<Vec<Value>> {
 }
 
 /// The task an agent named (id, key or number) on the project's board.
-fn task_of(ctx: &Ctx, project: &str, given: &str) -> Result<String> {
-    ctx.store
+pub(crate) fn task_of(store: &Store, project: &str, given: &str) -> Result<String> {
+    store
         .read(|d| {
             let p = d.projects.iter().find(|p| p.id == project)?;
             crate::tasks::task_id(p, given)
@@ -1380,6 +1381,15 @@ fn image(bytes: &[u8], mime: &str, path: &str) -> Value {
         "data": base64::engine::general_purpose::STANDARD.encode(bytes),
         "mimeType": mime,
     })
+}
+
+/// The image file at `path` as a content block (a sentence naming it when the model cannot take it); `None` when it is
+/// not an image or cannot be read.
+pub(crate) fn image_block(path: &Path) -> Option<Value> {
+    let ext = path.extension()?.to_str()?.to_lowercase();
+    let mime = media::mime(&ext)?;
+    let bytes = std::fs::read(path).ok()?;
+    Some(image(&bytes, mime, &path.to_string_lossy()))
 }
 
 /// How an agent designs with the canvas, told where it starts (`design_frame_add`, `design_frames`).
@@ -1611,7 +1621,7 @@ pub fn tools() -> Vec<Value> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::design::canvas::{CANVAS_FILE, Canvas, Comment};
     use crate::design::edit::Change;
@@ -1628,7 +1638,7 @@ mod tests {
 
     /// A store with one project `p1` ("Halden", key HAL) whose folder is `main`, a session on `feat/x` in `worktree`,
     /// and a task `t1`.
-    fn setup(name: &str) -> (Store, PathBuf, PathBuf) {
+    pub(crate) fn setup(name: &str) -> (Store, PathBuf, PathBuf) {
         let dir = scratch(name);
         let main = dir.join("main");
         let worktree = dir.join("feat-x");
@@ -1692,12 +1702,27 @@ mod tests {
     }
 
     /// The first bytes of a PNG `w` by `h` pixels: enough for its size to be read.
-    fn png_header(w: u32, h: u32) -> Vec<u8> {
+    pub(crate) fn png_header(w: u32, h: u32) -> Vec<u8> {
         let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
         bytes.extend_from_slice(&w.to_be_bytes());
         bytes.extend_from_slice(&h.to_be_bytes());
         bytes.extend_from_slice(&[8, 6, 0, 0, 0]);
         bytes
+    }
+
+    #[test]
+    fn an_image_file_becomes_a_block() {
+        let dir = scratch("image-block");
+        let png = dir.join("a.PNG");
+        std::fs::write(&png, png_header(120, 48)).unwrap();
+        let block = image_block(&png).unwrap();
+        assert_eq!(
+            (block["type"].as_str(), block["mimeType"].as_str()),
+            (Some("image"), Some("image/png"))
+        );
+        std::fs::write(dir.join("notes.txt"), "secret").unwrap();
+        assert_eq!(image_block(&dir.join("notes.txt")), None, "only images");
+        assert_eq!(image_block(&dir.join("missing.png")), None);
     }
 
     #[test]

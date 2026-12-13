@@ -85,6 +85,16 @@ describe('BrowserCanvases', () => {
   });
 });
 
+test('peek reads an open canvas and opens nothing', () => {
+  const seeded = new Set<string>();
+  const canvases = new BrowserCanvases({ seed: (root) => (seeded.has(root) ? sampleCanvas() : null), newId: ids() });
+  expect(canvases.peek('/r')).toBeNull();
+  // Not opened by the peek: seeded later, it starts from its seed.
+  seeded.add('/r');
+  expect(canvases.open('/r').exists).toBe(true);
+  expect(canvases.peek('/r')?.pages.length).toBe(sampleCanvas().pages.length);
+});
+
 describe('the sample canvas', () => {
   test('the sample canvas validates its picks and twins', () => {
     const canvas = sampleCanvas();

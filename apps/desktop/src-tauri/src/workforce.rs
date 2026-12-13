@@ -1337,6 +1337,7 @@ mod tests {
             member: Some(id.into()),
             agent: None,
             branch: None,
+            ..Default::default()
         }
     }
 
@@ -1459,6 +1460,7 @@ mod tests {
             member: Some(LEAD.into()),
             agent: None,
             branch: None,
+            ..Default::default()
         };
         assert!(claim_in(&mut d, &lead, 0, &t1, "Lead").is_err());
         // A disabled holder frees the task.
@@ -1487,6 +1489,7 @@ mod tests {
             member: Some(LEAD.into()),
             agent: None,
             branch: None,
+            ..Default::default()
         };
         assert!(may_organise(&d, &lead, Some("b")).is_ok());
         assert!(may_organise(&d, &lead, None).is_ok());

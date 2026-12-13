@@ -4,6 +4,45 @@
 
 ### Latest (December 2026)
 
+- Design v2, phase 2: the inbox asks (2026-12-13; branch `task/design-asks`, built, not yet tried in the real app).
+  Agents ask the user through `ask_user` (kind `questionnaire` or `review`), `ask_answer` and `ask_cancel` on the boards'
+  server (`asks/{model,wait,mcp,deliver,mod}.rs`). The ask waits (600 s by default, 3600 at most); AVA writes one-hour
+  client timeouts into `~/.claude.json` and Codex's `config.toml`. Past the wait the answer is `pending`, and the late
+  answer is typed as a sanitised bracketed paste into the asking terminal only (`AVA_TERMINAL_ID`, `X-Ava-Terminal`),
+  on that terminal's own idle event and only if nothing was typed since. Inbox kind `ask` (`AskCard`,
+  `lib/asks.ts`); a review opens the Design canvas with a `ReviewBar` (`lib/design/reviewAsk.ts`); `skills/ava-design`
+  step 5 asks for reviews. Demo asks are in `sampleData.ts`.
+  Polish pass (impeccable, against `DESIGN.md`): "Other…" opens on demand per question; single-choice options carry a
+  radio mark so the pick reads without colour; the selected inbox row lost its iris side bar (the tint marks it); a
+  draft (answers, notes, a review's note) lives in `lib/asks.ts` and is dropped on a row skip or Redirect too; a failed
+  Send reloads the inbox; the review bar keeps "More" on the prompt's line when compact and wraps its actions under the
+  chips on a narrow canvas. Kept on purpose: the ask kind's coral icon (`DESIGN.md`: coral is an agent asking), the
+  disabled "No comments" (its tooltip says how to comment), and the bar being compact at 1440 and 1920 too (the
+  inspector leaves the canvas narrower than the server bar plus 720 px). On a canvas under ~300 px the section chip
+  truncates before "No comments" does.
+  Final review fixes: an ask keeps who asked (`askedBy`: the launching project, the lead or an outside agent), and only
+  that caller reads it with `ask_answer` or withdraws it, by its id alone; the lead, outside agents and a project asking
+  into a linked one included. AVA's Codex `notify` runs the account's own `notify` (its `config.toml`) after its own,
+  with the same JSON. An answer that comes as the client leaves is not marked delivered: it takes the late path. At
+  launch, open asks forget the last run's terminal (they say `ask_answer`). `ava.json` loads with an ask of a kind this
+  build doesn't know (left out). Redirect on an ask skips it with the re-brief as its note (the agent's `skipped`
+  carries it; `ask_answer` says to follow it). A review sends the threads you replied to since the ask, with their
+  replies, and reads the picks on the ask's page only; Send review waits for a comment being written or saved; why Send
+  is off is written under the bar.
+  **To test in the real app:**
+  - A blocking `ask_user` in Claude Code and in Codex, past 60 s and past 5 min (the timeouts AVA writes).
+  - Esc during the wait (Claude Code), then answering: the answer should arrive typed into the prompt.
+  - The bracketed paste reaching each CLI's prompt (and the 150 ms Enter), in Claude Code and Codex.
+  - The `Stop` / `agent-turn-complete` timing: the paste waits for the terminal's own idle, never mid-turn.
+  - An agent outside AVA: the 50 s cap and `ask_answer`.
+  - The toast for an ask whose terminal is gone: it still says AVA types it into the terminal (needs a backend flag).
+  - A review asked in a service clone or a session opens the right root; a removed section shows "Removed".
+  - Redirect on an ask: the agent gets "skipped" plus the re-brief as its note.
+  - A draft typed at the agent's prompt before its idle is sent along with the pasted answer (the paste joins it).
+  - Delete and the arrow keys don't count as input: an answer can be pasted after the user only moved or deleted in the
+    prompt. The 150 ms Enter is sent whatever the prompt holds.
+  - A Codex account with its own `notify` in `config.toml`: both it and AVA's run at each turn end.
+
 - Design v2, phase 1: the code canvas (2026-12-13; branch `task/design-v2`, built, not yet tried in the real app).
   The Design view is no longer a mock-up editor: it is a canvas of live frames, each one a real page of the project's
   running app (`design/{canvas,edit,layout,open,media,server,proxy,capture,mcp}.rs`, `.ava/design/canvas.json`,

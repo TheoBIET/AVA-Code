@@ -838,7 +838,17 @@ pub(crate) fn placement_rule(project_path: Option<&str>, project_name: &str) -> 
     )
 }
 
-/// Adds the placement rule to an agent's own flags: to the system prompt it already has, or as one of its own. Cursor
+/// What every agent AVA starts in a project is told: the placement rule, then how to ask the user with `ask_user`
+/// where it runs (`seat`).
+pub(crate) fn agent_rules(project_path: Option<&str>, project_name: &str, seat: crate::asks::Seat) -> String {
+    format!(
+        "{}\n\n{}",
+        placement_rule(project_path, project_name),
+        crate::asks::ask_rule(seat)
+    )
+}
+
+/// Adds the agent's rules (`agent_rules`) to its own flags: to the system prompt it already has, or as one of its own. Cursor
 /// and the like take none.
 pub(crate) fn with_placement_rule(kind: AgentKind, args: &mut Vec<String>, rule: &str) {
     match kind {
@@ -1509,5 +1519,24 @@ mod tests {
         assert_eq!(owner_of(&roots, &path).unwrap().0, dir.join("bookings-api"));
         git(&dir.join("bookings-api"), &["worktree", "remove", "--force", &path]).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn agent_rules_carry_the_placement_and_the_ask_rule() {
+        use crate::asks::{ASK_RULE, ASK_RULE_CHAT, ASK_RULE_RUN, Seat};
+        let placement = placement_rule(Some("/Users/x/Development/shop"), "Shop");
+        for (seat, ask) in [
+            (Seat::Terminal, ASK_RULE),
+            (Seat::Chat, ASK_RULE_CHAT),
+            (Seat::Run, ASK_RULE_RUN),
+        ] {
+            let r = agent_rules(Some("/Users/x/Development/shop"), "Shop", seat);
+            assert!(r.contains("~/ava/sessions/shop") && r.contains("ask_user"), "{r}");
+            assert_eq!(r, format!("{placement}\n\n{ask}"), "{seat:?}");
+        }
+        // Only a terminal is told the answer is typed into it.
+        assert!(agent_rules(None, "Shop", Seat::Terminal).contains("into this terminal"));
+        assert!(!agent_rules(None, "Shop", Seat::Chat).contains("into this terminal"));
+        assert!(!agent_rules(None, "Shop", Seat::Run).contains("into this terminal"));
     }
 }

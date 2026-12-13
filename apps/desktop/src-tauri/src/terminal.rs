@@ -4,7 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -55,6 +55,9 @@ fn keep(kept: &mut VecDeque<u8>, bytes: &[u8], cap: usize) {
 pub struct Terminals {
     next: AtomicU32,
     open: Mutex<HashMap<u32, Terminal>>,
+    /// When each terminal was last typed into (milliseconds), whoever typed: a late answer is typed only into an
+    /// agent nothing was typed to since its turn ended.
+    inputs: Mutex<HashMap<u32, u64>>,
 }
 
 impl Terminals {
@@ -66,6 +69,7 @@ impl Terminals {
 
     /// Ends the terminal's process and closes its PTY; its reader then reports the exit.
     pub(crate) fn close(&self, id: u32) {
+        self.inputs.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         let closed = self.open.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         if let Some(mut t) = closed {
             let _ = t.child.kill();
@@ -77,11 +81,104 @@ impl Terminals {
         }
     }
 
+    /// The open terminal a tag names (`AVA_TERMINAL_ID`, as an ask keeps it): one of this run's, still open.
+    pub(crate) fn by_tag(&self, tag: &str) -> Option<u32> {
+        let id = parse_tag(tag, run_nonce())?;
+        let open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        open.contains_key(&id).then_some(id)
+    }
+
+    /// Types `bytes` into the terminal, as if from its keyboard. Every write goes through here (the page's keys,
+    /// AVA's own), so its time is kept.
+    pub(crate) fn write(&self, id: u32, bytes: &[u8]) -> Result<()> {
+        self.with(id, |t| {
+            t.writer.write_all(bytes).map_err(|e| e.to_string())?;
+            t.writer.flush().map_err(|e| e.to_string())
+        })?;
+        self.note_input(id, bytes, crate::projects::now());
+        Ok(())
+    }
+
+    /// Keeps `at` as the terminal's last input when `bytes` is one (`is_input`).
+    fn note_input(&self, id: u32, bytes: &[u8], at: u64) {
+        if is_input(bytes) {
+            self.inputs.lock().unwrap_or_else(|e| e.into_inner()).insert(id, at);
+        }
+    }
+
+    /// When the terminal `id` was last typed into, if it was.
+    pub(crate) fn last_input(&self, id: u32) -> Option<u64> {
+        self.inputs.lock().unwrap_or_else(|e| e.into_inner()).get(&id).copied()
+    }
+
     fn with<T>(&self, id: u32, f: impl FnOnce(&mut Terminal) -> Result<T>) -> Result<T> {
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
         let terminal = open.get_mut(&id).ok_or("This terminal has closed.")?;
         f(terminal)
     }
+}
+
+/// Whether a write is input that may start an agent's turn: a character or a control key. The terminal's own reports
+/// (focus in and out, cursor position, device attributes, colours, mouse) and bare escape sequences (arrows) are not.
+fn is_input(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != 0x1b {
+            return true;
+        }
+        i += 1;
+        match bytes.get(i) {
+            None => return false,
+            // CSI: parameters and intermediates, then a final byte; an X10 mouse report adds three raw bytes. A
+            // bracketed paste is input whatever it holds.
+            Some(b'[') => {
+                i += 1;
+                while bytes.get(i).is_some_and(|b| (0x20..0x40).contains(b)) {
+                    i += 1;
+                }
+                if bytes[..i].ends_with(b"[200") && bytes.get(i) == Some(&b'~') {
+                    return true;
+                }
+                let x10 = bytes.get(i) == Some(&b'M') && bytes[..i].ends_with(b"[");
+                i += if x10 { 4 } else { 1 };
+            }
+            // OSC (a colour report), up to BEL or ST.
+            Some(b']') => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != 0x07 && !(bytes[i] == 0x1b && bytes.get(i + 1) == Some(&b'\\')) {
+                    i += 1;
+                }
+                i += if bytes.get(i) == Some(&0x07) { 1 } else { 2 };
+            }
+            // SS3 (an arrow in application mode): one more byte.
+            Some(b'O') => i += 2,
+            // Alt with a key: the key.
+            Some(_) => return true,
+        }
+    }
+    false
+}
+
+/// This run of AVA's nonce: 8 lowercase hex digits, new at each launch, so a tag from before a restart never names a
+/// terminal of this run.
+pub(crate) fn run_nonce() -> &'static str {
+    static NONCE: OnceLock<String> = OnceLock::new();
+    NONCE.get_or_init(|| uuid::Uuid::new_v4().simple().to_string()[..8].to_owned())
+}
+
+/// The PTY id a terminal's tag names (`<nonce>-<id>`, the shape the boards' server takes), when it is of the run with
+/// that `nonce`.
+pub(crate) fn parse_tag(tag: &str, nonce: &str) -> Option<u32> {
+    if !crate::board::terminal_tag_shape(tag) {
+        return None;
+    }
+    let (of, id) = tag.split_once('-')?;
+    (of == nonce).then(|| id.parse().ok()).flatten()
+}
+
+/// The tag of this run's terminal `id`, given to the agent in it as `AVA_TERMINAL_ID`.
+fn tag_of(id: u32) -> String {
+    format!("{}-{id}", run_nonce())
 }
 
 #[derive(Clone, Serialize)]
@@ -143,6 +240,8 @@ fn ambient_env(
         env.push((crate::board::AGENT_VARIABLE.to_owned(), Some(kind.slug().to_owned())));
     }
     env.push((crate::board::MEMBER_VARIABLE.to_owned(), member.map(str::to_owned)));
+    // No terminal of its own yet (a chat, a headless run): none inherited either. An agent terminal sets it after.
+    env.push((crate::board::TERMINAL_VARIABLE.to_owned(), None));
     // The project's integrations: their keys, for its agents' MCP servers and CLIs.
     if let Some(store) = app.try_state::<Store>() {
         env.extend(crate::integrations::env(&store, project_id));
@@ -156,6 +255,58 @@ fn ambient_env(
         }
     }
     env
+}
+
+/// Codex's `notify` (events.rs), for an agent terminal: Codex posts no other event, so without it AVA never sees its
+/// turn end, and a late answer to its ask is never typed. A team member's launch has it already. A chat or a headless
+/// run gets none: no answer is typed into them, and their turn ends would drive the folder's goal and inbox. `own` is
+/// the account's own `notify` (its `config.toml`), which `-c notify=…` replaces: AVA's runs it after its own.
+fn codex_notify_for(
+    kind: crate::agents::AgentKind,
+    seat: crate::asks::Seat,
+    launch: &[String],
+    own: Option<&[String]>,
+) -> Vec<String> {
+    let given = launch.iter().any(|a| a.starts_with("notify="));
+    if kind == crate::agents::AgentKind::Codex && seat == crate::asks::Seat::Terminal && !given {
+        vec!["-c".into(), crate::events::codex_notify_then(own)]
+    } else {
+        Vec::new()
+    }
+}
+
+/// A team member's launch with AVA's `notify` running the account's own after it (see [`codex_notify_for`]).
+fn chain_own_notify(launch: &mut [String], own: Option<&[String]>) {
+    if own.is_none() {
+        return;
+    }
+    let plain = crate::events::codex_notify();
+    for arg in launch.iter_mut().filter(|a| **a == plain) {
+        *arg = crate::events::codex_notify_then(own);
+    }
+}
+
+/// The `notify` the Codex account in `home` (`CODEX_HOME`, else `~/.codex`) sets in its `config.toml`, if any.
+fn own_codex_notify(home: Option<&std::path::Path>) -> Option<Vec<String>> {
+    let config = home.map_or_else(|| crate::agents::home().join(".codex"), std::path::Path::to_path_buf);
+    let text = std::fs::read_to_string(config.join("config.toml")).ok()?;
+    crate::events::own_codex_notify(&text)
+}
+
+/// Applies an agent's environment to a process AVA starts without a terminal (a chat, a headless run): never a terminal
+/// tag, not even one AVA itself inherited, then `env`'s changes.
+pub(crate) fn apply_env<'a>(
+    process: &mut std::process::Command,
+    env: impl IntoIterator<Item = &'a crate::agents::EnvChange>,
+) {
+    for (variable, value) in env {
+        match value {
+            Some(value) => process.env(variable, value),
+            None => process.env_remove(variable),
+        };
+    }
+    // Last, so nothing above sets it back.
+    process.env_remove(crate::board::TERMINAL_VARIABLE);
 }
 
 /// The arguments of an agent's command line, in the order they have always had.
@@ -185,7 +336,7 @@ fn assemble_args(
 /// An agent's program, arguments (`command` being the ones after AVA's own) and environment, for the project (a team
 /// `member` runs on its own runtime, as itself), on `account` (an account id of the agent) rather than the project's
 /// or the active one. Every agent start comes here, so the watchdog's gate is here too: `ticket` is the one
-/// `watchdog_admit` gave.
+/// `watchdog_admit` gave. `seat` says where it runs (a terminal, a chat, a headless run): what it is told about asking.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn agent_command_as(
     app: &AppHandle,
@@ -196,6 +347,7 @@ pub(crate) fn agent_command_as(
     command: Vec<String>,
     ticket: Option<u64>,
     account: Option<&str>,
+    seat: crate::asks::Seat,
 ) -> Result<AgentCommand> {
     // The project's orchestrator session is no team member: the project's agent, told it leads the board and team. Nor
     // is the lead: the user's agent in Home's chat, across every project.
@@ -240,12 +392,13 @@ pub(crate) fn agent_command_as(
         }
         _ => Vec::new(),
     };
-    // Every agent is told where worktrees and scratch files go: the user's projects folder stays clean.
+    // Every agent is told where worktrees and scratch files go (the user's projects folder stays clean), and to ask the
+    // user with `ask_user`.
     let rule = store.read(|d| {
         d.projects
             .iter()
             .find(|p| p.id == project_id)
-            .map(|p| crate::sessions::placement_rule(p.path.as_deref(), &p.name))
+            .map(|p| crate::sessions::agent_rules(p.path.as_deref(), &p.name, seat))
     });
     if let Some(rule) = rule {
         // An agent takes one system prompt (Claude Code's `--append-system-prompt`, Codex's developer instructions):
@@ -270,6 +423,11 @@ pub(crate) fn agent_command_as(
     {
         codex.extend(crate::integrations::servers::codex_args(&project));
     }
+    let own_notify = (kind == crate::agents::AgentKind::Codex)
+        .then(|| own_codex_notify(home.as_deref()))
+        .flatten();
+    chain_own_notify(&mut launch_args, own_notify.as_deref());
+    codex.extend(codex_notify_for(kind, seat, &launch_args, own_notify.as_deref()));
     // With a vault, the vault is the agent's only memory: its built-in one is off for this launch.
     if settings.is_some_and(|s| crate::memory::vault(&s.0).is_some()) {
         crate::memory::own_memory_off(kind, &mut env, &mut codex);
@@ -393,6 +551,7 @@ pub fn terminal_open(
             command.clone().unwrap_or_default(),
             ticket,
             account.as_deref(),
+            crate::asks::Seat::Terminal,
         )?),
     };
     let agent = agent_cmd.as_ref().map(|c| c.kind);
@@ -422,6 +581,10 @@ pub fn terminal_open(
         .map_or_else(|| ambient_env(&app, &project_id, None, None), |c| c.env.clone());
     // In a session, its own ports and database (isolation.rs).
     env.extend(crate::isolation::env_for(&store, &cwd));
+    // Its id, taken before it starts: an agent knows its terminal by it (`AVA_TERMINAL_ID`), where a late answer to its
+    // ask is typed. A shell gets none, not even one AVA itself inherited.
+    let id = terminals.next.fetch_add(1, Ordering::Relaxed) + 1;
+    env.push((crate::board::TERMINAL_VARIABLE.to_owned(), agent.map(|_| tag_of(id))));
     for (variable, value) in env {
         match value {
             Some(value) => cmd.env(variable, value),
@@ -452,7 +615,6 @@ pub fn terminal_open(
         let account = crate::agents::account_id_for(&store, kind, account.as_deref(), project.as_deref());
         (kind, project, account, launch.map(|l| l.member.clone()))
     });
-    let id = terminals.next.fetch_add(1, Ordering::Relaxed) + 1;
     // An agent's start and end are events (events.rs).
     let started = agent.map(|kind| crate::events::NewEvent {
         project_id: Some(project_id.clone()),
@@ -577,10 +739,7 @@ pub fn terminal_attach(terminals: State<'_, Terminals>, id: u32, output: Channel
 
 #[tauri::command]
 pub fn terminal_write(terminals: State<'_, Terminals>, id: u32, data: String) -> Result<()> {
-    terminals.with(id, |t| {
-        t.writer.write_all(data.as_bytes()).map_err(|e| e.to_string())?;
-        t.writer.flush().map_err(|e| e.to_string())
-    })
+    terminals.write(id, data.as_bytes())
 }
 
 /// A file dropped on a terminal, kept in a temporary folder: the webview hands over the bytes, not the path (native
@@ -663,7 +822,81 @@ pub fn terminal_close(terminals: State<'_, Terminals>, id: u32) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{assemble_args, keep, quote, urlencoding_decode};
+    use super::{
+        Terminals, apply_env, assemble_args, chain_own_notify, codex_notify_for, is_input, keep, own_codex_notify,
+        parse_tag, quote, run_nonce, tag_of, urlencoding_decode,
+    };
+
+    #[test]
+    fn a_tag_names_a_terminal_of_this_run_only() {
+        assert_eq!(parse_tag("0a1b2c3d-7", "0a1b2c3d"), Some(7));
+        assert_eq!(parse_tag("ffffffff-7", "0a1b2c3d"), None);
+        assert_eq!(parse_tag("0a1b2c3d-x", "0a1b2c3d"), None);
+        assert_eq!(parse_tag("", "0a1b2c3d"), None);
+        assert_eq!(parse_tag("0a1b2c3d-123456789", "0a1b2c3d"), Some(123_456_789));
+        assert_eq!(
+            parse_tag("0a1b2c3d-1234567890", "0a1b2c3d"),
+            None,
+            "the shape the server takes"
+        );
+        assert_eq!(parse_tag("0A1B2C3D-7", "0A1B2C3D"), None);
+    }
+
+    #[test]
+    fn this_runs_terminals_are_tagged_with_its_nonce() {
+        let nonce = run_nonce();
+        assert_eq!(nonce.len(), 8);
+        assert!(nonce.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')), "{nonce}");
+        assert_eq!(run_nonce(), nonce, "one nonce per run");
+        assert_eq!(tag_of(7), format!("{nonce}-7"));
+        assert_eq!(parse_tag(&tag_of(7), run_nonce()), Some(7));
+        // No terminal is open: no tag names one, and nothing is written.
+        let terminals = Terminals::default();
+        assert_eq!(terminals.by_tag(&tag_of(1)), None);
+        assert!(terminals.write(1, b"x").is_err());
+    }
+
+    #[test]
+    fn input_counts_keys_not_the_terminals_reports() {
+        for typed in [&b"hello"[..], b"\r", b"\x03", b"\x1b[200~text\x1b[201~", b"\x1b[Ay"] {
+            assert!(is_input(typed), "{typed:?}");
+        }
+        for report in [
+            &b""[..],
+            b"\x1b[I",
+            b"\x1b[O",
+            b"\x1b[12;40R",
+            b"\x1b[?1;2c",
+            b"\x1b[<0;10;5M",
+            b"\x1b[M !!",
+            b"\x1b]11;rgb:0000/0000/0000\x07",
+            b"\x1b]10;rgb:ffff/ffff/ffff\x1b\\",
+            b"\x1b[A",
+            b"\x1bOB",
+            b"\x1b",
+        ] {
+            assert!(!is_input(report), "{report:?}");
+        }
+    }
+
+    #[test]
+    fn the_last_input_of_each_terminal_is_kept() {
+        let terminals = Terminals::default();
+        assert_eq!(terminals.last_input(1), None);
+        terminals.note_input(1, b"ls\r", 100);
+        assert_eq!(terminals.last_input(1), Some(100));
+        // A focus report is no input.
+        terminals.note_input(1, b"\x1b[I", 200);
+        assert_eq!(terminals.last_input(1), Some(100));
+        terminals.note_input(2, b"y", 300);
+        assert_eq!(
+            (terminals.last_input(1), terminals.last_input(2)),
+            (Some(100), Some(300))
+        );
+        // Closed: forgotten.
+        terminals.close(2);
+        assert_eq!(terminals.last_input(2), None);
+    }
 
     #[test]
     fn keeps_the_last_of_the_output() {
@@ -708,6 +941,108 @@ mod tests {
             assemble_args(Cursor, v(&["-c"]), "{}".into(), v(&[]), v(&["p"]), v(&[])),
             v(&["p"])
         );
+    }
+
+    #[test]
+    fn a_plain_codex_terminal_tells_ava_its_turn_ended() {
+        use crate::agents::AgentKind::{Claude, Codex};
+        use crate::asks::Seat;
+        let notify = crate::events::codex_notify();
+        let count = |args: &[String]| args.iter().filter(|a| a.starts_with("notify=")).count();
+        // A plain Codex terminal (no team member): its command line carries `-c notify=…`.
+        let mut codex = vec!["-c".to_owned(), "x".to_owned()];
+        codex.extend(codex_notify_for(Codex, Seat::Terminal, &[], None));
+        let args = assemble_args(Codex, codex, "{}".into(), vec![], vec![], vec![]);
+        assert_eq!(args, ["-c", "x", "-c", notify.as_str()]);
+        // A team member's launch has it already: not twice.
+        let member = vec!["-c".to_owned(), notify.clone()];
+        let extra = codex_notify_for(Codex, Seat::Terminal, &member, None);
+        assert_eq!(
+            count(&assemble_args(Codex, extra, "{}".into(), member, vec![], vec![])),
+            1
+        );
+        // No chat, no headless run, no other agent.
+        assert!(codex_notify_for(Codex, Seat::Chat, &[], None).is_empty());
+        assert!(codex_notify_for(Codex, Seat::Run, &[], None).is_empty());
+        assert!(codex_notify_for(Claude, Seat::Terminal, &[], None).is_empty());
+    }
+
+    #[test]
+    fn a_codex_terminal_keeps_the_accounts_own_notify() {
+        use crate::agents::AgentKind::Codex;
+        use crate::asks::Seat;
+        let dir = std::env::temp_dir().join(format!("ava-own-notify-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // An account without one: AVA's notify alone.
+        std::fs::write(dir.join("config.toml"), "model = \"o3\"\n").unwrap();
+        let own = own_codex_notify(Some(&dir));
+        assert_eq!(own, None);
+        assert_eq!(
+            codex_notify_for(Codex, Seat::Terminal, &[], own.as_deref()),
+            ["-c".to_owned(), crate::events::codex_notify()]
+        );
+        // An account with one: AVA's runs it too, for a plain terminal and a team member's launch.
+        std::fs::write(dir.join("config.toml"), "notify = [\"notify-send\", \"--app\"]\n").unwrap();
+        let own = own_codex_notify(Some(&dir));
+        assert_eq!(
+            own.as_deref(),
+            Some(&["notify-send".to_owned(), "--app".to_owned()][..])
+        );
+        let chained = crate::events::codex_notify_then(own.as_deref());
+        assert!(chained.contains("'notify-send' '--app' \\\"$1\\\""), "{chained}");
+        assert_eq!(
+            codex_notify_for(Codex, Seat::Terminal, &[], own.as_deref()),
+            ["-c".to_owned(), chained.clone()]
+        );
+        let mut member = vec![
+            "-c".to_owned(),
+            crate::events::codex_notify(),
+            "--model".into(),
+            "m".into(),
+        ];
+        chain_own_notify(&mut member, own.as_deref());
+        assert_eq!(member, ["-c".to_owned(), chained, "--model".into(), "m".into()]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_chat_or_a_run_never_has_a_terminal_tag() {
+        let mut process = std::process::Command::new("true");
+        process.env(crate::board::TERMINAL_VARIABLE, "0a1b2c3d-7");
+        let env = vec![
+            ("AVA_PROJECT_ID".to_owned(), Some("p1".to_owned())),
+            ("GONE".to_owned(), None),
+        ];
+        apply_env(&mut process, &env);
+        let envs: Vec<(String, Option<String>)> = process
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert!(
+            envs.contains(&(crate::board::TERMINAL_VARIABLE.to_owned(), None)),
+            "{envs:?}"
+        );
+        assert!(envs.contains(&("AVA_PROJECT_ID".to_owned(), Some("p1".to_owned()))));
+        assert!(envs.contains(&("GONE".to_owned(), None)));
+        // Even when the environment given would set one.
+        let mut process = std::process::Command::new("true");
+        apply_env(
+            &mut process,
+            &[(
+                crate::board::TERMINAL_VARIABLE.to_owned(),
+                Some("0a1b2c3d-7".to_owned()),
+            )],
+        );
+        let tag = process
+            .get_envs()
+            .find(|(k, _)| *k == std::ffi::OsStr::new(crate::board::TERMINAL_VARIABLE))
+            .map(|(_, v)| v.is_some());
+        assert_eq!(tag, Some(false));
     }
 
     #[test]
