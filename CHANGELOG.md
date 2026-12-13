@@ -20,6 +20,12 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.10 (2026-12-13)
+
+### New
+
+- **A debugger in the Code tab**: breakpoints in the gutter (with conditions, hit counts and logpoints), a Debug view with `.vscode/launch.json` or ready-made configurations, stepping (F5, F10, F11, ⇧F11), the call stack, variables, watch expressions, a debug console and values on hover. Node (js-debug), Rust, C and C++ (CodeLLDB) and Python (debugpy), each installed the first time you need it.
+
 ## 0.7.0-exp.9 (2026-12-13)
 
 ### New
