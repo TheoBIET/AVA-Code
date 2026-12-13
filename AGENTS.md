@@ -77,7 +77,9 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `editorconfig.rs`: `.editorconfig` for a file, `testing.rs`: the Tests view (Vitest, Jest, pytest and cargo test
   found, listed, run and stopped), `themes.rs`: VS Code colour themes (installed ones listed, imported into `themes/`), `watch.rs`: the open folder's changes on disk, `scripts.rs`: the Run view (package.json scripts, Cargo, Makefile, justfile, Deno, `.vscode/tasks.json`), `updates.rs`: AVA's own updates (stable or experimental
   channel) and its GitHub releases as patch notes), `companion.rs`: the companion (AVA: the app icon's or one of its own,
-  the desktop window it roams, time spent with it). Every agent has an AVA too: a bot's `ava` recipe, or one its id
+  the desktop window it roams, time spent with it), `popout.rs`: pop-out windows (a session or a chat in a window of its
+  own, attached to the same PTYs and chat processes), `subagents.rs`: the subagents a session's agent launched, read
+  from Claude Code's and Codex's transcripts and watched. Every agent has an AVA too: a bot's `ava` recipe, or one its id
   gives it (`seededAva`); `components/ava/` draws them (`AvaPet`, the animated `AvaRig`, `lib/avaState.ts` for its states).
   Team's Room (`components/room/`, three.js, its own chunk) shows a project's agents' AVAs in a 3D office, in the room
   that matches their last event (`lib/room.ts`).

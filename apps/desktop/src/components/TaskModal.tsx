@@ -5,6 +5,7 @@ import {
   CalendarDotsIcon,
   CaretRightIcon,
   CubeIcon,
+  EyeIcon,
   GitBranchIcon,
   GitPullRequestIcon,
   PlusIcon,
@@ -16,24 +17,6 @@ import {
   XIcon,
 } from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import {
-  Archive,
-  ArchiveRestore,
-  Box,
-  CalendarDays,
-  ChevronRight,
-  CircleDot,
-  ExternalLink,
-  Eye,
-  GitBranch,
-  GitPullRequest,
-  Plus,
-  Shirt,
-  Tag,
-  Trash2,
-  UserPlus,
-  X,
-} from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -424,7 +407,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                   size="sm"
                   onClick={() => openPull(reviewable.url, project.id)}
                 >
-                  <Eye />
+                  <EyeIcon />
                 </IconButton>
               )}
             </Property>

@@ -1,5 +1,5 @@
 import type { EditorView } from '@codemirror/view';
-import { AtSign, Clipboard, Copy, MessageSquarePlus, Scissors, Sparkles } from 'lucide-react';
+import { AtIcon, ChatTextIcon, ClipboardIcon, CopyIcon, ScissorsIcon, SparkleIcon } from '@getnothing/icons';
 
 import { addToChatFrom } from '@/lib/chatQuote';
 import { commandShortcut, runCommand } from '@/lib/commands';
@@ -25,13 +25,13 @@ export function editorMenu(view: EditorView): MenuItem[] {
   return [
     {
       label: selected ? 'Add to chat' : 'Add the line to chat',
-      icon: MessageSquarePlus,
+      icon: ChatTextIcon,
       shortcut: commandShortcut('addToChat'),
       onSelect: () => addToChatFrom(view),
     },
     {
       label: 'Mention in Claude Code',
-      icon: AtSign,
+      icon: AtIcon,
       shortcut: commandShortcut('sendToClaude'),
       onSelect: () => {
         view.focus();
@@ -43,7 +43,7 @@ export function editorMenu(view: EditorView): MenuItem[] {
       : [
           {
             label: 'Edit with AI…',
-            icon: Sparkles,
+            icon: SparkleIcon,
             shortcut: commandShortcut('editor.inlineEdit'),
             onSelect: run('editor.inlineEdit'),
           },
@@ -68,7 +68,7 @@ export function editorMenu(view: EditorView): MenuItem[] {
       : [
           {
             label: 'Cut',
-            icon: Scissors,
+            icon: ScissorsIcon,
             shortcut: keyLabel('⌘X'),
             disabled: !selected,
             onSelect: () => {
@@ -76,13 +76,13 @@ export function editorMenu(view: EditorView): MenuItem[] {
             },
           },
         ]),
-    { label: 'Copy', icon: Copy, shortcut: keyLabel('⌘C'), disabled: !selected, onSelect: () => void copy() },
+    { label: 'Copy', icon: CopyIcon, shortcut: keyLabel('⌘C'), disabled: !selected, onSelect: () => void copy() },
     ...(readOnly
       ? []
       : [
           {
             label: 'Paste',
-            icon: Clipboard,
+            icon: ClipboardIcon,
             shortcut: keyLabel('⌘V'),
             onSelect: () => {
               void navigator.clipboard.readText().then(

@@ -1,15 +1,14 @@
 import {
-  ChevronLeft,
-  ChevronRight,
-  CircleDot,
-  FlaskConical,
-  GitBranch,
-  type LucideIcon,
-  Newspaper,
-  PackageCheck,
-  Plus,
-  Workflow,
-} from 'lucide-react';
+  CaretRightIcon,
+  ClockIcon,
+  FlaskIcon,
+  FlowArrowIcon,
+  GitBranchIcon,
+  NewspaperIcon,
+  PackageIcon,
+  PlusIcon,
+  RecordIcon,
+} from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import {
@@ -39,6 +38,7 @@ import {
   precheckOf,
   whenLabel,
 } from '@/lib/automations';
+import type { IconComponent } from '@/lib/icons';
 import { optimistic } from '@/lib/optimistic';
 import { STATUSES } from '@/lib/tasks';
 import { useAgents } from '@/lib/useAgents';
@@ -88,12 +88,12 @@ function triggerOf(when: When, fields: { every: AutomationTrigger; board: Automa
 }
 
 /** Each template's icon; one the page does not know yet gets the Automations icon. */
-const TEMPLATE_ICONS: Record<string, LucideIcon> = {
-  'dependency-updates': PackageCheck,
-  'issue-triage': CircleDot,
-  'flaky-tests': FlaskConical,
-  'stale-branches': GitBranch,
-  'daily-standup': Newspaper,
+const TEMPLATE_ICONS: Record<string, IconComponent> = {
+  'dependency-updates': PackageIcon,
+  'issue-triage': RecordIcon,
+  'flaky-tests': FlaskIcon,
+  'stale-branches': GitBranchIcon,
+  'daily-standup': NewspaperIcon,
 };
 
 function whenOf(trigger: AutomationTrigger): When {
@@ -251,7 +251,7 @@ export function AutomationDialog({
           </h2>
           {!automation && !home && step === 'form' && (
             <Button variant="ghost" onClick={() => setStep('templates')}>
-              <ChevronLeft /> Templates
+              <ClockIcon /> Templates
             </Button>
           )}
         </header>
@@ -658,7 +658,7 @@ function Templates({ onPick }: { onPick: (template: AutomationTemplate | null) =
       {templates && (
         <ul className="overflow-hidden rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)] [&>*+*]:shadow-[0_-1px_0_var(--color-border)]">
           {templates.map((t) => {
-            const Icon = TEMPLATE_ICONS[t.id] ?? Workflow;
+            const Icon = TEMPLATE_ICONS[t.id] ?? FlowArrowIcon;
             return (
               <li key={t.id}>
                 <button type="button" className={`group ${row}`} onClick={() => onPick(t)}>
@@ -672,7 +672,7 @@ function Templates({ onPick }: { onPick: (template: AutomationTemplate | null) =
                       {[describeTrigger(t.trigger), describePrecheck(t.precheck)].filter(Boolean).join(' · ')}
                     </span>
                   </span>
-                  <ChevronRight className="size-4 shrink-0 text-faint opacity-0 transition-opacity group-hover:opacity-100" />
+                  <CaretRightIcon className="size-4 shrink-0 text-faint opacity-0 transition-opacity group-hover:opacity-100" />
                 </button>
               </li>
             );
@@ -680,13 +680,13 @@ function Templates({ onPick }: { onPick: (template: AutomationTemplate | null) =
           <li>
             <button type="button" className={`group ${row}`} onClick={() => onPick(null)}>
               <span className="grid size-8 shrink-0 place-items-center rounded-control bg-plate-2 text-muted">
-                <Plus className="size-4" />
+                <PlusIcon className="size-4" />
               </span>
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="font-medium">Start from scratch</span>
                 <span className="text-xs text-muted">A schedule or a board event, and a prompt of your own.</span>
               </span>
-              <ChevronRight className="size-4 shrink-0 text-faint opacity-0 transition-opacity group-hover:opacity-100" />
+              <CaretRightIcon className="size-4 shrink-0 text-faint opacity-0 transition-opacity group-hover:opacity-100" />
             </button>
           </li>
         </ul>

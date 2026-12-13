@@ -1,4 +1,12 @@
-import { Check, ChevronDown, ExternalLink, GitMerge, GitPullRequest, MessageSquareWarning, X } from 'lucide-react';
+import {
+  ArrowSquareOutIcon,
+  CaretDownIcon,
+  ChatCenteredTextIcon,
+  CheckIcon,
+  GitMergeIcon,
+  GitPullRequestIcon,
+  XIcon,
+} from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import { api, errorMessage, type PullView } from '@/lib/api';
@@ -169,10 +177,10 @@ function PullDialog({ url }: { url: string }) {
             </span>
             <span className="flex-1" />
             <IconButton label="Open on GitHub" onClick={() => void openExternal(pull?.url ?? url)}>
-              <ExternalLink />
+              <ArrowSquareOutIcon />
             </IconButton>
             <IconButton label="Close (Escape)" onClick={closePull}>
-              <X />
+              <XIcon />
             </IconButton>
           </div>
           {error && <p className="text-danger">{error}</p>}
@@ -185,7 +193,11 @@ function PullDialog({ url }: { url: string }) {
                 </h2>
                 <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
                   <span className={`inline-flex h-5 items-center gap-1 rounded-chip px-1.5 font-medium ${state.tone}`}>
-                    {pull.state === 'merged' ? <GitMerge className="size-3" /> : <GitPullRequest className="size-3" />}
+                    {pull.state === 'merged' ? (
+                      <GitMergeIcon className="size-3" />
+                    ) : (
+                      <GitPullRequestIcon className="size-3" />
+                    )}
                     {state.label}
                   </span>
                   <span>
@@ -210,10 +222,10 @@ function PullDialog({ url }: { url: string }) {
                       aria-pressed={asking}
                       onClick={() => setAsking(!asking)}
                     >
-                      <MessageSquareWarning /> Request changes
+                      <ChatCenteredTextIcon /> Request changes
                     </Button>
                     <Button disabled={reviewWait !== null || busy !== null} onClick={() => void review('approve')}>
-                      <Check /> {busy === 'approve' ? 'Approving…' : 'Approve'}
+                      <CheckIcon /> {busy === 'approve' ? 'Approving…' : 'Approve'}
                     </Button>
                     <span className="flex-1" />
                     <div className="flex">
@@ -223,7 +235,7 @@ function PullDialog({ url }: { url: string }) {
                         onClick={() => void merge()}
                         className={!pull.mergeQueue && pull.mergeMethods.length > 1 ? 'rounded-r-none' : ''}
                       >
-                        <GitMerge />
+                        <GitMergeIcon />
                         {busy === 'merge' ? 'Merging…' : mergeLabel}
                       </Button>
                       {!pull.mergeQueue && pull.mergeMethods.length > 1 && (
@@ -243,7 +255,7 @@ function PullDialog({ url }: { url: string }) {
                             )
                           }
                         >
-                          <ChevronDown />
+                          <CaretDownIcon />
                         </IconButton>
                       )}
                     </div>

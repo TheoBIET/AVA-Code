@@ -14,6 +14,8 @@
           root.className = 'companion';
           return;
         }
+        // A pop-out window (a session on its own) shows its pane at once, on the ground, without the launch screen.
+        if (/[?&]window=popout(&|$)/.test(location.search)) root.className = 'popout';
         try {
           var launch = JSON.parse(localStorage.getItem('ava.launch') || 'null') || {};
           var dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -39,7 +41,8 @@
       html.companion body {
         background: transparent !important;
       }
-      html.companion #ava-launch {
+      html.companion #ava-launch,
+      html.popout #ava-launch {
         display: none;
       }
       #ava-launch {

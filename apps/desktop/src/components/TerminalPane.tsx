@@ -27,6 +27,7 @@ import { DICTATION_EVENT, toggleDictation, useDictation } from '@/lib/dictation'
 import {
   native,
   onTerminalExit,
+  terminalAttach,
   terminalClose,
   terminalOpen,
   terminalResize,
@@ -34,12 +35,14 @@ import {
   terminalWrite,
 } from '@/lib/native';
 import { isMac, keyLabel } from '@/lib/platform';
+import { usePoppedOut } from '@/lib/popout';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 import { gateLaunch, type LaunchGate, type LaunchWait, launchLabel } from '@/lib/watchdog';
 
 import { LaunchWaiting } from './LaunchWaiting';
 import { LimitBanner } from './LimitHandover';
 import { useOverlay } from './Overlay';
+import { PoppedOutNotice } from './PoppedOut';
 
 type CursorStyle = NonNullable<ITerminalOptions['cursorStyle']>;
 type BellStyle = 'none' | 'visual' | 'sound';
@@ -54,6 +57,11 @@ function bellStyleOf(value: unknown): BellStyle {
 
 /** The processes of the terminal tabs, by tab: to end one before its conversation goes on elsewhere. */
 const processes = new Map<string, number>();
+
+/** The process of a terminal tab open in this window, for a pop-out window to attach to. */
+export function terminalProcess(tab: string): number | null {
+  return processes.get(tab) ?? null;
+}
 
 /** Ends a terminal tab's process and waits for it to be gone (3 s at most). */
 export async function stopTerminal(tab: string): Promise<void> {
@@ -183,6 +191,7 @@ export function TerminalPane({
   onTitle,
   onOpenFile,
   onOpenUrl,
+  attach = null,
 }: {
   projectId: string;
   command: string[] | null;
@@ -202,6 +211,11 @@ export function TerminalPane({
   onOpenFile?: (path: string, line: number) => void;
   /** A http(s) link clicked in the terminal: opens in AVA's browser when that setting says so. */
   onOpenUrl?: (url: string) => void;
+  /**
+   * A terminal already open in the main window (a pop-out window's): shown here, its process left running when this
+   * pane goes.
+   */
+  attach?: number | null;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
@@ -255,6 +269,12 @@ export function TerminalPane({
   const limit = agent && workspace ? limits.get(workspace) : undefined;
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
+  // Shown in a pop-out window: this pane steps aside (its size no longer drives the PTY's), then takes it back.
+  const popped = usePoppedOut(attach === null ? tab : null);
+  const poppedRef = useRef(popped);
+  poppedRef.current = popped;
+  /** Where the terminal's output goes in this pane, set once the terminal is made. */
+  const output = useRef<(bytes: Uint8Array) => void>(() => {});
   useEffect(() => {
     if (visible && workspace) seen(workspace);
   }, [visible, workspace]);
@@ -385,6 +405,11 @@ export function TerminalPane({
     root.addEventListener('paste', onPaste, true);
 
     const run = { closed: false };
+    const onBytes = (bytes: Uint8Array) => {
+      terminal.write(bytes);
+      if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
+    };
+    output.current = onBytes;
     const exits = onTerminalExit((ended, code) => {
       if (ended !== id.current) return;
       if (tab) processes.delete(tab);
@@ -393,8 +418,11 @@ export function TerminalPane({
       id.current = null;
     });
     // An agent asks the watchdog first: it may wait in line while the machine is short of resources.
+    // A pop-out window's pane attaches to the terminal the main window opened: no launch, no new process.
     const launch =
-      agent || member ? gateLaunch(projectId, launchLabel(agent, member, workspace ?? dir), setWaiting) : null;
+      attach === null && (agent || member)
+        ? gateLaunch(projectId, launchLabel(agent, member, workspace ?? dir), setWaiting)
+        : null;
     const gate: Promise<LaunchGate> = launch ? launch.gate : Promise.resolve({ go: true, ticket: null });
     let demo: DemoTerminal | null = null;
     void gate.then((decided) => {
@@ -404,6 +432,14 @@ export function TerminalPane({
         return;
       }
       // In a browser (`pnpm dev:web`) there is no shell: a recorded session plays instead, and says its agent works.
+      if (native && attach !== null) {
+        id.current = attach;
+        terminalAttach(attach, onBytes).then(
+          () => redraw(attach, terminal),
+          (e: unknown) => setError(String(e)),
+        );
+        return;
+      }
       if (!native) {
         demo = playDemoTerminal(
           (text) => {
@@ -422,10 +458,7 @@ export function TerminalPane({
         dir,
         terminal.cols,
         terminal.rows,
-        (bytes) => {
-          terminal.write(bytes);
-          if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
-        },
+        onBytes,
         member,
         decided.ticket,
         account,
@@ -476,7 +509,7 @@ export function TerminalPane({
           })
         : null;
     terminal.onResize(({ cols, rows }) => {
-      if (id.current !== null) void terminalResize(id.current, cols, rows);
+      if (id.current !== null && !poppedRef.current) void terminalResize(id.current, cols, rows);
     });
 
     const resize = new ResizeObserver(() => {
@@ -507,12 +540,35 @@ export function TerminalPane({
       if (tab) agentTabs.delete(tab);
       unregister?.();
       void exits.then((stop) => stop());
-      if (id.current !== null) void terminalClose(id.current);
+      // A pop-out's pane leaves the terminal running: the main window takes it back.
+      if (id.current !== null && attach === null) void terminalClose(id.current);
       terminal.dispose();
     };
     // One terminal for the tab's life.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Back from a pop-out window: the output comes here again, from what the terminal wrote last.
+  const wasPopped = useRef(false);
+  useEffect(() => {
+    if (popped) {
+      wasPopped.current = true;
+      return;
+    }
+    if (!wasPopped.current) return;
+    wasPopped.current = false;
+    const terminal = term.current;
+    const opened = id.current;
+    if (!terminal || opened === null || !native) return;
+    terminal.reset();
+    terminalAttach(opened, (bytes) => output.current(bytes)).then(
+      () => {
+        if (host.current && host.current.clientWidth > 0) fit.current?.fit();
+        redraw(opened, terminal);
+      },
+      (e: unknown) => setError(String(e)),
+    );
+  }, [popped]);
 
   useEffect(() => {
     if (term.current) term.current.options.scrollSensitivity = typeof sensitivity === 'number' ? sensitivity : 3;
@@ -594,10 +650,11 @@ export function TerminalPane({
   }, [visible]);
 
   return (
-    <div className={`min-h-0 flex-1 flex-col bg-panel ${visible ? 'flex' : 'hidden'}`}>
+    <div className={`relative min-h-0 flex-1 flex-col bg-panel ${visible ? 'flex' : 'hidden'}`}>
       {limit && <LimitBanner hit={limit} projectId={projectId} />}
       {error && <p className="px-4 py-2 text-danger">{error}</p>}
       {/* xterm sits in an absolute box: its rows never push the pane taller than the space it has. */}
+      {popped && <PoppedOutNotice label={popped} what="terminal" />}
       <div
         className={`group/term relative min-h-0 flex-1 overflow-hidden ${dropping ? 'outline-2 -outline-offset-2 outline-accent' : ''}`}
         onContextMenu={contextMenu}
@@ -629,6 +686,15 @@ export function TerminalPane({
       </div>
     </div>
   );
+}
+
+/**
+ * The PTY takes this pane's size, a row short then right, so the program in it (an agent's screen) draws itself again:
+ * the replayed output may have begun mid-screen.
+ */
+function redraw(id: number, terminal: Terminal) {
+  void terminalResize(id, terminal.cols, Math.max(2, terminal.rows - 1));
+  window.setTimeout(() => void terminalResize(id, terminal.cols, terminal.rows), 80);
 }
 
 /** Talk to the agent: the text goes to its prompt. Shows while hovering, and while listening. */

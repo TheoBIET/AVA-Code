@@ -2040,6 +2040,40 @@ export type Annotation = {
   source: string | null;
 };
 
+/** What a session's agent launched to work beside it (subagents.rs), read from its transcript. */
+export type SubagentStatus = 'running' | 'done' | 'failed' | 'stopped';
+export type SubagentStep = {
+  kind: 'prompt' | 'text' | 'tool';
+  text: string;
+  /** The tool's name, for a tool call. */
+  tool: string | null;
+  at: string | null;
+};
+export type Subagent = {
+  /** Claude Code's agent id (or its launch's id), Codex's thread id. */
+  id: string;
+  description: string;
+  agentType: string | null;
+  model: string | null;
+  status: SubagentStatus;
+  /** Launched in the background, its agent going on meanwhile. */
+  background: boolean;
+  startedAt: string | null;
+  endedAt: string | null;
+  durationMs: number | null;
+  tokens: number | null;
+  toolUses: number | null;
+  /** Its last messages and tool calls, oldest first. */
+  last: SubagentStep[];
+};
+export type SessionSubagents = {
+  /** The agent whose newest conversation in the folder this is; null when there is none. */
+  agent: AgentKind | null;
+  conversation: string | null;
+  subagents: Subagent[];
+};
+export type SubagentCount = { folder: string; total: number; running: number };
+
 export type Backend = CloudflareBackend & {
   listProjects: () => Promise<Project[]>;
   projectRail: () => Promise<RailEntry[]>;
@@ -2219,6 +2253,21 @@ export type Backend = CloudflareBackend & {
   limitFallbacks: (projectId: string | null, agent: AgentKind, account: string | null) => Promise<LimitFallback[]>;
   /** The prompt for the agent that takes over in `folder`: the task, the changes so far, the last message. */
   limitHandover: (projectId: string, folder: string, taskId: string | null, from: AgentKind) => Promise<string>;
+  /** The subagents the newest conversation in `folder` launched (Claude Code's or Codex's). */
+  sessionSubagents: (folder: string) => Promise<SessionSubagents>;
+  /** How many subagents each folder's conversation launched, and how many run: for the sidebar. */
+  subagentCounts: (folders: string[]) => Promise<SubagentCount[]>;
+  /** A subagent's whole transcript, read-only. */
+  subagentTranscript: (folder: string, id: string) => Promise<SubagentStep[]>;
+  /** `subagents-changed` is sent when the folder's subagents change, until as many `unwatchSubagents`. */
+  watchSubagents: (folder: string) => Promise<void>;
+  unwatchSubagents: (folder: string) => Promise<void>;
+  /** Opens (or brings to the front) the pop-out window `label`, showing `spec` (lib/popout.ts). */
+  popoutOpen: (label: string, title: string, spec: unknown) => Promise<void>;
+  /** What the pop-out window `label` shows; null once it closed. */
+  popoutSpec: (label: string) => Promise<unknown>;
+  popoutClose: (label: string) => Promise<void>;
+  popoutFocus: (label: string) => Promise<void>;
   readNote: (projectId: string, vault: string, path: string) => Promise<string>;
   writeNote: (projectId: string, vault: string, path: string, text: string) => Promise<void>;
   /** Lays the whole vault out (a folder per project) and lists its notes, newest first. */
@@ -2780,6 +2829,15 @@ const tauriBackend: Backend = {
   importClaudeMemories: (projectId, paths, remove) => invoke('import_claude_memories', { projectId, paths, remove }),
   limitFallbacks: (projectId, agent, account) => invoke('limit_fallbacks', { projectId, agent, account }),
   limitHandover: (projectId, folder, taskId, from) => invoke('limit_handover', { projectId, folder, taskId, from }),
+  sessionSubagents: (folder) => invoke('session_subagents', { folder }),
+  subagentCounts: (folders) => invoke('subagent_counts', { folders }),
+  subagentTranscript: (folder, id) => invoke('subagent_transcript', { folder, id }),
+  watchSubagents: (folder) => invoke('watch_subagents', { folder }),
+  unwatchSubagents: (folder) => invoke('unwatch_subagents', { folder }),
+  popoutOpen: (label, title, spec) => invoke('popout_open', { label, title, spec }),
+  popoutSpec: (label) => invoke('popout_spec', { label }),
+  popoutClose: (label) => invoke('popout_close', { label }),
+  popoutFocus: (label) => invoke('popout_focus', { label }),
   readNote: (projectId, vault, path) => invoke('read_note', { projectId, vault, path }),
   writeNote: (projectId, vault, path, text) => invoke('write_note', { projectId, vault, path, text }),
   vaultNotes: (vault) => invoke('vault_notes', { vault }),

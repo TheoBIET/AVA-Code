@@ -382,7 +382,7 @@ pub fn last_assistant_message(transcript: &str) -> Option<String> {
 }
 
 /// The newest Claude Code transcript of a folder, in any of the config folders.
-fn claude_transcript(config_dirs: &[PathBuf], folder: &str) -> Option<PathBuf> {
+pub(crate) fn claude_transcript(config_dirs: &[PathBuf], folder: &str) -> Option<PathBuf> {
     let name = encode_path(folder);
     config_dirs
         .iter()

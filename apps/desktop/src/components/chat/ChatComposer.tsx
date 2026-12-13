@@ -344,7 +344,7 @@ export function ChatComposer({
                   {quote.from === quote.to ? `L${quote.from}` : `L${quote.from}-${quote.to}`}
                 </span>
                 <IconButton label={`Remove ${quoteLabel(quote)}`} size="sm" onClick={() => quotes?.remove(quote)}>
-                  <X className="size-3!" />
+                  <XIcon className="size-3!" />
                 </IconButton>
               </li>
             ))}

@@ -3,24 +3,13 @@ import {
   BracketsCurlyIcon,
   CheckSquareIcon,
   CircleDashedIcon,
+  FolderPlusIcon,
+  GitPullRequestIcon,
   MagnifyingGlassIcon,
   UsersIcon,
   XIcon,
 } from '@getnothing/icons';
 import { SquareSlash } from 'lucide-react';
-import {
-  Braces,
-  CircleDashed,
-  CornerDownLeft,
-  FolderPlus,
-  GitPullRequest,
-  type LucideIcon,
-  Search,
-  SquareCheck,
-  SquareSlash,
-  Users,
-  X,
-} from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Project, api } from '@/lib/api';
@@ -317,7 +306,7 @@ export function CommandPalette({
         group: 'commands',
         label: `Open pull request #${pull.number}`,
         hint: `${pull.owner}/${pull.repo}${owner ? ` · ${owner.name}` : ''}`,
-        icon: <TileIcon icon={GitPullRequest} accent />,
+        icon: <TileIcon icon={GitPullRequestIcon} accent />,
         run: () => onOpenPull(pull, owner?.id ?? null),
       };
       const add: Item = {
@@ -325,7 +314,7 @@ export function CommandPalette({
         group: 'commands',
         label: `Add ${pull.owner}/${pull.repo} as a project`,
         hint: 'No project has this repository',
-        icon: <TileIcon icon={FolderPlus} />,
+        icon: <TileIcon icon={FolderPlusIcon} />,
         run: () => onAddRepo(pull),
       };
       return owner ? [first(open), ...found] : [first(open), first(add), ...found];

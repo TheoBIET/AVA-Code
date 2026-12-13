@@ -1,4 +1,4 @@
-import { Mic, X } from 'lucide-react';
+import { MicrophoneIcon, XIcon } from '@getnothing/icons';
 import { useEffect, useRef } from 'react';
 
 import {
@@ -44,7 +44,7 @@ export function DictationIndicator() {
       )}
       {dictation.phase === 'transcribing' && (
         <>
-          <Mic className="size-3.5 animate-pulse text-accent" aria-hidden />
+          <MicrophoneIcon className="size-3.5 animate-pulse text-accent" aria-hidden />
           {dictation.pieces
             ? `Transcribing on this ${MACHINE}, part ${dictation.piece ?? 1} of ${dictation.pieces}…`
             : `Transcribing on this ${MACHINE}…`}
@@ -70,7 +70,10 @@ function SetupPill({ setup, missing }: { setup: DictationSetup; missing: Dictati
       data-covers-browser
       className={`max-w-[min(560px,90vw)] ${PILL} py-1.5 pr-1.5`}
     >
-      <Mic className={`size-3.5 shrink-0 ${busy ? 'animate-pulse text-accent' : 'text-muted'}`} aria-hidden />
+      <MicrophoneIcon
+        className={`size-3.5 shrink-0 ${busy ? 'animate-pulse text-accent' : 'text-muted'}`}
+        aria-hidden
+      />
       {setup.step === 'ask' && <span className="min-w-0 truncate">Dictation needs {missingWords(missing)}.</span>}
       {setup.step === 'installing' && (
         <span className="flex min-w-0 items-baseline gap-2">
@@ -104,7 +107,7 @@ function SetupPill({ setup, missing }: { setup: DictationSetup; missing: Dictati
       )}
       {!busy && (
         <IconButton label="Dismiss" size="sm" className="shrink-0" onClick={dismissDictationSetup}>
-          <X className="size-3.5!" />
+          <XIcon className="size-3.5!" />
         </IconButton>
       )}
     </div>

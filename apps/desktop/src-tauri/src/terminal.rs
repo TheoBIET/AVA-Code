@@ -1,10 +1,11 @@
 //! Terminals in the Code tab, as in VS Code: a login shell (or one command, `docker logs -f` say) in a pseudo-terminal,
 //! in the project's current folder. Output goes to the page as raw bytes through a channel; xterm.js draws it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
@@ -21,6 +22,33 @@ struct Terminal {
     child: Box<dyn Child + Send + Sync>,
     /// The folder it was opened in.
     cwd: String,
+    /// Where its output goes, shared with the thread that reads it.
+    output: Arc<Mutex<Output>>,
+}
+
+/// How much of a terminal's output is kept to replay to a page that attaches to it.
+const SCROLLBACK: usize = 1 << 20;
+
+/// How long a terminal waits for a page to take its output again before it is taken as abandoned: the time a pop-out
+/// window's close takes to reach the main window, which then attaches again.
+const ABANDON_AFTER: Duration = Duration::from_secs(15);
+
+/// Where a terminal's output goes: the page that shows it (the one that opened it, or a pop-out window that took it
+/// over with `terminal_attach`), and the last of what it wrote, replayed to a page that attaches.
+struct Output {
+    channel: Channel<InvokeResponseBody>,
+    scrollback: VecDeque<u8>,
+    /// Since when no page has taken the output.
+    lost: Option<Instant>,
+}
+
+/// Appends `bytes` to `kept`, dropping the oldest past `cap`.
+fn keep(kept: &mut VecDeque<u8>, bytes: &[u8], cap: usize) {
+    kept.extend(bytes);
+    if kept.len() > cap {
+        let extra = kept.len() - cap;
+        kept.drain(..extra);
+    }
 }
 
 #[derive(Default)]
@@ -423,6 +451,11 @@ pub fn terminal_open(
     if let Some(event) = &started {
         crate::events::record(&app, event.clone());
     }
+    let output = Arc::new(Mutex::new(Output {
+        channel: output,
+        scrollback: VecDeque::new(),
+        lost: None,
+    }));
     terminals.open.lock().unwrap_or_else(|e| e.into_inner()).insert(
         id,
         Terminal {
@@ -430,13 +463,14 @@ pub fn terminal_open(
             master: pair.master,
             child,
             cwd: cwd.to_string_lossy().into_owned(),
+            output: output.clone(),
         },
     );
 
     let folder = cwd.to_string_lossy().into_owned();
     std::thread::spawn(move || {
         let mut buf = [0u8; 16 * 1024];
-        // The page is gone (closed, reloaded): nobody reads this terminal any more.
+        // The page is gone (closed, reloaded) and no other took the output: nobody reads this terminal any more.
         let mut abandoned = false;
         let mut scanner = crate::limits::Scanner::default();
         loop {
@@ -456,7 +490,11 @@ pub fn terminal_open(
                             message,
                         );
                     }
-                    if output.send(InvokeResponseBody::Raw(buf[..n].to_vec())).is_err() {
+                    let mut out = output.lock().unwrap_or_else(|e| e.into_inner());
+                    keep(&mut out.scrollback, &buf[..n], SCROLLBACK);
+                    if out.channel.send(InvokeResponseBody::Raw(buf[..n].to_vec())).is_ok() {
+                        out.lost = None;
+                    } else if out.lost.get_or_insert_with(Instant::now).elapsed() > ABANDON_AFTER {
                         abandoned = true;
                         break;
                     }
@@ -491,6 +529,23 @@ pub fn terminal_open(
         }
     });
     Ok(id)
+}
+
+/// Sends the terminal's output to another page from now on, after what it wrote last: a pop-out window that shows it,
+/// or the main window when it comes back. The process and its PTY stay the same.
+#[tauri::command]
+pub fn terminal_attach(terminals: State<'_, Terminals>, id: u32, output: Channel<InvokeResponseBody>) -> Result<()> {
+    let shared = terminals.with(id, |t| Ok(t.output.clone()))?;
+    let mut out = shared.lock().unwrap_or_else(|e| e.into_inner());
+    if !out.scrollback.is_empty() {
+        let past: Vec<u8> = out.scrollback.iter().copied().collect();
+        output
+            .send(InvokeResponseBody::Raw(past))
+            .map_err(|e| format!("Could not show the terminal: {e}"))?;
+    }
+    out.channel = output;
+    out.lost = None;
+    Ok(())
 }
 
 #[tauri::command]
@@ -589,7 +644,17 @@ pub fn terminal_close(terminals: State<'_, Terminals>, id: u32) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{assemble_args, quote, urlencoding_decode};
+    use super::{assemble_args, keep, quote, urlencoding_decode};
+
+    #[test]
+    fn keeps_the_last_of_the_output() {
+        let mut kept = std::collections::VecDeque::new();
+        keep(&mut kept, b"hello ", 8);
+        keep(&mut kept, b"world", 8);
+        assert_eq!(kept.iter().copied().collect::<Vec<u8>>(), b"lo world");
+        keep(&mut kept, b"0123456789", 8);
+        assert_eq!(kept.iter().copied().collect::<Vec<u8>>(), b"23456789");
+    }
 
     #[test]
     fn decodes_dropped_names() {
