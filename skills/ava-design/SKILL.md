@@ -33,9 +33,14 @@ Skip it for a one-line copy or colour fix: make it, then prove it (step 8).
    broken layouts before you say it is ready.
 5. **Ask for a review.** `ask_user` with `kind: "review"`, `review.sections` = the sections that are ready (ids or
    names), `review.prompt` = what to compare and what you need from them, `task` = the board task. The answer gives the
-   pick per section (`frame: null` = none), the comments made during the review with their element and capture, and a
-   note. On `pending`, end your turn: the answer is typed into your terminal when it comes, or read it with
-   `ask_answer`. Never pick for the user; `design_picks` still reads the stars between reviews.
+   pick per section (`frame: null` = none), the comments made during the review with their element and capture (and
+   the replies, for a comment of yours the user answered), and a note. On `pending`, do what its `next` says: from an
+   AVA terminal (`delivery: "terminal"`) end your turn and the answer is typed in when it comes; otherwise (a chat, a
+   run, outside AVA: `delivery: "ask_answer"`) call `ask_answer` with the ask's `id` later. On `skipped`, the user won't
+   review: follow its `note` if it has one, else pick the variant you recommend and say which and why in a comment on
+   the task. If the review no longer makes sense (the variants changed, the question is settled), withdraw it with
+   `ask_cancel` and a `reason`. Never pick for the user while a review is open; `design_picks` still reads the stars
+   between reviews.
 6. **Iterate on comments.** `design_comments` gives the open ones, each with its element (CSS path, component, text)
    and a capture. Change the variants, `design_capture` again, answer with `design_comment_reply` (what you changed),
    then `design_comment_resolve`. Ask for a new review when the variants changed a lot.
