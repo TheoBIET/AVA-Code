@@ -24,7 +24,7 @@ function Notice({ title, detail }: { title: string; detail?: string }) {
  * the project's folder). The canvas and the design server come from the backend (`useCanvas`, `useServer`).
  */
 export function DesignView({ project, visible }: { project: Project; actions: ProjectActions; visible: boolean }) {
-  const { state, error, apply, addFrame } = useCanvas(project.id);
+  const { state, error, apply, undo, redo, addFrame } = useCanvas(project.id);
   const server = useServer(project.id);
   let body;
   if (error) body = <Notice title="The design couldn’t be opened." detail={error} />;
@@ -45,6 +45,8 @@ export function DesignView({ project, visible }: { project: Project; actions: Pr
           config={server.config}
           visible={visible}
           apply={apply}
+          undo={undo}
+          redo={redo}
           addFrame={addFrame}
           onStart={server.start}
           onStop={server.stop}

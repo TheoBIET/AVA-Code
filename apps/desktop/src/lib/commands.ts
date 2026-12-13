@@ -129,7 +129,7 @@ export type CommandId =
   | 'testRunAtCursor'
   | EditorCommandId;
 
-/** The Design view's canvas: its tools, its zoom and Escape. */
+/** The Design view's canvas: its tools, its zoom, Escape, and editing what is selected. */
 export type DesignCommandId =
   | 'design.tool.move'
   | 'design.tool.hand'
@@ -142,7 +142,24 @@ export type DesignCommandId =
   | 'design.zoomSelection'
   | 'design.zoomIn'
   | 'design.zoomOut'
-  | 'design.escape';
+  | 'design.escape'
+  | 'design.undo'
+  | 'design.redo'
+  | 'design.copy'
+  | 'design.paste'
+  | 'design.pasteInPlace'
+  | 'design.duplicate'
+  | 'design.delete'
+  | 'design.selectAll'
+  | 'design.nudgeLeft'
+  | 'design.nudgeRight'
+  | 'design.nudgeUp'
+  | 'design.nudgeDown'
+  | 'design.nudgeLeftBig'
+  | 'design.nudgeRightBig'
+  | 'design.nudgeUpBig'
+  | 'design.nudgeDownBig'
+  | 'design.shortcuts';
 
 /** Commands that act on the text of the focused editor: CodeMirror runs them (`lib/editorCommands.ts`). */
 export type EditorCommandId =
@@ -324,13 +341,57 @@ const DESIGN_COMMANDS: Command[] = [
   { id: 'design.zoomOut', label: 'Design: zoom out', group: 'Design', keys: ['mod+-'], when: DESIGN },
   {
     id: 'design.escape',
-    label: 'Design: back to the move tool',
+    label: 'Design: back to the move tool, then deselect',
     group: 'Design',
     keys: ['escape'],
     when: DESIGN,
     hidden: true,
   },
+  { id: 'design.undo', label: 'Design: undo', group: 'Design', keys: ['mod+z'], when: DESIGN_VIEW },
+  { id: 'design.redo', label: 'Design: redo', group: 'Design', keys: ['mod+shift+z'], when: DESIGN_VIEW },
+  { id: 'design.copy', label: 'Design: copy', group: 'Design', keys: ['mod+c'], when: DESIGN },
+  { id: 'design.paste', label: 'Design: paste', group: 'Design', keys: ['mod+v'], when: DESIGN },
+  { id: 'design.pasteInPlace', label: 'Design: paste in place', group: 'Design', keys: ['mod+shift+v'], when: DESIGN },
+  { id: 'design.duplicate', label: 'Design: duplicate', group: 'Design', keys: ['mod+d'], when: DESIGN },
+  { id: 'design.delete', label: 'Design: delete', group: 'Design', keys: ['backspace', 'delete'], when: DESIGN },
+  { id: 'design.selectAll', label: 'Design: select all', group: 'Design', keys: ['mod+a'], when: DESIGN },
+  ...nudges(),
+  {
+    id: 'design.shortcuts',
+    label: 'Design: keyboard shortcuts',
+    group: 'Design',
+    keys: ['mod+/', 'shift+/'],
+    when: DESIGN,
+  },
 ];
+
+/** The arrows move the selection 1 px, 10 px with ⇧. */
+function nudges(): Command[] {
+  const sides = [
+    ['Left', 'left'],
+    ['Right', 'right'],
+    ['Up', 'up'],
+    ['Down', 'down'],
+  ] as const;
+  return sides.flatMap(([name, key]): Command[] => [
+    {
+      id: `design.nudge${name}`,
+      label: `Design: nudge ${key} 1 px`,
+      group: 'Design',
+      keys: [key],
+      when: DESIGN,
+      hidden: true,
+    },
+    {
+      id: `design.nudge${name}Big`,
+      label: `Design: nudge ${key} 10 px`,
+      group: 'Design',
+      keys: [`shift+${key}`],
+      when: DESIGN,
+      hidden: true,
+    },
+  ]);
+}
 
 const EDITOR_COMMANDS: Command[] = [
   editing('editor.undo', 'Undo', ['mod+z'], true),
@@ -421,6 +482,9 @@ const EDITOR_COMMANDS: Command[] = [
 ];
 
 export const COMMANDS: Command[] = [
+  // First: the canvas's keys shadow global ones (⇧⌘V, ⌘+, ⌘−) on the canvas only, and the first binding that applies
+  // wins.
+  ...DESIGN_COMMANDS,
   { id: 'palette', label: 'Search everything', group: 'General', keys: ['mod+k'], hidden: true },
   { id: 'quickOpen', label: 'Go to file…', group: 'Files', keys: ['mod+p'] },
   { id: 'commands', label: 'Show all commands', group: 'General', keys: ['mod+shift+p'] },
@@ -515,7 +579,6 @@ export const COMMANDS: Command[] = [
   { id: 'closeEditor', label: 'Close tab', group: 'Editor', keys: ['mod+w'] },
   { id: 'nextEditor', label: 'Next file', group: 'Editor', keys: ['ctrl+tab', 'mod+alt+pagedown'] },
   { id: 'previousEditor', label: 'Previous file', group: 'Editor', keys: ['ctrl+shift+tab', 'mod+alt+pageup'] },
-  ...DESIGN_COMMANDS,
   { id: 'zoomIn', label: 'Zoom in', group: 'Appearance', keys: ['mod+=', 'mod+shift+=', 'mod++', 'mod+shift++'] },
   { id: 'zoomOut', label: 'Zoom out', group: 'Appearance', keys: ['mod+-'] },
   { id: 'zoomReset', label: 'Reset zoom', group: 'Appearance', keys: ['mod+0'] },

@@ -6,7 +6,8 @@ import type { Section } from '@/lib/design/types';
 
 /**
  * A section: a surface of the app ("Checkout · 3 variants") holding its frames, drawn under them as a faint tinted
- * area with a hairline, its name above its top left corner in the canvas's screen-space layer.
+ * area with a hairline, its name above its top left corner in the canvas's screen-space layer (where a press selects
+ * it).
  */
 export function SectionView({
   section,
@@ -41,8 +42,10 @@ export function SectionView({
       />
       {overlay &&
         createPortal(
+          // Its name selects and drags it; a press on its body draws a marquee, as on the canvas.
           <div
-            className="absolute truncate text-[12px] leading-4 font-medium"
+            data-select-id={section.locked ? undefined : section.id}
+            className="pointer-events-auto absolute truncate text-[12px] leading-4 font-medium"
             style={{ left: r.x + 2, top: labelTop, maxWidth: Math.max(r.width, 40), color: ink.muted }}
           >
             {section.name}

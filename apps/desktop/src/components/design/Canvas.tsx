@@ -21,17 +21,28 @@ import {
   rectToScreen,
   rectToWorld,
   screenToWorld,
+  unionRect,
   wheelZoomFactor,
   zoomAt,
 } from '@/lib/design/geometry';
 import { pickLive } from '@/lib/design/liveFrames';
 import { planMounts } from '@/lib/design/mounts';
+import {
+  alignChanges,
+  distributeChanges,
+  itemsLabel,
+  pruneIds,
+  type Selection,
+  selectionBounds,
+} from '@/lib/design/selection';
+import { groupOf, withTwins } from '@/lib/design/twins';
 import type {
   Background,
   CanvasState,
   Change,
   DesignServerConfig,
   Frame,
+  ImageRef,
   NewFrame,
   PresetId,
   Section,
@@ -42,9 +53,14 @@ import { DEFAULT_PRESET } from '@/lib/design/types';
 import { CanvasToolbar, type Tool, type ZoomAction } from './CanvasToolbar';
 import { EmptyCanvas } from './EmptyCanvas';
 import { FrameView } from './FrameView';
+import { Guides } from './Guides';
 import { ImageRefView } from './ImageRefView';
 import { SectionView } from './SectionView';
+import { AlignStrip, SelectionView } from './SelectionView';
 import { ServerBar } from './ServerBar';
+import { ShortcutSheet } from './ShortcutSheet';
+import { useCanvasCommands } from './useCanvasCommands';
+import { useCanvasInput } from './useCanvasInput';
 
 /** Each root's camera, kept for the session so coming back shows the same place. */
 const cameras = new Map<string, Camera>();
@@ -95,6 +111,8 @@ export type CanvasProps = {
   /** The view is on screen (its commands act only then). */
   visible: boolean;
   apply: (label: string, changes: Change[]) => Promise<boolean>;
+  undo: () => void;
+  redo: () => void;
   addFrame: (spec: NewFrame) => Promise<string[]>;
   onStart: () => void;
   onStop: () => void;
@@ -106,7 +124,8 @@ export type CanvasProps = {
  * infinite surface under one `translate scale` transform, a screen-space layer above for what keeps its size (titles,
  * notices, an agent's marks), the server bar, the toolbar at the bottom centre and, on an empty page, the empty state.
  * Wheel pans, pinch or ⌘-wheel zooms at the pointer; Space-drag, the hand tool and the middle button pan. The frame
- * tool places the toolbar's preset with a click or draws a free-size frame; the section tool draws a section.
+ * tool places the toolbar's preset with a click or draws a free-size frame; the section tool draws a section. The move
+ * tool selects, moves, resizes and copies (`useCanvasInput`); the keys edit the selection (`useCanvasCommands`).
  */
 export function Canvas({
   projectId,
@@ -115,6 +134,8 @@ export function Canvas({
   config,
   visible,
   apply,
+  undo,
+  redo,
   addFrame,
   onStart,
   onStop,
@@ -143,6 +164,30 @@ export function Canvas({
 
   // Task 12 adds the pages panel; until then the first page is shown.
   const page = canvas.pages[0];
+  const [selection, setSelection] = useState<Selection>({ page: '', ids: [] });
+  // What is selected and still there (an undo or an agent may have taken it away).
+  const selected = useMemo(
+    () => (page && selection.page === page.id ? pruneIds(page, selection.ids) : []),
+    [page, selection],
+  );
+  const select = useCallback((ids: string[]) => setSelection({ page: page?.id ?? '', ids }), [page?.id]);
+  const [sheet, setSheet] = useState(false);
+  const closeSheet = useCallback(() => setSheet(false), []);
+  const input = useCanvasInput({ page, picks: canvas.picks, camera, selected, select, apply, newId });
+  useCanvasCommands({
+    visible,
+    page,
+    picks: canvas.picks,
+    selected,
+    select,
+    apply,
+    undo,
+    redo,
+    canUndo: state.canUndo,
+    canRedo: state.canRedo,
+    newId,
+    onShortcuts: () => setSheet((open) => !open),
+  });
   const background: Background = preview ?? canvas.background;
   const ink = useMemo(() => canvasInk(background), [background]);
 
@@ -217,11 +262,13 @@ export function Canvas({
       } else if (action === 'actual') {
         setCamera((c) => zoomAt(c, centre, 1 / c.zoom));
       } else {
-        // Zoom to selection fits everything until the canvas has a selection (Task 11).
-        fitAll();
+        // To the selection, or everything when nothing is selected.
+        const bounds = action === 'selection' && page ? selectionBounds(page, selected) : null;
+        if (bounds && viewport.width > 0) setCamera(fitCamera(bounds, viewport, 80));
+        else fitAll();
       }
     },
-    [viewport, fitAll],
+    [viewport, fitAll, page, selected],
   );
 
   const chooseTool = useCallback((next: Tool) => {
@@ -229,11 +276,12 @@ export function Canvas({
     box.current?.focus({ preventScroll: true });
   }, []);
 
-  /** Escape: back to the move tool, then out of interact mode. */
+  /** Escape: back to the move tool, then out of interact mode, then nothing selected. */
   const escape = useCallback(() => {
     if (tool !== 'move') setTool('move');
     else if (interact) setInteract(false);
-  }, [tool, interact]);
+    else select([]);
+  }, [tool, interact, select]);
 
   useCommand(CANVAS_COMMANDS, (id) => {
     if (!visible) return;
@@ -310,13 +358,23 @@ export function Canvas({
     if (tool === 'frame' || tool === 'section') {
       drag.current = { kind: 'draw', tool, from: at };
       container.setPointerCapture(e.pointerId);
+      return;
     }
-    // The move tool selects with Task 11; comments and images come with their tasks.
+    // Comments and images come with their tasks.
+    if (tool !== 'move') return;
+    // A notice's button over a frame keeps its click.
+    if (e.target instanceof Element && e.target.closest('button, a, input')) return;
+    setSheet(false);
+    if (input.down(e, at)) container.setPointerCapture(e.pointerId);
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
-    if (!d) return;
+    if (!d) {
+      if (input.busy()) input.move(e, local(e));
+      else if (tool === 'move' && !space && e.buttons === 0) input.over(e.target);
+      return;
+    }
     const at = local(e);
     if (d.kind === 'pan') {
       moveCamera(() => ({ ...d.camera, x: d.camera.x + at.x - d.from.x, y: d.camera.y + at.y - d.from.y }));
@@ -342,7 +400,10 @@ export function Canvas({
     drag.current = null;
     if (box.current?.hasPointerCapture(e.pointerId)) box.current.releasePointerCapture(e.pointerId);
     setDraft(null);
-    if (!d) return;
+    if (!d) {
+      if (input.busy()) void input.up();
+      return;
+    }
     if (d.kind === 'pan') setPanning(false);
     else void finishDraw(d, local(e));
   };
@@ -351,6 +412,7 @@ export function Canvas({
     drag.current = null;
     setDraft(null);
     setPanning(false);
+    input.cancel();
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -407,9 +469,39 @@ export function Canvas({
   const origin = frameOrigin(server);
   const picks = useMemo(() => new Set(Object.values(canvas.picks)), [canvas.picks]);
   const touched = useTouched(state.file);
-  const sections = page ? page.sections.filter((s) => !s.hidden) : [];
-  const images = page ? page.images.filter((i) => !i.hidden) : [];
+  // Items at the place a gesture shows them, until it is kept.
+  const { boxes } = input.preview;
+  const placed = <T extends Frame | Section | ImageRef>(item: T): T => {
+    const b = boxes[item.id];
+    return b ? { ...item, ...b } : item;
+  };
+  const previewing = Object.keys(boxes).length > 0;
+  const shownFrames = previewing ? frames.map(placed) : frames;
+  const sections = page ? page.sections.filter((s) => !s.hidden).map(placed) : [];
+  const images = page ? page.images.filter((i) => !i.hidden).map(placed) : [];
   const empty = frames.length === 0;
+
+  // The selection as drawn: its items, the twins that go along, what the pointer is over, and the box around it all.
+  const shownById = new Map<string, Rect>([...sections, ...images, ...shownFrames].map((i) => [i.id, i]));
+  const placedOf = (id: string) => {
+    const rect = shownById.get(id);
+    return rect ? [{ id, rect }] : [];
+  };
+  const selectedRects = selected.flatMap(placedOf);
+  const twinRects =
+    page && selected.length > 0
+      ? withTwins(page, selected)
+          .filter((id) => !selected.includes(id))
+          .flatMap(placedOf)
+      : [];
+  const bounds = unionRect(selectedRects.map((p) => p.rect));
+  const mode = input.preview.mode;
+  const hovered =
+    tool === 'move' && !mode && input.hover && !selected.includes(input.hover) ? shownById.get(input.hover) : null;
+  const units = page ? new Set(selected.map((id) => groupOf(page, id)[0])).size : 0;
+  const runAlign = (changes: Change[], verb: string) => {
+    if (page && changes.length > 0) void apply(`${verb} ${itemsLabel(page, selected)}`, changes);
+  };
   const shields = !interact || panning || space;
 
   let cursor = '';
@@ -431,6 +523,7 @@ export function Canvas({
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
       onLostPointerCapture={() => drag.current && onPointerCancel()}
+      onPointerLeave={() => input.over(null)}
       onKeyDown={onKeyDown}
       onKeyUp={(e) => e.code === 'Space' && setSpace(false)}
       onBlur={() => setSpace(false)}
@@ -446,13 +539,13 @@ export function Canvas({
             camera={camera}
             overlay={overlay}
             ink={ink}
-            labelTop={sectionLabelTop(s, frames, camera)}
+            labelTop={sectionLabelTop(s, shownFrames, camera)}
           />
         ))}
         {images.map((i) => (
           <ImageRefView key={i.id} image={i} projectId={projectId} root={root} />
         ))}
-        {frames.map((f) => (
+        {shownFrames.map((f) => (
           <FrameView
             key={f.id}
             frame={f}
@@ -483,6 +576,32 @@ export function Canvas({
             style={{ left: draft.x, top: draft.y, width: draft.width, height: draft.height }}
           />
         )}
+        <div className="absolute inset-0 z-[5]">
+          <SelectionView
+            camera={camera}
+            selected={selectedRects}
+            twins={twinRects}
+            hover={hovered ?? null}
+            bounds={bounds}
+            handles={mode !== 'move' && tool === 'move'}
+          />
+          <Guides
+            camera={camera}
+            guides={input.preview.guides}
+            distances={input.preview.distances}
+            ghosts={input.preview.ghosts}
+            marquee={input.preview.marquee}
+          />
+          {page && bounds && units >= 2 && !mode && !input.preview.marquee && tool === 'move' && (
+            <AlignStrip
+              bounds={bounds}
+              camera={camera}
+              canDistribute={units >= 3}
+              onAlign={(edge) => runAlign(alignChanges(page, canvas.picks, selected, edge), 'Align')}
+              onDistribute={(axis) => runAlign(distributeChanges(page, canvas.picks, selected, axis), 'Distribute')}
+            />
+          )}
+        </div>
         {sections.map((s) => {
           const p = touched.get(s.id);
           if (!p) return null;
@@ -515,6 +634,7 @@ export function Canvas({
       )}
 
       <div data-canvas-ui>
+        {sheet && <ShortcutSheet onClose={closeSheet} />}
         <ServerBar
           projectId={projectId}
           server={server}

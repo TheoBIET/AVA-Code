@@ -196,6 +196,51 @@ describe('the Design view’s keys', () => {
     }
     expect(commandFor(chord('mod+-'), {})).toBe('zoomOut');
   });
+
+  it('design.paste wins on the canvas, mod+shift+v elsewhere is unchanged', () => {
+    expect(commandFor(chord('mod+shift+v'), { designFocus: true })).toBe('design.pasteInPlace');
+    expect(commandFor(chord('mod+shift+v'), {})).not.toBe('design.pasteInPlace');
+    expect(commandFor(chord('mod+shift+v'), {})).toBe('markdownPreview');
+    expect(commandFor(chord('mod+v'), { designFocus: true })).toBe('design.paste');
+    expect(commandFor(chord('mod+v'), {})).toBeNull();
+  });
+
+  it('arrows nudge only on the canvas', () => {
+    const on = { designFocus: true, designViewFocus: true };
+    expect(commandFor(press('ArrowLeft'), {})).toBeNull();
+    expect(commandFor(chord('left'), {})).toBeNull();
+    expect(commandFor(press('ArrowLeft'), on)).toBe('design.nudgeLeft');
+    expect(commandFor(press('ArrowDown', { shift: true }), on)).toBe('design.nudgeDownBig');
+    expect(commandFor(press('ArrowLeft'), { ...on, inputFocus: true })).toBeNull();
+  });
+
+  it('gives the editing keys to the canvas only, and leaves copy to selected text', () => {
+    const on = { designFocus: true, designViewFocus: true };
+    const expected: [string, string][] = [
+      ['mod+c', 'design.copy'],
+      ['mod+d', 'design.duplicate'],
+      ['mod+a', 'design.selectAll'],
+      ['backspace', 'design.delete'],
+      ['delete', 'design.delete'],
+      ['mod+/', 'design.shortcuts'],
+      ['shift+/', 'design.shortcuts'],
+      ['mod+z', 'design.undo'],
+      ['mod+shift+z', 'design.redo'],
+    ];
+    for (const [keys, id] of expected) {
+      expect(commandFor(chord(keys), on)).toBe(id);
+      expect(commandFor(chord(keys), {})).toBeNull();
+    }
+    // Text selected in the view: ⌘C is the browser's.
+    expect(commandFor(chord('mod+c'), { ...on, textSelected: true })).toBeNull();
+    // Undo and redo work anywhere in the view, but not in its fields.
+    expect(commandFor(chord('mod+z'), { designViewFocus: true })).toBe('design.undo');
+    expect(commandFor(chord('mod+z'), { designViewFocus: true, inputFocus: true })).toBeNull();
+    // ? typed as ⇧/ opens the sheet.
+    expect(commandFor(press('?', { shift: true }), on)).toBe('design.shortcuts');
+    // In an editor, its own keys still win.
+    expect(commandFor(chord('mod+d'), { editorTextFocus: true }, true)).toBe('editor.addNextOccurrence');
+  });
 });
 
 describe('conflictsOf', () => {

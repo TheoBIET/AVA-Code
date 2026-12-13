@@ -193,7 +193,8 @@ const FrameBody = memo(function FrameBody({
       ) : (
         <Capture frame={frame} thumb={thumb} />
       )}
-      {shield && <div aria-hidden className="absolute inset-0" />}
+      {/* In move mode the shield takes the pointer: a press selects the frame (unless it is locked). */}
+      {shield && <div aria-hidden data-select-id={frame.locked ? undefined : frame.id} className="absolute inset-0" />}
     </div>
   );
 });
@@ -253,8 +254,10 @@ function FrameChrome({
   const notice = r.width >= NOTICE_MIN.width && r.height >= NOTICE_MIN.height;
   return (
     <>
+      {/* The title row selects and drags its frame, in interact mode too. */}
       <div
-        className="absolute flex items-center gap-1.5 text-[11px] leading-4 whitespace-nowrap"
+        data-select-id={frame.locked ? undefined : frame.id}
+        className="pointer-events-auto absolute flex items-center gap-1.5 text-[11px] leading-4 whitespace-nowrap"
         style={{ left: r.x, top: r.y - 22, width: Math.max(r.width, 40), color: ink.muted }}
       >
         <span

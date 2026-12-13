@@ -17,9 +17,15 @@ export function withTwins(page: Page, ids: string[]): string[] {
 /**
  * The changes that copy `ids` (sections bring their frames and images), moved by `offset`, above everything on the
  * page. A twin copied with its main points at the copy of its main; a twin copied alone becomes a main. Comments and
- * picks stay with the originals.
+ * picks stay with the originals. `copies`, when given, is filled with each copied item's id to its copy's.
  */
-export function cloneItems(page: Page, ids: string[], offset: { x: number; y: number }, newId: () => string): Change[] {
+export function cloneItems(
+  page: Page,
+  ids: string[],
+  offset: { x: number; y: number },
+  newId: () => string,
+  copies?: Map<string, string>,
+): Change[] {
   const wanted = new Set(ids);
   const sections = page.sections.filter((s) => wanted.has(s.id));
   const inCopied = (item: { id: string; section?: string }) =>
@@ -27,7 +33,7 @@ export function cloneItems(page: Page, ids: string[], offset: { x: number; y: nu
   const frames = page.frames.filter(inCopied);
   const images = page.images.filter(inCopied);
 
-  const ids2 = new Map<string, string>();
+  const ids2 = copies ?? new Map<string, string>();
   const idOf = (id: string) => {
     let next = ids2.get(id);
     if (next === undefined) {
