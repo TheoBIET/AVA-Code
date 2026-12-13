@@ -44,6 +44,9 @@ import { installState, type LspSession, languageServer, lspDiagnostics, onInstal
 import { forgetView, noteFocus } from '@/lib/symbols';
 import { testGutter } from '@/lib/testGutter';
 
+import { editorMenu } from './editorMenu';
+import { useOverlay } from './Overlay';
+
 /**
  * Colours from the theme's syntax tokens, so every AVA theme colours code its own way. The finer ones (tags,
  * attributes, constants…) come from an imported VS Code theme, and fall back on the broad ones.
@@ -307,6 +310,7 @@ export function CodeEditor({
   complete?: GhostSource;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const { openMenu } = useOverlay();
   const view = useRef<EditorView | null>(null);
   const language = useRef(new Compartment());
   const server = useRef(new Compartment());
@@ -537,7 +541,15 @@ export function CodeEditor({
     current.focus();
   }, [reveal]);
 
-  return <div ref={host} className="min-h-0 flex-1 overflow-hidden" />;
+  return (
+    <div
+      ref={host}
+      onContextMenu={(event) => {
+        if (view.current) openMenu(event, editorMenu(view.current));
+      }}
+      className="min-h-0 flex-1 overflow-hidden"
+    />
+  );
 }
 
 /** A git diff's button on a change: Revert puts the staged text back; there is nothing to accept. */

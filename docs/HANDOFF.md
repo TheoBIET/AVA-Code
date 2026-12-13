@@ -4,6 +4,34 @@
 
 ### Latest (December 2026)
 
+- Add to chat, pull requests in AVA, dictation polish (2026-12-13).
+  **Add to chat** (`lib/chatQuote.ts`, `components/editorMenu.ts`): ⌥⌘L (`addToChat`; ⌘L stays VS Code's line
+  selection, keybindings.json can swap them) or the editor's own right-click menu (new: Add to chat, Mention in Claude
+  Code, Edit with AI, definition/references/rename, Cut/Copy/Paste; every `CodeEditor`, so files, diffs, commits and
+  read-only views) quotes the selected lines, whole, of the focused editor. CodeView sends it to the agent tab used last
+  among the tabs on screen: a chat gets a removable chip (`path L12-30`) in its composer and the message starts with
+  `` `path:L12-L30` `` plus the code fenced with its language (`withQuotes`); an agent's terminal gets `@path#L12-30`
+  (Claude Code through the IDE link's `at_mentioned`, as ⌥⌘K; typed at the prompt when no Claude is linked, and for
+  Codex); no agent tab opens a new chat with the quote. Quotes wait per chat id in a module store, so a chat opened for
+  them gets them on mount. Not yet: quoting from the chat's own side panel diff, or into Home's chat.
+  **Pull requests** (`pulls.rs`, `lib/pulls.ts`, `PullRequestDialog.tsx`): one GraphQL query (token from `gh auth
+  token` per call) reads the header (state, author, branches, size, review decision, latest reviews, requested
+  reviewers, merge methods, `mergeQueue` of the default branch, `isInMergeQueue`); Approve and Request changes (a
+  MarkdownEditor comment) run `gh pr review`, disabled with a reason on your own or a closed pull request; Merge is
+  "Squash and merge" (a method menu when several are allowed) or "Add to merge queue" (`gh pr merge` without a method,
+  which queues it) when the base has a queue; each returns the pull request read again and asks the CI loop to look.
+  Opened from ⌘K (a pasted `github.com/<o>/<r>/pull/<n>` link, any tail: "Open pull request #n", plus "Add <o>/<r> as
+  a project" when no project has the repository: a project of several repositories with it as a service), the task
+  modal's Pull request row (eye button) and the task card's menu. Untried against real GitHub: the merge queue path
+  (no repository with a queue at hand) and `gh pr merge` on a repository needing admin bypass.
+  **Dictation** (`lib/dictation.ts`, `lib/dictationChunks.ts`, `DictationIndicator.tsx`, `stt.rs`): a live waveform
+  in the pill while listening (an AnalyserNode on the recording's AudioContext, bars on a canvas in the danger token;
+  a still level bar under reduced motion). No time limit (there was none); a recording over 5 minutes is cut at the
+  quietest half second of the 20 s before each 5-minute mark and transcribed piece by piece ("part n of m"). When
+  whisper.cpp or the chosen model is missing, ⌘⇧D shows "Set up" instead of recording: `stt_setup_whisper` runs `brew
+  install whisper-cpp` headless (Homebrew's last line in the pill; "Homebrew is needed" without it), then the model
+  downloads with its progress; Settings › Dictation has the same "Set up dictation" row. The preview starts with
+  neither installed. Untried in the Tauri app: the real Homebrew install and the waveform in WKWebView.
 - Design view (`design/` in Rust, `components/design/`, `lib/design/`): a canvas of real HTML/CSS screens drawn from
   `design/*.design.json` in the project's repository, so what you see is what the code produces. Hand editing (select,
   move, resize, text, layout, fills, strokes, shadows, images, icons) with layers, properties, tokens, history and code

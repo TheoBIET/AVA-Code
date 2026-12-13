@@ -69,6 +69,7 @@ import {
   type Automation,
   type AutomationRecord,
   type PullCi,
+  type PullView,
   type Run,
   type Delegation,
   DELEGATIONS_CHANGED,
@@ -94,6 +95,7 @@ import {
   sampleTranscript,
   sampleInbox,
   samplePulls,
+  samplePullView,
   SAMPLE_CI_LOG,
   sampleRailwayUsage,
   sampleFiles,
@@ -199,6 +201,8 @@ const day = 24 * hour;
 const sampleIcon = ICONS.store;
 
 let rail: RailEntry[] = [];
+/** Dictation on the sample Mac: whisper.cpp and the base model come with Set up. */
+const sampleStt = { program: false, base: false };
 
 /** As the backend keeps it: each project once, folders of two or more. */
 /** Sample notes of the memory vault, by path: a small linked vault for Halden. */
@@ -301,6 +305,16 @@ const events = sampleEvents();
 
 // The CI loop's pull requests: one running, one passing in review, one failing.
 const pulls: PullCi[] = samplePulls();
+
+// The pull requests opened in AVA, as reviewed and merged in this preview.
+const pullViews = new Map<string, PullView>();
+function pullView(url: string): PullView {
+  const known = samplePullView(url);
+  if (!known) throw new Error('This is not a GitHub pull request link.');
+  const pull = pullViews.get(known.url) ?? known;
+  pullViews.set(known.url, pull);
+  return pull;
+}
 
 /** The request Fix it sends, as ci.rs writes it. */
 function sampleFixPrompt(pull: PullCi): string {
@@ -2031,10 +2045,11 @@ const sampleBackend: Backend = {
     },
   ],
   appReleases: async () => AVA_RELEASES.map((r) => ({ ...r })),
+  // A Mac without whisper.cpp nor a model, until "Set up" is pressed: the set-up pill shows the whole flow.
   sttStatus: async () => ({
-    program: '/opt/homebrew/bin/whisper-cli',
+    program: sampleStt.program ? '/opt/homebrew/bin/whisper-cli' : null,
     models: [
-      { id: 'base', sizeMb: 148, detail: 'Quick, fine for short English notes.', downloaded: true },
+      { id: 'base', sizeMb: 148, detail: 'Quick, fine for short English notes.', downloaded: sampleStt.base },
       { id: 'small', sizeMb: 488, detail: 'Better in French and other languages.', downloaded: false },
       {
         id: 'large-v3-turbo-q5_0',
@@ -2044,12 +2059,27 @@ const sampleBackend: Backend = {
       },
     ],
   }),
-  sttInstall: async () => {},
-  sttDownload: async (_model, onProgress) => {
+  sttInstall: async () => {
+    sampleStt.program = true;
+  },
+  sttSetupWhisper: async (onLine) => {
+    for (const line of [
+      'Fetching downloads for: whisper-cpp',
+      'Downloading https://ghcr.io/v2/homebrew/core/whisper-cpp/manifests/1.8.2',
+      'Pouring whisper-cpp--1.8.2.arm64_sequoia.bottle.tar.gz',
+      '/opt/homebrew/Cellar/whisper-cpp/1.8.2: 48 files, 6.1MB',
+    ]) {
+      await new Promise((r) => setTimeout(r, 450));
+      onLine(line);
+    }
+    sampleStt.program = true;
+  },
+  sttDownload: async (model, onProgress) => {
     for (let i = 1; i <= 10; i++) {
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 300));
       onProgress(i * 10, 100);
     }
+    if (model === 'base') sampleStt.base = true;
   },
   sttTranscribe: async () => 'Sample dictated text.',
   // YAML's server is missing until installed, as on a fresh Mac (the others stay quiet: the status line keeps its room).
@@ -2437,6 +2467,32 @@ const sampleBackend: Backend = {
   inboxAlert: async () => {},
   ciStatus: async () => structuredClone(pulls),
   ciRefresh: async () => {},
+  pullView: async (url) => structuredClone(pullView(url)),
+  pullReview: async (url, verdict, body) => {
+    const pull = pullView(url);
+    if (pull.mine) throw new Error('This is your pull request: GitHub does not let its author review it.');
+    if (verdict === 'requestChanges' && !body.trim()) throw new Error('Say what to change: GitHub needs a comment.');
+    await new Promise((r) => setTimeout(r, 400));
+    pull.reviews = [
+      ...pull.reviews.filter((r) => r.author !== pull.viewer),
+      {
+        author: pull.viewer,
+        state: verdict === 'approve' ? 'APPROVED' : 'CHANGES_REQUESTED',
+        submittedAt: new Date().toISOString(),
+      },
+    ];
+    pull.reviewDecision = verdict === 'approve' ? 'APPROVED' : 'CHANGES_REQUESTED';
+    pull.requested = pull.requested.filter((r) => r !== pull.viewer);
+    if (verdict === 'approve') pull.mergeState = 'CLEAN';
+    return structuredClone(pull);
+  },
+  pullMerge: async (url) => {
+    const pull = pullView(url);
+    await new Promise((r) => setTimeout(r, 400));
+    if (pull.mergeQueue) pull.inMergeQueue = true;
+    else pull.state = 'merged';
+    return structuredClone(pull);
+  },
   ciFixPlan: async (url) => {
     await delay(700);
     const pull = pulls.find((p) => p.url === url);

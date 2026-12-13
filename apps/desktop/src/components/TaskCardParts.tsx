@@ -24,6 +24,7 @@ import {
 import { foregroundInterval } from '@/lib/interval';
 import { limitLabel } from '@/lib/limits';
 import { native } from '@/lib/native';
+import { openPull, parsePullUrl } from '@/lib/pulls';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { type TaskAgent, type TaskAgentStatus, agentsOn, elapsedLabel, taskAgents } from '@/lib/taskAgents';
 import { PRIORITIES, SIZES, STATUSES, TASK_TYPES, keyOf, subTasks, taskFields, typeOf } from '@/lib/tasks';
@@ -445,8 +446,12 @@ export function useTaskMenu({
           },
           { label: 'Size', submenu: sizeItems((size) => save({ size }), task.size) },
         ];
+    const pull = task.pullRequest ? parsePullUrl(task.pullRequest) : null;
     return [
       { label: 'Open', onSelect: () => onOpen(task.id) },
+      ...(pull
+        ? [{ label: `Review pull request #${pull.number}`, onSelect: () => openPull(pull.url, project.id) }]
+        : []),
       ...changes,
       'separator',
       ...(task.number ? [{ label: 'Copy key', hint: keyOf(project, task), onSelect: copy(keyOf(project, task)) }] : []),

@@ -918,6 +918,38 @@ export type PullCi = {
   fixes: { sha: string; at: number; auto: boolean }[];
 };
 
+/** A pull request in AVA (`pulls.rs`): its header, its reviews, and what merging it does. */
+export type PullView = {
+  url: string;
+  owner: string;
+  repo: string;
+  number: number;
+  title: string;
+  body: string;
+  state: 'open' | 'closed' | 'merged';
+  draft: boolean;
+  author: string;
+  authorAvatar: string | null;
+  createdAt: string | null;
+  head: string;
+  base: string;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
+  mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN' | string;
+  mergeState: string;
+  inMergeQueue: boolean;
+  /** Its base merges through a merge queue: merging adds it to the queue. */
+  mergeQueue: boolean;
+  mergeMethods: ('squash' | 'merge' | 'rebase')[];
+  viewer: string;
+  /** The signed-in account opened it: GitHub refuses its author's review. */
+  mine: boolean;
+  reviews: { author: string; state: string; submittedAt: string | null }[];
+  requested: string[];
+};
+
 /** What Fix it sends: the failing logs in a prompt, and the session on the branch when there is one. */
 export type CiFixPlan = { url: string; sha: string; prompt: string; folder: string | null };
 
@@ -2040,6 +2072,8 @@ export type Backend = CloudflareBackend & {
   sttStatus: () => Promise<SpeechStatus>;
   /** Installs whisper.cpp with Homebrew, in Terminal. */
   sttInstall: () => Promise<void>;
+  /** Installs whisper.cpp with Homebrew here, without Terminal; `onLine` gets what Homebrew writes, line by line. */
+  sttSetupWhisper: (onLine: (line: string) => void) => Promise<void>;
   /** Downloads a speech model; `onProgress` gets [bytes done, bytes in all]. */
   sttDownload: (model: string, onProgress: (done: number, total: number) => void) => Promise<void>;
   /** The text said in a WAV recording (base64). */
@@ -2345,6 +2379,12 @@ export type Backend = CloudflareBackend & {
   ciRefresh: (url: string | null) => Promise<void>;
   /** Fix it: the prompt with the failing step's log, and the session on the branch. */
   ciFixPlan: (url: string) => Promise<CiFixPlan>;
+  /** A GitHub pull request, read now. */
+  pullView: (url: string) => Promise<PullView>;
+  /** Approves it or requests changes (a comment needed then); the pull request read again. */
+  pullReview: (url: string, verdict: 'approve' | 'requestChanges', body: string) => Promise<PullView>;
+  /** Merges it with `method`, or adds it to its merge queue when its base has one. */
+  pullMerge: (url: string, method: string) => Promise<PullView>;
   /** Fix it went to the agent's terminal: counted. */
   ciFixSent: (url: string, sha: string) => Promise<void>;
   /** Fix it without a terminal: a headless run on the pull request's branch. */
@@ -2621,6 +2661,11 @@ const tauriBackend: Backend = {
   projectReleases: (projectId) => invoke('project_releases', { projectId }),
   sttStatus: () => invoke('stt_status'),
   sttInstall: () => invoke('stt_install'),
+  sttSetupWhisper: (onLine) => {
+    const channel = new Channel<string>();
+    channel.onmessage = onLine;
+    return invoke('stt_setup_whisper', { onLine: channel });
+  },
   sttDownload: (model, onProgress) => {
     const channel = new Channel<[number, number]>();
     channel.onmessage = ([done, total]) => onProgress(done, total);
@@ -2821,6 +2866,9 @@ const tauriBackend: Backend = {
   inboxAlert: (count, title, body) => invoke('inbox_alert', { count, title, body }),
   ciStatus: () => invoke('ci_status'),
   ciRefresh: (url) => invoke('ci_refresh', { url }),
+  pullView: (url) => invoke('pull_view', { url }),
+  pullReview: (url, verdict, body) => invoke('pull_review', { url, verdict, body }),
+  pullMerge: (url, method) => invoke('pull_merge', { url, method }),
   ciFixPlan: (url) => invoke('ci_fix_plan', { url }),
   ciFixSent: (url, sha) => invoke('ci_fix_sent', { url, sha }),
   ciFixRun: (url, prompt) => invoke('ci_fix_run', { url, prompt }),

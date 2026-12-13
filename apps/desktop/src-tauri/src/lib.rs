@@ -58,6 +58,7 @@ mod memory_import;
 mod pricing;
 mod profile;
 mod projects;
+mod pulls;
 mod quota;
 mod rail;
 mod railway;
@@ -353,6 +354,9 @@ pub fn run() {
             inbox::inbox_alert,
             ci::ci_status,
             ci::ci_refresh,
+            pulls::pull_view,
+            pulls::pull_review,
+            pulls::pull_merge,
             ci::ci_fix_plan,
             ci::ci_fix_sent,
             ci::ci_fix_run,
@@ -550,6 +554,7 @@ pub fn run() {
             projects::track_time,
             stt::stt_status,
             stt::stt_install,
+            stt::stt_setup_whisper,
             stt::stt_download,
             stt::stt_transcribe,
             projects::set_project_setting,

@@ -9,6 +9,7 @@ import type {
   InboxItem,
   Project,
   PullCi,
+  PullView,
   RailwayUsage,
   Repo,
   Run,
@@ -1896,4 +1897,80 @@ export function samplePulls(): PullCi[] {
       failedAt: Date.now() - 18 * minute,
     }),
   ];
+}
+
+/**
+ * The demo's pull requests as AVA's header shows them (pulls.rs): store-web merges through a merge queue, and #91 is
+ * the signed-in account's own, so its review buttons say why they wait.
+ */
+export function samplePullView(url: string): PullView | null {
+  const found = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/.exec(url);
+  if (!found) return null;
+  const [, owner = '', repo = '', number = '0'] = found;
+  const canonical = `https://github.com/${owner}/${repo}/pull/${number}`;
+  const day = 86_400_000;
+  const known: Record<string, Partial<PullView> & Pick<PullView, 'title' | 'author' | 'head'>> = {
+    'https://github.com/halden/store-web/pull/231': {
+      title: 'Stripe Elements in the checkout form',
+      author: 'mara-lindqvist',
+      head: 'stripe-elements',
+      body: 'Moves the checkout to the **Payment Element**: cards, Apple Pay and Link in one field.\n\n- Card input replaced\n- Apple Pay behind a flag\n- Tests for declined cards',
+      additions: 412,
+      deletions: 187,
+      changedFiles: 14,
+      reviews: [
+        { author: 'tomasz-k', state: 'COMMENTED', submittedAt: new Date(Date.now() - 3 * 3_600_000).toISOString() },
+      ],
+      requested: ['jules-moreau'],
+    },
+    'https://github.com/halden/payments-api/pull/88': {
+      title: 'Idempotency keys on payment intents',
+      author: 'tomasz-k',
+      head: 'idempotency-keys',
+      body: 'Every `POST /intents` takes an `Idempotency-Key`; a retry returns the first answer.',
+      additions: 96,
+      deletions: 12,
+      changedFiles: 5,
+      reviewDecision: 'APPROVED',
+      mergeState: 'CLEAN',
+      reviews: [{ author: 'mara-lindqvist', state: 'APPROVED', submittedAt: new Date(Date.now() - day).toISOString() }],
+    },
+    'https://github.com/halden/payments-api/pull/91': {
+      title: 'Partial refunds from the back office',
+      author: 'jules-moreau',
+      head: 'partial-refunds',
+      body: 'Refund part of an order: the amount is capped at what was paid.',
+      additions: 230,
+      deletions: 41,
+      changedFiles: 9,
+      requested: ['tomasz-k'],
+    },
+  };
+  const fields = known[canonical];
+  return {
+    url: canonical,
+    owner,
+    repo,
+    number: Number(number),
+    body: '',
+    state: 'open',
+    draft: false,
+    authorAvatar: null,
+    createdAt: new Date(Date.now() - 2 * day).toISOString(),
+    base: 'main',
+    additions: 18,
+    deletions: 4,
+    changedFiles: 2,
+    reviewDecision: 'REVIEW_REQUIRED',
+    mergeable: 'MERGEABLE',
+    mergeState: 'BLOCKED',
+    inMergeQueue: false,
+    mergeQueue: repo === 'store-web',
+    mergeMethods: ['squash', 'merge'],
+    viewer: 'jules-moreau',
+    reviews: [],
+    requested: [],
+    ...(fields ?? { title: `Pull request #${number}`, author: 'mara-lindqvist', head: `feature-${number}` }),
+    mine: fields?.author === 'jules-moreau',
+  };
 }

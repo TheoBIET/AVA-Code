@@ -53,7 +53,7 @@ import {
 import { AUTOFETCH_KEY, useSettingValue, useSettingsFile, useUserSettingValue } from '@/lib/appearance';
 import { DiscordIcon, RailwayIcon } from '@/lib/brandIcons';
 import { shortcutLabel } from '@/lib/commands';
-import { DICTATION_LANGUAGE_KEY, DICTATION_MODEL_KEY } from '@/lib/dictation';
+import { DICTATION_LANGUAGE_KEY, DICTATION_MODEL_KEY, setupDictation, useDictation } from '@/lib/dictation';
 import { formatAgo, shortPath } from '@/lib/format';
 import { COMMIT_AGENT_KEY, quickAgent } from '@/lib/gitmoji';
 import type { IconComponent } from '@/lib/icons';
@@ -1026,6 +1026,23 @@ function DictationSettings() {
   const refresh = () => void api.sttStatus().then(setStatus, (e: unknown) => setError(errorMessage(e)));
   useEffect(refresh, []);
   const set = save;
+  // The one-click set-up (whisper.cpp, then the chosen model), shared with the pill ⌘⇧D shows.
+  const dictation = useDictation();
+  const step = dictation.phase === 'setup' ? dictation.setup.step : null;
+  const settingUp = step === 'installing' || step === 'downloading';
+  const installing = step === 'installing';
+  const chosenModel = status?.models.find((m) => m.id === model);
+  const missing = status !== null && (!status.program || (chosenModel !== undefined && !chosenModel.downloaded));
+  let setupDetail = `Installs whisper.cpp with Homebrew and downloads the ${model} model, in one go.`;
+  if (dictation.phase === 'setup' && dictation.setup.step === 'installing')
+    setupDetail = dictation.setup.line ?? 'Installing whisper.cpp with Homebrew…';
+  if (dictation.phase === 'setup' && dictation.setup.step === 'downloading')
+    setupDetail = `Downloading the ${model} model… ${Math.round(dictation.setup.part * 100)} %`;
+  if (dictation.phase === 'setup' && dictation.setup.step === 'failed') setupDetail = dictation.setup.error;
+  const setUp = () => {
+    setError(null);
+    void setupDictation().then(refresh);
+  };
   const download = (id: string) => {
     setError(null);
     setProgress({ model: id, part: 0 });
@@ -1049,6 +1066,13 @@ function DictationSettings() {
         )}
       >
         <Card>
+          {missing && isMac && (
+            <Row label="Set up dictation" detail={setupDetail}>
+              <Button variant="primary" disabled={settingUp} onClick={setUp}>
+                {settingUp ? 'Setting up…' : 'Set up'}
+              </Button>
+            </Row>
+          )}
           <Row
             label="whisper.cpp"
             detail={
@@ -1062,12 +1086,8 @@ function DictationSettings() {
               <span className="text-[13px] text-success">Installed</span>
             ) : (
               isMac && (
-                <Button
-                  onClick={() =>
-                    void optimistic({ call: api.sttInstall, commit: refresh, error: 'Couldn’t install whisper.cpp' })
-                  }
-                >
-                  Install
+                <Button disabled={settingUp} onClick={setUp}>
+                  {installing ? 'Installing…' : 'Install'}
                 </Button>
               )
             )}

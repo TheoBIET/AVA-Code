@@ -14,6 +14,7 @@ import { GOAL_CHANGED, noteInput, registerAgentInput } from '@/lib/agentInput';
 import { AGENT_NAMES, type AgentKind, api, type ChatEvent, type Project, type ProjectSessions } from '@/lib/api';
 import { useBranchStatus } from '@/lib/branchStatus';
 import { peek } from '@/lib/cache';
+import { quoteLabel, removeQuote, takeQuotes, useQuotes, withQuotes } from '@/lib/chatQuote';
 import { type ChatState, emptyChat, foldChat, hasConversation, replayChat } from '@/lib/chatRows';
 import { runCommand } from '@/lib/commands';
 import { type DemoChat, playDemoChat } from '@/lib/demoChat';
@@ -160,6 +161,7 @@ export function ChatPane({
   if (panel && !panelOpened) setPanelOpened(true);
   const [picks, setPicks] = useState(() => savedPicks(chatId));
   const files = useAttachments();
+  const quotes = useQuotes(chatId);
   // The process id, as state too: the side panel reads its processes.
   const [processId, setProcessId] = useState<number | null>(null);
   const [waiting, setWaiting] = useState<LaunchWait | null>(null);
@@ -318,17 +320,19 @@ export function ChatPane({
 
   function submit() {
     // The agent reads plain text: the editor's Markdown escapes (`snake\_case`) are taken out.
-    const message = { text: plainText(draft).trim(), attachments: files.attachments };
+    const typed = plainText(draft).trim();
+    const message = { text: withQuotes(typed, quotes), attachments: files.attachments };
     if (!message.text && !message.attachments.length) return;
     // In a session, `/btw …` is asked aside and `/goal …` sets the session's goal (goals.rs).
-    if (session && intercept(message.text)) {
+    if (session && quotes.length === 0 && intercept(message.text)) {
       setDraft('');
       return;
     }
     setDraft('');
     files.clear();
+    takeQuotes(chatId);
     if (workspace) noteInput(workspace);
-    onSent?.(message.text || message.attachments.map(baseName).join(', '));
+    onSent?.(typed || quotes.map(quoteLabel).join(', ') || message.attachments.map(baseName).join(', '));
     send(message);
   }
 
@@ -569,6 +573,7 @@ export function ChatPane({
             running={running}
             stopped={stopped}
             files={files}
+            quotes={{ list: quotes, remove: (quote) => removeQuote(chatId, quote) }}
             usage={chat.usage}
             controls={
               <ModePicker modes={permissionModes(agent)} value={shownMode} onChange={(m) => pick({ mode: m })} />

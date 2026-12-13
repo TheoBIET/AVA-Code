@@ -65,11 +65,14 @@ import {
 } from '@/lib/appearance';
 import { BRAND_COLORS, DockerIcon } from '@/lib/brandIcons';
 import { browserHomePage } from '@/lib/browserNav';
+import { addQuote, fenceLanguage, type Quote, quotedEditor, quoteMention, selectedLines } from '@/lib/chatQuote';
 import { openCodeActions, runSourceAction } from '@/lib/codeActions';
 import { runCommand, commandShortcut, useCommand } from '@/lib/commands';
 import { parseConflicts, resolveAll } from '@/lib/conflicts';
 import { goToConflict } from '@/lib/conflictView';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
+import { DICTATION_EVENT } from '@/lib/dictation';
+import { editorPath } from '@/lib/editorCommands';
 import { WORD_WRAP_KEY, editorConfigOf, indentationOf, useEditorConfig, useEditorOptions } from '@/lib/editorOptions';
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName, formatBytes } from '@/lib/format';
@@ -426,6 +429,7 @@ export function CodeView({
       'splitRight',
       'splitDown',
       'sendToClaude',
+      'addToChat',
       'quickFix',
       'organizeImports',
       'fixAll',
@@ -524,6 +528,10 @@ export function CodeView({
           (ran) => !ran && notify.info(`No ${label}`, 'The language server has nothing to do in this file.'),
           (error: unknown) => notify.error('Couldn’t run the action', error),
         );
+        return;
+      }
+      if (id === 'addToChat') {
+        addToChat();
         return;
       }
       if (id === 'sendToClaude' && active && fileActive) {
@@ -641,6 +649,80 @@ export function CodeView({
     ]);
     const mode = kind === 'claude' ? claudeMode : codexMode;
     editor.setInterface(tab.path, to, conversation, resumeArgs(kind, mode, '', conversation).args);
+  }
+
+  // The agent tab used last (a chat, or an agent's terminal): "Add to chat" goes there.
+  const focusedTab = editor.groups[editor.focus]?.active ?? null;
+  const lastAgentTab = useRef<string | null>(null);
+  useEffect(() => {
+    const tab = tabs.find((t) => t.path === focusedTab);
+    if (tab && (tab.kind === 'chat' || tab.kind === 'terminal') && tab.agent) lastAgentTab.current = tab.path;
+  }, [focusedTab, tabs]);
+
+  /**
+   * "Add to chat" (⌥⌘L, the editor's menu): the selected lines, whole, to the agent used last among the tabs on
+   * screen. A chat gets a chip in its composer; an agent's terminal an `@path#L12-30` mention (Claude Code's, through
+   * its IDE link, when it is linked); with no agent open, a new chat starts with the quote.
+   */
+  function addToChat() {
+    if (!visible) return;
+    const view = quotedEditor();
+    const file = view && editorPath(view);
+    if (!view || !file) {
+      notify.info('Nothing to add', 'Select lines in a file first, then add them to the chat.');
+      return;
+    }
+    const doc = view.state.doc;
+    const { from, to } = view.state.selection.main;
+    const [first, last] = selectedLines(from, to, (pos) => doc.lineAt(pos));
+    const absolute = file.startsWith('/') ? file : `${root ?? ''}/${file}`;
+    const path = root && absolute.startsWith(`${root}/`) ? absolute.slice(root.length + 1) : absolute;
+    const quote: Quote = {
+      path,
+      from: first,
+      to: last,
+      language: fenceLanguage(path),
+      code: doc.sliceString(doc.line(first).from, doc.line(last).to),
+    };
+    const shown = new Set(editor.groups.flatMap((g) => g.paths));
+    const agents = tabs.filter((t) => (t.kind === 'chat' || t.kind === 'terminal') && t.agent && shown.has(t.path));
+    const onScreen = new Set(editor.groups.map((g) => g.active));
+    const target =
+      agents.find((t) => t.path === lastAgentTab.current) ??
+      agents.find((t) => onScreen.has(t.path)) ??
+      agents.find((t) => t.kind === 'chat') ??
+      agents[0];
+    if (!target) {
+      const kind = installedAgents.find((k) => CHAT_AGENTS.includes(k)) ?? null;
+      if (!kind) {
+        notify.info('No agent to talk to', 'Install Claude Code or Codex, then add the lines again.');
+        return;
+      }
+      const name = (root ?? '').split('/').pop() ?? '';
+      const chat = editor.openChat(`${AGENT_NAMES[kind]} · ${name}`, kind, root ?? null);
+      addQuote(chat.slice('chat:'.length), quote);
+      return;
+    }
+    editor.setActive(target.path);
+    if (target.kind === 'chat') {
+      addQuote(target.path.slice('chat:'.length), quote);
+      return;
+    }
+    const mention = `${quoteMention(quote)} `;
+    const typeIt = () => {
+      const pane = document.querySelector(`[data-tab-pane="${CSS.escape(target.path)}"]`);
+      const host = pane?.querySelector('.xterm')?.parentElement;
+      host?.dispatchEvent(new CustomEvent(DICTATION_EVENT, { detail: mention }));
+      pane?.querySelector<HTMLElement>('.xterm-helper-textarea')?.focus();
+    };
+    if (target.agent !== 'claude') {
+      typeIt();
+      return;
+    }
+    // Claude Code linked to AVA takes it as VS Code's ⌥⌘K would (lines from 0); else it is typed at its prompt.
+    void ideAtMention(absolute, first - 1, last - 1).then((told) => {
+      if (told === 0) typeIt();
+    });
   }
 
   /** What a new tab can be: the + menu, and the launcher of an empty group. */
@@ -1252,6 +1334,7 @@ export function CodeView({
           return (
             <div
               key={tab.path}
+              data-tab-pane={tab.path}
               style={{ gridColumn: cell.column, gridRow: cell.top + 1 }}
               onMouseDownCapture={() => editor.focusGroup(at)}
               onFocusCapture={() => editor.focusGroup(at)}
