@@ -2,11 +2,19 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { api } from '@/lib/api';
-import { type CaptureHostDeps, type Offscreen, type OffscreenSpec, serveCapture } from '@/lib/design/captureHost';
+import {
+  type CaptureHostDeps,
+  type CaptureOutcome,
+  type Offscreen,
+  type OffscreenSpec,
+  oneAtATime,
+  serveCapture,
+} from '@/lib/design/captureHost';
 import type { Bridge } from '@/lib/design/captures';
 import { onCaptureRequest } from '@/lib/design/events';
 import { FRAME_SANDBOX } from '@/lib/design/frameUrl';
 import { frameName } from '@/lib/design/protocol';
+import type { CaptureRequest } from '@/lib/design/types';
 
 import { liveFrame, useFrameBridge, whenLive } from './useFrameBridge';
 
@@ -62,6 +70,14 @@ export function captureDeps(): CaptureHostDeps {
   };
 }
 
+/** The captures of the app, agents' and the user's, one at a time: each loads or works a page (the 6-page cap holds). */
+const serially = oneAtATime();
+
+/** Takes a capture after those already asked for (`serveCapture`). */
+export function queueCapture(request: CaptureRequest): Promise<CaptureOutcome> {
+  return serially(() => serveCapture(request, captureDeps()));
+}
+
 /**
  * Answers the captures agents ask for (`ava://design-capture`, `designCaptureDone`), one at a time, whether or not the
  * Design view is open: in the frame live on the canvas, else in its page loaded offscreen at the frame's viewport size
@@ -71,7 +87,6 @@ export function FrameCaptureHost() {
   const [jobs, setJobs] = useState<Job[]>([]);
 
   useEffect(() => {
-    let tail: Promise<unknown> = Promise.resolve();
     const mount = (spec: OffscreenSpec): Offscreen => {
       const key = crypto.randomUUID();
       let ready!: (bridge: Bridge) => void;
@@ -85,8 +100,7 @@ export function FrameCaptureHost() {
     };
     mountOffscreen = mount;
     const off = onCaptureRequest((request) => {
-      tail = tail.then(async () => {
-        const outcome = await serveCapture(request, captureDeps());
+      void queueCapture(request).then(async (outcome) => {
         const ok = 'png' in outcome ? outcome : null;
         await api
           .designCaptureDone(

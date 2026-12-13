@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 
 import { api } from '@/lib/api';
 import { authorColor, type FramePresence } from '@/lib/design/activity';
-import { type CanvasInk, frameBadge, frameSize, leftMessage, thumbPath } from '@/lib/design/canvasView';
+import { ACCENT_TEXT, type CanvasInk, frameBadge, frameSize, leftMessage, thumbPath } from '@/lib/design/canvasView';
 import { type AgentSetup, base64ToBytes, captureFrame, greetOnReady } from '@/lib/design/captures';
 import type { FrameStatus } from '@/lib/design/frameStatus';
 import { FRAME_SANDBOX } from '@/lib/design/frameUrl';
@@ -120,6 +120,7 @@ export const FrameView = memo(function FrameView(props: Props) {
           if (signal.aborted) return;
           const file = await api.designMediaSave(projectId, 'thumbnail', base64ToBytes(shot.png), {
             frame: frame.id,
+            root,
           });
           putMedia(projectId, root, file, `data:image/png;base64,${shot.png}`);
         })
@@ -423,8 +424,8 @@ function FrameChrome({
 
 /** The accent as text on the canvas's colour: the theme's own on Auto, else its light or dark step (DESIGN.md). */
 function inkAccent(ink: CanvasInk): string {
-  if (ink.scheme === 'light') return '#4b50d4';
-  if (ink.scheme === 'dark') return '#a3a7ff';
+  if (ink.scheme === 'light') return ACCENT_TEXT.light;
+  if (ink.scheme === 'dark') return ACCENT_TEXT.dark;
   return 'var(--color-accent-text)';
 }
 

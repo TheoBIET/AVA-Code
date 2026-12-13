@@ -2462,7 +2462,7 @@ export type Backend = CloudflareBackend & {
     projectId: string,
     kind: 'capture' | 'thumbnail' | 'asset',
     bytes: Uint8Array,
-    meta: { frame?: string; name?: string },
+    meta: { frame?: string; name?: string; root?: string },
   ) => Promise<string>;
   /** An image of the design (`.ava/design/…`) as a `data:` URL. */
   designMediaUrl: (projectId: string, file: string) => Promise<string>;
@@ -2903,6 +2903,7 @@ const tauriBackend: Backend = {
         kind,
         frame: encodeURIComponent(meta.frame ?? ''),
         name: encodeURIComponent(meta.name ?? ''),
+        root: encodeURIComponent(meta.root ?? ''),
       },
     }),
   designMediaUrl: (projectId, file) => invoke('design_media_url', { projectId, file }),

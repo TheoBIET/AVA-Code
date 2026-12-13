@@ -39,12 +39,35 @@ export class FrameRegistry {
     return entry?.live ? entry.bridge : null;
   }
 
-  /** Its bridge once its page is live (null if it goes first); null when the frame is not on screen at all. */
-  whenLive(root: string, frameId: string): Promise<Bridge | null> | null {
-    const entry = this.entries.get(keyOf(root, frameId));
+  /**
+   * Its bridge once its page is live (null if it goes first, or once `signal` gives up: the waiter is then let go);
+   * null when the frame is not on screen at all.
+   */
+  whenLive(root: string, frameId: string, signal?: AbortSignal): Promise<Bridge | null> | null {
+    const key = keyOf(root, frameId);
+    const entry = this.entries.get(key);
     if (!entry) return null;
     if (entry.live) return Promise.resolve(entry.bridge);
-    return new Promise((resolve) => entry.waiters.push(resolve));
+    if (signal?.aborted) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const waiter = (bridge: Bridge | null) => {
+        signal?.removeEventListener('abort', giveUp);
+        resolve(bridge);
+      };
+      const giveUp = () => {
+        // The entry may have been replaced since (a reload): the waiter moved with it.
+        const now = this.entries.get(key);
+        if (now) now.waiters = now.waiters.filter((w) => w !== waiter);
+        resolve(null);
+      };
+      signal?.addEventListener('abort', giveUp, { once: true });
+      entry.waiters.push(waiter);
+    });
+  }
+
+  /** How many wait for the frame's page to be live. */
+  waiting(root: string, frameId: string): number {
+    return this.entries.get(keyOf(root, frameId))?.waiters.length ?? 0;
   }
 
   subscribe(listener: () => void): () => void {

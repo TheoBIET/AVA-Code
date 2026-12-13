@@ -137,14 +137,18 @@ fn header(request: &tauri::ipc::Request<'_>, name: &str) -> String {
 }
 
 /// Keeps what the UI rendered: a capture, a frame's thumbnail or an image asset, sent as the request's raw body with
-/// the headers `project`, `kind` (`capture`, `thumbnail` or `asset`), `frame` and `name`. Answers the path below the
-/// root.
+/// the headers `project`, `kind` (`capture`, `thumbnail` or `asset`), `frame`, `name` and `root` (the copy it was
+/// taken of: refused when the view moved to another one since). Answers the path below the root.
 #[tauri::command]
 pub fn design_media_save(request: tauri::ipc::Request<'_>, store: State<'_, Store>) -> Result<String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("Expected the file's bytes.".into());
     };
-    let root = ui_root(&store, &header(&request, "project"))?;
+    let project = header(&request, "project");
+    let root = match header(&request, "root") {
+        asked if asked.is_empty() => ui_root(&store, &project)?,
+        asked => shown_root(&store, &project, &asked)?,
+    };
     let (frame, name) = (header(&request, "frame"), header(&request, "name"));
     match header(&request, "kind").as_str() {
         "capture" => media::save_capture(&root, bytes, &name),

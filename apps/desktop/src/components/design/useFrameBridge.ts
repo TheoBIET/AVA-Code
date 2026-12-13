@@ -4,7 +4,6 @@ import { acceptsFrameMessage } from '@/lib/design/acceptMessage';
 import type { Bridge, CanvasOutgoing } from '@/lib/design/captures';
 import { FrameRegistry } from '@/lib/design/frameRegistry';
 import { type FrameEvent, frameLoading, type FrameStatus, nextFrameStatus } from '@/lib/design/frameStatus';
-import type { Point } from '@/lib/design/geometry';
 import { type FrameMessage, PROTOCOL } from '@/lib/design/protocol';
 
 export type { Bridge } from '@/lib/design/captures';
@@ -18,8 +17,8 @@ export function liveFrame(root: string, frameId: string): Bridge | null {
 }
 
 /** A frame of `root` on the canvas: its bridge once its page is live (null if it goes first); null when not there. */
-export function whenLive(root: string, frameId: string): Promise<Bridge | null> | null {
-  return frames.whenLive(root, frameId);
+export function whenLive(root: string, frameId: string, signal?: AbortSignal): Promise<Bridge | null> | null {
+  return frames.whenLive(root, frameId, signal);
 }
 
 /** Re-renders as frames come and go live, so what reads `liveFrame` while rendering stays true. */
@@ -37,18 +36,18 @@ const TICK_MS = 1000;
  * The canvas's side of a frame's postMessage protocol. A message counts only when it comes from that iframe's window
  * (`event.source`), from the frame's origin (the proxy's, or this page's in the browser demo), parses
  * (`parseFrameMessage`) and names this frame, the iframe still carrying that frame's name. It keeps the frame's status
- * (`nextFrameStatus`, from the iframe's `load` and the agent's messages) and the page's scroll; `send` posts to the
+ * (`nextFrameStatus`, from the iframe's `load` and the agent's messages); `send` posts to the
  * agent at the frame's origin only. `src` is the address loaded (null while the frame shows its thumbnail): a new one
- * starts over at `loading`. Registered while it has an address, and live for `liveFrame` while its page is. The bridge returned is stable for the frame.
+ * starts over at `loading` in the very render that sees it (never live for a page that is unloading). Registered
+ * while it has an address, and live for `liveFrame` while its page is. The bridge returned is stable for the frame.
  */
 export function useFrameBridge(
   frameId: string,
   iframe: RefObject<HTMLIFrameElement | null>,
   origin: string | null,
   { src, url, root }: { src: string | null; url: string; root?: string },
-): { bridge: Bridge; status: FrameStatus; scroll: Point } {
+): { bridge: Bridge; status: FrameStatus } {
   const [status, setStatus] = useState<FrameStatus>(() => frameLoading(url, Date.now()));
-  const [scroll, setScroll] = useState<Point>({ x: 0, y: 0 });
   const listeners = useRef(new Set<(message: FrameMessage) => void>());
   const originRef = useRef(origin);
   originRef.current = origin;
@@ -75,14 +74,12 @@ export function useFrameBridge(
     [frameId, iframe],
   );
 
-  // A new address: the page starts over.
-  useEffect(() => {
-    if (src === null) return;
-    setStatus(frameLoading(url, Date.now()));
-    setScroll({ x: 0, y: 0 });
-    // `url` changes with `src`: the page loaded is what the status says it asked for.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src]);
+  // A new address: the page starts over, in this render, so the registration below never sees the old page live.
+  const [statusSrc, setStatusSrc] = useState(src);
+  if (statusSrc !== src) {
+    setStatusSrc(src);
+    if (src !== null) setStatus(frameLoading(url, Date.now()));
+  }
 
   // The iframe's loads and the agent's messages.
   useEffect(() => {
@@ -106,9 +103,6 @@ export function useFrameBridge(
           break;
         case 'error':
           feed({ type: 'error', message: message.message, at });
-          break;
-        case 'scroll':
-          setScroll({ x: message.x, y: message.y });
           break;
         default:
           break;
@@ -146,5 +140,5 @@ export function useFrameBridge(
   }, [root, frameId, src, bridge]);
 
   // `bridge` stays the same object for the frame: effects that talk to the page key on it, not on the status.
-  return { bridge, status, scroll };
+  return { bridge, status };
 }

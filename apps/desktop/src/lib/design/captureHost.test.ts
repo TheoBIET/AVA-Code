@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
-import { type CaptureHostDeps, type OffscreenSpec, serveCapture } from './captureHost';
+import { type CaptureHostDeps, oneAtATime, type OffscreenSpec, serveCapture } from './captureHost';
 import type { Bridge } from './captures';
 import { type FrameMessage, PROTOCOL } from './protocol';
 import type { CaptureRequest, ServerStatus } from './types';
@@ -99,7 +99,7 @@ describe('serveCapture', () => {
     const outcome = serveCapture(request(), d);
     ready(page.bridge);
     await expect(outcome).resolves.toEqual({ png: 'iVBORw==', width: 350, height: 50 });
-    expect(d.loading).toHaveBeenCalledWith('/work/shop', 'b');
+    expect(d.loading).toHaveBeenCalledWith('/work/shop', 'b', expect.any(AbortSignal));
     expect(mounted).toEqual([]);
   });
 
@@ -211,5 +211,26 @@ describe('serveCapture', () => {
     const outcome = serveCapture(request(), d, { captureMs: 1000 });
     await vi.advanceTimersByTimeAsync(1500);
     await expect(outcome).resolves.toEqual({ error: 'The frame didn’t answer in 1 s.' });
+  });
+});
+
+describe('oneAtATime', () => {
+  test('captures run one after another, whoever asks, and a failure does not stop the next', async () => {
+    const run = oneAtATime();
+    const log: string[] = [];
+    const job =
+      (name: string, fail = false) =>
+      async () => {
+        log.push(`${name} start`);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        log.push(`${name} end`);
+        if (fail) throw new Error(name);
+        return name;
+      };
+    const agent = run(job('agent', true));
+    const user = run(job('user'));
+    await expect(agent).rejects.toThrow('agent');
+    await expect(user).resolves.toBe('user');
+    expect(log).toEqual(['agent start', 'agent end', 'user start', 'user end']);
   });
 });

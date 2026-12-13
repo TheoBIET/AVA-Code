@@ -54,3 +54,19 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, message: string)
     );
   });
 }
+
+/** `send`, called only when the value differs (as JSON) from the last one sent; `reset` forgets that one. */
+export function onlyChanges<T>(send: (value: T) => void): { send: (value: T) => void; reset: () => void } {
+  let last: string | null = null;
+  return {
+    send: (value) => {
+      const key = JSON.stringify(value);
+      if (key === last) return;
+      last = key;
+      send(value);
+    },
+    reset: () => {
+      last = null;
+    },
+  };
+}

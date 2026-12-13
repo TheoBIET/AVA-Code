@@ -74,6 +74,7 @@ export function useImageImport({
           if (file.size > IMAGE_MAX_BYTES) throw new Error(`${file.name || 'The image'} is over 20 MB.`);
           const saved = await api.designMediaSave(projectId, 'asset', new Uint8Array(await file.arrayBuffer()), {
             name: file.name,
+            root,
           });
           const url = await dataUrlOf(file);
           putMedia(projectId, root, saved, url);

@@ -3,7 +3,6 @@
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 
 import { api } from '@/lib/api';
-import { serveCapture } from '@/lib/design/captureHost';
 import { base64ToBytes, exportName } from '@/lib/design/captures';
 import { putMedia } from '@/lib/design/media';
 import type { CaptureTarget, ElementFacts } from '@/lib/design/protocol';
@@ -11,7 +10,7 @@ import type { Frame, ServerStatus } from '@/lib/design/types';
 import { notify } from '@/lib/notify';
 import { FILE_MANAGER } from '@/lib/platform';
 
-import { captureDeps } from './FrameCaptureHost';
+import { queueCapture } from './FrameCaptureHost';
 
 /** Where a capture is taken: a frame of the canvas of `root`, whose page `server` serves. */
 export type ShotFrame = { root: string; frame: Frame; server: ServerStatus | null };
@@ -20,21 +19,18 @@ type Shot = { png: string };
 
 /**
  * A PNG of `target` in the frame at `ratio`: in its page live on the canvas, waiting for one still loading there, else
- * in its page loaded offscreen for the capture (`serveCapture`, as an agent's captures).
+ * in its page loaded offscreen for the capture (`serveCapture`), after the captures already asked for, agents' too.
  */
 export async function shoot({ root, frame, server }: ShotFrame, target: CaptureTarget, ratio: number): Promise<Shot> {
-  const outcome = await serveCapture(
-    {
-      requestId: crypto.randomUUID(),
-      root,
-      frameId: frame.id,
-      path: target.kind === 'element' ? target.path : null,
-      ratio,
-      frame: { url: frame.url, width: frame.width, height: frame.height },
-      server,
-    },
-    captureDeps(),
-  );
+  const outcome = await queueCapture({
+    requestId: crypto.randomUUID(),
+    root,
+    frameId: frame.id,
+    path: target.kind === 'element' ? target.path : null,
+    ratio,
+    frame: { url: frame.url, width: frame.width, height: frame.height },
+    server,
+  });
   if ('error' in outcome) throw new Error(outcome.error);
   return outcome;
 }
@@ -50,7 +46,12 @@ export async function keepCapture(
 ): Promise<string> {
   if (!at) throw new Error('That frame is no longer on the page.');
   const shot = await shoot(at, target, 2);
-  const file = await api.designMediaSave(projectId, 'capture', base64ToBytes(shot.png), { frame: at.frame.id, name });
+  // Into the copy it was taken of: refused when the view moved to another session meanwhile.
+  const file = await api.designMediaSave(projectId, 'capture', base64ToBytes(shot.png), {
+    frame: at.frame.id,
+    name,
+    root: at.root,
+  });
   putMedia(projectId, at.root, file, `data:image/png;base64,${shot.png}`);
   return file;
 }

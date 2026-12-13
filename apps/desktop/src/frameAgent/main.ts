@@ -17,7 +17,7 @@ import { cannotCapture, captureScale, copiedStyles } from './capture';
 import { elementFacts, fiberOf } from './facts';
 import { bands, labelPosition, labelText, outline, type Sides } from './overlay';
 import { candidates, isAllowed, parseParents, replyTarget } from './trust';
-import { clip, errorText, throttle, withTimeout } from './util';
+import { clip, errorText, onlyChanges, throttle, withTimeout } from './util';
 
 type Outgoing<M = FrameMessage> = M extends unknown ? Omit<M, 'protocol' | 'frameId'> : never;
 type Box = { left: number; top: number; width: number; height: number };
@@ -308,7 +308,9 @@ function start(): void {
     }
     blank = false;
     const l = ensureLayer();
-    const shown = selected.filter((s) => s.el.isConnected);
+    // Elements an SPA removed leave the selection here, not only on a navigation: they are not kept alive.
+    selected = selected.filter((s) => s.el.isConnected);
+    const shown = selected;
     while (l.boxes.length < shown.length) {
       const box = part(l.root, { 'border-style': 'solid', 'border-color': ACCENT });
       l.root.insertBefore(box, l.hover);
@@ -374,6 +376,8 @@ function start(): void {
 
   // ---- Anchors: where the elements comments are pinned to are now, relative to the viewport.
 
+  // Only when they moved: a page animating its styles would otherwise post the same rects ten times a second.
+  const anchorPost = onlyChanges((rects: Record<string, FrameRect | null>) => post({ type: 'anchors', rects }));
   const sendAnchors = () => {
     if (anchors.length === 0) return;
     const rects: Record<string, FrameRect | null> = Object.create(null);
@@ -381,7 +385,7 @@ function start(): void {
       const el = query(anchor.path);
       rects[anchor.id] = el && el.getClientRects().length > 0 ? rectOf(el) : null;
     }
-    post({ type: 'anchors', rects });
+    anchorPost.send(rects);
   };
   const anchorsSoon = throttle(safe(sendAnchors), ANCHORS_MS);
 
@@ -549,6 +553,8 @@ function start(): void {
         return;
       case 'track':
         anchors = message.anchors;
+        // A new list (or the canvas asking again after a page loaded): its rects are sent whatever they are.
+        anchorPost.reset();
         if (anchors.length > 0) {
           watch();
           sendAnchors();

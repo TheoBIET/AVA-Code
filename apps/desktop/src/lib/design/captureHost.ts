@@ -23,7 +23,7 @@ export type CaptureHostDeps = {
   /** The bridge of the frame live on the canvas (`liveFrame`), or null. */
   live: (root: string, frameId: string) => Bridge | null;
   /** A frame on the canvas whose page is still loading (just added, or reloading): its bridge once live, else null. */
-  loading: (root: string, frameId: string) => Promise<Bridge | null> | null;
+  loading: (root: string, frameId: string, signal?: AbortSignal) => Promise<Bridge | null> | null;
   mount: (spec: OffscreenSpec) => Offscreen;
 };
 
@@ -81,9 +81,11 @@ export async function serveCapture(
   const onCanvas = async (): Promise<CaptureOutcome | null> => {
     const live = deps.live(root, frameId);
     if (live) return takeAgain(live);
-    const loading = deps.loading(root, frameId);
+    // Given up on after `readyMs`: the registry lets the waiter go.
+    const stop = new AbortController();
+    const loading = deps.loading(root, frameId, stop.signal);
     if (!loading) return null;
-    const bridge = await within(loading, readyMs, didntLoad(readyMs));
+    const bridge = await within(loading, readyMs, didntLoad(readyMs)).finally(() => stop.abort());
     return bridge ? takeAgain(bridge) : null;
   };
   try {
@@ -103,4 +105,14 @@ export async function serveCapture(
   } catch (e) {
     return { error: message(e) };
   }
+}
+
+/** Runs tasks one after another, in the order asked; a failed one does not stop the next. */
+export function oneAtATime(): <T>(task: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(task: () => Promise<T>) => {
+    const turn = tail.then(task);
+    tail = turn.catch(() => null);
+    return turn;
+  };
 }

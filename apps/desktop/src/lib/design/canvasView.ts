@@ -61,6 +61,12 @@ function luminance(hex: string): number {
   return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
 }
 
+/**
+ * DESIGN.md's "Accent as text", light and dark: the canvas's own colour may differ from the app's theme, so these are
+ * not read from `--color-accent-text`. Change them with the token.
+ */
+export const ACCENT_TEXT = { light: '#4b50d4', dark: '#a3a7ff' } as const;
+
 /** The ink that reads on the canvas's colour: the theme's own on Auto, else dark on a light colour and light on a dark. */
 export function canvasInk(background: Background): CanvasInk {
   const color = canvasColor(background);

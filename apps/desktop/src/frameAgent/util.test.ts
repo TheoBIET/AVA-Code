@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { clip, errorText, throttle, withTimeout } from './util';
+import { clip, errorText, onlyChanges, throttle, withTimeout } from './util';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -48,4 +48,17 @@ it('withTimeout passes a result through and rejects a slow one with its message'
   await expect(never).rejects.toThrow('The page took more than 15 s to capture.');
   const failed = withTimeout(Promise.reject(new Error('Image failed')), 1000, 'slow');
   await expect(failed).rejects.toThrow('Image failed');
+});
+
+it('onlyChanges passes a value on only when it differs from the last one, until reset', () => {
+  const sent: unknown[] = [];
+  const anchors = onlyChanges((v: Record<string, unknown>) => sent.push(v));
+  anchors.send({ a: { x: 1 } });
+  anchors.send({ a: { x: 1 } });
+  anchors.send({ a: { x: 2 } });
+  expect(sent).toEqual([{ a: { x: 1 } }, { a: { x: 2 } }]);
+  // A new page (or a new list to track) wants the next one whatever it is.
+  anchors.reset();
+  anchors.send({ a: { x: 2 } });
+  expect(sent).toHaveLength(3);
 });

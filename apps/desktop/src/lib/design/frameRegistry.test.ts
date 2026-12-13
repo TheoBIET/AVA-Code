@@ -35,6 +35,20 @@ describe('FrameRegistry', () => {
     await expect(never).resolves.toBeNull();
   });
 
+  test('a waiter given up on is let go, not kept until the frame loads', async () => {
+    const frames = new FrameRegistry();
+    const b = bridge();
+    frames.set('/shop', 'b', b, false);
+    const stop = new AbortController();
+    const waiting = frames.whenLive('/shop', 'b', stop.signal);
+    stop.abort();
+    await expect(waiting).resolves.toBeNull();
+    expect(frames.waiting('/shop', 'b')).toBe(0);
+    // An already aborted signal waits for nothing.
+    await expect(frames.whenLive('/shop', 'b', stop.signal)).resolves.toBeNull();
+    expect(frames.waiting('/shop', 'b')).toBe(0);
+  });
+
   test('another bridge of the same frame is not removed by the old one', () => {
     const frames = new FrameRegistry();
     const old = bridge();
