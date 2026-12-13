@@ -387,7 +387,8 @@ pub fn tools() -> Vec<Value> {
                 Design view's canvas for the user to review: they star one frame per section, comment on elements and \
                 add a note. Waits until the user answers or `wait_seconds` pass (600 by default, 3600 at most), then \
                 answers `status: pending` with the ask's `id`: end your turn, AVA types the answer into your terminal \
-                when it comes; without an AVA terminal, call `ask_answer`. Use it whenever you would ask the user to \
+                when it comes; without an AVA terminal, call `ask_answer`. `status: skipped` means the user left it \
+                to you: follow its `note` when there is one, otherwise decide yourself. Use it whenever you would ask the user to \
                 choose: brainstorming, grilling, a plan's open questions, which variant to build.",
             "inputSchema": {
                 "type": "object",

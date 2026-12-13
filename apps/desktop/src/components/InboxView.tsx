@@ -154,7 +154,7 @@ export function InboxView({ projects, actions, onOpen }: Props) {
     if (action === 'none') return;
     try {
       if (action === 'skip') {
-        // Skipped from the row (or after Redirect): what was written in its card or bar goes with it.
+        // Skipped from the row: the draft written in its card or bar is dropped with it.
         const askId = askIdOf(item);
         setInbox(await api.askSkip(askId, null));
         dropDraft(askId);
@@ -680,7 +680,11 @@ function Row({
           </Button>
           <Button
             className="h-6 px-2 text-xs"
-            title="Re-brief the agent: a message to its session or a comment on its task (R)"
+            title={
+              item.kind === 'ask'
+                ? 'Skip the ask with a note the agent goes on with (R)'
+                : 'Re-brief the agent: a message to its session or a comment on its task (R)'
+            }
             onClick={(e) => {
               e.stopPropagation();
               onRedirect();
