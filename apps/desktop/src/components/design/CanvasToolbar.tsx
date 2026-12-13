@@ -55,14 +55,15 @@ function Tip({ label, keys }: { label: string; keys?: string }) {
   );
 }
 
-const BUTTON =
-  'grid size-8 place-items-center rounded-control transition-colors duration-100 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent';
+const FOCUS = 'outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent';
+const BUTTON = `grid shrink-0 place-items-center rounded-control transition-colors duration-100 ${FOCUS}`;
 const ON = 'bg-selected text-accent-text shadow-[0_1px_2px_var(--ava-sel-drop),inset_0_0.5px_0_var(--ava-sel-rim)]';
 const OFF = 'text-muted hover:bg-hover hover:text-foreground';
 
 /**
  * The canvas's floating bar, at the bottom centre (Figma UI3): the tools, interact mode, the canvas colour and the
- * zoom. Tooltips open above the buttons with the tool's key; the menus open upward.
+ * zoom. Tooltips open above the buttons with the tool's key; the menus open upward. On a narrow canvas it tightens
+ * (28 px buttons, thinner gaps, the zoom without its caret), and past that it scrolls sideways rather than being cut.
  */
 export function CanvasToolbar({
   tool,
@@ -76,6 +77,7 @@ export function CanvasToolbar({
   onPreviewBackground,
   framePreset,
   onFramePreset,
+  compact = false,
 }: {
   tool: Tool;
   onTool: (tool: Tool) => void;
@@ -88,6 +90,8 @@ export function CanvasToolbar({
   onPreviewBackground: (color: `#${string}` | null) => void;
   framePreset: PresetId;
   onFramePreset: (preset: PresetId) => void;
+  /** The canvas is narrow: the tight layout. */
+  compact?: boolean;
 }) {
   const { tipProps, hide, node } = useTooltip({ side: 'top', delay: 350 });
   const [menu, setMenu] = useState<{ kind: Menu; anchor: Rect; button: HTMLElement } | null>(null);
@@ -96,16 +100,17 @@ export function CanvasToolbar({
     setMenu((m) => (m?.kind === kind ? null : { kind, anchor: rectOf(button), button }));
   };
   const close = () => setMenu(null);
-  const separator = <div aria-hidden className="mx-1 h-5 w-px bg-border" />;
+  const separator = <div aria-hidden className={`h-5 w-px shrink-0 bg-border ${compact ? 'mx-0.5' : 'mx-1'}`} />;
+  const size = compact ? 'size-7' : 'size-8';
 
   const toolButton = ({ id, label, key, icon: Icon }: (typeof TOOLS)[number], extra?: ReactNode) => (
-    <div key={id} className="flex items-center">
+    <div key={id} className="flex shrink-0 items-center">
       <button
         type="button"
         aria-label={label}
         aria-keyshortcuts={key}
         aria-pressed={tool === id}
-        className={`${BUTTON} ${tool === id ? ON : OFF}`}
+        className={`${BUTTON} ${size} ${tool === id ? ON : OFF}`}
         onClick={() => onTool(id)}
         {...tipProps(<Tip label={label} keys={key} />)}
       >
@@ -119,7 +124,7 @@ export function CanvasToolbar({
     <div
       role="toolbar"
       aria-label="Design tools"
-      className="glass absolute bottom-2 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-glass p-1 glass-strong"
+      className="glass absolute bottom-2 left-1/2 z-20 flex max-w-[calc(100%-16px)] -translate-x-1/2 [scrollbar-width:none] items-center gap-0.5 overflow-x-auto rounded-glass p-1 glass-strong"
       onPointerDown={(e) => e.stopPropagation()}
     >
       {TOOLS.slice(0, 2).map((t) => toolButton(t))}
@@ -131,9 +136,9 @@ export function CanvasToolbar({
           aria-label="Frame size"
           aria-haspopup="menu"
           aria-expanded={menu?.kind === 'preset'}
-          className={`grid h-8 w-4 place-items-center rounded-control text-faint transition-colors duration-100 hover:bg-hover hover:text-foreground ${
-            menu?.kind === 'preset' ? 'bg-hover text-foreground' : ''
-          }`}
+          className={`grid w-4 shrink-0 place-items-center rounded-control text-faint transition-colors duration-100 hover:bg-hover hover:text-foreground ${FOCUS} ${
+            compact ? 'h-7' : 'h-8'
+          } ${menu?.kind === 'preset' ? 'bg-hover text-foreground' : ''}`}
           onClick={(e) => toggle('preset', e.currentTarget)}
           {...tipProps(<Tip label={`Frame size: ${PRESETS[framePreset].name}`} />)}
         >
@@ -146,7 +151,7 @@ export function CanvasToolbar({
         type="button"
         aria-label="Interact with the pages"
         aria-pressed={interact}
-        className={`${BUTTON} ${interact ? ON : OFF}`}
+        className={`${BUTTON} ${size} ${interact ? ON : OFF}`}
         onClick={() => onInteract(!interact)}
         {...tipProps(
           <Tip
@@ -163,7 +168,7 @@ export function CanvasToolbar({
         aria-label="Canvas background"
         aria-haspopup="menu"
         aria-expanded={menu?.kind === 'background'}
-        className={`${BUTTON} ${menu?.kind === 'background' ? 'bg-hover' : OFF}`}
+        className={`${BUTTON} ${size} ${menu?.kind === 'background' ? 'bg-hover' : OFF}`}
         onClick={(e) => toggle('background', e.currentTarget)}
         {...tipProps(<Tip label="Canvas background" />)}
       >
@@ -174,14 +179,14 @@ export function CanvasToolbar({
         aria-label={`Zoom ${zoomLabel(zoom)}`}
         aria-haspopup="menu"
         aria-expanded={menu?.kind === 'zoom'}
-        className={`num flex h-8 min-w-[4.25rem] items-center justify-center gap-1 rounded-control px-2 text-[12px] font-medium transition-colors duration-100 ${
-          menu?.kind === 'zoom' ? 'bg-hover text-foreground' : OFF
-        }`}
+        className={`num flex shrink-0 items-center justify-center gap-1 rounded-control text-[12px] font-medium transition-colors duration-100 ${FOCUS} ${
+          compact ? 'h-7 min-w-11 px-1.5' : 'h-8 min-w-[4.25rem] px-2'
+        } ${menu?.kind === 'zoom' ? 'bg-hover text-foreground' : OFF}`}
         onClick={(e) => toggle('zoom', e.currentTarget)}
         {...tipProps(<Tip label="Zoom" />)}
       >
         {zoomLabel(zoom)}
-        <CaretUpIcon className="size-3 text-faint" />
+        {!compact && <CaretUpIcon className="size-3 text-faint" />}
       </button>
       {node}
       {menu?.kind === 'zoom' && <ZoomMenu anchor={menu.anchor} button={menu.button} onZoom={onZoom} onClose={close} />}

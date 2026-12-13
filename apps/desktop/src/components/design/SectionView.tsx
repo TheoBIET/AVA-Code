@@ -9,7 +9,7 @@ import { RenameField } from './RenameField';
 /**
  * A section: a surface of the app ("Checkout · 3 variants") holding its frames, drawn under them as a faint tinted
  * area with a hairline, its name above its top left corner in the canvas's screen-space layer (where a press selects
- * it).
+ * it), in the ink's text colour: it names what the frames under it are.
  */
 export function SectionView({
   section,
@@ -63,8 +63,9 @@ export function SectionView({
             <div
               data-select-id={section.locked ? undefined : section.id}
               data-rename-id={section.locked ? undefined : section.id}
+              title={section.name}
               className="pointer-events-auto absolute truncate text-[12px] leading-4 font-medium"
-              style={{ left: r.x + 2, top: labelTop, maxWidth: Math.max(r.width, 40), color: ink.muted }}
+              style={{ left: r.x + 2, top: labelTop, maxWidth: Math.max(r.width, 40), color: ink.text }}
             >
               {section.name}
             </div>

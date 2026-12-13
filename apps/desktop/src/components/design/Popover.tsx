@@ -1,5 +1,5 @@
 import { CheckIcon } from '@getnothing/icons';
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useLayoutEffect } from 'react';
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { IconComponent } from '@/lib/icons';
@@ -14,7 +14,9 @@ const ROWS = '[role^="menuitem"]:not(:disabled)';
  * A menu of the canvas's toolbar: glass, above its button (it sits at the bottom of the canvas), kept in the window,
  * portalled out of the toolbar's glass. A press outside it (but on its button, which toggles it) or Escape closes it.
  * Keyboard as the app's context menus: it opens on its checked row (or the first), the arrows move and wrap, Home and
- * End jump to the ends, Enter and Space choose, and Escape gives the focus back to its button.
+ * End jump to the ends, Enter and Space choose, and Escape gives the focus back to its button. The row with the focus is
+ * lit while the keyboard leads (the menu opened from a focused button, or a key moved in it), whatever the browser
+ * thinks of a focus set from code; the pointer moving takes the lead back, and then only the row under it is lit.
  */
 export function Popover({
   anchor,
@@ -33,6 +35,13 @@ export function Popover({
   className?: string;
 }) {
   const { ref, style, placement } = useFloating<HTMLDivElement>(anchor, { side: 'top', align: 'center', offset: 8 });
+  const [keys, setKeys] = useState(() => {
+    try {
+      return button?.matches(':focus-visible') ?? false;
+    } catch {
+      return false;
+    }
+  });
   useEffect(() => {
     const outside = (e: PointerEvent) => {
       if (!(e.target instanceof Node)) return;
@@ -77,6 +86,7 @@ export function Popover({
     const next = menuStep(at, rows.length, e.key);
     if (next === null) return;
     e.preventDefault();
+    setKeys(true);
     rows[next]?.focus({ preventScroll: true });
   };
 
@@ -85,7 +95,9 @@ export function Popover({
       ref={ref}
       role="menu"
       aria-label={label}
+      data-keys={keys || undefined}
       onKeyDown={onKeyDown}
+      onPointerMove={() => keys && setKeys(false)}
       style={style}
       className={`glass fixed z-[70] flex origin-bottom animate-lift flex-col rounded-plate p-[5px] text-[13px] glass-strong ${className}`}
     >
@@ -120,7 +132,7 @@ export function MenuRow({
       role={checked === undefined ? 'menuitem' : 'menuitemradio'}
       aria-checked={checked}
       onClick={onSelect}
-      className="flex h-[30px] w-full items-center gap-2.5 rounded-[7px] px-2 text-left transition-colors duration-[120ms] outline-none hover:bg-hover focus-visible:bg-hover"
+      className="flex h-[30px] w-full items-center gap-2.5 rounded-[7px] px-2 text-left transition-colors duration-[120ms] outline-none hover:bg-hover [[data-keys]_&]:focus:bg-hover"
     >
       {mark ?? (Icon && <Icon className="size-4 shrink-0 text-muted" variant="regular" />)}
       <span className="flex min-w-0 flex-1 items-baseline gap-2">

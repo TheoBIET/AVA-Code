@@ -3,6 +3,8 @@ import { useEffect } from 'react';
 
 import { type Command, COMMANDS, shortcutLabel } from '@/lib/commands';
 
+import { IconButton } from '../ui';
+
 /** The canvas's commands in the sheet's groups, by id prefix or id; nudges fold into two rows. */
 const GROUPS: { title: string; ids: (id: string) => boolean }[] = [
   { title: 'Tools', ids: (id) => id.startsWith('design.tool.') },
@@ -32,10 +34,10 @@ const GROUPS: { title: string; ids: (id: string) => boolean }[] = [
 const GESTURES: { label: string; keys: string }[] = [
   { label: 'Pan', keys: 'Space + drag' },
   { label: 'Copy while dragging', keys: '⌥ + drag' },
-  { label: 'Keep the ratio while resizing', keys: '⇧ + drag a handle' },
+  { label: 'Keep the ratio', keys: '⇧ + drag a handle' },
   { label: 'Add to or take from the selection', keys: '⇧ + click' },
   { label: 'Use the pages for a moment', keys: 'Hold Z' },
-  { label: 'Rename a frame or a section', keys: 'Double-click its name' },
+  { label: 'Rename in place', keys: 'Double-click a name' },
 ];
 
 /** "Design: zoom in" as the sheet writes it: "Zoom in". */
@@ -55,7 +57,7 @@ function Cap({ children }: { children: string }) {
 function Row({ label, keys }: { label: string; keys: string[] }) {
   return (
     <li className="flex min-h-7 items-center justify-between gap-4">
-      <span className="truncate">{label}</span>
+      <span className="min-w-0 leading-[18px]">{label}</span>
       <span className="flex shrink-0 items-center gap-1">
         {keys.length === 0 ? <span className="text-faint">—</span> : keys.map((k) => <Cap key={k}>{k}</Cap>)}
       </span>
@@ -66,7 +68,7 @@ function Row({ label, keys }: { label: string; keys: string[] }) {
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="flex flex-col gap-1">
-      <h3 className="text-[11px] font-medium tracking-wide text-faint uppercase">{title}</h3>
+      <h3 className="text-[11px] font-medium text-faint">{title}</h3>
       <ul className="flex flex-col">{children}</ul>
     </section>
   );
@@ -103,19 +105,14 @@ export function ShortcutSheet({ onClose }: { onClose: () => void }) {
       role="dialog"
       aria-label="Keyboard shortcuts"
       data-canvas-ui
-      className="glass absolute top-1/2 left-1/2 z-30 flex max-h-[calc(100%-96px)] w-[min(720px,calc(100%-32px))] -translate-x-1/2 -translate-y-1/2 animate-lift flex-col overflow-hidden rounded-glass text-[13px] glass-strong"
+      className="glass absolute top-[calc(50%-22px)] left-1/2 z-30 flex max-h-[calc(100%-112px)] w-[min(720px,calc(100%-32px))] -translate-x-1/2 -translate-y-1/2 animate-lift flex-col overflow-hidden rounded-glass text-[13px] glass-strong"
       onPointerDown={(e) => e.stopPropagation()}
     >
-      <header className="flex items-center justify-between px-4 pt-3 pb-2">
+      <header className="flex items-center justify-between pt-3 pr-2.5 pb-2 pl-4">
         <h2 className="font-semibold">Keyboard shortcuts</h2>
-        <button
-          type="button"
-          aria-label="Close"
-          className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
-          onClick={onClose}
-        >
-          <XIcon className="size-4" />
-        </button>
+        <IconButton label="Close" onClick={onClose}>
+          <XIcon />
+        </IconButton>
       </header>
       <div className="grid min-h-0 grid-cols-2 gap-x-8 gap-y-4 overflow-y-auto px-4 pb-4">
         <div className="flex flex-col gap-4">

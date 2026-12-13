@@ -75,6 +75,7 @@ import { notify } from '@/lib/notify';
 import { type MenuItem, useOverlay } from '../Overlay';
 import { canvasMenuItems, type MenuActions } from './CanvasMenu';
 import { CanvasToolbar, type Tool, type ZoomAction } from './CanvasToolbar';
+import { measureText, sectionChrome, uiFont } from './chrome';
 import { CommentComposer } from './CommentComposer';
 import { CommentPins, pinScreen } from './CommentPins';
 import { CommentThread } from './CommentThread';
@@ -106,6 +107,8 @@ const DRAG_SLOP = 3;
 const SETTLE_MS = 200;
 /** The most pages loaded at once, the ones being captured on their way out included. */
 const LIVE_MAX = 6;
+/** A canvas narrower than this tightens its toolbar and its server bar. */
+const NARROW = 480;
 
 const TOOL_COMMANDS = new Map<CommandId, Tool>([
   ['design.tool.move', 'move'],
@@ -128,13 +131,6 @@ const CANVAS_COMMANDS: CommandId[] = [...TOOL_COMMANDS.keys(), ...ZOOM_COMMANDS.
 
 /** What the pointer is doing between its press and its release. */
 type Drag = { kind: 'pan'; from: Point; camera: Camera } | { kind: 'draw'; tool: 'frame' | 'section'; from: Point };
-
-/** A section's name sits 20 px above it, and 18 px above its first frame's title row (22 px above the frame). */
-function sectionLabelTop(section: Section, frames: Frame[], camera: Camera): number {
-  const top = section.y * camera.zoom + camera.y - 20;
-  const titles = frames.filter((f) => f.section === section.id).map((f) => f.y * camera.zoom + camera.y - 22 - 18);
-  return Math.min(top, ...titles);
-}
 
 const newId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 8);
 
@@ -245,7 +241,10 @@ export function Canvas({
         : [],
     [page, selection],
   );
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
   const select = useCallback((ids: string[]) => setSelection({ page: page?.id ?? '', ids }), [page?.id]);
+  // The UI's font, for the canvas's labels to know their width (read once, as the canvas opens).
+  const font = useMemo(uiFont, []);
   // Edits one after another, each built from the newest canvas (the last answer may not be shown yet).
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -817,6 +816,8 @@ export function Canvas({
   const sections = page ? page.sections.filter((s) => !s.hidden).map(placed) : [];
   const images = page ? page.images.filter((i) => !isHidden(page, i)).map(placed) : [];
   const empty = !page || page.frames.length + page.images.length + page.sections.length === 0;
+  // The sections' names on screen, and the frames' title rows that give way to them.
+  const chrome = sectionChrome(sections, shownFrames, camera, (s) => measureText(s.name, `500 12px ${font}`));
 
   // The selection as drawn: its items, the twins that go along, what the pointer is over, and the box around it all.
   const shownById = new Map<string, Rect>([...sections, ...images, ...shownFrames].map((i) => [i.id, i]));
@@ -1030,7 +1031,7 @@ export function Canvas({
               camera={camera}
               overlay={overlay}
               ink={ink}
-              labelTop={sectionLabelTop(s, shownFrames, camera)}
+              labelTop={chrome.labels.get(s.id) ?? 0}
               renaming={renaming?.place === 'canvas' && renaming.id === s.id}
               onRename={onRenameItem}
             />
@@ -1060,6 +1061,9 @@ export function Canvas({
               onMessage={review.onFrameMessage}
               camera={camera}
               picked={picks.has(f.id)}
+              selected={selectedSet.has(f.id)}
+              titleHidden={chrome.hidden.has(f.id)}
+              font={font}
               locked={page ? isLocked(page, f) : false}
               renaming={renaming?.place === 'canvas' && renaming.id === f.id}
               onRename={onRenameItem}
@@ -1149,6 +1153,10 @@ export function Canvas({
               at={worldToScreen(review.composerPoint, camera)}
               viewport={viewport}
               what={review.composer.facts.component ?? `<${review.composer.facts.tag}>`}
+              element={{
+                width: review.composer.facts.rect.width * camera.zoom,
+                height: review.composer.facts.rect.height * camera.zoom,
+              }}
               capture={review.composer.capture}
               captureError={review.composer.error}
               onSend={(body) => {
@@ -1178,6 +1186,14 @@ export function Canvas({
                 return f ? worldToScreen({ x: f.x + f.width, y: f.y }, camera) : { x: 24, y: 24 };
               })()}
               viewport={viewport}
+              element={
+                review.comment.anchor && review.pins.some((p) => p.id === review.comment?.id)
+                  ? {
+                      width: review.comment.anchor.rect.width * camera.zoom,
+                      height: review.comment.anchor.rect.height * camera.zoom,
+                    }
+                  : null
+              }
               {...review.threadActions}
               onCaptureAfter={() => void review.threadActions?.onCaptureAfter()}
               onClose={() => {
@@ -1190,11 +1206,11 @@ export function Canvas({
           {interact && (
             <div
               role="status"
-              className="glass absolute bottom-14 left-1/2 z-20 flex h-7 -translate-x-1/2 animate-lift items-center gap-2 rounded-full pr-1 pl-3 text-[12px] whitespace-nowrap glass-strong"
+              className="glass absolute bottom-14 left-1/2 z-20 flex h-7 max-w-[calc(100%-16px)] -translate-x-1/2 animate-lift items-center gap-2 rounded-full pr-1 pl-3 text-[12px] whitespace-nowrap glass-strong"
             >
               <span className="size-1.5 shrink-0 rounded-full bg-accent" />
-              <span className="font-medium">Interacting with the pages</span>
-              <kbd className="rounded-chip px-1.5 font-sans text-[11px] text-faint shadow-[inset_0_0_0_1px_var(--color-border)]">
+              <span className="min-w-0 truncate font-medium">Interacting with the pages</span>
+              <kbd className="shrink-0 rounded-chip px-1.5 font-sans text-[11px] text-faint shadow-[inset_0_0_0_1px_var(--color-border)]">
                 {interactState.held && !interactState.sticky ? 'Release Z' : 'Esc'}
               </kbd>
             </div>
@@ -1202,7 +1218,7 @@ export function Canvas({
           {dropping && (
             <div
               role="status"
-              className="glass absolute bottom-14 left-1/2 z-20 flex h-7 -translate-x-1/2 animate-lift items-center gap-2 rounded-full px-3 text-[12px] font-medium whitespace-nowrap glass-strong"
+              className="glass absolute bottom-14 left-1/2 z-20 flex h-7 max-w-[calc(100%-16px)] -translate-x-1/2 animate-lift items-center gap-2 rounded-full px-3 text-[12px] font-medium whitespace-nowrap glass-strong"
             >
               Drop to add the images here
             </div>
@@ -1210,10 +1226,14 @@ export function Canvas({
           {tool === 'image' && pendingImage && (
             <div
               role="status"
-              className="glass absolute bottom-14 left-1/2 z-20 flex h-7 -translate-x-1/2 animate-lift items-center gap-2 rounded-full px-3 text-[12px] whitespace-nowrap glass-strong"
+              className="glass absolute bottom-14 left-1/2 z-20 flex h-7 max-w-[calc(100%-16px)] -translate-x-1/2 animate-lift items-center gap-2 rounded-full pr-1 pl-3 text-[12px] whitespace-nowrap glass-strong"
             >
-              Click to place {pendingImage.name}
-              <kbd className="font-sans text-[11px] text-faint">Esc</kbd>
+              <span className="min-w-0 truncate" title={pendingImage.name}>
+                Click to place <span className="font-medium">{pendingImage.name}</span>
+              </span>
+              <kbd className="shrink-0 rounded-chip px-1.5 font-sans text-[11px] text-faint shadow-[inset_0_0_0_1px_var(--color-border)]">
+                Esc
+              </kbd>
             </div>
           )}
           <ServerBar
@@ -1223,6 +1243,7 @@ export function Canvas({
             onStart={onStart}
             onStop={onStop}
             onSaveConfig={onSaveConfig}
+            compact={viewport.width > 0 && viewport.width < NARROW}
           />
           <CanvasToolbar
             tool={tool}
@@ -1236,6 +1257,7 @@ export function Canvas({
             onPreviewBackground={setPreview}
             framePreset={framePreset}
             onFramePreset={setFramePreset}
+            compact={viewport.width > 0 && viewport.width < NARROW}
           />
           {shownProof && (
             <ProofView

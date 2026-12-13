@@ -114,7 +114,7 @@ export function LayersPanel(props: LayersPanelProps) {
     <aside
       aria-label="Pages and layers"
       data-command-scope="design"
-      className="flex w-60 shrink-0 flex-col overflow-hidden rounded-plate bg-panel text-[13px] shadow-[inset_0_0_0_1px_var(--color-border)]"
+      className="flex w-60 shrink-0 flex-col overflow-hidden rounded-plate bg-panel text-[13px] shadow-[inset_0_0_0_1px_var(--color-border)] max-xl:w-52"
     >
       <div className="flex h-9 shrink-0 items-center justify-between pr-1.5 pl-3">
         <h2 className="text-[11px] font-medium text-faint">Pages</h2>
@@ -155,7 +155,9 @@ export function LayersPanel(props: LayersPanelProps) {
                   }}
                 />
               ) : (
-                <span className={`min-w-0 flex-1 truncate ${current ? 'font-medium' : ''}`}>{p.name}</span>
+                <span className={`min-w-0 flex-1 truncate ${current ? 'font-medium' : ''}`} title={p.name}>
+                  {p.name}
+                </span>
               )}
               {pages.length > 1 && renamingPage !== p.id && (
                 <button
@@ -280,7 +282,10 @@ export function LayersPanel(props: LayersPanelProps) {
                   onDone={(value) => props.onRenameDone(row.id, value)}
                 />
               ) : (
-                <span className={`min-w-0 flex-1 truncate ${row.kind === 'section' ? 'font-medium' : ''} ${tone}`}>
+                <span
+                  className={`min-w-0 flex-1 truncate ${row.kind === 'section' ? 'font-medium' : ''} ${tone}`}
+                  title={row.name}
+                >
                   {row.name}
                 </span>
               )}
@@ -316,7 +321,9 @@ export function LayersPanel(props: LayersPanelProps) {
                   className="flex h-row-tree w-full cursor-default items-center gap-1.5 rounded-[7px] px-2 text-left text-muted outline-none hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   <ImagesIcon className="size-3.5 shrink-0 text-faint" variant="regular" />
-                  <span className="min-w-0 flex-1 truncate">{p.label}</span>
+                  <span className="min-w-0 flex-1 truncate" title={p.label}>
+                    {p.label}
+                  </span>
                   <span className={`shrink-0 text-[11px] ${p.done ? 'text-success' : 'text-faint'}`}>
                     {p.done ? 'Before · after' : 'Before'}
                   </span>

@@ -14,6 +14,7 @@ import { type FrameMessage, frameName } from '@/lib/design/protocol';
 import type { Frame, ServerStatus } from '@/lib/design/types';
 
 import { Button } from '../ui';
+import { measureText, titleFit } from './chrome';
 import { RenameField } from './RenameField';
 import { useFrameBridge } from './useFrameBridge';
 
@@ -49,6 +50,12 @@ type Props = {
   onMessage: (frameId: string, message: FrameMessage) => void;
   camera: Camera;
   picked: boolean;
+  /** Selected on the canvas: its name takes the accent. */
+  selected: boolean;
+  /** A section's name needs the place of its title row (`sectionChrome`). */
+  titleHidden: boolean;
+  /** The UI's font family, to measure what its title row has room for. */
+  font: string;
   /** Locked, itself or by its section: a press does not select it. */
   locked: boolean;
   /** Its title is being renamed in place. */
@@ -290,6 +297,9 @@ function FrameChrome({
   frame,
   camera,
   picked,
+  selected,
+  titleHidden,
+  font,
   locked,
   renaming,
   onRename,
@@ -303,53 +313,73 @@ function FrameChrome({
   onRestart,
 }: Props & { status: FrameStatus | null; thumbnail: boolean; leftHost: string | null; onBack: () => void }) {
   const r = rectToScreen(frame, camera);
-  const roomy = r.width >= 260;
   const dot = status ? DOT[status.kind] : '';
   const dotLabel = status ? DOT_LABEL[status.kind] : 'Last capture';
   const notice = r.width >= NOTICE_MIN.width && r.height >= NOTICE_MIN.height;
+  const badge = frameBadge(frame);
+  const size = frameSize(frame);
+  // The name first, whole if it can be; the badge and the size only where they fit beside it.
+  const fit = titleFit(
+    r.width,
+    {
+      name: measureText(frame.name, `500 11px ${font}`),
+      badge: measureText(badge, `400 11px ${font}`),
+      size: measureText(size, `400 11px ${font}`),
+    },
+    picked,
+  );
   return (
     <>
       {/* The title row selects and drags its frame; a double-click renames it. */}
-      <div
-        data-select-id={locked ? undefined : frame.id}
-        data-rename-id={locked ? undefined : frame.id}
-        className="pointer-events-auto absolute flex items-center gap-1.5 text-[11px] leading-4 whitespace-nowrap"
-        style={{ left: r.x, top: r.y - 22, width: Math.max(r.width, 40), color: ink.muted }}
-      >
-        <span
-          role="img"
-          aria-label={dotLabel}
-          title={dotLabel}
-          className={`size-1.5 shrink-0 rounded-full ${dot}`}
-          style={status ? undefined : { boxShadow: `inset 0 0 0 1px ${ink.muted}` }}
-        />
-        {renaming ? (
-          <RenameField
-            label="Frame name"
-            initial={frame.name}
-            className="h-[18px] w-0 max-w-60 min-w-28 flex-1 text-[11px] font-medium"
-            onDone={(value) => onRename(frame.id, value)}
-          />
-        ) : (
-          <span className="min-w-0 truncate font-medium" style={{ color: ink.text }}>
-            {frame.name}
-          </span>
-        )}
-        {picked && (
-          <span role="img" aria-label="Picked for its section" title="Picked for its section" className="shrink-0">
-            <StarIcon variant="fill" className="size-3 text-accent" />
-          </span>
-        )}
-        {roomy && (
+      {(renaming || (!titleHidden && fit.name)) && (
+        <div
+          data-select-id={locked ? undefined : frame.id}
+          data-rename-id={locked ? undefined : frame.id}
+          title={
+            renaming
+              ? undefined
+              : [frame.name, dotLabel, picked && 'Picked for its section'].filter(Boolean).join(' · ')
+          }
+          className="pointer-events-auto absolute flex items-center gap-1.5 text-[11px] leading-4 whitespace-nowrap"
+          style={{ left: r.x, top: r.y - 22, width: Math.max(r.width, 40), color: ink.muted }}
+        >
           <span
-            className="shrink-0 rounded-chip px-1 leading-[15px]"
-            style={{ boxShadow: `inset 0 0 0 1px ${ink.line}`, color: frame.variant ? ink.text : ink.muted }}
-          >
-            {frameBadge(frame)}
-          </span>
-        )}
-        {r.width >= 380 && <span className="num ml-auto shrink-0 pl-2">{frameSize(frame)}</span>}
-      </div>
+            role="img"
+            aria-label={dotLabel}
+            className={`size-1.5 shrink-0 rounded-full ${dot}`}
+            style={status ? undefined : { boxShadow: `inset 0 0 0 1px ${ink.muted}` }}
+          />
+          {renaming ? (
+            <RenameField
+              label="Frame name"
+              initial={frame.name}
+              className="h-[18px] w-0 max-w-60 min-w-28 flex-1 text-[11px] font-medium"
+              onDone={(value) => onRename(frame.id, value)}
+            />
+          ) : (
+            <span
+              className="min-w-0 truncate font-medium transition-colors duration-100"
+              style={{ color: selected ? inkAccent(ink) : ink.text }}
+            >
+              {frame.name}
+            </span>
+          )}
+          {picked && (
+            <span role="img" aria-label="Picked for its section" className="shrink-0">
+              <StarIcon variant="fill" className="size-3 text-accent" />
+            </span>
+          )}
+          {fit.badge && !renaming && (
+            <span
+              className="shrink-0 rounded-chip px-1 leading-[15px]"
+              style={{ boxShadow: `inset 0 0 0 1px ${ink.line}`, color: frame.variant ? ink.text : ink.muted }}
+            >
+              {badge}
+            </span>
+          )}
+          {fit.size && !renaming && <span className="num ml-auto shrink-0 pl-2">{size}</span>}
+        </div>
+      )}
       {touched && <PresenceOutline rect={r} presence={touched} />}
       {notice && (
         <FrameNotice
@@ -365,6 +395,13 @@ function FrameChrome({
       )}
     </>
   );
+}
+
+/** The accent as text on the canvas's colour: the theme's own on Auto, else its light or dark step (DESIGN.md). */
+function inkAccent(ink: CanvasInk): string {
+  if (ink.scheme === 'light') return '#4b50d4';
+  if (ink.scheme === 'dark') return '#a3a7ff';
+  return 'var(--color-accent-text)';
 }
 
 /** An agent's batch touched a frame or a section: its outline in the author's colour for a moment, with the name. */

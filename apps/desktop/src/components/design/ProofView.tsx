@@ -51,7 +51,8 @@ function Side({
 /**
  * A before/after proof: the two captures side by side at the same scale (the larger one fits its column), what they
  * show, and the board task it is attached to, or a list to attach it to one (the task gets a comment naming both
- * captures).
+ * captures). A dialog over the canvas, so glass like the app's other dialogs (DESIGN.md › Materials); the captures
+ * themselves sit on opaque `plate-2` wells, so their colours are judged on a neutral ground, never through the frost.
  */
 export function ProofView({
   projectId,
@@ -85,7 +86,7 @@ export function ProofView({
     const el = box.current;
     if (!el) return;
     // Two columns around the arrow, each with its padding; at most 480 px high.
-    const read = () => setRoom({ width: (el.clientWidth - 32 - 48) / 2 - 24, height: 480 });
+    const read = () => setRoom({ width: (el.clientWidth - 40 - 48) / 2 - 24, height: 480 });
     read();
     const observer = new ResizeObserver(read);
     observer.observe(el);
@@ -113,7 +114,7 @@ export function ProofView({
   return (
     <div
       data-canvas-ui
-      className="absolute inset-0 z-40 grid animate-fade place-items-center bg-black/25 p-6"
+      className="absolute inset-0 z-40 grid animate-fade place-items-center bg-black/30 p-6 backdrop-blur-[4px]"
       onPointerDown={(e) => {
         e.stopPropagation();
         if (e.target === e.currentTarget) onClose();
@@ -121,16 +122,19 @@ export function ProofView({
     >
       <div
         role="dialog"
+        aria-modal="true"
         aria-label={`Proof of ${label}`}
-        className="flex max-h-full w-full max-w-[1100px] animate-lift flex-col overflow-hidden rounded-sheet bg-panel shadow-[inset_0_0_0_1px_var(--color-border-strong),0_24px_64px_rgb(0_0_0/0.35)]"
+        className="glass relative flex max-h-full w-full max-w-[1100px] animate-sheet flex-col overflow-hidden rounded-sheet glass-strong"
       >
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-2 pl-4">
-          <h2 className="min-w-0 flex-1 truncate font-medium">Before and after · {label}</h2>
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-2 pl-5">
+          <h2 className="min-w-0 flex-1 truncate font-semibold" title={label}>
+            Before and after <span className="font-normal text-muted">· {label}</span>
+          </h2>
           <IconButton label="Close" onClick={onClose}>
             <XIcon />
           </IconButton>
         </div>
-        <div ref={box} className="relative flex min-h-0 items-stretch gap-4 p-4">
+        <div ref={box} className="relative flex min-h-0 items-stretch gap-4 px-5 py-4">
           <Side
             title="Before"
             url={before}
@@ -149,7 +153,7 @@ export function ProofView({
             missing="Not captured yet: select the element and use Capture after."
           />
         </div>
-        <div className="flex min-h-12 shrink-0 items-center gap-2 border-t border-border px-4 py-2 text-[13px]">
+        <div className="flex min-h-12 shrink-0 items-center gap-2 border-t border-border px-5 py-2 text-[13px]">
           <CheckSquareIcon className="size-4 shrink-0 text-faint" />
           {task ? (
             <p className="min-w-0 flex-1 truncate">

@@ -6,12 +6,12 @@ import { useMediaUrl } from '@/lib/design/media';
 
 import { MarkdownEditor } from '../MarkdownEditor';
 import { Button } from '../ui';
-
-const MARGIN = 8;
+import { CARD_MARGIN, placeCard } from './chrome';
 
 /**
- * A glass card floating over the canvas beside a screen point (a pin): to its right, or its left when there is no room,
- * kept inside the canvas. Presses and wheels stay in it; Escape closes it.
+ * A glass card floating over the canvas beside a screen point (a pin, on its element's top right corner): to its
+ * right, else beside, under or above the element, never over it when there is room elsewhere (`placeCard`), and kept
+ * inside the canvas. Presses and wheels stay in it; Escape closes it.
  */
 export function CanvasCard({
   at,
@@ -20,6 +20,7 @@ export function CanvasCard({
   onClose,
   children,
   width = 320,
+  element = null,
 }: {
   at: Point;
   viewport: Size;
@@ -27,6 +28,8 @@ export function CanvasCard({
   onClose: () => void;
   children: ReactNode;
   width?: number;
+  /** The element the card is about, on screen, extending left and down from `at`. */
+  element?: Size | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
@@ -39,9 +42,7 @@ export function CanvasCard({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  const right = at.x + 16;
-  const left = right + width + MARGIN <= viewport.width ? right : Math.max(MARGIN, at.x - 16 - width);
-  const top = Math.max(MARGIN, Math.min(at.y - 12, viewport.height - height - MARGIN));
+  const { x: left, y: top } = placeCard(at, { width, height }, viewport, element);
   return (
     <div
       ref={ref}
@@ -49,7 +50,13 @@ export function CanvasCard({
       aria-label={label}
       data-canvas-ui
       className="glass pointer-events-auto absolute z-30 flex animate-lift flex-col overflow-hidden rounded-glass text-[13px] glass-strong"
-      style={{ left, top, width, maxHeight: viewport.height - 2 * MARGIN, visibility: height ? undefined : 'hidden' }}
+      style={{
+        left,
+        top,
+        width,
+        maxHeight: viewport.height - 2 * CARD_MARGIN,
+        visibility: height ? undefined : 'hidden',
+      }}
       onPointerDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.stopPropagation()}
@@ -97,6 +104,7 @@ export function CommentComposer({
   at,
   viewport,
   what,
+  element = null,
   capture,
   captureError,
   onSend,
@@ -108,6 +116,8 @@ export function CommentComposer({
   viewport: Size;
   /** The element: its component, else its tag. */
   what: string;
+  /** Its size on screen: the composer keeps off it. */
+  element?: Size | null;
   /** The capture's file; undefined while it is taken. */
   capture: string | null | undefined;
   captureError: string | null;
@@ -125,7 +135,7 @@ export function CommentComposer({
     if (body.trim()) onSend(body);
   };
   return (
-    <CanvasCard at={at} viewport={viewport} label="New comment" onClose={onCancel}>
+    <CanvasCard at={at} viewport={viewport} label="New comment" onClose={onCancel} element={element}>
       <div className="flex flex-col gap-2 p-3">
         <p className="truncate text-[12px] text-muted">
           Comment on <span className="font-medium text-foreground">{what}</span>

@@ -33,6 +33,14 @@
   - "Logs" focusing the real terminal, the dev server start from the toolbar and from `design_server_start`.
   - A live end-to-end run: an agent adds sections and variants, the user stars one and comments, the agent replies,
     builds the pick and attaches a proof.
+  - The toolbar menus' focused row in WKWebView: it is now lit while the keyboard leads (opened from a focused button,
+    or an arrow pressed), not left to `:focus-visible`; Playwright's WebKit showed it before and after, so the real app
+    is the check.
+  - Left as is by the polish pass (task 16): the app's own context menu (`Overlay.tsx`) still lights its rows on
+    `:focus-visible` only (outside the Design view); at the window's 900 px minimum with the sidebar open the canvas is
+    about 200 px wide, so the toolbar scrolls sideways there (folding the sidebar or a panel is the real fix, a feature);
+    the phone twins' titles still truncate between about 15 and 35 % zoom (a 390 px frame is 60 to 140 px wide; the
+    full name is in the row's tooltip and in Layers).
 - Sessions: side chats, goals, ports and databases of their own, and an MCP diet (2026-12-13).
   **Isolation** (isolation.rs): each session gets a slot (`Session::slot`, unique across projects) and a block of 20
   ports from 41000: `PORT`, `VITE_PORT`, then every other `*_PORT` of `.env.local`/`.env`/`.env.development`/

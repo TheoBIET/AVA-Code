@@ -44,7 +44,7 @@ export function CommentPins({
             type="button"
             aria-label={`Comment ${pin.number}${pin.resolved ? ', resolved' : ''}${pin.gone ? ', its element is gone' : ''}`}
             aria-expanded={current}
-            className={`pointer-events-auto absolute grid press place-items-center rounded-full rounded-bl-[4px] text-[11px] font-semibold ${tone} ${ring || gone}`}
+            className={`pointer-events-auto absolute grid press place-items-center rounded-full rounded-bl-[4px] text-[11px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${tone} ${ring || gone}`}
             style={{ left: at.x, top: at.y - PIN, width: PIN, height: PIN }}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => onOpen(pin.id)}

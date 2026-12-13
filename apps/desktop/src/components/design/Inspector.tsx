@@ -198,7 +198,9 @@ export function Inspector(props: InspectorProps) {
     else if (found) {
       body = (
         <Block>
-          <p className="truncate font-medium">{found.item.name}</p>
+          <p className="truncate font-medium" title={found.item.name}>
+            {found.item.name}
+          </p>
           <p className="num text-[12px] text-muted">
             {found.kind === 'section' ? 'Section' : 'Image'} · {Math.round(found.item.width)} ×{' '}
             {Math.round(found.item.height)}
@@ -219,7 +221,7 @@ export function Inspector(props: InspectorProps) {
     <aside
       aria-label="Selection"
       data-command-scope="design"
-      className="flex w-64 shrink-0 flex-col overflow-x-hidden overflow-y-auto rounded-plate bg-panel text-[13px] shadow-[inset_0_0_0_1px_var(--color-border)]"
+      className="flex w-64 shrink-0 flex-col overflow-x-hidden overflow-y-auto rounded-plate bg-panel text-[13px] shadow-[inset_0_0_0_1px_var(--color-border)] max-xl:w-56"
     >
       {body}
     </aside>
@@ -349,7 +351,9 @@ function FramePanel(props: InspectorProps & { frame: Frame }) {
             <ul className="flex flex-col">
               {twins.map((t) => (
                 <li key={t.id} className="group flex h-7 items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate">{t.name}</span>
+                  <span className="min-w-0 flex-1 truncate" title={t.name}>
+                    {t.name}
+                  </span>
                   <span className="num shrink-0 text-[12px] text-faint">
                     {Math.round(t.width)} × {Math.round(t.height)}
                   </span>
@@ -464,7 +468,9 @@ function ElementPanel(props: InspectorProps & { element: ElementSelection; frame
         <IconButton size="sm" label={`Back to ${frame.name}`} onClick={props.onClearElement}>
           <CaretLeftIcon />
         </IconButton>
-        <span className="min-w-0 truncate text-[12px] text-muted">{frame.name}</span>
+        <span className="min-w-0 truncate text-[12px] text-muted" title={frame.name}>
+          {frame.name}
+        </span>
       </div>
       <Block>
         <ElementFacts facts={facts} />
@@ -486,7 +492,8 @@ function ElementPanel(props: InspectorProps & { element: ElementSelection; frame
               <li key={c.id}>
                 <button
                   type="button"
-                  className="flex w-full items-center gap-2 rounded-control px-1 py-1 text-left hover:bg-hover"
+                  title={c.body}
+                  className="flex w-full items-center gap-2 rounded-control px-1 py-1 text-left transition-colors duration-100 outline-none hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
                   onClick={() => props.onOpenComment(c.id)}
                 >
                   <span

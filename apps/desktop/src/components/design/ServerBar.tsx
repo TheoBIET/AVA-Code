@@ -59,7 +59,7 @@ export function CommandField({
 /**
  * The design server over the canvas, top left: its state, where it answers, the command (edited in place), Start or
  * Stop, and its terminal. When it exited, the exit and its last lines show here, with Restart: the frames only point
- * at it.
+ * at it. When room is short, the address gives way first, then the command field narrows; the state keeps its word.
  */
 export function ServerBar({
   projectId,
@@ -68,6 +68,7 @@ export function ServerBar({
   onStart,
   onStop,
   onSaveConfig,
+  compact = false,
 }: {
   projectId: string;
   server: ServerStatus | null;
@@ -75,12 +76,15 @@ export function ServerBar({
   onStart: () => void;
   onStop: () => void;
   onSaveConfig: (config: DesignServerConfig) => void;
+  /** The canvas is narrow: the address goes, the buttons keep their icons only. */
+  compact?: boolean;
 }) {
   const { text, tone } = serverLabel(server);
   const state = server?.state ?? 'stopped';
   const running = state === 'running' || state === 'starting';
   const exited = state === 'exited';
   const lines = exited ? (server?.log ?? []).slice(-6) : [];
+  const startLabel = exited ? 'Restart' : 'Start';
   return (
     <div
       role="region"
@@ -91,33 +95,49 @@ export function ServerBar({
       <div className="flex min-w-0 items-center gap-1">
         <span className="flex min-w-0 shrink items-center gap-2 pr-1 pl-2">
           <span aria-hidden className={`size-2 shrink-0 rounded-full ${DOT[tone]}`} />
-          <span className={`truncate font-medium ${exited ? 'text-danger' : ''}`}>{text}</span>
-          {state === 'running' && server?.upstream && (
-            <span className="truncate font-mono text-[12px] text-faint">
+          <span className={`shrink-0 font-medium whitespace-nowrap ${exited ? 'text-danger' : ''}`}>{text}</span>
+          {state === 'running' && server?.upstream && !compact && (
+            <span className="min-w-0 truncate font-mono text-[12px] text-faint" title={server.upstream}>
               {server.upstream.replace(/^https?:\/\//, '')}
             </span>
           )}
         </span>
         <div aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-border" />
-        <CommandField config={config} onSave={onSaveConfig} className="w-40" />
+        <CommandField config={config} onSave={onSaveConfig} className={`shrink ${compact ? 'w-24' : 'w-40'}`} />
         {running ? (
-          <Button variant="ghost" onClick={onStop}>
+          <Button
+            variant="ghost"
+            className="shrink-0"
+            aria-label={compact ? 'Stop' : undefined}
+            title={compact ? 'Stop' : undefined}
+            onClick={onStop}
+          >
             <StopIcon variant="fill" />
-            Stop
+            {!compact && 'Stop'}
           </Button>
         ) : (
-          <Button variant={exited ? 'secondary' : 'ghost'} onClick={onStart} disabled={!config?.command}>
+          <Button
+            variant={exited ? 'secondary' : 'ghost'}
+            className="shrink-0"
+            aria-label={compact ? startLabel : undefined}
+            title={compact ? startLabel : undefined}
+            onClick={onStart}
+            disabled={!config?.command}
+          >
             {exited ? <ArrowCounterClockwiseIcon /> : <PlayIcon variant="fill" />}
-            {exited ? 'Restart' : 'Start'}
+            {!compact && startLabel}
           </Button>
         )}
         <Button
           variant="ghost"
+          className="shrink-0"
+          aria-label={compact ? 'Logs' : undefined}
+          title={compact ? 'Logs' : undefined}
           disabled={!server || state === 'stopped'}
           onClick={() => server && showServerLog(projectId, server.folder)}
         >
           <TerminalWindowIcon />
-          Logs
+          {!compact && 'Logs'}
         </Button>
       </div>
       {lines.length > 0 && (

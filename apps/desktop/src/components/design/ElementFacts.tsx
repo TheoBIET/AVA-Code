@@ -1,4 +1,9 @@
+import { CheckIcon, CopyIcon } from '@getnothing/icons';
+import { useEffect, useState } from 'react';
+
 import type { ElementFacts as Facts } from '@/lib/design/protocol';
+
+import { IconButton } from '../ui';
 
 const px = (n: number) => Math.round(n);
 
@@ -20,13 +25,49 @@ function layoutRows(facts: Facts): [string, string][] {
   return rows;
 }
 
-/** A label and its value on one line, the value in mono when it is code. */
-function Row({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
+/** Copies a value, and says so with a tick for a moment. Shown on the row's hover or focus. */
+function CopyValue({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1400);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
   return (
-    <div className="flex min-h-6 items-baseline gap-2">
+    <IconButton
+      size="sm"
+      label={copied ? 'Copied' : `Copy the ${label.toLowerCase()}`}
+      className={`-my-1 shrink-0 self-center ${copied ? 'text-success' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}
+      onClick={() => {
+        void navigator.clipboard.writeText(value).then(() => setCopied(true));
+      }}
+    >
+      {copied ? <CheckIcon /> : <CopyIcon />}
+    </IconButton>
+  );
+}
+
+/** A label and its value on one line, the value in mono when it is code; a long one truncates, whole in its tooltip. */
+function Row({
+  label,
+  value,
+  mono = false,
+  copy = false,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+  /** The value is worth copying (a selector, a source path): a copy button on hover. */
+  copy?: boolean;
+}) {
+  return (
+    <div className="group flex min-h-6 items-baseline gap-2">
       <dt className="w-[72px] shrink-0 text-[12px] text-faint">{label}</dt>
-      <dd className={`min-w-0 flex-1 truncate ${mono ? 'font-mono text-[11.5px]' : ''}`} title={value}>
-        {value}
+      <dd className="flex min-w-0 flex-1 items-baseline gap-1">
+        <span className={`min-w-0 flex-1 truncate ${mono ? 'font-mono text-[11.5px]' : ''}`} title={value}>
+          {value}
+        </span>
+        {copy && <CopyValue label={label} value={value} />}
       </dd>
     </div>
   );
@@ -53,8 +94,8 @@ export function ElementFacts({ facts }: { facts: Facts }) {
         {!facts.component && <p className="text-[12px] text-faint">The page doesn’t name a component here.</p>}
       </div>
       <dl className="flex flex-col">
-        {facts.source && <Row label="Source" value={facts.source} mono />}
-        <Row label="Selector" value={facts.path} mono />
+        {facts.source && <Row label="Source" value={facts.source} mono copy />}
+        <Row label="Selector" value={facts.path} mono copy />
         <Row label="Size" value={`${px(facts.rect.width)} × ${px(facts.rect.height)}`} />
         {facts.text && <Row label="Text" value={facts.text} />}
       </dl>

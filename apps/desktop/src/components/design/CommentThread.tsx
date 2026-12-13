@@ -46,6 +46,7 @@ export function CommentThread({
   live,
   at,
   viewport,
+  element = null,
   onReply,
   onResolve,
   onDelete,
@@ -64,6 +65,8 @@ export function CommentThread({
   live: boolean;
   at: Point;
   viewport: Size;
+  /** Its element's size on screen, when its pin is shown: the thread keeps off it. */
+  element?: Size | null;
   onReply: (body: string) => void;
   onResolve: (resolved: boolean) => void;
   onDelete: () => void;
@@ -91,7 +94,7 @@ export function CommentThread({
   if (!comment.capture) afterHint = 'This comment has no capture to compare with';
   else if (!live) afterHint = 'Bring the frame into view to capture it';
   return (
-    <CanvasCard at={at} viewport={viewport} label={`Comment ${number}`} onClose={onClose} width={340}>
+    <CanvasCard at={at} viewport={viewport} label={`Comment ${number}`} onClose={onClose} width={340} element={element}>
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border pr-1.5 pl-3">
         <span className="grid size-5 shrink-0 place-items-center rounded-full bg-accent text-[11px] font-semibold text-on-accent">
           {number}
