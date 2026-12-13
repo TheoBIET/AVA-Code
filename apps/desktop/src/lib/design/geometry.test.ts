@@ -10,7 +10,6 @@ import {
   intersects,
   marqueeHits,
   rectFromPoints,
-  reorderIndex,
   resizeRect,
   screenToWorld,
   snap,
@@ -126,29 +125,6 @@ describe('geometry', () => {
     expect(wheelZoomFactor(0, false)).toBe(1);
     // A mouse wheel's notch and a huge delta give the same, bounded step.
     expect(wheelZoomFactor(10_000, false)).toBe(wheelZoomFactor(100, false));
-  });
-
-  it('reorderIndex finds the slot between the 2nd and 3rd child of a column', () => {
-    const column = [
-      { x: 0, y: 0, width: 100, height: 40 },
-      { x: 0, y: 50, width: 100, height: 40 },
-      { x: 0, y: 100, width: 100, height: 40 },
-    ];
-    expect(reorderIndex(column, 'column', { x: 50, y: 95 })).toBe(2);
-    expect(reorderIndex(column, 'column', { x: 50, y: -10 })).toBe(0);
-    expect(reorderIndex(column, 'column', { x: 50, y: 15 })).toBe(0);
-    expect(reorderIndex(column, 'column', { x: 50, y: 25 })).toBe(1);
-    expect(reorderIndex(column, 'column', { x: 50, y: 500 })).toBe(3);
-    expect(reorderIndex([], 'column', { x: 0, y: 0 })).toBe(0);
-  });
-
-  it('reorderIndex reads a row along x', () => {
-    const row = [
-      { x: 0, y: 0, width: 40, height: 40 },
-      { x: 50, y: 0, width: 40, height: 40 },
-    ];
-    expect(reorderIndex(row, 'row', { x: 30, y: 999 })).toBe(1);
-    expect(reorderIndex(row, 'row', { x: 80, y: 0 })).toBe(2);
   });
 
   it('snap aligns left edges within the threshold and draws the guide', () => {

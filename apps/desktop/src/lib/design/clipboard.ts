@@ -124,7 +124,3 @@ export function pasteItems(
   const offset: Point = { x: shift, y: shift };
   return copyChanges(copied.page, copied.ids, offset, newId, target);
 }
-
-export function pasteChanges(target: Page, copied: Copied, inPlace: boolean, newId: () => string): Change[] {
-  return pasteItems(target, copied, inPlace, newId).changes;
-}

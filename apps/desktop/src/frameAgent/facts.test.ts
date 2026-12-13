@@ -68,10 +68,10 @@ describe('componentChain', () => {
       'DevRootHTTPAccessFallbackBoundary',
       'Suspense',
       'Fragment',
-      'Link',
     ];
     let tree: FiberLike | null = null;
-    for (const name of [...names, 'AuthWrapper', 'CheckoutRouter', 'ThemeProvider', 'Cart'])
+    // The user's: `Link` looks like Next's but is not on the skip list.
+    for (const name of [...names, 'Link', 'AuthWrapper', 'CheckoutRouter', 'ThemeProvider', 'Cart'])
       tree = { type: fn(name), return: tree };
     const host: FiberLike = { type: 'li', return: tree };
     expect(componentChain(host)).toEqual({

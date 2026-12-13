@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest';
 
-import { CLIPBOARD_TYPE, copyItems, pasteChanges, pasteItems, readItems } from './clipboard';
+import { CLIPBOARD_TYPE, copyItems, pasteItems, readItems } from './clipboard';
+
+const pasteChanges = (...args: Parameters<typeof pasteItems>) => pasteItems(...args).changes;
 import type { Change, Frame, Page } from './types';
 
 const frame = (id: string, over: Partial<Frame> = {}): Frame => ({

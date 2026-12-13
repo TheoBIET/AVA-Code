@@ -100,20 +100,6 @@ export function wheelZoomFactor(deltaY: number, pinch: boolean): number {
   return Math.exp(-delta * (pinch ? 0.01 : 0.003));
 }
 
-/**
- * Where a node dropped at `pointer` goes among `siblings` (their boxes, in order, the dragged ones left out) of a flex
- * frame: the number of siblings whose middle along the main axis lies before the pointer.
- */
-export function reorderIndex(siblings: Rect[], direction: 'row' | 'column', pointer: Point): number {
-  const at = direction === 'row' ? pointer.x : pointer.y;
-  let index = 0;
-  for (const r of siblings) {
-    const middle = direction === 'row' ? r.x + r.width / 2 : r.y + r.height / 2;
-    if (at > middle) index += 1;
-  }
-  return index;
-}
-
 /** An alignment line drawn while dragging: `axis: 'x'` is a vertical line at x = `at`, from y = `from` to `to`. */
 export type Guide = { axis: 'x' | 'y'; at: number; from: number; to: number };
 
