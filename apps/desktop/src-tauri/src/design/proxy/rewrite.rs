@@ -5,7 +5,37 @@ use super::super::server::Upstream;
 
 pub const AGENT_PATH: &str = "/__ava/frame-agent.js";
 pub const HEALTH_PATH: &str = "/__ava/health";
-pub const AGENT_TAG: &str = r#"<script src="/__ava/frame-agent.js" data-ava-frame-agent></script>"#;
+/// The origins of AVA's own window, the only parents the frame agent answers: macOS and Linux (`tauri://localhost`) and
+/// Windows (`http(s)://tauri.localhost`).
+macro_rules! app_origins {
+    () => {
+        "tauri://localhost http://tauri.localhost https://tauri.localhost"
+    };
+}
+/// `tauri dev`'s window, at `build.devUrl` of tauri.conf.json: debug builds only.
+#[cfg(debug_assertions)]
+macro_rules! dev_origins {
+    () => {
+        " http://localhost:1430"
+    };
+}
+#[cfg(not(debug_assertions))]
+macro_rules! dev_origins {
+    () => {
+        ""
+    };
+}
+/// The parent origins stamped on the agent's tag (`data-parents`), space-separated, for the tests.
+#[cfg(test)]
+pub const PARENT_ORIGINS: &str = concat!(app_origins!(), dev_origins!());
+/// The script tag put into every proxied page. Any site can frame the proxy, so the agent reads `data-parents` and
+/// answers no other parent.
+pub const AGENT_TAG: &str = concat!(
+    r#"<script src="/__ava/frame-agent.js" data-ava-frame-agent data-parents=""#,
+    app_origins!(),
+    dev_origins!(),
+    r#""></script>"#
+);
 pub const HEAD_LIMIT: usize = 64 * 1024;
 pub const SEARCH_WINDOW: usize = 64 * 1024;
 pub const LAST_CHUNK: &[u8] = b"0\r\n\r\n";
@@ -470,6 +500,38 @@ mod tests {
     use super::*;
 
     const PROXY: &str = "http://127.0.0.1:51000";
+
+    #[test]
+    fn the_agent_tag_names_avas_window_as_the_only_parents() {
+        assert_eq!(
+            AGENT_TAG,
+            format!(
+                r#"<script src="/__ava/frame-agent.js" data-ava-frame-agent data-parents="{PARENT_ORIGINS}"></script>"#
+            )
+        );
+        let parents: Vec<&str> = PARENT_ORIGINS.split(' ').collect();
+        assert_eq!(
+            &parents[..3],
+            ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]
+        );
+        // `tauri dev`'s window is a parent in debug builds only.
+        assert_eq!(parents.contains(&"http://localhost:1430"), cfg!(debug_assertions));
+        assert_eq!(parents.len(), if cfg!(debug_assertions) { 4 } else { 3 });
+    }
+
+    #[test]
+    fn the_dev_parent_is_tauri_conf_dev_url() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tauri.conf.json"))).unwrap();
+        let dev_url = conf["build"]["devUrl"].as_str().unwrap().trim_end_matches('/');
+        assert_eq!(
+            dev_url, "http://localhost:1430",
+            "update dev_origins! in rewrite.rs with devUrl"
+        );
+        if cfg!(debug_assertions) {
+            assert!(PARENT_ORIGINS.split(' ').any(|origin| origin == dev_url));
+        }
+    }
 
     fn up() -> Upstream {
         Upstream {

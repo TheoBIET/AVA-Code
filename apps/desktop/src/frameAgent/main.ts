@@ -2,7 +2,7 @@
 // `src-tauri/resources/frame-agent.js`). It answers the canvas's hovers, selections, anchor tracking and captures,
 // and draws the hover and selection boxes in a layer of its own. It runs inside any app: it never throws into the
 // page and never changes the page's DOM beyond its own layer, and it does nothing outside an AVA frame.
-import { toCanvas } from 'html-to-image';
+import { getFontEmbedCSS, toCanvas } from 'html-to-image';
 
 import {
   frameIdFromName,
@@ -16,6 +16,7 @@ import {
 import { cannotCapture, captureScale } from './capture';
 import { elementFacts, fiberOf } from './facts';
 import { bands, labelPosition, labelText, outline, type Sides } from './overlay';
+import { candidates, isAllowed, parseParents, replyTarget } from './trust';
 import { clip, errorText, throttle, withTimeout } from './util';
 
 type Outgoing<M = FrameMessage> = M extends unknown ? Omit<M, 'protocol' | 'frameId'> : never;
@@ -115,7 +116,8 @@ function pageBackground(): string {
 async function settle(scope: Element, viewportOnly: boolean): Promise<void> {
   const pending = Array.from(document.images).filter((img) => {
     if (img.complete || !scope.contains(img)) return false;
-    if (!viewportOnly) return true;
+    // A lazy image off screen does not load until it is scrolled to: waiting for it costs the whole wait.
+    if (!viewportOnly && img.loading !== 'lazy') return true;
     const r = img.getBoundingClientRect();
     return r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
   });
@@ -133,6 +135,8 @@ async function settle(scope: Element, viewportOnly: boolean): Promise<void> {
 }
 
 function start(): void {
+  // Only while the script first runs: `currentScript` is null afterwards (and for a module, as the demo pages load).
+  const parents = parseParents(document.currentScript?.getAttribute('data-parents'));
   if ('__avaFrameAgent' in window || window.parent === window) return;
   const frameId = frameIdFromName(window.name);
   // No id: the page is open outside AVA.
@@ -152,13 +156,22 @@ function start(): void {
   let lastScroll = { x: scrollX, y: scrollY };
   let lastError = { message: '', at: 0 };
   let saidReact = false;
+  let fontCss: { key: string; css: Promise<string | undefined> } | null = null;
 
-  // The canvas checks who sends; this carries no secret, so any target origin will do.
+  // The parent's origin, once verified: what the browser says it is, else learnt from its first message.
+  const own = location.origin;
+  const ancestor = 'ancestorOrigins' in location ? location.ancestorOrigins.item(0) : null;
+  let verified: string | null = ancestor && isAllowed(ancestor, parents, own) ? ancestor : null;
+
+  // Until the parent is verified, a message goes to each origin it may have: a browser drops it unless one matches.
   const post = (message: Outgoing) => {
-    try {
-      parent.postMessage({ protocol: PROTOCOL, frameId, ...message }, '*');
-    } catch {
-      // The canvas went away.
+    const data = { protocol: PROTOCOL, frameId, ...message };
+    for (const target of verified ? [replyTarget(verified)] : candidates(parents, own)) {
+      try {
+        parent.postMessage(data, target);
+      } catch {
+        // The canvas went away, or the engine refused the target origin.
+      }
     }
   };
 
@@ -283,8 +296,17 @@ function start(): void {
     left: px(style.getPropertyValue(`${prefix}-left${suffix}`)),
   });
 
+  let blank = true;
   const draw = () => {
-    if (!layer && !hovered && selected.length === 0) return;
+    if (!hovered && selected.length === 0) {
+      // Nothing to show: hide what was shown once, then cost nothing.
+      if (layer && !blank) {
+        for (const div of [layer.margin, layer.padding, layer.hover, layer.label, ...layer.boxes]) hide(div);
+      }
+      blank = true;
+      return;
+    }
+    blank = false;
     const l = ensureLayer();
     const shown = selected.filter((s) => s.el.isConnected);
     while (l.boxes.length < shown.length) {
@@ -340,7 +362,7 @@ function start(): void {
 
   let drawQueued = false;
   const scheduleDraw = () => {
-    if (drawQueued || (!layer && !hovered && selected.length === 0)) return;
+    if (drawQueued || (!hovered && selected.length === 0)) return;
     drawQueued = true;
     requestAnimationFrame(
       safe(() => {
@@ -369,7 +391,7 @@ function start(): void {
   };
 
   // The page's own changes move what the layer shows; the layer's re-attaching is the agent's own and is ignored.
-  const own = (record: MutationRecord) => {
+  const ownRecord = (record: MutationRecord) => {
     const host = layer?.host;
     if (!host) return false;
     if (record.target === host) return true;
@@ -381,7 +403,7 @@ function start(): void {
     observer = new MutationObserver(
       safe((records: MutationRecord[]) => {
         attach();
-        if (records.every(own)) return;
+        if (records.every(ownRecord)) return;
         changed();
       }),
     );
@@ -392,8 +414,29 @@ function start(): void {
       characterData: true,
     });
   }
+  // The page is watched only while something is shown or tracked.
+  const rewatch = () => {
+    if (hovered || selected.length > 0 || anchors.length > 0) watch();
+    else if (observer) {
+      observer.disconnect();
+      observer = null;
+    }
+  };
 
   // ---- Captures.
+
+  // The page's web fonts, inlined once and reused while its style sheets and fonts stay the same.
+  const fontEmbed = (): Promise<string | undefined> => {
+    const key = `${document.styleSheets.length}:${document.fonts.size}`;
+    if (!fontCss || fontCss.key !== key) {
+      const css = getFontEmbedCSS(document.documentElement).catch(() => {
+        fontCss = null;
+        return undefined;
+      });
+      fontCss = { key, css };
+    }
+    return fontCss.css;
+  };
 
   const capture = async (message: Extract<CanvasMessage, { type: 'capture' }>) => {
     const { requestId } = message;
@@ -441,7 +484,11 @@ function start(): void {
         };
       }
       options.pixelRatio = captureScale(width, height, message.ratio);
-      const canvas = await withTimeout(toCanvas(node, options), CAPTURE_MS, 'The page took more than 15 s to capture.');
+      const render = async () => {
+        options.fontEmbedCSS = await fontEmbed();
+        return toCanvas(node, options);
+      };
+      const canvas = await withTimeout(render(), CAPTURE_MS, 'The page took more than 15 s to capture.');
       const url = canvas.toDataURL('image/png');
       const png = url.slice(url.indexOf(',') + 1);
       if (png.length > MAX_PNG) return fail('The capture is too large.');
@@ -514,9 +561,12 @@ function start(): void {
   addEventListener(
     'message',
     safe((event: MessageEvent) => {
-      if (event.source !== parent) return;
+      if (event.source !== parent || !isAllowed(event.origin, parents, own)) return;
       const message = parseCanvasMessage(event.data);
-      if (message && message.frameId === frameId) handle(message);
+      if (!message || message.frameId !== frameId) return;
+      verified ??= event.origin;
+      handle(message);
+      rewatch();
     }),
   );
 
@@ -550,7 +600,9 @@ function start(): void {
     if (url === lastUrl) return;
     lastUrl = url;
     hovered = null;
+    selected = selected.filter((s) => s.el.isConnected);
     post({ type: 'navigated', url });
+    rewatch();
     changed();
   };
   for (const name of ['pushState', 'replaceState'] as const) {
