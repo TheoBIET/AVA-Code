@@ -1,4 +1,4 @@
-import { CircleAlert, Download, RefreshCw } from 'lucide-react';
+import { ArrowsClockwiseIcon, DownloadSimpleIcon, WarningCircleIcon } from '@getnothing/icons';
 import { useEffect, useRef, useState } from 'react';
 
 import { liveAgentCount } from '@/lib/resume';
@@ -98,7 +98,7 @@ export function AppUpdateSegment() {
         title={`Install AVA Code ${status.update.version} and restart${notes ? `\n\n${notes}` : ''}`}
         className="flex h-6 items-center gap-1.5 rounded bg-accent px-2 font-medium text-white transition-opacity hover:opacity-90"
       >
-        <Download className="size-3.5" />
+        <DownloadSimpleIcon className="size-3.5" />
         Update to {status.update.version}
       </button>
     );
@@ -107,7 +107,7 @@ export function AppUpdateSegment() {
     const percent = status.total ? ` ${Math.min(100, Math.round((status.done / status.total) * 100))} %` : '';
     return (
       <span className="flex h-6 items-center gap-1.5 px-1.5 text-foreground tabular-nums">
-        <RefreshCw className="size-3.5 animate-spin" />
+        <ArrowsClockwiseIcon className="size-3.5 animate-spin" />
         Updating to {status.update.version}
         {percent}
       </span>
@@ -139,7 +139,7 @@ export function AppUpdateSegment() {
         title={hint}
         className="group flex h-6 items-center gap-1.5 rounded px-1.5 text-faint transition-colors duration-100 hover:bg-hover hover:text-foreground disabled:cursor-default"
       >
-        {status.state === 'checking' && <RefreshCw className="size-3 animate-spin" aria-hidden />}
+        {status.state === 'checking' && <ArrowsClockwiseIcon className="size-3 animate-spin" aria-hidden />}
         {status.state === 'latest' && (
           <svg viewBox="0 0 16 16" className="size-3.5 text-success" aria-hidden>
             <path
@@ -154,7 +154,7 @@ export function AppUpdateSegment() {
             />
           </svg>
         )}
-        {status.state === 'failed' && <CircleAlert className="size-3.5 text-warning" aria-hidden />}
+        {status.state === 'failed' && <WarningCircleIcon className="size-3.5 text-warning" aria-hidden />}
         <span>v{shown}</span>
         {experimental && (
           <span className="rounded bg-accent/15 px-1 text-[10px] font-semibold tracking-wide text-accent uppercase">

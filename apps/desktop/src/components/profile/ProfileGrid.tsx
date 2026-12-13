@@ -1,4 +1,4 @@
-import { Eye, EyeOff, Layers, Minus, SlidersHorizontal } from 'lucide-react';
+import { EyeIcon, EyeSlashIcon, MinusIcon, SlidersHorizontalIcon, StackIcon } from '@getnothing/icons';
 import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -462,7 +462,7 @@ export function ProfileGrid(props: Props) {
             {isTarget && draggedBlock && (
               <span className="pointer-events-none absolute inset-x-0 -top-3.5 z-[60] flex justify-center">
                 <span className="flex animate-pop items-center gap-1.5 rounded-full bg-foreground px-2.5 py-1 text-xs font-medium text-panel">
-                  <Layers className="size-3.5" />
+                  <StackIcon className="size-3.5" />
                   {block.kind === 'stack' ? 'Add to the stack' : 'Make a stack'}
                 </span>
               </span>
@@ -480,11 +480,11 @@ export function ProfileGrid(props: Props) {
                   }}
                   className="absolute -top-2.5 -left-2.5 z-10 grid size-6 animate-pop place-items-center rounded-full border border-border-strong bg-panel text-foreground shadow-[0_2px_6px_rgb(0_0_0/0.18)] transition-[scale,background-color,color] duration-100 hover:scale-110 hover:bg-danger hover:text-white active:scale-95"
                 >
-                  <Minus className="size-3.5" strokeWidth={2.75} />
+                  <MinusIcon className="size-3.5" variant="bold" />
                 </button>
                 {block.kind === 'stack' && (
                   <span className="pointer-events-none absolute top-2 right-2 z-10 flex items-center gap-1 rounded-full bg-panel/90 px-1.5 py-0.5 text-[11px] font-medium text-muted tabular-nums">
-                    <Layers className="size-3" />
+                    <StackIcon className="size-3" />
                     {block.items.length}
                   </span>
                 )}
@@ -516,7 +516,7 @@ export function ProfileGrid(props: Props) {
                         label={block.hidden ? 'Show' : 'Hide'}
                         onClick={() => onUpdate(block.id, { hidden: !block.hidden })}
                       >
-                        {block.hidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+                        {block.hidden ? <EyeIcon className="size-3.5" /> : <EyeSlashIcon className="size-3.5" />}
                       </IconButton>
                       <IconButton
                         size="sm"
@@ -524,9 +524,9 @@ export function ProfileGrid(props: Props) {
                         onClick={() => onSettings(block)}
                       >
                         {block.kind === 'stack' ? (
-                          <Layers className="size-3.5" />
+                          <StackIcon className="size-3.5" />
                         ) : (
-                          <SlidersHorizontal className="size-3.5" />
+                          <SlidersHorizontalIcon className="size-3.5" />
                         )}
                       </IconButton>
                     </div>

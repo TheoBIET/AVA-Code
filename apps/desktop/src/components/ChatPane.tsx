@@ -1,13 +1,13 @@
 import {
-  Folder,
-  GitBranch,
-  Laptop,
-  MessageSquare,
-  MessagesSquare,
-  PanelRight,
-  SquareTerminal,
-  Target,
-} from 'lucide-react';
+  ChatIcon,
+  ChatsIcon,
+  FolderIcon,
+  GitBranchIcon,
+  LaptopIcon,
+  SidebarSimpleIcon,
+  TargetIcon,
+  TerminalWindowIcon,
+} from '@getnothing/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { GOAL_CHANGED, noteInput, registerAgentInput } from '@/lib/agentInput';
@@ -47,8 +47,8 @@ import { type TabOption, Tabs } from './Tabs';
 import { IconButton } from './ui';
 
 const VIEWS: TabOption<'chat' | 'terminal'>[] = [
-  { id: 'chat', label: 'Chat', icon: MessageSquare },
-  { id: 'terminal', label: 'Terminal', icon: SquareTerminal },
+  { id: 'chat', label: 'Chat', icon: ChatIcon },
+  { id: 'terminal', label: 'Terminal', icon: TerminalWindowIcon },
 ];
 
 /** The agents of the chats, by chat: to end one before its conversation goes on elsewhere. */
@@ -499,7 +499,7 @@ export function ChatPane({
                 title={`Branch ${session.branch}`}
                 className="hidden h-[22px] min-w-0 items-center gap-1.5 rounded-chip px-[7px] text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)] @[560px]/chat:inline-flex"
               >
-                <GitBranch className="size-3.5 shrink-0" />
+                <GitBranchIcon className="size-3.5 shrink-0" />
                 <span className="truncate font-mono text-[11.5px]">{session.branch}</span>
                 {session.ahead > 0 && <span className="num shrink-0 text-faint">↑{session.ahead}</span>}
               </span>
@@ -519,7 +519,7 @@ export function ChatPane({
                 title={`Goal: ${session.goal.text}`}
                 className="hidden h-[22px] min-w-0 items-center gap-1.5 rounded-chip px-[7px] text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)] hover:bg-hover hover:text-foreground @[640px]/chat:inline-flex"
               >
-                <Target
+                <TargetIcon
                   className={`size-3.5 shrink-0 ${session.goal.status === 'met' ? 'text-success' : 'text-accent-text'}`}
                 />
                 <span className="max-w-40 truncate">{session.goal.text}</span>
@@ -536,7 +536,7 @@ export function ChatPane({
                 label="Ask aside (/btw): a question about this session, while its agent keeps working"
                 onClick={() => openSessionPanel(projectId, workspace, 'aside')}
               >
-                <MessagesSquare />
+                <ChatsIcon />
               </IconButton>
             )}
             {onSwitch && (
@@ -553,7 +553,7 @@ export function ChatPane({
               className={panel ? 'bg-active text-foreground' : ''}
               onClick={togglePanel}
             >
-              <PanelRight />
+              <SidebarSimpleIcon className="-scale-x-100" />
             </IconButton>
           </>
         }
@@ -586,18 +586,18 @@ export function ChatPane({
             footer={
               <>
                 {machine && (
-                  <FooterItem icon={Laptop} className="hidden shrink-0 @[560px]/composer:flex">
+                  <FooterItem icon={LaptopIcon} className="hidden shrink-0 @[560px]/composer:flex">
                     {machine}
                   </FooterItem>
                 )}
                 {home && (
-                  <FooterItem icon={Folder} title={workspace ?? 'Your home folder'}>
+                  <FooterItem icon={FolderIcon} title={workspace ?? 'Your home folder'}>
                     {folder || 'Home folder'}
                   </FooterItem>
                 )}
                 {!home && folder && (
                   <FooterItem
-                    icon={Folder}
+                    icon={FolderIcon}
                     title={`${workspace ?? project?.path ?? ''}: show in the explorer`}
                     onClick={() => runCommand('showFiles')}
                   >
@@ -607,7 +607,7 @@ export function ChatPane({
                 )}
                 {!home && branch && (
                   <FooterItem
-                    icon={GitBranch}
+                    icon={GitBranchIcon}
                     mono
                     title={`Branch ${branch}: open source control`}
                     onClick={() => runCommand('showChanges')}

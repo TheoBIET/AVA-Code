@@ -1,4 +1,4 @@
-import { ChevronDown, GitCommitHorizontal, Sparkles } from 'lucide-react';
+import { CaretDownIcon, GitCommitIcon, SparkleIcon } from '@getnothing/icons';
 import { useState } from 'react';
 
 import { api } from '@/lib/api';
@@ -134,7 +134,7 @@ export function CommitBox({
             onClick={() => void generate()}
             className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground disabled:opacity-50"
           >
-            <Sparkles className={`size-3.5 ${busy === 'generate' ? 'animate-pulse text-accent' : ''}`} />
+            <SparkleIcon className={`size-3.5 ${busy === 'generate' ? 'animate-pulse text-accent' : ''}`} />
           </button>
         </div>
         {picking && (
@@ -166,7 +166,7 @@ export function CommitBox({
           title={staged === 0 ? 'Commit all the changes' : `Commit the ${staged} staged files`}
           className="flex flex-1 items-center justify-center gap-1.5 hover:bg-accent-hover disabled:opacity-50"
         >
-          <GitCommitHorizontal className="size-3.5" />
+          <GitCommitIcon className="size-3.5" />
           {busy === 'commit' ? 'Committing…' : commitLabel}
         </button>
         <button
@@ -187,7 +187,7 @@ export function CommitBox({
           }
           className="grid w-7 place-items-center border-l border-on-accent/25 hover:bg-accent-hover disabled:opacity-50"
         >
-          <ChevronDown className="size-3.5" />
+          <CaretDownIcon className="size-3.5" />
         </button>
       </div>
       {note && <p className="text-xs text-muted">{note}</p>}

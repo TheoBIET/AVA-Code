@@ -1,5 +1,5 @@
+import { MagnifyingGlassIcon } from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Search } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { type Banner, type Cover, api, errorMessage } from '@/lib/api';
@@ -156,7 +156,7 @@ function Images({ onPick }: { onPick: (banner: Banner) => void }) {
   return (
     <div className="flex flex-col gap-3 p-3">
       <div className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
+        <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
         <Input
           autoFocus
           aria-label="Search images"

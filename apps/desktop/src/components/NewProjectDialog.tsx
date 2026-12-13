@@ -1,4 +1,4 @@
-import { Boxes, FolderOpen, GitBranch } from 'lucide-react';
+import { FolderOpenIcon, GitBranchIcon, PackageIcon } from '@getnothing/icons';
 import { type FormEvent, useEffect, useState } from 'react';
 
 import { api, errorMessage, type GitHubOwner } from '@/lib/api';
@@ -17,13 +17,13 @@ const KINDS = [
     id: 'repo',
     label: 'A repository',
     detail: `A new folder made a git repository, or a folder already on this ${MACHINE}.`,
-    icon: <GitBranch className="size-4" />,
+    icon: <GitBranchIcon className="size-4" />,
   },
   {
     id: 'repos',
     label: 'Several repositories',
     detail: 'A folder for their clones. Pick them from GitHub next, from anywhere.',
-    icon: <Boxes className="size-4" />,
+    icon: <PackageIcon className="size-4" />,
   },
   {
     id: 'org',
@@ -107,7 +107,7 @@ export function NewProjectDialog({
           />
         </label>
         <p className="flex items-center gap-2 text-xs text-muted">
-          <GitBranch className="size-3.5 shrink-0" />
+          <GitBranchIcon className="size-3.5 shrink-0" />
           {kind === 'repo' ? (
             <span>
               Creates <code className="font-mono text-foreground">~/Development/{slug}</code> with{' '}
@@ -132,7 +132,7 @@ export function NewProjectDialog({
                 void onOpenFolder().finally(() => setBusy(false));
               }}
             >
-              <FolderOpen className="size-3.5" /> Open an existing folder…
+              <FolderOpenIcon className="size-3.5" /> Open an existing folder…
             </Button>
           )}
           <Button type="button" className="ml-auto" onClick={onClose}>

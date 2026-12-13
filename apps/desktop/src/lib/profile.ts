@@ -1,46 +1,44 @@
 import {
-  Activity,
-  AtSign,
-  CalendarCheck,
-  Layers,
-  Map as MapIcon,
-  MessageSquareText,
-  Music,
-  SquarePlay,
-  BarChart3,
-  FolderGit2,
-  Heading,
-  Image,
-  Link,
-  List,
-  type LucideIcon,
-  MapPin,
-  Pin,
-  QrCode,
-  StickyNote,
-  Timer,
-  Users,
-  LayoutGrid,
-  Code2,
-  Flame,
-  GalleryHorizontal,
-  Quote,
-  Target,
-  Zap,
-  Bot,
-  CalendarDays,
-  ChartColumnStacked,
-  CircleGauge,
-  Clock,
-  Coins,
-  FolderKanban,
-  Inbox,
-  Medal,
-  PawPrint,
-  Rocket,
-  Sun,
-  Trophy,
-} from 'lucide-react';
+  AtIcon,
+  CalendarCheckIcon,
+  CalendarDotsIcon,
+  ChartBarIcon,
+  ChatTextIcon,
+  ClockIcon,
+  CodeIcon,
+  CoinsIcon,
+  FlameIcon,
+  FolderIcon,
+  KanbanIcon,
+  GaugeIcon,
+  ImageIcon,
+  LightningIcon,
+  LinkIcon,
+  ListBulletsIcon,
+  MapPinIcon,
+  MapTrifoldIcon,
+  MedalIcon,
+  MonitorPlayIcon,
+  MusicNotesIcon,
+  NoteIcon,
+  PawPrintIcon,
+  PulseIcon,
+  PushPinIcon,
+  QrCodeIcon,
+  QuotesIcon,
+  RobotIcon,
+  RocketIcon,
+  SlideshowIcon,
+  SquaresFourIcon,
+  StackIcon,
+  SunIcon,
+  TargetIcon,
+  TextHIcon,
+  TimerIcon,
+  TrayIcon,
+  TrophyIcon,
+  UsersIcon,
+} from '@getnothing/icons';
 import {
   type SimpleIcon,
   siBehance,
@@ -83,6 +81,8 @@ import {
   siYoutube,
 } from 'simple-icons';
 
+import type { IconComponent } from '@/lib/icons';
+
 import type { GitHubProfile, HomeLayout, Profile, ProfileBlock, ProfileBlockKind } from './api';
 import { MACHINE } from './platform';
 
@@ -94,7 +94,7 @@ export type Surface = 'profile' | 'home';
 export type BlockSpec = {
   label: string;
   description: string;
-  icon: LucideIcon;
+  icon: IconComponent;
   group: BlockGroup;
   /** Size when added. */
   w: number;
@@ -112,7 +112,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   carousel: {
     label: 'Carousel',
     description: 'Your pinned repositories, or pictures with captions, one at a time.',
-    icon: GalleryHorizontal,
+    icon: SlideshowIcon,
     group: 'Widgets',
     w: 2,
     h: 2,
@@ -126,7 +126,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   level: {
     label: 'Level',
     description: 'Your level in AVA: experience, the next badge and the streak.',
-    icon: Trophy,
+    icon: TrophyIcon,
     group: 'Widgets',
     w: 2,
     h: 1,
@@ -141,7 +141,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   ring: {
     label: 'Rings',
     description: 'Today’s time, the streak and the week’s tasks, as closing rings.',
-    icon: Target,
+    icon: TargetIcon,
     group: 'Widgets',
     w: 1,
     h: 1,
@@ -155,7 +155,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   now: {
     label: 'Now working on',
     description: 'The task you have in progress, and the project it belongs to.',
-    icon: Zap,
+    icon: LightningIcon,
     group: 'Widgets',
     w: 2,
     h: 1,
@@ -169,7 +169,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   quote: {
     label: 'Quote',
     description: 'A line you live by, or a few words about you, in Markdown.',
-    icon: Quote,
+    icon: QuotesIcon,
     group: 'Widgets',
     w: 2,
     h: 1,
@@ -183,7 +183,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   stack: {
     label: 'Stack',
     description: 'Widgets stacked on one tile: they turn on their own, or with a swipe.',
-    icon: Layers,
+    icon: StackIcon,
     group: 'Widgets',
     w: 2,
     h: 1,
@@ -199,7 +199,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   music: {
     label: 'Music',
     description: 'A Spotify track, album, playlist or artist, with its cover.',
-    icon: Music,
+    icon: MusicNotesIcon,
     group: 'Social',
     w: 2,
     h: 1,
@@ -212,7 +212,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   video: {
     label: 'Video',
     description: 'A YouTube video, its thumbnail on the tile.',
-    icon: SquarePlay,
+    icon: MonitorPlayIcon,
     group: 'Social',
     w: 2,
     h: 2,
@@ -226,7 +226,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   post: {
     label: 'Post',
     description: 'A post on X or Bluesky, its words on the tile.',
-    icon: MessageSquareText,
+    icon: ChatTextIcon,
     group: 'Social',
     w: 2,
     h: 1,
@@ -239,7 +239,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   booking: {
     label: 'Book a call',
     description: 'Your Calendly or Cal.com page, with the days ahead.',
-    icon: CalendarCheck,
+    icon: CalendarCheckIcon,
     group: 'Social',
     w: 2,
     h: 1,
@@ -252,7 +252,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   map: {
     label: 'Map',
     description: 'Where you are, on a map, with your local time.',
-    icon: MapIcon,
+    icon: MapTrifoldIcon,
     group: 'Content',
     w: 2,
     h: 1,
@@ -267,7 +267,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   stats: {
     label: 'GitHub numbers',
     description: 'Followers, stars, repositories, contributions and streak.',
-    icon: BarChart3,
+    icon: ChartBarIcon,
     group: 'GitHub',
     w: 2,
     h: 1,
@@ -282,7 +282,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   contributions: {
     label: 'Contributions',
     description: 'A year of contributions, day by day, as on GitHub.',
-    icon: Activity,
+    icon: PulseIcon,
     group: 'GitHub',
     w: 4,
     h: 1,
@@ -297,7 +297,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   pinned: {
     label: 'Pinned repositories',
     description: 'The repositories pinned on GitHub, else the most starred.',
-    icon: Pin,
+    icon: PushPinIcon,
     group: 'GitHub',
     w: 2,
     h: 2,
@@ -313,7 +313,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   activeRepos: {
     label: 'Working on',
     description: 'Where your commits went this year.',
-    icon: FolderGit2,
+    icon: FolderIcon,
     group: 'GitHub',
     w: 2,
     h: 1,
@@ -328,7 +328,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   languages: {
     label: 'Languages',
     description: 'The languages of your own repositories.',
-    icon: Code2,
+    icon: CodeIcon,
     group: 'GitHub',
     w: 2,
     h: 1,
@@ -342,7 +342,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   orgs: {
     label: 'Organizations',
     description: 'The GitHub organizations you belong to.',
-    icon: Users,
+    icon: UsersIcon,
     group: 'GitHub',
     w: 2,
     h: 1,
@@ -356,7 +356,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   repo: {
     label: 'Repository',
     description: 'One repository as a card: stars, forks, language.',
-    icon: FolderGit2,
+    icon: FolderIcon,
     group: 'GitHub',
     w: 1,
     h: 1,
@@ -370,7 +370,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   link: {
     label: 'Link',
     description: 'A tile for one link, with the site’s icon.',
-    icon: Link,
+    icon: LinkIcon,
     group: 'Social',
     w: 1,
     h: 1,
@@ -384,7 +384,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   links: {
     label: 'Link list',
     description: 'Buttons stacked one above the other, as Linktree.',
-    icon: List,
+    icon: ListBulletsIcon,
     group: 'Social',
     w: 2,
     h: 2,
@@ -398,7 +398,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   socials: {
     label: 'Social accounts',
     description: 'Your accounts from GitHub, plus any you add.',
-    icon: AtSign,
+    icon: AtIcon,
     group: 'Social',
     w: 1,
     h: 1,
@@ -411,7 +411,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   qr: {
     label: 'QR code',
     description: 'A code to scan for your GitHub page, or any link.',
-    icon: QrCode,
+    icon: QrCodeIcon,
     group: 'Social',
     w: 1,
     h: 1,
@@ -424,7 +424,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   note: {
     label: 'Note',
     description: 'Text in Markdown: what you do, what you look for.',
-    icon: StickyNote,
+    icon: NoteIcon,
     group: 'Content',
     w: 2,
     h: 1,
@@ -439,7 +439,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   heading: {
     label: 'Section title',
     description: 'A title across the page, to group the blocks under it.',
-    icon: Heading,
+    icon: TextHIcon,
     group: 'Content',
     w: 4,
     h: 1,
@@ -448,7 +448,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   image: {
     label: 'Image',
     description: 'A picture by its address, with a caption and a link.',
-    icon: Image,
+    icon: ImageIcon,
     group: 'Content',
     w: 2,
     h: 2,
@@ -463,7 +463,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   location: {
     label: 'Location',
     description: 'Where you are and your local time.',
-    icon: MapPin,
+    icon: MapPinIcon,
     group: 'Content',
     w: 1,
     h: 1,
@@ -475,7 +475,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   projects: {
     label: 'AVA projects',
     description: 'The projects you run in AVA.',
-    icon: LayoutGrid,
+    icon: SquaresFourIcon,
     group: 'AVA',
     w: 2,
     h: 1,
@@ -490,7 +490,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   time: {
     label: 'Time in AVA',
     description: 'Hours spent on your projects, day by day.',
-    icon: Timer,
+    icon: TimerIcon,
     group: 'AVA',
     w: 2,
     h: 1,
@@ -504,7 +504,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   streak: {
     label: 'Streak',
     description: 'Days in a row with at least a quarter of an hour of work.',
-    icon: Flame,
+    icon: FlameIcon,
     group: 'AVA',
     w: 1,
     h: 1,
@@ -517,7 +517,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   heatmap: {
     label: 'Your year',
     description: 'Twelve months of work in AVA, a square a day.',
-    icon: CalendarDays,
+    icon: CalendarDotsIcon,
     group: 'AVA',
     w: 4,
     h: 1,
@@ -532,7 +532,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   badges: {
     label: 'Achievements',
     description: 'The badges earned, and how close the next ones are.',
-    icon: Medal,
+    icon: MedalIcon,
     group: 'AVA',
     w: 6,
     h: 1,
@@ -548,7 +548,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   hours: {
     label: 'Time of day',
     description: 'When your hours happen, hour by hour.',
-    icon: Clock,
+    icon: ClockIcon,
     group: 'AVA',
     w: 2,
     h: 1,
@@ -562,7 +562,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   shipped: {
     label: 'Tasks shipped',
     description: 'Tasks moved to Done this week, day by day.',
-    icon: Rocket,
+    icon: RocketIcon,
     group: 'AVA',
     w: 1,
     h: 1,
@@ -576,7 +576,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   codeLanguages: {
     label: 'Languages you edit',
     description: 'The languages of the files you open in the Code tab, this week.',
-    icon: Code2,
+    icon: CodeIcon,
     group: 'AVA',
     w: 2,
     h: 1,
@@ -590,7 +590,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   greeting: {
     label: 'Greeting',
     description: 'Your day in a sentence, and the one thing to do next.',
-    icon: Sun,
+    icon: SunIcon,
     group: 'Home',
     w: 4,
     h: 1,
@@ -605,7 +605,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   today: {
     label: 'Today',
     description: 'Today’s time against your daily goal, as a ring that closes.',
-    icon: CircleGauge,
+    icon: GaugeIcon,
     group: 'Home',
     w: 2,
     h: 2,
@@ -620,7 +620,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   agents: {
     label: 'Agents at work',
     description: `The agents running on this ${MACHINE}: where, and what they do now.`,
-    icon: Bot,
+    icon: RobotIcon,
     group: 'Home',
     w: 4,
     h: 1,
@@ -638,7 +638,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   needs: {
     label: 'Needs you',
     description: 'An agent’s question, a review, a task past its date.',
-    icon: Inbox,
+    icon: TrayIcon,
     group: 'Home',
     w: 3,
     h: 2,
@@ -655,7 +655,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   inflight: {
     label: 'Projects in flight',
     description: 'Each project’s open work and its last two weeks.',
-    icon: FolderKanban,
+    icon: KanbanIcon,
     group: 'Home',
     w: 3,
     h: 2,
@@ -672,7 +672,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   activity: {
     label: 'Coding activity',
     description: 'Your time a day, stacked by project, over 7 or 30 days.',
-    icon: ChartColumnStacked,
+    icon: ChartBarIcon,
     group: 'Home',
     w: 4,
     h: 2,
@@ -687,7 +687,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   usage: {
     label: 'Agents’ usage',
     description: 'What Claude Code and Codex would have cost on the API.',
-    icon: Coins,
+    icon: CoinsIcon,
     group: 'Home',
     w: 2,
     h: 2,
@@ -702,7 +702,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   companion: {
     label: 'Companion',
     description: 'Your pet, the agents’ mood, and your time together.',
-    icon: PawPrint,
+    icon: PawPrintIcon,
     group: 'Home',
     w: 2,
     h: 1,

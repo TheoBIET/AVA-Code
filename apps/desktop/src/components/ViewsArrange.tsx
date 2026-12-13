@@ -1,4 +1,4 @@
-import { Check, GripVertical } from 'lucide-react';
+import { CheckIcon, DotsSixVerticalIcon } from '@getnothing/icons';
 import { type DragEvent, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -122,7 +122,7 @@ export function ViewsPopover({ arrange, anchor, onClose }: { arrange: Arrange; a
               }`}
             >
               {drop?.id === item.id && <DropLine at={drop.after ? 'after' : 'before'} />}
-              <GripVertical
+              <DotsSixVerticalIcon
                 aria-hidden
                 className="size-3.5 shrink-0 cursor-grab text-faint opacity-60 group-hover/row:opacity-100"
               />
@@ -137,7 +137,7 @@ export function ViewsPopover({ arrange, anchor, onClose }: { arrange: Arrange; a
                   item.shown ? 'border-accent bg-accent text-on-accent' : 'border-border-strong text-transparent'
                 }`}
               >
-                <Check className="size-3" strokeWidth={3} />
+                <CheckIcon className="size-3" variant="bold" />
               </button>
               <Icon className={`size-4 shrink-0 ${item.shown ? 'text-muted' : 'text-faint'}`} />
               <span className={`flex-1 truncate ${item.shown ? 'text-foreground' : 'text-faint'}`}>{item.label}</span>

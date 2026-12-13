@@ -1,11 +1,13 @@
-import { Check, ChevronDown, type LucideIcon, Mic, Plus, ShieldCheck } from 'lucide-react';
+import { CaretDownIcon, CheckIcon, MicrophoneIcon, PlusIcon, ShieldCheckIcon } from '@getnothing/icons';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { type AgentKind, api, type ChatModel, logFailure } from '@/lib/api';
 import { toggleDictation, useDictation } from '@/lib/dictation';
+import type { IconComponent } from '@/lib/icons';
 import { keyLabel } from '@/lib/platform';
 import { CLAUDE_MODES, CODEX_MODES } from '@/lib/sessionAgent';
 
+import { useKeepInside } from '../Floating';
 import { IconButton } from '../ui';
 
 /** A choice of the composer's pickers: its label, a line under it, and a mark when it is the current one. */
@@ -29,6 +31,7 @@ export function ComposerMenu({
 }) {
   const [open, setOpen] = useState(false);
   const host = useRef<HTMLDivElement>(null);
+  const menu = useKeepInside<HTMLDivElement>(open);
   useEffect(() => {
     if (!open) return;
     const onDown = (event: PointerEvent) => {
@@ -52,6 +55,7 @@ export function ComposerMenu({
       {button(() => setOpen(!open), open)}
       {open && (
         <div
+          ref={menu}
           role="menu"
           style={{ width }}
           className={`absolute bottom-full z-30 mb-2.5 max-h-[60vh] animate-lift overflow-y-auto rounded-plate bg-panel p-[5px] shadow-[inset_0_0_0_1px_var(--color-border-strong),0_18px_40px_-14px_var(--ava-glass-depth)] ${
@@ -74,7 +78,7 @@ export function MenuRow({
   shortcut,
   onSelect,
 }: {
-  icon?: LucideIcon;
+  icon?: IconComponent;
   label: string;
   detail?: string;
   /** Shows a check when true; a blank of its width when false. */
@@ -97,7 +101,7 @@ export function MenuRow({
       </span>
       {shortcut && <kbd className="font-sans text-[11px] text-faint">{shortcut}</kbd>}
       {checked !== undefined && (
-        <Check className={`mt-px size-4 shrink-0 text-accent-text ${checked ? '' : 'invisible'}`} />
+        <CheckIcon className={`mt-px size-4 shrink-0 text-accent-text ${checked ? '' : 'invisible'}`} />
       )}
     </button>
   );
@@ -116,7 +120,7 @@ export function AddButton({ toggle, open }: { toggle: () => void; open: boolean 
       onClick={toggle}
       className={`size-[30px]! rounded-full shadow-[inset_0_0_0_1px_var(--color-border-strong)] ${open ? 'bg-active text-foreground' : ''}`}
     >
-      <Plus />
+      <PlusIcon />
     </IconButton>
   );
 }
@@ -158,7 +162,7 @@ export function ModePicker({
             open ? 'bg-active text-foreground' : ''
           }`}
         >
-          <ShieldCheck
+          <ShieldCheckIcon
             className={`size-4 ${value === 'bypassPermissions' || value === 'never' ? 'text-warning' : ''}`}
           />
           {current && <span className="hidden text-xs @[520px]/composer:inline">{current.label}</span>}
@@ -260,7 +264,7 @@ export function ModelPicker({
           }`}
         >
           {label}
-          <ChevronDown className="size-3.5 shrink-0 text-faint" />
+          <CaretDownIcon className="size-3.5 shrink-0 text-faint" />
         </button>
       )}
     >
@@ -362,7 +366,7 @@ export function MicButton({ onFocusEditor }: { onFocusEditor: () => void }) {
       }}
       className={`size-[30px]! rounded-full ${listening ? 'bg-danger/12 text-danger hover:bg-danger/18' : ''} ${busy ? 'animate-pulse' : ''}`}
     >
-      <Mic />
+      <MicrophoneIcon />
     </IconButton>
   );
 }
@@ -376,7 +380,7 @@ export function FooterItem({
   mono = false,
   className = '',
 }: {
-  icon: LucideIcon;
+  icon: IconComponent;
   children: ReactNode;
   title?: string;
   onClick?: () => void;

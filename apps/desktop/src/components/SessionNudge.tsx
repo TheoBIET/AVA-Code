@@ -1,4 +1,4 @@
-import { Hourglass, X } from 'lucide-react';
+import { HourglassIcon, XIcon } from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import {
@@ -79,6 +79,7 @@ export function SessionNudge({ project }: { project: Project }) {
   return (
     <div
       role="status"
+      data-covers-browser
       className="glass fixed right-4 bottom-10 z-40 flex w-[340px] animate-lift flex-col gap-2.5 rounded-glass p-3.5 glass-strong"
     >
       <div className="flex items-start gap-2.5">
@@ -88,12 +89,12 @@ export function SessionNudge({ project }: { project: Project }) {
             {session.name} has run {minutes} min without you
           </p>
           <p className="flex items-center gap-1 text-xs text-muted">
-            <Hourglass className="size-3 shrink-0" />
+            <HourglassIcon className="size-3 shrink-0" />
             Long runs drift: a short re-brief keeps it on track.
           </p>
         </div>
         <IconButton size="sm" label="Not now" onClick={snooze}>
-          <X className="size-3.5" />
+          <XIcon className="size-3.5" />
         </IconButton>
       </div>
       {briefing ? (

@@ -1,4 +1,4 @@
-import { GitBranch } from 'lucide-react';
+import { GitBranchIcon } from '@getnothing/icons';
 
 import { BotAvatar } from './BotAvatar';
 import { ProviderIcon } from './ProviderIcon';
@@ -126,7 +126,7 @@ export function AgentMark({
         {kind ? (
           <ProviderIcon kind={kind} className={tile ? 'size-[56%]' : 'size-full'} />
         ) : (
-          <GitBranch className={`text-muted ${tile ? 'size-[50%]' : 'size-full'}`} />
+          <GitBranchIcon className={`text-muted ${tile ? 'size-[50%]' : 'size-full'}`} />
         )}
       </span>
     );

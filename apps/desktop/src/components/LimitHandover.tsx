@@ -1,4 +1,4 @@
-import { ChevronDown, Gauge } from 'lucide-react';
+import { CaretDownIcon, GaugeIcon } from '@getnothing/icons';
 import { type MouseEvent, useState } from 'react';
 
 import type { LimitFallback } from '@/lib/api';
@@ -82,7 +82,7 @@ export function ContinueOnButton({
   return (
     <Button variant={variant} className={className} disabled={busy} onClick={(e) => void open(e)}>
       {label}
-      <ChevronDown className="size-3.5 opacity-70" />
+      <CaretDownIcon className="size-3.5 opacity-70" />
     </Button>
   );
 }
@@ -94,7 +94,7 @@ export function LimitBanner({ hit, projectId }: { hit: LimitHit; projectId: stri
       role="status"
       className="flex shrink-0 items-center gap-2 border-b border-border bg-raised px-3 py-1.5 text-xs text-muted"
     >
-      <Gauge className="size-3.5 shrink-0 text-warning" />
+      <GaugeIcon className="size-3.5 shrink-0 text-warning" />
       <span className="min-w-0 flex-1 truncate" title={hit.message}>
         <span className="text-foreground">{limitLabel(hit)}</span>
         {' · '}

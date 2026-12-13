@@ -1,3 +1,4 @@
+import { IconProvider } from '@getnothing/icons';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -9,6 +10,7 @@ import { OverlayProvider } from './components/Overlay';
 import { logUiError } from './lib/api';
 import { applyAppearance, watchSettings } from './lib/appearance';
 import { guardExternalLinks } from './lib/externalLinks';
+import { ICON_DEFAULTS } from './lib/icons';
 import { dismissLaunch } from './lib/launch';
 
 import './styles.css';
@@ -51,16 +53,18 @@ window.setTimeout(dismissLaunch, 8000);
 
 createRoot(root).render(
   <StrictMode>
-    <ErrorBoundary label="AVA" root>
-      {companion ? (
-        <CompanionWindow />
-      ) : (
-        <BotAvaProvider>
-          <OverlayProvider>
-            <App />
-          </OverlayProvider>
-        </BotAvaProvider>
-      )}
-    </ErrorBoundary>
+    <IconProvider {...ICON_DEFAULTS}>
+      <ErrorBoundary label="AVA" root>
+        {companion ? (
+          <CompanionWindow />
+        ) : (
+          <BotAvaProvider>
+            <OverlayProvider>
+              <App />
+            </OverlayProvider>
+          </BotAvaProvider>
+        )}
+      </ErrorBoundary>
+    </IconProvider>
   </StrictMode>,
 );

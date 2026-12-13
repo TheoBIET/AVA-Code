@@ -1,8 +1,11 @@
-import type { LucideIcon } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 
+import type { IconComponent } from '@/lib/icons';
+
+import { useTooltip } from './Floating';
+
 /** `disabled`: shown, but not yet open (what it shows is still starting). */
-export type TabOption<T extends string> = { id: T; label: string; icon?: LucideIcon; disabled?: boolean };
+export type TabOption<T extends string> = { id: T; label: string; icon?: IconComponent; disabled?: boolean };
 
 /**
  * A segmented row of tabs whose highlight slides from the old tab to the new one, a beat behind the click, as
@@ -28,6 +31,8 @@ export function Tabs<T extends string>({
   const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
   // The first placement does not slide in from nowhere.
   const [placed, setPlaced] = useState(false);
+  // The icons' labels, under them after a short wait, kept inside the window.
+  const { tipProps, node: tip } = useTooltip({ delay: 300 });
 
   useLayoutEffect(() => {
     const element = list.current;
@@ -96,6 +101,7 @@ export function Tabs<T extends string>({
               aria-label={option.label}
               disabled={option.disabled}
               onClick={() => onChange(option.id)}
+              {...(iconOnly ? tipProps(option.label) : {})}
               className={`group/tab relative z-10 flex h-6 items-center rounded-[7px] px-1.5 text-[13px] font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35 ${
                 selected ? 'text-foreground' : 'text-muted hover:text-foreground'
               }`}
@@ -114,7 +120,6 @@ export function Tabs<T extends string>({
                   <span className="pr-1 pl-1.5">{option.label}</span>
                 </span>
               </span>
-              {iconOnly && <Tooltip>{option.label}</Tooltip>}
             </button>
           );
         }
@@ -129,16 +134,17 @@ export function Tabs<T extends string>({
             aria-label={option.label}
             disabled={option.disabled}
             onClick={() => onChange(option.id)}
+            {...(iconOnly ? tipProps(option.label) : {})}
             className={`group/tab relative z-10 flex h-6 items-center gap-1.5 rounded-[7px] text-[13px] font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35 ${
               iconOnly ? 'w-7 justify-center' : 'px-2.5'
             } ${selected ? 'text-foreground' : 'text-muted hover:text-foreground'}`}
           >
             {Icon && <Icon className={`size-4 transition-colors duration-150 ${selected ? 'text-accent-text' : ''}`} />}
             {!iconOnly && option.label}
-            {iconOnly && <Tooltip>{option.label}</Tooltip>}
           </button>
         );
       })}
+      {tip}
     </div>
   );
 }
@@ -165,16 +171,4 @@ function settled(list: HTMLElement): { left: number; width: number } | null {
     left += base + gap;
   }
   return null;
-}
-
-/** A label under its control, on hover or keyboard focus, after a short wait. */
-function Tooltip({ children }: { children: string }) {
-  return (
-    <span
-      role="tooltip"
-      className="glass pointer-events-none absolute top-full left-1/2 z-50 mt-2 -translate-x-1/2 translate-y-0.5 rounded-control px-2 py-1 text-xs whitespace-nowrap text-foreground opacity-0 transition-[opacity,translate] delay-0 duration-[120ms] glass-strong group-hover/tab:translate-y-0 group-hover/tab:opacity-100 group-hover/tab:delay-300 group-focus-visible/tab:translate-y-0 group-focus-visible/tab:opacity-100"
-    >
-      {children}
-    </span>
-  );
 }

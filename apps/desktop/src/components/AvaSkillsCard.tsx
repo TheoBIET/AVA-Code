@@ -1,4 +1,4 @@
-import { Check, Plus, RefreshCw, Sparkles } from 'lucide-react';
+import { ArrowsClockwiseIcon, CheckIcon, PlusIcon, SparkleIcon } from '@getnothing/icons';
 import { useCallback, useEffect, useState } from 'react';
 
 import { AGENT_NAMES, type AvaSkill, type AvaSkillState, api, errorMessage } from '@/lib/api';
@@ -53,7 +53,7 @@ export function AvaSkillsCard() {
       <div className="flex flex-col gap-5 p-4 @md:p-6">
         <div className="flex items-start gap-4">
           <span className="grid size-12 shrink-0 place-items-center rounded-[14px] bg-accent text-white">
-            <Sparkles className="size-6" strokeWidth={1.75} />
+            <SparkleIcon className="size-6" variant="regular" />
           </span>
           <div className="flex min-w-0 flex-col gap-1">
             <p className="text-xs font-medium text-accent-text">Built into AVA</p>
@@ -121,11 +121,15 @@ export function AvaSkillsCard() {
                     onClick={() => void run(agent, () => api.installAvaSkills(agent))}
                     className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[13px] font-medium text-white transition-opacity duration-100 hover:opacity-90 disabled:opacity-50"
                   >
-                    {state === 'outdated' ? <RefreshCw className="size-3.5" /> : <Plus className="size-3.5" />}
+                    {state === 'outdated' ? (
+                      <ArrowsClockwiseIcon className="size-3.5" />
+                    ) : (
+                      <PlusIcon className="size-3.5" />
+                    )}
                     {state === 'outdated' ? 'Update' : 'Install'}
                   </button>
                 )}
-                {state === 'current' && <Check className="size-4 shrink-0 text-success" aria-hidden />}
+                {state === 'current' && <CheckIcon className="size-4 shrink-0 text-success" aria-hidden />}
               </div>
             );
           })}

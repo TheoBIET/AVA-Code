@@ -1,39 +1,38 @@
+import {
+  ArrowSquareOutIcon,
+  ArrowsClockwiseIcon,
+  CaretUpDownIcon,
+  ChartBarIcon,
+  CheckIcon,
+  ClockCounterClockwiseIcon,
+  CodeIcon,
+  CopyIcon,
+  DeviceMobileIcon,
+  DownloadSimpleIcon,
+  FolderIcon,
+  GitCommitIcon,
+  GlobeIcon,
+  InfoIcon,
+  KanbanIcon,
+  KeyboardIcon,
+  MagnifyingGlassIcon,
+  MicrophoneIcon,
+  PaletteIcon,
+  PawPrintIcon,
+  PlugIcon,
+  RobotIcon,
+  ScrollIcon,
+  SignOutIcon,
+  SlidersHorizontalIcon,
+  SmileyIcon,
+  SparkleIcon,
+  TerminalWindowIcon,
+  UsersIcon,
+  XIcon,
+} from '@getnothing/icons';
 import { getVersion } from '@tauri-apps/api/app';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import DOMPurify from 'dompurify';
-import {
-  Bot,
-  ChartColumn,
-  Check,
-  ChevronsUpDown,
-  Code2,
-  Copy,
-  Download,
-  ExternalLink,
-  FolderCog,
-  GitCommitHorizontal,
-  Globe,
-  History,
-  Info,
-  Keyboard,
-  LogOut,
-  type LucideIcon,
-  Mic,
-  Palette,
-  PawPrint,
-  Plug,
-  RefreshCw,
-  ScrollText,
-  Search,
-  Settings2,
-  Smartphone,
-  Smile,
-  Sparkles,
-  SquareKanban,
-  SquareTerminal,
-  Users,
-  X,
-} from 'lucide-react';
 import { marked } from 'marked';
 import { type ComponentType, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
@@ -57,6 +56,7 @@ import { shortcutLabel } from '@/lib/commands';
 import { DICTATION_LANGUAGE_KEY, DICTATION_MODEL_KEY } from '@/lib/dictation';
 import { formatAgo, shortPath } from '@/lib/format';
 import { COMMIT_AGENT_KEY, quickAgent } from '@/lib/gitmoji';
+import type { IconComponent } from '@/lib/icons';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 import { keyLabel, isMac, MACHINE, SYSTEM } from '@/lib/platform';
@@ -138,7 +138,7 @@ type NavItem = {
   label: string;
   /** One line under the page's title: what it holds. */
   detail?: ReactNode;
-  icon: LucideIcon | ComponentType<{ className?: string }>;
+  icon: IconComponent | ComponentType<{ className?: string }>;
   /** Other words people search the page by. */
   keywords: string;
   /**
@@ -167,7 +167,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         columns: true,
         label: 'General',
         detail: `Where your settings live, keeping this ${MACHINE} awake, and the access AVA needs.`,
-        icon: Settings2,
+        icon: SlidersHorizontalIcon,
         keywords: 'settings.json mac system',
         settings: [
           `Keep this ${MACHINE} awake|sleep caffeinate awake`,
@@ -184,7 +184,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
             How AVA looks. Saved in <span className="font-mono text-xs">settings.json</span>.
           </>
         ),
-        icon: Palette,
+        icon: PaletteIcon,
         keywords: 'look',
         settings: [
           'Theme|dark light mode colours colors system',
@@ -208,7 +208,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         id: 'companion',
         label: 'Companion',
         detail: 'AVA in the corner, and what it does.',
-        icon: PawPrint,
+        icon: PawPrintIcon,
         keywords: 'pet buddy mascot ava animation',
         settings: [
           'Show the companion|corner',
@@ -221,7 +221,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         id: 'shortcuts',
         label: 'Keyboard',
         detail: 'Every command and its keys, VS Code’s keymap imported. Saved in keybindings.json.',
-        icon: Keyboard,
+        icon: KeyboardIcon,
         keywords: 'keybindings hotkeys keys keyboard shortcuts vscode cursor keymap when record conflicts',
         settings: [
           'Keyboard shortcuts|keybindings.json record change remove reset conflicts',
@@ -237,7 +237,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         id: 'agents',
         label: 'Agents',
         detail: `The coding agents on this ${MACHINE}, the one a session starts with, and how it shows.`,
-        icon: Bot,
+        icon: RobotIcon,
         keywords: 'claude code codex cursor antigravity kilo coding agents',
         settings: [
           'Default agent|session agent',
@@ -252,7 +252,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         columns: true,
         label: 'Sessions',
         detail: 'What agents may do without asking, when they wait for resources, and what happens after a crash.',
-        icon: SquareTerminal,
+        icon: TerminalWindowIcon,
         keywords: 'worktree watchdog',
         settings: [
           'Permissions|approvals ask yolo bypass dangerously',
@@ -274,7 +274,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         id: 'usage',
         label: 'Usage and costs',
         detail: 'What the agents spent, from their own logs, at API prices.',
-        icon: ChartColumn,
+        icon: ChartBarIcon,
         keywords: 'tokens spend cost limits quota money',
         settings: [],
       },
@@ -282,7 +282,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         id: 'integrations',
         label: 'Boards and skills',
         detail: 'The task boards and skills your agents use.',
-        icon: SquareKanban,
+        icon: KanbanIcon,
         keywords: 'mcp boards tasks server skills draft memory',
         settings: ['Task boards for agents|mcp server', 'Who writes where|access linked boards', 'Skills for agents'],
       },
@@ -296,7 +296,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         columns: true,
         label: 'Editor',
         detail: 'The Code tab: saving, indentation, what the editor shows.',
-        icon: Code2,
+        icon: CodeIcon,
         keywords: 'code tab',
         settings: [
           'Auto save',
@@ -330,7 +330,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         columns: true,
         label: 'AI completion',
         detail: 'Suggestions as you type and inline edits, and where they come from.',
-        icon: Sparkles,
+        icon: SparkleIcon,
         keywords: 'ai copilot cursor',
         settings: [
           'Tab completion|ghost text autocomplete inline suggestions copilot',
@@ -350,7 +350,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         columns: true,
         label: 'Terminal',
         detail: "Font, cursor, shell and keys of AVA's terminals.",
-        icon: SquareTerminal,
+        icon: TerminalWindowIcon,
         keywords: 'console shell',
         settings: [
           'Font',
@@ -373,7 +373,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         columns: true,
         label: 'Git',
         detail: 'Fetching, and commit messages written by an agent.',
-        icon: GitCommitHorizontal,
+        icon: GitCommitIcon,
         keywords: 'commits source control',
         settings: [
           'Fetch automatically|autofetch remote',
@@ -387,7 +387,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         id: 'gitmoji',
         label: 'Gitmoji',
         detail: 'The emoji each kind of commit starts with.',
-        icon: Smile,
+        icon: SmileyIcon,
         keywords: 'emoji commit convention reference',
         settings: [],
       },
@@ -396,7 +396,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         columns: true,
         label: 'Browser',
         detail: "The built-in browser's home page, search and links.",
-        icon: Globe,
+        icon: GlobeIcon,
         keywords: 'web',
         settings: ['Home page|new tab', 'Search engine|google duckduckgo', 'Open terminal links in AVA|links'],
       },
@@ -405,7 +405,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         columns: true,
         label: 'Simulator',
         detail: 'iOS and Android simulators beside the code.',
-        icon: Smartphone,
+        icon: DeviceMobileIcon,
         keywords: 'ios iphone ipad android emulator mobile xcode',
         settings: [
           'Xcode|ios',
@@ -421,7 +421,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         columns: true,
         label: 'Dictation',
         detail: `Speech to text on this ${MACHINE}, with whisper.cpp.`,
-        icon: Mic,
+        icon: MicrophoneIcon,
         keywords: 'voice speech to text stt microphone',
         settings: ['Dictation|whisper', 'whisper.cpp|install homebrew', 'Language', 'Speech model|whisper model'],
       },
@@ -434,7 +434,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         id: 'allIntegrations',
         label: 'Services',
         detail: 'Services every project can connect to.',
-        icon: Plug,
+        icon: PlugIcon,
         keywords:
           'integrations connect all projects global railway supabase linear notion sentry stripe vercel mcp keys tokens',
         settings: [],
@@ -482,7 +482,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         columns: true,
         label: 'Updates',
         detail: 'How AVA updates itself, and from which channel.',
-        icon: Download,
+        icon: DownloadSimpleIcon,
         keywords: 'upgrade new version',
         settings: [
           'Update when AVA opens|auto update',
@@ -494,7 +494,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         id: 'patchNotes',
         label: 'Patch notes',
         detail: 'What changed in each version.',
-        icon: ScrollText,
+        icon: ScrollIcon,
         keywords: 'changelog releases what is new versions',
         settings: [],
       },
@@ -502,7 +502,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
         id: 'about',
         label: 'About',
         detail: 'AVA Code, its version and where it comes from.',
-        icon: Info,
+        icon: InfoIcon,
         keywords: 'version',
         settings: [],
       },
@@ -510,7 +510,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
   },
 ];
 
-/** GitHub's mark sized as Lucide's icons. */
+/** GitHub's mark, sized as the other icons. */
 function GitHubIcon({ className = '' }: { className?: string }) {
   return <GitHubMark className={`p-px ${className}`} />;
 }
@@ -624,7 +624,7 @@ export function SettingsModal({
               columns: true,
               label: chosen.name,
               detail: 'Defaults for this project: its agent, accounts, permissions and commit messages.',
-              icon: FolderCog,
+              icon: FolderIcon,
               keywords: `${chosen.name} this project override own`,
               settings: [
                 'Default agent|session agent',
@@ -640,7 +640,7 @@ export function SettingsModal({
               id: 'projectIntegrations' as const,
               label: 'Integrations',
               detail: 'The services this project connects to, and their keys.',
-              icon: Plug,
+              icon: PlugIcon,
               keywords: `${chosen.name} connect railway supabase linear notion sentry stripe vercel mcp keys tokens`,
               settings: [],
             },
@@ -648,7 +648,7 @@ export function SettingsModal({
               id: 'history' as const,
               label: 'History',
               detail: 'Who changed what in this project, and when.',
-              icon: History,
+              icon: ClockCounterClockwiseIcon,
               keywords: `${chosen.name} audit log activity who changed what when`,
               settings: [],
             },
@@ -701,7 +701,7 @@ export function SettingsModal({
       >
         <nav aria-label="Settings sections" className="flex w-[232px] shrink-0 flex-col gap-1.5 px-0.5 pt-1.5">
           <div className="relative flex h-[30px] items-center rounded-control bg-well shadow-[inset_0_0_0_1px_var(--color-border)] focus-within:shadow-[inset_0_0_0_1px_var(--color-accent)]">
-            <Search aria-hidden className="pointer-events-none absolute left-2 size-4 text-faint" />
+            <MagnifyingGlassIcon aria-hidden className="pointer-events-none absolute left-2 size-4 text-faint" />
             <input
               ref={searchField}
               aria-label="Search settings"
@@ -774,7 +774,7 @@ export function SettingsModal({
               {current?.detail && <p className="text-[13px] text-muted">{current.detail}</p>}
             </div>
             <IconButton label="Close settings (Esc)" onClick={close}>
-              <X className="size-4" />
+              <XIcon className="size-4" />
             </IconButton>
           </header>
           <div
@@ -924,7 +924,7 @@ function MacosPermissionsSettings() {
       detail="Some features need your permission in macOS. Turn it on in System Settings, then check again."
       action={
         <Button onClick={refresh} disabled={loading}>
-          <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <ArrowsClockwiseIcon className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
           Check again
         </Button>
       }
@@ -1196,7 +1196,7 @@ function PatchNotes() {
                     : ''}
                 </span>
                 <IconButton label="Open on GitHub" onClick={() => void openUrl(release.url)}>
-                  <ExternalLink className="size-3.5" />
+                  <ArrowSquareOutIcon className="size-3.5" />
                 </IconButton>
               </header>
               <div className="readme px-4 py-3 text-[13px]" dangerouslySetInnerHTML={{ __html: html }} />
@@ -1492,7 +1492,7 @@ function ProjectNavItem({
             open || selected ? 'opacity-100' : 'opacity-0 group-hover/project:opacity-100'
           }`}
         >
-          <ChevronsUpDown className="size-3.5" />
+          <CaretUpDownIcon className="size-3.5" />
         </button>
       )}
       {open && (
@@ -1525,7 +1525,7 @@ function ProjectNavItem({
               >
                 <ProjectLogo project={p} className="size-4 text-[9px]" />
                 <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                {p.id === chosen.id && <Check className="size-3.5 shrink-0" />}
+                {p.id === chosen.id && <CheckIcon className="size-3.5 shrink-0" />}
               </button>
             ))}
           </div>
@@ -1865,7 +1865,7 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
             disabled={busy || !url || !login}
             onClick={() => void act(() => api.shareProject(project.id, url), 'Couldn’t share the project')}
           >
-            <Users className="size-4" />
+            <UsersIcon className="size-4" />
             {busy ? 'Sharing…' : 'Share this project'}
           </Button>
         </div>
@@ -1895,7 +1895,7 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
               });
             }}
           >
-            {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+            {copied ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
             {copied ? 'Copied' : 'Copy'}
           </Button>
         </Row>
@@ -2001,7 +2001,7 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
                       disabled={busy}
                       onClick={() => void act(() => api.setSharedMember(project.id, m.login, null))}
                     >
-                      <X className="size-4" />
+                      <XIcon className="size-4" />
                     </IconButton>
                   </>
                 ) : (
@@ -2014,7 +2014,7 @@ function SharingSettings({ project, onLeft }: { project: Project; onLeft: () => 
       )}
       <div className="flex items-center gap-3">
         <Button variant="danger" disabled={busy} onClick={() => void leave()}>
-          <LogOut className="size-4" />
+          <SignOutIcon className="size-4" />
           Leave the shared project…
         </Button>
       </div>

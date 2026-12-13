@@ -1,4 +1,4 @@
-import { Ellipsis, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { DotsThreeIcon, MagnifyingGlassIcon, PencilSimpleIcon, PlusIcon, TrashIcon } from '@getnothing/icons';
 import { type FormEvent, useState } from 'react';
 
 import { api } from '@/lib/api';
@@ -83,10 +83,10 @@ export function DnsSection({ projectId, zone }: { projectId: string; zone: Cloud
 
   const edit = (r: DnsRecord) => setEditing({ ...r });
   const menu = (r: DnsRecord): MenuItem[] => [
-    { label: 'Edit…', icon: Pencil, onSelect: () => edit(r) },
+    { label: 'Edit…', icon: PencilSimpleIcon, onSelect: () => edit(r) },
     { label: 'Copy content', onSelect: () => void navigator.clipboard.writeText(r.content) },
     'separator',
-    { label: 'Delete record…', icon: Trash2, danger: true, onSelect: () => void remove(r) },
+    { label: 'Delete record…', icon: TrashIcon, danger: true, onSelect: () => void remove(r) },
   ];
 
   let body;
@@ -155,7 +155,7 @@ export function DnsSection({ projectId, zone }: { projectId: string; zone: Cloud
                     openMenuAt(box.right - 200, box.bottom + 4, menu(r));
                   }}
                 >
-                  <Ellipsis />
+                  <DotsThreeIcon />
                 </IconButton>
               </span>
             </div>
@@ -172,7 +172,7 @@ export function DnsSection({ projectId, zone }: { projectId: string; zone: Cloud
     <section aria-label="DNS">
       <SectionHead title="DNS records" count={records.value ? all.length : undefined}>
         <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint" />
+          <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint" />
           <Input
             aria-label="Search records"
             placeholder="Search"
@@ -196,7 +196,7 @@ export function DnsSection({ projectId, zone }: { projectId: string; zone: Cloud
             })
           }
         >
-          <Plus />
+          <PlusIcon />
           Add record
         </Button>
       </SectionHead>

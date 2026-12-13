@@ -1,16 +1,16 @@
 import {
-  Brain,
-  Building2,
-  FileCode2,
-  LayoutGrid,
-  PenTool,
-  Plug,
-  Rocket,
-  Sparkles,
-  SquareKanban,
-  Users,
-  Workflow,
-} from 'lucide-react';
+  BrainIcon,
+  BuildingOfficeIcon,
+  FileCodeIcon,
+  FlowArrowIcon,
+  KanbanIcon,
+  PenNibIcon,
+  PlugIcon,
+  RocketIcon,
+  SparkleIcon,
+  SquaresFourIcon,
+  UsersIcon,
+} from '@getnothing/icons';
 import { useState } from 'react';
 
 import type { Project } from '@/lib/api';
@@ -38,15 +38,15 @@ export type ProjectTab =
  * arranges them (`useProjectViews`); ⌘⇧] and ⌘⇧[ and ⌃1…⌃9 follow that order.
  */
 export const PROJECT_TABS: TabOption<ProjectTab>[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutGrid },
-  { id: 'tasks', label: 'Tasks', icon: SquareKanban },
-  { id: 'code', label: 'Code', icon: FileCode2 },
-  { id: 'design', label: 'Design', icon: PenTool },
-  { id: 'releases', label: 'Releases', icon: Rocket },
-  { id: 'memory', label: 'Memory', icon: Brain },
-  { id: 'team', label: 'Team', icon: Users },
-  { id: 'automations', label: 'Automations', icon: Workflow },
-  { id: 'skills', label: 'Skills & MCP', icon: Sparkles },
+  { id: 'overview', label: 'Overview', icon: SquaresFourIcon },
+  { id: 'tasks', label: 'Tasks', icon: KanbanIcon },
+  { id: 'code', label: 'Code', icon: FileCodeIcon },
+  { id: 'design', label: 'Design', icon: PenNibIcon },
+  { id: 'releases', label: 'Releases', icon: RocketIcon },
+  { id: 'memory', label: 'Memory', icon: BrainIcon },
+  { id: 'team', label: 'Team', icon: UsersIcon },
+  { id: 'automations', label: 'Automations', icon: FlowArrowIcon },
+  { id: 'skills', label: 'Skills & MCP', icon: SparkleIcon },
   { id: 'railway', label: 'Railway', icon: RailwayIcon },
   { id: 'cloudflare', label: 'Cloudflare', icon: CloudflareIcon },
 ];
@@ -74,13 +74,13 @@ export type TeamPart = 'members' | 'room';
 export type SkillsPart = 'skills' | 'mcp';
 
 export const TEAM_PARTS: TabOption<TeamPart>[] = [
-  { id: 'members', label: 'Members', icon: Users },
-  { id: 'room', label: 'Room', icon: Building2 },
+  { id: 'members', label: 'Members', icon: UsersIcon },
+  { id: 'room', label: 'Room', icon: BuildingOfficeIcon },
 ];
 
 export const SKILLS_PARTS: TabOption<SkillsPart>[] = [
-  { id: 'skills', label: 'Skills', icon: Sparkles },
-  { id: 'mcp', label: 'MCP servers', icon: Plug },
+  { id: 'skills', label: 'Skills', icon: SparkleIcon },
+  { id: 'mcp', label: 'MCP servers', icon: PlugIcon },
 ];
 
 type Parts = { team: TeamPart; skills: SkillsPart };

@@ -1,4 +1,4 @@
-import { Box, HardDrive, LayoutGrid, Maximize, Minus, Plus } from 'lucide-react';
+import { CornersOutIcon, CubeIcon, HardDriveIcon, MinusIcon, PlusIcon, SquaresFourIcon } from '@getnothing/icons';
 import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -357,18 +357,18 @@ export function RailwayCanvas({
         onPointerDown={(e) => e.stopPropagation()}
       >
         <IconButton label="Zoom out" size="sm" onClick={() => zoomBy(1 / 1.2)}>
-          <Minus />
+          <MinusIcon />
         </IconButton>
         <span className="num w-10 text-center text-xs text-muted">{Math.round(view.z * 100)}%</span>
         <IconButton label="Zoom in" size="sm" onClick={() => zoomBy(1.2)}>
-          <Plus />
+          <PlusIcon />
         </IconButton>
         <IconButton label="Fit the environment" size="sm" onClick={fit}>
-          <Maximize />
+          <CornersOutIcon />
         </IconButton>
         {manual && (
           <IconButton label="Tidy: lay the nodes out again" size="sm" onClick={onTidy}>
-            <LayoutGrid />
+            <SquaresFourIcon />
           </IconButton>
         )}
       </div>
@@ -422,7 +422,7 @@ function NodeCard({
         className={`absolute flex cursor-default flex-col justify-center gap-1.5 rounded-plate bg-plate-2 px-3 text-left shadow-[inset_0_0_0_1px_var(--color-border)] transition-shadow duration-150 focus-visible:outline-2 focus-visible:outline-accent ${ring} ${lift}`}
       >
         <span className="flex w-full items-center gap-2 text-xs">
-          <HardDrive className="size-3.5 shrink-0 text-faint" />
+          <HardDriveIcon className="size-3.5 shrink-0 text-faint" />
           <span className="min-w-0 truncate font-mono text-muted">{v?.mountPath ?? node.name}</span>
           {v?.usedMb !== null && v?.usedMb !== undefined && (
             <span className="num ml-auto shrink-0 text-faint">
@@ -483,7 +483,7 @@ export function NodeIcon({ node, className = 'size-5' }: { node: RailwayNode; cl
       )}
       {!brand && node.repo && <GitHubMark className="size-[58%] text-muted" />}
       {!brand && !node.repo && node.image && <DockerIcon className="size-[62%] text-muted" />}
-      {!brand && !node.repo && !node.image && <Box className="size-[58%] text-muted" />}
+      {!brand && !node.repo && !node.image && <CubeIcon className="size-[58%] text-muted" />}
     </span>
   );
 }

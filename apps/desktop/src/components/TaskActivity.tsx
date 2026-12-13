@@ -1,5 +1,5 @@
+import { RobotIcon, TrashIcon, XIcon } from '@getnothing/icons';
 import DOMPurify from 'dompurify';
-import { Bot, Trash2, X } from 'lucide-react';
 import { marked } from 'marked';
 import { useState } from 'react';
 
@@ -45,7 +45,7 @@ export function TagChip({ tag, onRemove }: { tag: string; onRemove?: () => void 
           onClick={onRemove}
           className="-mr-1 grid size-3.5 place-items-center rounded-full text-faint hover:text-foreground"
         >
-          <X className="size-3" />
+          <XIcon className="size-3" />
         </button>
       )}
     </span>
@@ -283,12 +283,12 @@ export function ActorMark({ actor }: { actor: TaskActor }) {
       <span className="relative shrink-0" aria-hidden>
         <LoginAvatar login={login} className="size-4 text-[9px]" />
         {agent && (
-          <Bot className="absolute -right-1 -bottom-1 size-2.5 rounded-full bg-panel text-accent ring-1 ring-panel" />
+          <RobotIcon className="absolute -right-1 -bottom-1 size-2.5 rounded-full bg-panel text-accent ring-1 ring-panel" />
         )}
       </span>
     );
   if (!agent) return <span className="size-1.5 shrink-0 rounded-full bg-faint" aria-hidden />;
-  return <Bot className="size-3.5 shrink-0 text-accent" aria-hidden />;
+  return <RobotIcon className="size-3.5 shrink-0 text-accent" aria-hidden />;
 }
 
 function CommentItem({
@@ -317,7 +317,7 @@ function CommentItem({
             onClick={onDelete}
             className="ml-auto opacity-0 group-hover/comment:opacity-100 focus-visible:opacity-100"
           >
-            <Trash2 className="size-3.5" />
+            <TrashIcon className="size-3.5" />
           </IconButton>
         )}
       </header>

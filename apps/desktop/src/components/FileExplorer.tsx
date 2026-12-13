@@ -1,41 +1,37 @@
-import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import {
-  ChevronRight,
-  ClipboardPaste,
-  Globe,
-  Copy,
-  CopyPlus,
-  ExternalLink,
-  File,
-  FilePlus2,
-  FileCode2,
-  FileCog,
-  FileImage,
-  FileJson,
-  FileLock,
-  FileText,
-  FileTerminal,
-  Files,
-  FlaskConical,
-  Folder,
-  FolderOpen,
-  FolderPlus,
-  FolderSearch,
-  GitBranch,
-  GitCompareArrows,
-  Link,
-  ListCollapse,
-  type LucideIcon,
-  PanelTop,
-  Play,
-  Pencil,
-  RotateCw,
-  Scissors,
-  Search,
-  SquareTerminal,
-  Trash2,
-  X,
-} from 'lucide-react';
+  ArrowClockwiseIcon,
+  ArrowSquareOutIcon,
+  ArrowsInLineVerticalIcon,
+  BrowserIcon,
+  CaretRightIcon,
+  ClipboardIcon,
+  CopyIcon,
+  CopySimpleIcon,
+  FileCodeIcon,
+  FileIcon as PlainFileIcon,
+  FileImageIcon,
+  FileLockIcon,
+  FilePlusIcon,
+  FileTextIcon,
+  FilesIcon,
+  FlaskIcon,
+  FolderIcon as PlainFolderIcon,
+  FolderOpenIcon,
+  FolderPlusIcon,
+  GitBranchIcon,
+  GitDiffIcon,
+  GlobeIcon,
+  LinkIcon,
+  MagnifyingGlassIcon,
+  PencilSimpleIcon,
+  PlayIcon,
+  ScissorsIcon,
+  TerminalWindowIcon,
+  TrashIcon,
+  XIcon,
+} from '@getnothing/icons';
+import { revealItemInDir } from '@tauri-apps/plugin-opener';
+import { FileCog, FileTerminal } from 'lucide-react';
 import {
   type DragEvent,
   Fragment,
@@ -57,6 +53,7 @@ import { useIconUrl } from '@/lib/fileIcons';
 import { excluder, outermost, sorted } from '@/lib/fileTree';
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName } from '@/lib/format';
+import type { IconComponent } from '@/lib/icons';
 import { serveFile } from '@/lib/native';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
@@ -619,21 +616,27 @@ export function FileExplorer({
         : [
             {
               label: editor ?? 'Default editor',
-              icon: ExternalLink,
+              icon: ArrowSquareOutIcon,
               onSelect: () => void run(() => api.openInEditor(project.id, path)),
             },
             {
               label: 'Default app',
-              icon: ExternalLink,
+              icon: ArrowSquareOutIcon,
               onSelect: () => void run(() => api.openWithDefault(project.id, path)),
             },
           ]),
       ...(dir && editor
-        ? [{ label: editor, icon: ExternalLink, onSelect: () => void run(() => api.openInEditor(project.id, path)) }]
+        ? [
+            {
+              label: editor,
+              icon: ArrowSquareOutIcon,
+              onSelect: () => void run(() => api.openInEditor(project.id, path)),
+            },
+          ]
         : []),
       {
         label: 'Terminal',
-        icon: SquareTerminal,
+        icon: TerminalWindowIcon,
         onSelect: () => void run(() => api.openInTerminal(project.id, dir ? path : parentOf(path))),
       },
     ];
@@ -652,7 +655,7 @@ export function FileExplorer({
     const canPaste = clipboard?.projectId === project.id;
     const item = (
       label: string,
-      icon: LucideIcon,
+      icon: IconComponent,
       onSelect: () => void,
       keys?: string,
     ): Exclude<MenuItem, 'separator'> => ({
@@ -662,15 +665,25 @@ export function FileExplorer({
       shortcut: keys ? shortcutLabel(keys) : undefined,
     });
     return [
-      item('New file', FilePlus2, () => startNew(entry, false)),
-      item('New folder', FolderPlus, () => startNew(entry, true)),
+      item('New file', FilePlusIcon, () => startNew(entry, false)),
+      item('New folder', FolderPlusIcon, () => startNew(entry, true)),
       'separator',
-      item(targets.length > 1 ? `Copy ${targets.length} items` : 'Copy', Copy, () => copyTo(targets, false), 'mod+c'),
-      item(targets.length > 1 ? `Cut ${targets.length} items` : 'Cut', Scissors, () => copyTo(targets, true), 'mod+x'),
-      ...(canPaste ? [item('Paste', ClipboardPaste, () => paste(entry), 'mod+v')] : []),
+      item(
+        targets.length > 1 ? `Copy ${targets.length} items` : 'Copy',
+        CopyIcon,
+        () => copyTo(targets, false),
+        'mod+c',
+      ),
+      item(
+        targets.length > 1 ? `Cut ${targets.length} items` : 'Cut',
+        ScissorsIcon,
+        () => copyTo(targets, true),
+        'mod+x',
+      ),
+      ...(canPaste ? [item('Paste', ClipboardIcon, () => paste(entry), 'mod+v')] : []),
       item(
         'Duplicate',
-        CopyPlus,
+        CopySimpleIcon,
         () =>
           void change('Couldn’t duplicate', () => api.duplicateEntry(project.id, entry.path), {
             pick: (r) => (typeof r === 'string' ? r : undefined),
@@ -679,26 +692,28 @@ export function FileExplorer({
         'mod+d',
       ),
       'separator',
-      item('Copy path', Link, () => void navigator.clipboard.writeText(absolute), 'mod+alt+c'),
-      item('Copy relative path', Link, () => void navigator.clipboard.writeText(entry.path), 'mod+alt+shift+c'),
-      item('Copy name', Link, () => void navigator.clipboard.writeText(entry.name)),
+      item('Copy path', LinkIcon, () => void navigator.clipboard.writeText(absolute), 'mod+alt+c'),
+      item('Copy relative path', LinkIcon, () => void navigator.clipboard.writeText(entry.path), 'mod+alt+shift+c'),
+      item('Copy name', LinkIcon, () => void navigator.clipboard.writeText(entry.name)),
       'separator',
-      ...(entry.dir ? [] : [item('Open', PanelTop, () => onOpenFile(entry.path, { pin: true }))]),
-      ...(/\.html?$/i.test(entry.name) ? [item('Open in browser', Globe, () => void openServed(entry.path))] : []),
-      ...(entry.dir ? [item('Open in terminal', SquareTerminal, () => onTerminal(null, entry.name, entry.path))] : []),
-      { label: 'Open in', icon: ExternalLink, submenu: openInItems(entry.path, entry.dir) },
+      ...(entry.dir ? [] : [item('Open', BrowserIcon, () => onOpenFile(entry.path, { pin: true }))]),
+      ...(/\.html?$/i.test(entry.name) ? [item('Open in browser', GlobeIcon, () => void openServed(entry.path))] : []),
+      ...(entry.dir
+        ? [item('Open in terminal', TerminalWindowIcon, () => onTerminal(null, entry.name, entry.path))]
+        : []),
+      { label: 'Open in', icon: ArrowSquareOutIcon, submenu: openInItems(entry.path, entry.dir) },
       item(
         isMac ? 'Reveal in Finder' : 'Show in Files',
-        FolderSearch,
+        FolderOpenIcon,
         () => void revealItemInDir(absolute),
         'mod+alt+r',
       ),
       'separator',
-      { ...item('Rename', Pencil, () => setEditing({ kind: 'rename', path: entry.path })), shortcut: '↩' },
+      { ...item('Rename', PencilSimpleIcon, () => setEditing({ kind: 'rename', path: entry.path })), shortcut: '↩' },
       {
         ...item(
           targets.length > 1 ? `Delete ${targets.length} items` : 'Delete',
-          Trash2,
+          TrashIcon,
           () => void remove(targets),
           'mod+backspace',
         ),
@@ -712,21 +727,21 @@ export function FileExplorer({
     if (!root || event.target !== event.currentTarget) return;
     const canPaste = clipboard?.projectId === project.id;
     openMenu(event, [
-      { label: 'New file', icon: FilePlus2, onSelect: () => startNew(null, false) },
-      { label: 'New folder', icon: FolderPlus, onSelect: () => startNew(null, true) },
+      { label: 'New file', icon: FilePlusIcon, onSelect: () => startNew(null, false) },
+      { label: 'New folder', icon: FolderPlusIcon, onSelect: () => startNew(null, true) },
       ...(canPaste
-        ? [{ label: 'Paste', icon: ClipboardPaste, shortcut: shortcutLabel('mod+v'), onSelect: () => paste(null) }]
+        ? [{ label: 'Paste', icon: ClipboardIcon, shortcut: shortcutLabel('mod+v'), onSelect: () => paste(null) }]
         : []),
       'separator',
       {
         label: isMac ? 'Reveal in Finder' : 'Show in Files',
-        icon: FolderSearch,
+        icon: FolderOpenIcon,
         onSelect: () => void revealItemInDir(root),
       },
-      { label: 'Open in terminal', icon: SquareTerminal, onSelect: () => onTerminal(null, 'Terminal') },
+      { label: 'Open in terminal', icon: TerminalWindowIcon, onSelect: () => onTerminal(null, 'Terminal') },
       {
         label: 'Open in Terminal.app',
-        icon: SquareTerminal,
+        icon: TerminalWindowIcon,
         onSelect: () => void run(() => api.openInTerminal(project.id, '')),
       },
     ]);
@@ -883,11 +898,11 @@ export function FileExplorer({
             label="Explorer"
             value={view}
             options={[
-              { id: 'files', label: 'Files', icon: Files },
-              { id: 'changes', label: changeCount ? `Changes ${changeCount}` : 'Changes', icon: GitCompareArrows },
-              { id: 'search', label: 'Search', icon: Search },
-              { id: 'run', label: 'Run', icon: Play },
-              { id: 'tests', label: 'Tests', icon: FlaskConical },
+              { id: 'files', label: 'Files', icon: FilesIcon },
+              { id: 'changes', label: changeCount ? `Changes ${changeCount}` : 'Changes', icon: GitDiffIcon },
+              { id: 'search', label: 'Search', icon: MagnifyingGlassIcon },
+              { id: 'run', label: 'Run', icon: PlayIcon },
+              { id: 'tests', label: 'Tests', icon: FlaskIcon },
               { id: 'docker', label: 'Docker', icon: DockerIcon },
             ]}
             onChange={show}
@@ -902,7 +917,7 @@ export function FileExplorer({
         </span>
         {status?.branch && (
           <span className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-faint" title={status.branch}>
-            <GitBranch aria-hidden className="size-3 shrink-0" />
+            <GitBranchIcon aria-hidden className="size-3 shrink-0" />
             <span className="truncate">{status.branch}</span>
           </span>
         )}
@@ -911,15 +926,15 @@ export function FileExplorer({
             {view === 'files' && (
               <>
                 <IconButton label="Filter files" size="sm" onClick={() => setFilter((f) => (f === null ? '' : null))}>
-                  <Search />
+                  <MagnifyingGlassIcon />
                 </IconButton>
                 <IconButton label="Collapse folders" size="sm" onClick={() => setExpanded(new Set())}>
-                  <ListCollapse />
+                  <ArrowsInLineVerticalIcon />
                 </IconButton>
               </>
             )}
             <IconButton label="Reload" size="sm" onClick={refresh}>
-              <RotateCw />
+              <ArrowClockwiseIcon />
             </IconButton>
           </span>
         )}
@@ -993,7 +1008,7 @@ export function FileExplorer({
             onClick={() => setFilter(null)}
             className="absolute top-1/2 right-1.5 -translate-y-1/2 text-faint hover:text-foreground"
           >
-            <X className="size-3.5" />
+            <XIcon className="size-3.5" />
           </button>
         </div>
       )}
@@ -1090,7 +1105,7 @@ export function FileExplorer({
                   } ${dropDir !== null && dropDir !== '' && (entry.path === dropDir || entry.path.startsWith(`${dropDir}/`)) ? 'bg-accent/10' : ''}`}
                 >
                   {entry.dir ? (
-                    <ChevronRight
+                    <CaretRightIcon
                       className={`size-3.5 shrink-0 text-faint transition-transform duration-100 ${isOpen ? 'rotate-90' : ''}`}
                     />
                   ) : (
@@ -1193,7 +1208,11 @@ function EntryIcon({ entry, open, loading }: { entry: FileEntry; open: boolean; 
 export function FolderIcon({ name, open, className = 'size-4' }: { name: string; open: boolean; className?: string }) {
   const url = useIconUrl(name, 'folder', open);
   if (url) return <img src={url} alt="" draggable={false} className={`shrink-0 ${className}`} />;
-  return open ? <FolderOpen className={`shrink-0 ${className}`} /> : <Folder className={`shrink-0 ${className}`} />;
+  return open ? (
+    <FolderOpenIcon className={`shrink-0 ${className}`} />
+  ) : (
+    <PlainFolderIcon className={`shrink-0 ${className}`} />
+  );
 }
 
 /** A file's icon, from its name. */
@@ -1203,16 +1222,16 @@ export function FileIcon({ name, className = 'size-4' }: { name: string; classNa
   return <MinimalFileIcon name={name} className={`shrink-0 text-muted ${className}`} />;
 }
 
-/** Lucide's file icons, for the `minimal` icon theme. */
+/** Plain file icons, for the `minimal` icon theme (Lucide's where getnothing has no such file). */
 function MinimalFileIcon({ name, className }: { name: string; className: string }) {
-  if (LOCK.test(name)) return <FileLock className={className} />;
-  if (/\.json$/i.test(name)) return <FileJson className={className} />;
-  if (CODE.test(name)) return <FileCode2 className={className} />;
-  if (IMAGE.test(name)) return <FileImage className={className} />;
-  if (TEXT.test(name)) return <FileText className={className} />;
+  if (LOCK.test(name)) return <FileLockIcon className={className} />;
+  if (/\.json$/i.test(name)) return <FileCodeIcon className={className} />;
+  if (CODE.test(name)) return <FileCodeIcon className={className} />;
+  if (IMAGE.test(name)) return <FileImageIcon className={className} />;
+  if (TEXT.test(name)) return <FileTextIcon className={className} />;
   if (/\.(sh|zsh|bash|fish)$/i.test(name)) return <FileTerminal className={className} />;
   if (CONFIG.test(name)) return <FileCog className={className} />;
-  return <File className={className} />;
+  return <PlainFileIcon className={className} />;
 }
 
 function stored(key: string): Set<string> {
@@ -1239,7 +1258,11 @@ function NameInput({
   return (
     <div style={{ paddingLeft: depth * 12 + 6 }} className="flex h-row-tree items-center gap-1.5 pr-2 text-[13px]">
       <span className="size-3.5 shrink-0" />
-      {folder ? <Folder className="size-4 shrink-0 text-muted" /> : <File className="size-4 shrink-0 text-muted" />}
+      {folder ? (
+        <PlainFolderIcon className="size-4 shrink-0 text-muted" />
+      ) : (
+        <PlainFileIcon className="size-4 shrink-0 text-muted" />
+      )}
       <NameField initial={initial} onDone={onDone} />
     </div>
   );

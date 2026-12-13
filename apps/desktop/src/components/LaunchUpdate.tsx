@@ -56,7 +56,11 @@ export function LaunchUpdate() {
     const percent =
       step.step === 'downloading' && step.total ? Math.min(100, Math.round((step.done / step.total) * 100)) : null;
     return (
-      <div className="fixed inset-0 z-50 grid animate-enter place-items-center bg-window" data-tauri-drag-region>
+      <div
+        className="fixed inset-0 z-50 grid animate-enter place-items-center bg-window"
+        data-tauri-drag-region
+        data-covers-browser
+      >
         <div className="flex w-64 flex-col items-center gap-5" data-tauri-drag-region>
           <SelectedAppIcon className="size-16" />
           <div className="flex w-full flex-col items-center gap-2.5">

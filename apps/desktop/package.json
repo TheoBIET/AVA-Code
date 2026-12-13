@@ -1,6 +1,6 @@
 {
   "name": "@ava/desktop",
-  "version": "0.7.0-exp.7",
+  "version": "0.7.0-exp.8",
   "private": true,
   "description": "Ava desktop app (Tauri + React)",
   "license": "FSL-1.1-ALv2",
@@ -29,6 +29,7 @@
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
+    "@getnothing/icons": "https://github.com/getnothing/icons/releases/download/v0.1.1/getnothing-icons-0.1.1.tgz",
     "@lezer/highlight": "^1.2.5",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",

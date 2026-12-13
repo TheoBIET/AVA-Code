@@ -1,4 +1,4 @@
-import { Check, Lock, Search } from 'lucide-react';
+import { CheckIcon, LockIcon, MagnifyingGlassIcon } from '@getnothing/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, errorMessage, type GitHubRepo, type NewService } from '@/lib/api';
@@ -114,7 +114,7 @@ export function RepoPicker({
       {connected ? (
         <>
           <div className="flex h-12 items-center gap-2.5 border-b border-border px-4">
-            <Search className="size-4 shrink-0 text-faint" />
+            <MagnifyingGlassIcon className="size-4 shrink-0 text-faint" />
             <input
               autoFocus
               aria-label="Search repositories"
@@ -164,7 +164,7 @@ export function RepoPicker({
                       selected || linked ? 'border-accent bg-accent text-on-accent' : 'border-border-strong'
                     }`}
                   >
-                    {(selected || linked) && <Check className="size-3" strokeWidth={3} />}
+                    {(selected || linked) && <CheckIcon className="size-3" variant="bold" />}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="flex items-center gap-1.5">
@@ -172,7 +172,7 @@ export function RepoPicker({
                         <span className="text-muted">{repo.fullName.split('/')[0]}/</span>
                         <span className="font-medium">{repo.name}</span>
                       </span>
-                      {repo.private && <Lock className="size-3.5 shrink-0 text-faint" aria-label="Private" />}
+                      {repo.private && <LockIcon className="size-3.5 shrink-0 text-faint" title="Private" />}
                       {repo.archived && <Tag>Archived</Tag>}
                       {repo.fork && <Tag>Fork</Tag>}
                     </span>

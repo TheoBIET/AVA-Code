@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { useKeepInside } from '../Floating';
+
 /**
  * A status bar item: a small button that opens a panel above it. The panel's content mounts only while it is open,
  * so what it polls stops when it closes.
@@ -42,6 +44,8 @@ export function Segment({
     setOpen(true);
   }
   const ref = useRef<HTMLDivElement>(null);
+  // Near the window's edge (the title bar's right end), the panel slides back in.
+  const panel = useKeepInside<HTMLDivElement>(open);
 
   useEffect(() => {
     if (!open) return;
@@ -82,6 +86,7 @@ export function Segment({
       </button>
       {open && (
         <div
+          ref={panel}
           role="dialog"
           aria-label={label}
           style={{ width }}

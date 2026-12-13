@@ -1,4 +1,4 @@
-import { Ban, Plus, X } from 'lucide-react';
+import { PlusIcon, ProhibitIcon, XIcon } from '@getnothing/icons';
 
 import type { Project, Task } from '@/lib/api';
 import { taskFields } from '@/lib/tasks';
@@ -90,7 +90,7 @@ export function TaskLinks({
         <span className="font-medium">Dependencies</span>
         {waiting > 0 && (
           <span className="flex items-center gap-1 text-xs text-warning">
-            <Ban className="size-3.5" /> Waiting on {waiting} {waiting === 1 ? 'task' : 'tasks'}
+            <ProhibitIcon className="size-3.5" /> Waiting on {waiting} {waiting === 1 ? 'task' : 'tasks'}
           </span>
         )}
       </h3>
@@ -130,7 +130,7 @@ export function TaskLinks({
       )}
       {!readOnly && (
         <Button variant="ghost" className="self-start" onClick={add}>
-          <Plus className="size-4" /> Add dependency
+          <PlusIcon className="size-4" /> Add dependency
         </Button>
       )}
     </section>
@@ -172,7 +172,7 @@ function Link({
           onClick={onRemove}
           className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
         >
-          <X className="size-3.5" />
+          <XIcon className="size-3.5" />
         </IconButton>
       )}
     </li>

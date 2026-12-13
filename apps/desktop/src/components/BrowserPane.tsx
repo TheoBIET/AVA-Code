@@ -1,25 +1,36 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
 import {
-  ArrowLeft,
-  ArrowRight,
-  Bug,
-  Copy,
-  ExternalLink,
-  Globe,
-  Lock,
-  RotateCw,
-  SquareDashedMousePointer,
-  Trash2,
-  X,
-} from 'lucide-react';
+  ArrowClockwiseIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ArrowSquareOutIcon,
+  BugIcon,
+  CopyIcon,
+  GlobeIcon,
+  LockIcon,
+  SelectionIcon,
+  TrashIcon,
+  XIcon,
+} from '@getnothing/icons';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { type FormEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type PickerEvent, elementLabel, pickerEvents, samePage, syncPicker } from '@/lib/annotations';
 import { type Annotation, api } from '@/lib/api';
 import { pageScale, useSettingValue } from '@/lib/appearance';
+import { coverRects, covered, setBrowserRect, watchCovers } from '@/lib/browserCovers';
 import { resolveBrowserUrl, searchEngineId } from '@/lib/browserNav';
 import { commandShortcut, useCommand } from '@/lib/commands';
-import { type Bounds, browserBounds, browserClose, browserGo, browserOpen, native, onBrowserEvent } from '@/lib/native';
+import { latestWins } from '@/lib/latestWins';
+import {
+  type Bounds,
+  browserBounds,
+  browserClose,
+  browserGo,
+  browserOpen,
+  browserSnapshot,
+  native,
+  onBrowserEvent,
+} from '@/lib/native';
 import { notify } from '@/lib/notify';
 
 import { useOverlay } from './Overlay';
@@ -43,8 +54,60 @@ function frameSource(url: string): string {
   return local ? DEMO_PAGE : url;
 }
 
-/** Menus, dialogs and the palette open over the page: the native view hides meanwhile, or it would cover them. */
-const COVERS = '[role="dialog"], [role="menu"], [role="alertdialog"], [data-covers-browser]';
+/** The longest wait for the page's picture before the view hides all the same (a placeholder then stands in). */
+const SNAPSHOT_WAIT = 250;
+/** How long something must stay over the view before it hides: a menu flashed open and shut leaves the page be. */
+const COVER_DELAY = 100;
+
+/** Each tab's picture being taken: a second one waits for it rather than start another. */
+const snapshots = new Map<string, Promise<string | null>>();
+
+/** The page's picture, decoded before it shows: no blank frame between the view hiding and the picture. */
+function pageSnapshot(label: string, width: number): Promise<string | null> {
+  const pending = snapshots.get(label);
+  if (pending) return pending;
+  const take = async () => {
+    const timeout = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), SNAPSHOT_WAIT));
+    const image = await Promise.race([browserSnapshot(label, width).catch(() => null), timeout]);
+    if (!image) return null;
+    const img = new Image();
+    img.src = image;
+    return img.decode().then(
+      () => image,
+      () => null,
+    );
+  };
+  const promise = take().finally(() => snapshots.delete(label));
+  snapshots.set(label, promise);
+  return promise;
+}
+
+type Placement = { box: Bounds | null; shown: boolean; ready: Promise<unknown> };
+
+/**
+ * Each tab's view moved, shown and hidden one call after the other, the latest wanted last (`latestWins`): a hide
+ * still asking who has the keyboard never lands after the show that followed it. Hiding resolves to whether the page
+ * had the keyboard.
+ */
+const placers = new Map<string, (placement: Placement) => Promise<boolean | null>>();
+function placerOf(label: string) {
+  let placer = placers.get(label);
+  if (!placer) {
+    placer = latestWins(
+      ({ box, shown, ready }: Placement) =>
+        ready.then(() => browserBounds(label, box ?? { x: 0, y: 0, width: 1, height: 1 }, shown)),
+      (a, b) => a.shown === b.shown && JSON.stringify(a.box) === JSON.stringify(b.box),
+    );
+    placers.set(label, placer);
+  }
+  return placer;
+}
+
+/**
+ * What stands in the view's place while something covers it: the page's picture, or its title and address.
+ * `null` when the view shows.
+ */
+type Stand = { image: string | null } | null;
 
 /**
  * A browser tab, as in Orca: a real web view (an iframe cannot show most sites) laid over this pane, following it as the
@@ -84,6 +147,9 @@ export function BrowserPane({
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [title, setTitle] = useState('');
+  // While a menu, a dialog or a toast that AVA draws is over the view, the view hides and this shows in its place.
+  const [stand, setStand] = useState<Stand>(null);
   const engine = searchEngineId(useSettingValue('browser.searchEngine'));
   const opened = useRef<Promise<unknown> | null>(null);
   const describe = useRef(onDescribe);
@@ -124,6 +190,7 @@ export function BrowserPane({
         if (!event.loading) setLoads((n) => n + 1);
         describe.current({ url: event.url });
       } else if (event.kind === 'title') {
+        setTitle(event.title);
         describe.current({ title: event.title });
       } else {
         newTab.current(event.url);
@@ -134,43 +201,123 @@ export function BrowserPane({
 
   // Closing the tab closes the view.
   // After a view still opening has opened, or it would be left behind with no tab.
-  useEffect(() => () => void (opened.current ?? Promise.resolve()).then(() => browserClose(label)), [label]);
+  useEffect(
+    () => () =>
+      void (opened.current ?? Promise.resolve()).then(() => {
+        placers.delete(label);
+        return browserClose(label);
+      }),
+    [label],
+  );
 
-  // Keeps the view over the pane: opened the first time it shows, then moved, resized, hidden.
+  // Keeps the view over the pane: opened the first time it shows, then moved, resized, hidden. While something AVA
+  // draws covers it (a menu, a dialog, the palette, a toast: `lib/browserCovers.ts`), the view hides, its picture
+  // standing in its place; it comes back, with the keyboard if it had it, when that closes. Only what overlaps the
+  // view hides it: a menu elsewhere in the window leaves the page alone.
   useEffect(() => {
     if (!native) return;
-    let last = '';
-    const bounds = (): Bounds | null => {
-      const rect = host.current?.getBoundingClientRect();
-      if (!rect || rect.width < 2 || rect.height < 2) return null;
+    const want = placerOf(label);
+    // Each cover gets a number: a picture arriving after its cover has gone is dropped.
+    let cover = 0;
+    let coveredNow = false;
+    let hadKeyboard = false;
+    // Since when something has been over the view, and the check once it has stayed long enough.
+    let overSince: number | null = null;
+    let settle: number | undefined;
+    const rect = () => {
+      const r = host.current?.getBoundingClientRect();
+      return r && r.width >= 2 && r.height >= 2 ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
+    };
+    const scaled = (r: { left: number; top: number; width: number; height: number }): Bounds => {
       const scale = pageScale();
-      return { x: rect.left * scale, y: rect.top * scale, width: rect.width * scale, height: rect.height * scale };
+      return { x: r.left * scale, y: r.top * scale, width: r.width * scale, height: r.height * scale };
+    };
+    /** Moves, shows or hides the view; hiding resolves to whether the page had the keyboard. */
+    const place = (box: Bounds | null, shown: boolean): Promise<boolean> =>
+      opened.current ? want({ box, shown, ready: opened.current }).then((had) => had === true) : Promise.resolve(false);
+    /** The cover has gone: the view comes back, then the keyboard if the page had it and nothing took it since. */
+    const uncover = (box: Bounds | null) => {
+      cover += 1;
+      coveredNow = false;
+      const refocus = hadKeyboard;
+      hadKeyboard = false;
+      void place(box, box !== null).then(() => {
+        const free = document.activeElement === null || document.activeElement === document.body;
+        if (refocus && box && free) void browserGo(label, 'focus').catch(() => undefined);
+      });
+      // The picture stays under the view a moment, so nothing blank shows while the view comes back.
+      window.setTimeout(() => {
+        if (!coveredNow) setStand(null);
+      }, 120);
     };
     const sync = () => {
-      const box = bounds();
-      const shown = visible && box !== null && document.querySelector(COVERS) === null;
-      if (shown && !opened.current) {
+      const r = visible ? rect() : null;
+      setBrowserRect(label, r);
+      const box = r && scaled(r);
+      const over = r !== null && covered(r, coverRects(host.current));
+      if (!over) {
+        overSince = null;
+        window.clearTimeout(settle);
+      } else if (overSince === null) {
+        overSince = performance.now();
+        settle = window.setTimeout(sync, COVER_DELAY);
+      }
+      const settled = overSince !== null && performance.now() - overSince >= COVER_DELAY;
+      if (!r || !box) {
+        if (coveredNow) uncover(null);
+        else void place(null, false);
+        setStand(null);
+        return;
+      }
+      if (!opened.current) {
+        if (over) return;
         opened.current = browserOpen(label, url, box, radius === undefined ? undefined : radius * pageScale()).catch(
           (e: unknown) => setError(String(e)),
         );
-        last = JSON.stringify([box, shown]);
+        void want({ box, shown: true, ready: Promise.resolve() });
         return;
       }
-      if (!opened.current) return;
-      const key = JSON.stringify([box, shown]);
-      if (key === last) return;
-      last = key;
-      void opened.current.then(() => browserBounds(label, box ?? { x: 0, y: 0, width: 1, height: 1 }, shown));
+      if (settled && !coveredNow) {
+        coveredNow = true;
+        cover += 1;
+        const mine = cover;
+        void pageSnapshot(label, r.width * pageScale()).then((image) => {
+          if (mine !== cover) return;
+          setStand({ image });
+          // Hidden once the picture is in place: the next frame has painted it.
+          requestAnimationFrame(() => {
+            if (mine !== cover) return;
+            void place(box, false).then((had) => {
+              if (mine === cover) hadKeyboard = had;
+            });
+          });
+        });
+        return;
+      }
+      if (!over && coveredNow) {
+        uncover(box);
+        return;
+      }
+      // Covered and waiting for the picture, or hidden behind it: nothing moves until it uncovers. Over it for less
+      // than COVER_DELAY: the view stays as it is.
+      if (coveredNow || over) return;
+      void place(box, true);
     };
     sync();
     // A hidden pane has nothing to follow: it was hidden above, and showing it runs this effect again.
     const timer = visible ? window.setInterval(sync, 150) : null;
+    // What floats coming and going, at once rather than at the next tick.
+    const stopWatching = visible ? watchCovers(sync) : null;
     window.addEventListener('resize', sync);
     return () => {
       if (timer !== null) window.clearInterval(timer);
+      window.clearTimeout(settle);
+      stopWatching?.();
       window.removeEventListener('resize', sync);
-      if (opened.current)
-        void opened.current.then(() => browserBounds(label, { x: 0, y: 0, width: 1, height: 1 }, false));
+      setBrowserRect(label, null);
+      cover += 1;
+      setStand(null);
+      void place(null, false);
     };
     // The first address only: later ones navigate.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
@@ -246,23 +393,23 @@ export function BrowserPane({
         className={`h-9 shrink-0 items-center gap-1 border-b border-border px-2 ${bare ? 'hidden' : 'flex'}`}
       >
         <IconButton label="Back" onClick={() => void browserGo(label, 'back')} disabled={!native}>
-          <ArrowLeft className="size-4" />
+          <ArrowLeftIcon className="size-4" />
         </IconButton>
         <IconButton label="Forward" onClick={() => void browserGo(label, 'forward')} disabled={!native}>
-          <ArrowRight className="size-4" />
+          <ArrowRightIcon className="size-4" />
         </IconButton>
         <IconButton
           label={loading ? 'Stop' : 'Reload'}
           onClick={() => void browserGo(label, loading ? 'stop' : 'reload')}
           disabled={!native}
         >
-          {loading ? <X className="size-4" /> : <RotateCw className="size-4" />}
+          {loading ? <XIcon className="size-4" /> : <ArrowClockwiseIcon className="size-4" />}
         </IconButton>
         <label className="mx-1 flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md bg-hover px-2.5 focus-within:ring-1 focus-within:ring-accent">
           {secure ? (
-            <Lock className="size-3.5 shrink-0 text-faint" />
+            <LockIcon className="size-3.5 shrink-0 text-faint" />
           ) : (
-            <Globe className="size-3.5 shrink-0 text-faint" />
+            <GlobeIcon className="size-3.5 shrink-0 text-faint" />
           )}
           <input
             value={address}
@@ -292,14 +439,14 @@ export function BrowserPane({
             onClick={() => setSelecting((on) => !on)}
             className={selecting ? 'bg-accent-soft text-accent-text hover:bg-accent-soft hover:text-accent-text' : ''}
           >
-            <SquareDashedMousePointer className="size-4" />
+            <SelectionIcon className="size-4" />
           </IconButton>
         )}
         <IconButton label="Developer tools" onClick={() => void browserGo(label, 'devtools')} disabled={!native}>
-          <Bug className="size-4" />
+          <BugIcon className="size-4" />
         </IconButton>
         <IconButton label="Open in your browser" onClick={() => void openUrl(url)}>
-          <ExternalLink className="size-4" />
+          <ArrowSquareOutIcon className="size-4" />
         </IconButton>
       </form>
       {error && <p className="px-4 py-2 text-danger">{error}</p>}
@@ -309,6 +456,7 @@ export function BrowserPane({
           className={`relative min-h-0 min-w-0 flex-1 overflow-hidden ${bare ? '' : 'bg-white'}`}
           style={radius === undefined ? undefined : { borderRadius: radius }}
         >
+          {stand && <CoverStand image={stand.image} title={title} url={url} />}
           {!native && (
             <iframe
               title={label}
@@ -331,6 +479,26 @@ export function BrowserPane({
             }}
           />
         )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The page while something AVA draws is over it: its picture, taken just before the native view hid; or, when the
+ * system gave none, a quiet plate with its title and address.
+ */
+function CoverStand({ image, title, url }: { image: string | null; title: string; url: string }) {
+  if (image)
+    return (
+      <img src={image} alt="" className="pointer-events-none absolute inset-0 size-full object-cover object-left-top" />
+    );
+  return (
+    <div className="pointer-events-none absolute inset-0 grid place-items-center bg-plate-2">
+      <div className="flex max-w-[80%] flex-col items-center gap-1.5 text-center">
+        <GlobeIcon className="size-5 text-faint" />
+        {title && <span className="max-w-full truncate text-[13px] font-medium text-foreground">{title}</span>}
+        <span className="max-w-full truncate font-mono text-[12px] text-faint">{url}</span>
       </div>
     </div>
   );
@@ -399,7 +567,7 @@ function NotesPanel({
         <span className="flex-1" />
         {notes.length > 0 && (
           <IconButton label="Remove all notes" size="sm" onClick={() => onChange([])}>
-            <Trash2 className="size-3.5" />
+            <TrashIcon className="size-3.5" />
           </IconButton>
         )}
       </header>
@@ -459,7 +627,7 @@ function NotesPanel({
               onClick={() => onChange(notes.filter((n) => n.id !== note.id))}
               className="opacity-0 group-hover/note:opacity-100 focus-visible:opacity-100"
             >
-              <X className="size-3.5" />
+              <XIcon className="size-3.5" />
             </IconButton>
           </li>
         ))}
@@ -475,7 +643,7 @@ function NotesPanel({
           <span className="truncate">{agents.length === 1 && only ? `Send to ${only.name}` : 'Send to agent…'}</span>
         </Button>
         <IconButton label="Copy the notes as Markdown" disabled={notes.length === 0} onClick={() => void copy()}>
-          <Copy className="size-4" />
+          <CopyIcon className="size-4" />
         </IconButton>
       </footer>
     </aside>

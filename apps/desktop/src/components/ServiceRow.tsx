@@ -1,5 +1,5 @@
+import { ArrowClockwiseIcon, GitBranchIcon, PackageIcon, PencilSimpleIcon, TrashIcon } from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Boxes, GitBranch, Pencil, RotateCw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
 import type { Repo, Service, ServiceIcon } from '@/lib/api';
@@ -115,7 +115,7 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
             title="Found in the repository's monorepo"
             className="flex h-[22px] items-center gap-1 rounded-chip bg-hover px-[7px] text-xs text-muted"
           >
-            <Boxes className="size-3" />
+            <PackageIcon className="size-3" />
             Package
           </span>
         )}
@@ -130,14 +130,14 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
         <div className="flex opacity-0 transition-opacity duration-[120ms] group-focus-within:opacity-100 group-hover:opacity-100">
           {canRead && (
             <IconButton label="Read the repository again" disabled={inspecting} onClick={onInspect}>
-              <RotateCw className="size-3.5" />
+              <ArrowClockwiseIcon className="size-3.5" />
             </IconButton>
           )}
           <IconButton label="Edit service" onClick={() => setEditing(true)}>
-            <Pencil className="size-3.5" />
+            <PencilSimpleIcon className="size-3.5" />
           </IconButton>
           <IconButton label="Remove service" variant="danger" onClick={() => void remove()}>
-            <Trash2 className="size-3.5" />
+            <TrashIcon className="size-3.5" />
           </IconButton>
         </div>
       </div>
@@ -160,7 +160,7 @@ function Location({ service }: { service: Service }) {
       {repo.provider === 'github' ? (
         <GitHubMark className="size-3 shrink-0" />
       ) : (
-        <GitBranch className="size-3 shrink-0" />
+        <GitBranchIcon className="size-3 shrink-0" />
       )}
       <span className="truncate">{path ?? repo.path}</span>
     </button>

@@ -1,4 +1,4 @@
-import { RotateCcw } from 'lucide-react';
+import { ArrowCounterClockwiseIcon } from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import { AGENT_NAMES, type Project } from '@/lib/api';
@@ -85,7 +85,7 @@ export function ResumeAgents({
       >
         <header className="flex shrink-0 items-start gap-3 px-5 pt-5 pb-3">
           <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent/12 text-accent">
-            <RotateCcw className="size-4" />
+            <ArrowCounterClockwiseIcon className="size-4" />
           </div>
           <div className="flex flex-col gap-1">
             <h2 className="font-medium">

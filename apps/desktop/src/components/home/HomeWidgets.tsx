@@ -1,4 +1,11 @@
-import { ArrowDownRight, ArrowUpRight, Award, Check, Flame, Rocket } from 'lucide-react';
+import {
+  ArrowDownRightIcon,
+  ArrowUpRightIcon,
+  CheckIcon,
+  FlameIcon,
+  MedalMilitaryIcon,
+  RocketIcon,
+} from '@getnothing/icons';
 import { type ReactNode, useMemo, useRef, useState } from 'react';
 
 import { AGENT_NAMES } from '@/lib/api';
@@ -161,7 +168,7 @@ function Greeting({ block, projects }: BlockProps) {
         ) : (
           home && (
             <span className="flex items-center gap-1.5 text-xs text-muted">
-              <Check className="size-3.5 text-success" /> Nothing waits for you.
+              <CheckIcon className="size-3.5 text-success" /> Nothing waits for you.
             </span>
           )
         )}
@@ -255,7 +262,7 @@ function Change({ week, previous }: { week: number; previous: number }) {
   const change = Math.round(((week - previous) / previous) * 100);
   return (
     <span className={`flex items-center gap-0.5 ${change >= 0 ? 'text-success' : 'text-muted'}`}>
-      {change >= 0 ? <ArrowUpRight className="size-3.5" /> : <ArrowDownRight className="size-3.5" />}
+      {change >= 0 ? <ArrowUpRightIcon className="size-3.5" /> : <ArrowDownRightIcon className="size-3.5" />}
       <span className="num">{Math.abs(change)}%</span>
     </span>
   );
@@ -279,7 +286,7 @@ function Today({ block, projects }: BlockProps) {
   const verdict =
     left <= 0 ? (
       <span className="flex items-center gap-1 text-success">
-        <Check className="size-3.5" /> Goal reached
+        <CheckIcon className="size-3.5" /> Goal reached
       </span>
     ) : (
       <span className="text-muted">
@@ -366,7 +373,7 @@ function Streak({ block, projects }: BlockProps) {
       <div className="flex h-full flex-col gap-2">
         <Title>
           <span className="flex items-center gap-1.5">
-            <Flame className={`size-3.5 ${lit ? 'text-warning' : ''}`} fill={lit ? 'currentColor' : 'none'} />
+            <FlameIcon className={`size-3.5 ${lit ? 'text-warning' : ''}`} variant={lit ? 'fill' : undefined} />
             {block.title ?? 'Streak'}
           </span>
         </Title>
@@ -382,7 +389,7 @@ function Streak({ block, projects }: BlockProps) {
           lit ? 'bg-warning/15 text-warning' : 'bg-hover text-faint'
         }`}
       >
-        <Flame className="size-7" fill={lit ? 'currentColor' : 'none'} />
+        <FlameIcon className="size-7" variant={lit ? 'fill' : undefined} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <Title>{block.title ?? 'Streak'}</Title>
@@ -411,7 +418,7 @@ function Shipped({ block, projects }: BlockProps) {
     <div className="flex h-full flex-col gap-2">
       <Title aside={block.w > 1 ? `${done.length} in all` : undefined}>
         <span className="flex items-center gap-1.5">
-          <Rocket className="size-3.5" /> {block.title ?? 'Shipped'}
+          <RocketIcon className="size-3.5" /> {block.title ?? 'Shipped'}
         </span>
       </Title>
       <span className="flex items-baseline gap-1.5">
@@ -548,7 +555,7 @@ function Needs({ block, editing }: BlockProps) {
       {needs.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 pb-4 text-center">
           <span className="grid size-10 place-items-center bg-success/12 squircle text-success">
-            <Check className="size-5" />
+            <CheckIcon className="size-5" />
           </span>
           <p className="text-muted">Nothing waits for you: no agent asks, no review, nothing late.</p>
         </div>
@@ -812,7 +819,7 @@ function Hours({ block, projects }: BlockProps) {
 // Achievements.
 
 function Medal({ badge }: { badge: Achievement }) {
-  const Icon = BADGE_ICONS[badge.id] ?? Award;
+  const Icon = BADGE_ICONS[badge.id] ?? MedalMilitaryIcon;
   const earned = badge.progress >= 1;
   const ready = useMounted();
   const r = 21;

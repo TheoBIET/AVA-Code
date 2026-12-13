@@ -1,4 +1,4 @@
-import { RotateCw } from 'lucide-react';
+import { ArrowClockwiseIcon } from '@getnothing/icons';
 import { useState } from 'react';
 
 import { type Agent, type AgentAccount, type QuotaWindow } from '@/lib/api';
@@ -98,7 +98,7 @@ export function QuotaPanel({
           onClick={() => void refresh()}
           className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
         >
-          <RotateCw className={`size-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          <ArrowClockwiseIcon className={`size-3.5 ${refreshing ? 'animate-spin' : ''}`} />
         </button>
       </PanelHeader>
       <div className="flex flex-col overflow-y-auto">

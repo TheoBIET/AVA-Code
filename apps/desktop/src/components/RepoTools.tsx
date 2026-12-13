@@ -1,4 +1,4 @@
-import { ArrowRight, Download, Folder, FolderPlus } from 'lucide-react';
+import { ArrowRightIcon, DownloadSimpleIcon, FolderIcon, FolderPlusIcon } from '@getnothing/icons';
 import { useEffect, useMemo, useState } from 'react';
 
 import { api, type FolderPlan, type GitHubRepo, type Project } from '@/lib/api';
@@ -67,7 +67,7 @@ export function FolderPlanDialog({
               <span className="truncate text-muted" title={plan.current ?? undefined}>
                 {plan.current ? shortPath(plan.current) : 'None'}
               </span>
-              <ArrowRight className="size-3.5 shrink-0 text-faint" />
+              <ArrowRightIcon className="size-3.5 shrink-0 text-faint" />
               <span className="truncate text-foreground" title={target}>
                 {shortPath(target)}
               </span>
@@ -82,7 +82,7 @@ export function FolderPlanDialog({
               }
               return (
                 <li key={r.serviceId} className="flex items-center gap-3 px-3.5 py-2">
-                  <Folder className="size-3.5 shrink-0 text-faint" />
+                  <FolderIcon className="size-3.5 shrink-0 text-faint" />
                   <span className="min-w-0 flex-1 truncate font-medium">{r.name}</span>
                   <span className="truncate text-xs text-muted" title={r.folder ?? undefined}>
                     {where}
@@ -112,7 +112,7 @@ export function FolderPlanDialog({
             )
           }
         >
-          <FolderPlus className="size-3.5" /> Another folder…
+          <FolderPlusIcon className="size-3.5" /> Another folder…
         </Button>
         <Button className="ml-auto" onClick={onClose}>
           Not now
@@ -313,7 +313,7 @@ const ALL = '@all';
 export function CloneButton({ busy, onClone }: { busy: boolean; onClone: () => void }) {
   return (
     <Button variant="ghost" className="h-6 px-2 text-xs" disabled={busy} onClick={onClone}>
-      <Download className="size-3.5!" /> {busy ? 'Cloning…' : 'Clone'}
+      <DownloadSimpleIcon className="size-3.5!" /> {busy ? 'Cloning…' : 'Clone'}
     </Button>
   );
 }

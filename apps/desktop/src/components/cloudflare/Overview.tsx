@@ -1,4 +1,4 @@
-import { Activity, ArrowDownUp, Gauge, ShieldAlert } from 'lucide-react';
+import { ArrowsDownUpIcon, GaugeIcon, PulseIcon, ShieldWarningIcon } from '@getnothing/icons';
 import { useState } from 'react';
 
 import { api } from '@/lib/api';
@@ -107,16 +107,31 @@ function Traffic({ projectId, zoneId }: { projectId: string; zoneId: string }) {
   if (points.value) {
     body = (
       <div className="grid grid-cols-4 gap-2.5 @max-3xl:grid-cols-2">
-        <Metric icon={Activity} label="Requests" value={count(value((p) => p.requests))} detail={when ?? 'In total'}>
+        <Metric icon={PulseIcon} label="Requests" value={count(value((p) => p.requests))} detail={when ?? 'In total'}>
           <Sparkline series={[pick((p) => p.requests)]} hover={hover} onHover={setHover} />
         </Metric>
-        <Metric icon={ArrowDownUp} label="Bandwidth" value={bytes(value((p) => p.bytes))} detail={when ?? 'Served'}>
+        <Metric
+          icon={ArrowsDownUpIcon}
+          label="Bandwidth"
+          value={bytes(value((p) => p.bytes))}
+          detail={when ?? 'Served'}
+        >
           <Sparkline series={[pick((p) => p.bytes)]} hover={hover} onHover={setHover} />
         </Metric>
-        <Metric icon={Gauge} label="Cached" value={`${Math.round(shareNow * 100)} %`} detail={when ?? 'Of requests'}>
+        <Metric
+          icon={GaugeIcon}
+          label="Cached"
+          value={`${Math.round(shareNow * 100)} %`}
+          detail={when ?? 'Of requests'}
+        >
           <Sparkline series={[pick(cachedShare)]} max={1} hover={hover} onHover={setHover} />
         </Metric>
-        <Metric icon={ShieldAlert} label="Threats" value={count(value((p) => p.threats))} detail={when ?? 'Blocked'}>
+        <Metric
+          icon={ShieldWarningIcon}
+          label="Threats"
+          value={count(value((p) => p.threats))}
+          detail={when ?? 'Blocked'}
+        >
           <Sparkline series={[pick((p) => p.threats)]} hover={hover} onHover={setHover} />
         </Metric>
       </div>

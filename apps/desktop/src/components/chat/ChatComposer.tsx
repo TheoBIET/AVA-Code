@@ -1,5 +1,6 @@
+import { ArrowUpIcon, AtIcon, PaperclipIcon, SquareIcon, XIcon } from '@getnothing/icons';
 import type { Editor } from '@tiptap/react';
-import { ArrowUp, AtSign, Paperclip, Square, SquareSlash, X } from 'lucide-react';
+import { SquareSlash } from 'lucide-react';
 import { type DragEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, type SlashCommand } from '@/lib/api';
@@ -329,7 +330,7 @@ export function ChatComposer({
                 <FileIcon name={baseName(path)} className="size-3.5 shrink-0" />
                 <span className="truncate">{baseName(path)}</span>
                 <IconButton label={`Remove ${baseName(path)}`} size="sm" onClick={() => attached.remove(path)}>
-                  <X className="size-3!" />
+                  <XIcon className="size-3!" />
                 </IconButton>
               </li>
             ))}
@@ -353,7 +354,7 @@ export function ChatComposer({
             {(close) => (
               <>
                 <MenuRow
-                  icon={Paperclip}
+                  icon={PaperclipIcon}
                   label="Add photos and files…"
                   onSelect={() => {
                     close();
@@ -362,7 +363,7 @@ export function ChatComposer({
                 />
                 {projectId !== null && (
                   <MenuRow
-                    icon={AtSign}
+                    icon={AtIcon}
                     label="Mention a file"
                     shortcut="@"
                     onSelect={() => {
@@ -404,7 +405,7 @@ export function ChatComposer({
           <MicButton onFocusEditor={() => editor.current?.commands.focus()} />
           {running ? (
             <IconButton label="Stop" variant="secondary" onClick={onStop} className="size-[30px]! rounded-full">
-              <Square className="size-3! fill-current" />
+              <SquareIcon variant="fill" className="size-3!" />
             </IconButton>
           ) : (
             <IconButton
@@ -414,7 +415,7 @@ export function ChatComposer({
               onClick={onSubmit}
               className="size-[30px]! rounded-full"
             >
-              <ArrowUp />
+              <ArrowUpIcon />
             </IconButton>
           )}
         </div>

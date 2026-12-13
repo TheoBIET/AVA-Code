@@ -1,4 +1,4 @@
-import { Check, Plug, X } from 'lucide-react';
+import { CheckIcon, PlugIcon, XIcon } from '@getnothing/icons';
 import { useCallback, useEffect, useState } from 'react';
 
 import {
@@ -130,7 +130,7 @@ export function IntegrationServersBlock({ project, onChanged }: { project: Proje
             </p>
             <Button onClick={() => window.dispatchEvent(new Event(OPEN_PROJECT_INTEGRATIONS))}>Connect</Button>
             <IconButton label="Don’t suggest it again" onClick={() => void dismiss(server.id)}>
-              <X className="size-4" />
+              <XIcon className="size-4" />
             </IconButton>
           </div>
         );
@@ -171,7 +171,7 @@ export function IntegrationServersBlock({ project, onChanged }: { project: Proje
                     {server.state.kind === 'added' && (
                       <>
                         <span className="flex items-center gap-1 text-[12.5px] text-success">
-                          <Check className="size-3.5" /> Added
+                          <CheckIcon className="size-3.5" /> Added
                         </span>
                         <Button
                           variant="ghost"
@@ -188,7 +188,7 @@ export function IntegrationServersBlock({ project, onChanged }: { project: Proje
                     )}
                     {server.state.kind === 'available' && (
                       <Button disabled={busy === server.id || !project.path} onClick={() => void add(server, item)}>
-                        <Plug className="size-3.5" /> {busy === server.id ? 'Adding…' : 'Add'}
+                        <PlugIcon className="size-3.5" /> {busy === server.id ? 'Adding…' : 'Add'}
                       </Button>
                     )}
                     {server.state.kind === 'foreign' && (

@@ -1,4 +1,4 @@
-import { Coffee } from 'lucide-react';
+import { CoffeeIcon } from '@getnothing/icons';
 import { useState } from 'react';
 
 import { api, type KeepAwakeMode, type KeepAwakeStatus } from '@/lib/api';
@@ -30,7 +30,7 @@ export function KeepAwakeSegment() {
       width={320}
       button={
         <>
-          <Coffee className={`size-3.5 ${status.active ? 'text-foreground' : ''}`} />
+          <CoffeeIcon className={`size-3.5 ${status.active ? 'text-foreground' : ''}`} />
           {buttonLabel}
           {status.active && <span className="size-1.5 rounded-full bg-success" aria-label="Keeping awake now" />}
         </>

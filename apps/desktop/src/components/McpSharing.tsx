@@ -1,4 +1,4 @@
-import { Layers, TriangleAlert } from 'lucide-react';
+import { StackIcon, WarningIcon } from '@getnothing/icons';
 import { useCallback, useEffect, useState } from 'react';
 
 import { api, type McpSharing as Sharing, type Project } from '@/lib/api';
@@ -72,7 +72,7 @@ export function McpSharingBlock({ project }: { project: Project }) {
       </header>
       {unshared > 0 && sessions > 1 && (
         <p className="flex items-start gap-2 rounded-plate bg-warning/10 px-3 py-2 text-xs leading-[17px] text-foreground shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-warning)_30%,transparent)]">
-          <TriangleAlert className="mt-px size-3.5 shrink-0 text-warning" />
+          <WarningIcon className="mt-px size-3.5 shrink-0 text-warning" />
           <span>
             With an agent in each of its {sessions} sessions, this project runs{' '}
             <span className="num font-medium">{processes}</span> MCP server processes: {unshared}{' '}
@@ -96,7 +96,7 @@ export function McpSharingBlock({ project }: { project: Project }) {
               label={server.name}
               detail={
                 <span className="flex items-center gap-1.5">
-                  {server.shared && server.running && <Layers className="size-3 shrink-0 text-success" />}
+                  {server.shared && server.running && <StackIcon className="size-3 shrink-0 text-success" />}
                   <span className={server.stateful && !server.shared ? 'text-warning' : ''}>{detail}</span>
                 </span>
               }

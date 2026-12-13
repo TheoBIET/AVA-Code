@@ -259,8 +259,8 @@ pub struct Service {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceIcon {
-    /// `tech` (a Simple Icons slug), `emoji`, `symbol` (a Lucide icon name), or `image` (a `data:image/…` URL, a
-    /// small square the UI made from the picked file).
+    /// `tech` (a Simple Icons slug), `emoji`, `symbol` (a `@getnothing/icons` name, or a Lucide one picked before), or
+    /// `image` (a `data:image/…` URL, a small square the UI made from the picked file).
     pub kind: String,
     pub value: String,
     /// `#rrggbb`; `None` keeps the logo's own colour, or the text colour for a symbol.

@@ -1,4 +1,4 @@
-import { ArrowRightLeft } from 'lucide-react';
+import { ArrowsLeftRightIcon } from '@getnothing/icons';
 import { useCallback, useEffect, useState } from 'react';
 
 import { type ClaudeMemory, type ProjectMemories, api } from '@/lib/api';
@@ -38,7 +38,7 @@ export function ClaudeMemoryImport({ projectId = null, onMoved }: { projectId?: 
               now.
             </span>
             <Button className="h-6 shrink-0 px-2 text-xs" onClick={() => setOpen(p)}>
-              <ArrowRightLeft /> Move {plural(p.files.length, 'memory', 'memories')} into the vault
+              <ArrowsLeftRightIcon /> Move {plural(p.files.length, 'memory', 'memories')} into the vault
             </Button>
           </div>
         ))}

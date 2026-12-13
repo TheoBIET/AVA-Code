@@ -1,19 +1,18 @@
 import {
-  ArrowDown,
-  ArrowUp,
-  Check,
-  ChevronRight,
-  CloudUpload,
-  Ellipsis,
-  FileText,
-  GitBranch,
-  GitBranchPlus,
-  GitMerge,
-  Minus,
-  Plus,
-  RefreshCw,
-  Undo2,
-} from 'lucide-react';
+  ArrowDownIcon,
+  ArrowUUpLeftIcon,
+  ArrowUpIcon,
+  ArrowsClockwiseIcon,
+  CaretRightIcon,
+  CheckIcon,
+  CloudArrowUpIcon,
+  DotsThreeIcon,
+  FileTextIcon,
+  GitBranchIcon,
+  GitMergeIcon,
+  MinusIcon,
+  PlusIcon,
+} from '@getnothing/icons';
 import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useState } from 'react';
 
 import { type Project, type Scm, type ScmAction, type ScmBranch, type ScmChange, api, errorMessage } from '@/lib/api';
@@ -242,25 +241,25 @@ export function SourceControl({
 
   function moreMenu(event: ReactMouseEvent) {
     openMenu(event, [
-      { label: 'Fetch', icon: RefreshCw, onSelect: () => void sync('fetch') },
-      { label: 'Pull', icon: ArrowDown, onSelect: () => void sync('pull'), disabled: !scm?.upstream },
-      { label: 'Push', icon: ArrowUp, onSelect: () => void sync('push') },
+      { label: 'Fetch', icon: ArrowsClockwiseIcon, onSelect: () => void sync('fetch') },
+      { label: 'Pull', icon: ArrowDownIcon, onSelect: () => void sync('pull'), disabled: !scm?.upstream },
+      { label: 'Push', icon: ArrowUpIcon, onSelect: () => void sync('push') },
       'separator',
       {
         label: 'Stage all changes',
-        icon: Plus,
+        icon: PlusIcon,
         disabled: !scm?.changes.length,
         onSelect: () => void stage((scm?.changes ?? []).map((c) => c.path)),
       },
       {
         label: 'Unstage all changes',
-        icon: Minus,
+        icon: MinusIcon,
         disabled: !scm?.staged.length,
         onSelect: () => void unstage((scm?.staged ?? []).map((c) => c.path)),
       },
       {
         label: 'Discard all changes',
-        icon: Undo2,
+        icon: ArrowUUpLeftIcon,
         danger: true,
         disabled: !scm?.changes.length,
         onSelect: () => void discard(scm?.changes ?? []),
@@ -275,17 +274,17 @@ export function SourceControl({
   let syncIcon = (
     <>
       <span className="flex items-center">
-        <ArrowDown className="size-3.5" />
+        <ArrowDownIcon className="size-3.5" />
         {scm.behind}
       </span>
       <span className="flex items-center">
-        <ArrowUp className="size-3.5" />
+        <ArrowUpIcon className="size-3.5" />
         {scm.ahead}
       </span>
     </>
   );
-  if (!scm.upstream) syncIcon = <CloudUpload className="size-4" />;
-  if (syncing) syncIcon = <RefreshCw className="size-3.5 animate-spin" />;
+  if (!scm.upstream) syncIcon = <CloudArrowUpIcon className="size-4" />;
+  if (syncing) syncIcon = <ArrowsClockwiseIcon className="size-3.5 animate-spin" />;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -297,7 +296,7 @@ export function SourceControl({
           onClick={() => setBranching((b) => !b)}
           className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left text-[13px] hover:bg-hover"
         >
-          <GitBranch className="size-4 shrink-0 text-muted" />
+          <GitBranchIcon className="size-4 shrink-0 text-muted" />
           <span className="truncate font-medium">{scm.branch ?? 'Detached HEAD'}</span>
         </button>
         {scm.branch && (
@@ -313,7 +312,7 @@ export function SourceControl({
           </button>
         )}
         <IconButton label="More actions" size="sm" onClick={moreMenu}>
-          <Ellipsis className="size-4" />
+          <DotsThreeIcon className="size-4" />
         </IconButton>
         {branching && (
           <BranchPicker
@@ -360,7 +359,7 @@ export function SourceControl({
                     size="sm"
                     onClick={() => void markResolved(scm.conflicts.map((c) => c.path))}
                   >
-                    <Check className="size-3.5" />
+                    <CheckIcon className="size-3.5" />
                   </IconButton>
                 ) : null
               }
@@ -373,17 +372,17 @@ export function SourceControl({
                   actions={
                     <>
                       <IconButton label="Open the file" size="sm" onClick={() => onOpenFile(change.path)}>
-                        <FileText className="size-3.5" />
+                        <FileTextIcon className="size-3.5" />
                       </IconButton>
                       <IconButton label="Open in the merge editor" size="sm" onClick={() => onOpenMerge(change.path)}>
-                        <GitMerge className="size-3.5" />
+                        <GitMergeIcon className="size-3.5" />
                       </IconButton>
                       <IconButton
                         label="Mark resolved (stage)"
                         size="sm"
                         onClick={() => void markResolved([change.path])}
                       >
-                        <Check className="size-3.5" />
+                        <CheckIcon className="size-3.5" />
                       </IconButton>
                     </>
                   }
@@ -399,7 +398,7 @@ export function SourceControl({
               onFold={() => fold('staged')}
               actions={
                 <IconButton label="Unstage all" size="sm" onClick={() => void unstage(scm.staged.map((c) => c.path))}>
-                  <Minus className="size-3.5" />
+                  <MinusIcon className="size-3.5" />
                 </IconButton>
               }
               row={(change) => (
@@ -412,11 +411,11 @@ export function SourceControl({
                     <>
                       {change.letter !== 'D' && (
                         <IconButton label="Open the file" size="sm" onClick={() => onOpenFile(change.path)}>
-                          <FileText className="size-3.5" />
+                          <FileTextIcon className="size-3.5" />
                         </IconButton>
                       )}
                       <IconButton label="Unstage" size="sm" onClick={() => void unstage([change.path])}>
-                        <Minus className="size-3.5" />
+                        <MinusIcon className="size-3.5" />
                       </IconButton>
                     </>
                   }
@@ -433,14 +432,14 @@ export function SourceControl({
               actions={
                 <>
                   <IconButton label="Discard all changes" size="sm" onClick={() => void discard(scm.changes)}>
-                    <Undo2 className="size-3.5" />
+                    <ArrowUUpLeftIcon className="size-3.5" />
                   </IconButton>
                   <IconButton
                     label="Stage all changes"
                     size="sm"
                     onClick={() => void stage(scm.changes.map((c) => c.path))}
                   >
-                    <Plus className="size-3.5" />
+                    <PlusIcon className="size-3.5" />
                   </IconButton>
                 </>
               }
@@ -454,14 +453,14 @@ export function SourceControl({
                     <>
                       {change.letter !== 'D' && (
                         <IconButton label="Open the file" size="sm" onClick={() => onOpenFile(change.path)}>
-                          <FileText className="size-3.5" />
+                          <FileTextIcon className="size-3.5" />
                         </IconButton>
                       )}
                       <IconButton label="Discard the changes" size="sm" onClick={() => void discard([change])}>
-                        <Undo2 className="size-3.5" />
+                        <ArrowUUpLeftIcon className="size-3.5" />
                       </IconButton>
                       <IconButton label="Stage" size="sm" onClick={() => void stage([change.path])}>
-                        <Plus className="size-3.5" />
+                        <PlusIcon className="size-3.5" />
                       </IconButton>
                     </>
                   }
@@ -511,7 +510,7 @@ function Group({
           onClick={onFold}
           className="flex min-w-0 flex-1 items-center gap-1 text-left text-xs font-medium text-muted"
         >
-          <ChevronRight
+          <CaretRightIcon
             className={`size-3.5 shrink-0 transition-transform duration-100 ${folded ? '' : 'rotate-90'}`}
           />
           <span className="truncate">{title}</span>
@@ -584,7 +583,10 @@ function BranchPicker({
   return (
     <>
       <div aria-hidden className="fixed inset-0 z-20" onClick={onClose} />
-      <div className="absolute top-full right-2 left-2 z-30 mt-0.5 animate-pop rounded-md border border-border-strong bg-panel shadow-[0_8px_24px_rgb(0_0_0/0.25)]">
+      <div
+        data-covers-browser
+        className="absolute top-full right-2 left-2 z-30 mt-0.5 animate-pop rounded-md border border-border-strong bg-panel shadow-[0_8px_24px_rgb(0_0_0/0.25)]"
+      >
         <input
           autoFocus
           aria-label="Branch"
@@ -605,7 +607,7 @@ function BranchPicker({
                 onClick={() => onPick(name, true)}
                 className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[13px] hover:bg-hover"
               >
-                <GitBranchPlus className="size-4 shrink-0 text-accent" />
+                <GitBranchIcon className="size-4 shrink-0 text-accent" />
                 <span className="truncate">
                   Create <span className="font-medium">{name}</span> from here
                 </span>
@@ -629,9 +631,9 @@ function BranchPicker({
                 className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[13px] hover:bg-hover disabled:cursor-default"
               >
                 {branch.current ? (
-                  <Check className="size-4 shrink-0 text-accent" />
+                  <CheckIcon className="size-4 shrink-0 text-accent" />
                 ) : (
-                  <GitBranch className={`size-4 shrink-0 ${branch.remote ? 'text-faint' : 'text-muted'}`} />
+                  <GitBranchIcon className={`size-4 shrink-0 ${branch.remote ? 'text-faint' : 'text-muted'}`} />
                 )}
                 <span className={`truncate ${branch.remote ? 'text-muted' : ''}`}>{branch.name}</span>
               </button>

@@ -1,4 +1,4 @@
-import { ChevronDown, Crosshair, Search, X } from 'lucide-react';
+import { CaretDownIcon, CrosshairIcon, MagnifyingGlassIcon, XIcon } from '@getnothing/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { VaultGraph as Graph } from '@/lib/api';
@@ -613,11 +613,11 @@ export function VaultGraph({
             }}
             className="grid size-6 shrink-0 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
           >
-            <Crosshair className="size-3.5" />
+            <CrosshairIcon className="size-3.5" />
           </button>
         </div>
         <label className="flex h-7 items-center gap-1.5 rounded-md border border-border bg-window px-2 text-muted focus-within:border-accent">
-          <Search className="size-3.5 shrink-0" />
+          <MagnifyingGlassIcon className="size-3.5 shrink-0" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -627,7 +627,7 @@ export function VaultGraph({
           />
           {query && (
             <button type="button" aria-label="Clear the search" onClick={() => setQuery('')}>
-              <X className="size-3.5 hover:text-foreground" />
+              <XIcon className="size-3.5 hover:text-foreground" />
             </button>
           )}
         </label>
@@ -649,7 +649,7 @@ export function VaultGraph({
             className={`flex h-6 min-w-0 flex-1 items-center gap-1 rounded-md border border-border px-2 hover:bg-hover ${tag ? 'text-accent' : ''}`}
           >
             <span className="min-w-0 flex-1 truncate text-left">{tag ? `#${tag}` : 'Every tag'}</span>
-            <ChevronDown className="size-3 shrink-0" />
+            <CaretDownIcon className="size-3 shrink-0" />
           </button>
           {local ? (
             <span className="flex items-center gap-0.5" role="group" aria-label="Depth">

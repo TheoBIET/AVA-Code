@@ -1,4 +1,4 @@
-import { CloudOff, Eye, KeyRound, LoaderCircle, TriangleAlert, Users, X } from 'lucide-react';
+import { CircleNotchIcon, CloudSlashIcon, EyeIcon, KeyIcon, UsersIcon, WarningIcon, XIcon } from '@getnothing/icons';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 
 import {
@@ -31,7 +31,7 @@ export function SharedBanner({ project, onJoin }: { project: Project; onJoin: (l
     // The server wants a sign-in (no session yet, or it ended): the board waits, read-only.
     if (shared?.signIn)
       return (
-        <Line icon={<KeyRound className="size-4 shrink-0 text-muted" />}>
+        <Line icon={<KeyIcon className="size-4 shrink-0 text-muted" />}>
           <span className="min-w-0 truncate">
             Sign in to {serverHost(shared.signIn)} to sync this board. It is read-only until then.
           </span>
@@ -43,7 +43,7 @@ export function SharedBanner({ project, onJoin }: { project: Project; onJoin: (l
     if (connecting(shared)) {
       if (!settled) return null;
       return (
-        <Line icon={<LoaderCircle className="size-4 shrink-0 animate-spin text-muted" />}>
+        <Line icon={<CircleNotchIcon className="size-4 shrink-0 animate-spin text-muted" />}>
           <span className="text-muted">Connecting to the team’s sync server…</span>
         </Line>
       );
@@ -53,13 +53,13 @@ export function SharedBanner({ project, onJoin }: { project: Project; onJoin: (l
     if (notice) return <Notice projectId={project.id} text={notice} refused={shared?.refused ?? []} />;
     if (shared?.online && shared.role === 'viewer')
       return (
-        <Line icon={<Eye className="size-4 shrink-0 text-muted" />}>
+        <Line icon={<EyeIcon className="size-4 shrink-0 text-muted" />}>
           <span>You can read this board; an owner can let you edit.</span>
         </Line>
       );
     if (!shared || shared.online) return null;
     return (
-      <Line icon={<CloudOff className="size-4 shrink-0 text-muted" />}>
+      <Line icon={<CloudSlashIcon className="size-4 shrink-0 text-muted" />}>
         <span>Offline: the shared board is read-only until it reconnects.</span>
         {shared.error && <span className="truncate text-muted">{shared.error}</span>}
       </Line>
@@ -68,7 +68,7 @@ export function SharedBanner({ project, onJoin }: { project: Project; onJoin: (l
   if (!match) return null;
   return (
     <div className="flex items-center gap-2 border-b border-border bg-panel px-4 py-2 text-[13px]">
-      <Users className="size-4 shrink-0 text-muted" />
+      <UsersIcon className="size-4 shrink-0 text-muted" />
       <span>
         Your team shares <span className="font-medium">{match.name}</span>, a board of this repository.
         {match.access === 'requested' && <span className="text-muted"> You asked to join; an owner decides.</span>}
@@ -80,7 +80,7 @@ export function SharedBanner({ project, onJoin }: { project: Project; onJoin: (l
           </Button>
         )}
         <IconButton label="Dismiss" onClick={() => dismiss(project.id, match.id)}>
-          <X className="size-4" />
+          <XIcon className="size-4" />
         </IconButton>
       </div>
     </div>
@@ -117,7 +117,7 @@ function Notice({ projectId, text, refused }: { projectId: string; text: string;
   return (
     <div role="status" className="border-b border-border bg-panel px-4 py-2 text-[13px]">
       <div className="flex items-center gap-2">
-        <TriangleAlert className="size-4 shrink-0 text-muted" />
+        <WarningIcon className="size-4 shrink-0 text-muted" />
         <span className="min-w-0 truncate">{text}</span>
         {refused.length > 0 && (
           <Button variant="ghost" className="ml-auto shrink-0" aria-expanded={open} onClick={() => setOpen((o) => !o)}>

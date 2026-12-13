@@ -1,5 +1,5 @@
+import { FolderIcon, FolderMinusIcon, FolderOpenIcon } from '@getnothing/icons';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
-import { FolderGit2, FolderInput, FolderX } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { type Activity, useActivity, useLimitHits } from '@/lib/activity';
@@ -327,7 +327,7 @@ export function WorkspaceRail({
               onClick={onImport}
               className="group mx-0.5 mt-1.5 flex press items-center gap-2 rounded-control px-2 py-1.5 text-left text-[11px] text-faint hover:bg-hover hover:text-muted"
             >
-              <FolderInput className="size-3.5 shrink-0" />
+              <FolderOpenIcon className="size-3.5 shrink-0" />
               <span className="min-w-0 flex-1 truncate">
                 {outside === 1 ? 'A worktree' : `${outside} worktrees`} outside AVA
               </span>
@@ -341,7 +341,7 @@ export function WorkspaceRail({
               title="Worktrees outside ~/ava/sessions: agents made them next to the repository"
               className="group mx-0.5 mt-1.5 flex press items-center gap-2 rounded-control px-2 py-1.5 text-left text-[11px] text-faint hover:bg-hover hover:text-muted"
             >
-              <FolderInput className="size-3.5 shrink-0" />
+              <FolderOpenIcon className="size-3.5 shrink-0" />
               <span className="min-w-0 flex-1 truncate">
                 Move {misplaced === 1 ? 'a worktree' : `${misplaced} worktrees`} into ~/ava
               </span>
@@ -354,7 +354,7 @@ export function WorkspaceRail({
               onClick={onForgetMissing}
               className="group mx-0.5 mt-1.5 flex press items-center gap-2 rounded-control px-2 py-1.5 text-left text-[11px] text-faint hover:bg-hover hover:text-muted"
             >
-              <FolderX className="size-3.5 shrink-0" />
+              <FolderMinusIcon className="size-3.5 shrink-0" />
               <span className="min-w-0 flex-1 truncate">
                 {missing === 1 ? 'A session’s folder is gone' : `${missing} sessions’ folders are gone`}
               </span>
@@ -579,7 +579,7 @@ function Item({
           className="grid shrink-0 place-items-center rounded-[30%] bg-hover text-muted"
           style={{ width: size, height: size }}
         >
-          <FolderGit2 className={size < 26 ? 'size-3.5' : 'size-4'} />
+          <FolderIcon className={size < 26 ? 'size-3.5' : 'size-4'} />
         </span>
       ) : (
         <AgentMark

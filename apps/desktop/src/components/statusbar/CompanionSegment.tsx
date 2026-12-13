@@ -1,4 +1,4 @@
-import { Settings2 } from 'lucide-react';
+import { SlidersHorizontalIcon } from '@getnothing/icons';
 
 import { setSetting } from '@/lib/appearance';
 import {
@@ -64,7 +64,7 @@ export function CompanionSegment() {
             }}
             className="flex items-center gap-2 border-t border-border px-3 py-2.5 text-left text-muted hover:bg-hover hover:text-foreground"
           >
-            <Settings2 className="size-3.5" />
+            <SlidersHorizontalIcon className="size-3.5" />
             Companion settings
           </button>
         </>

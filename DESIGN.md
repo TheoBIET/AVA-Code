@@ -101,9 +101,9 @@ events. Its words go in the tooltip; under reduced motion the spinner stands sti
 ## Brand marks
 
 Brands are shown by their own logos, never a stand-in pictogram: the agents' marks (`ProviderIcon`), GitHub's
-(`GitHubMark`), and Simple Icons for the rest (`lib/brandIcons.ts` makes them Lucide icons: Docker, Discord, Railway,
-Ollama, Copilot; services and integrations read Simple Icons directly). In navigation and menus they take the text
-colour like their neighbours; in an editor tab or a list of providers they may keep the brand's colour.
+(`GitHubMark`), and Simple Icons for the rest (`lib/brandIcons.ts` draws them like `@getnothing/icons`'s: Docker,
+Discord, Railway, Ollama, Copilot; services and integrations read Simple Icons directly). In navigation and menus they
+take the text colour like their neighbours; in an editor tab or a list of providers they may keep the brand's colour.
 
 ## Type
 

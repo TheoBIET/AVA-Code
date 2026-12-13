@@ -1,5 +1,14 @@
+import {
+  ArrowSquareOutIcon,
+  ArrowsClockwiseIcon,
+  ArrowsInLineVerticalIcon,
+  BrainIcon,
+  CloudArrowUpIcon,
+  CloudIcon,
+  FolderOpenIcon,
+  XIcon,
+} from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Brain, Cloud, CloudUpload, ExternalLink, FolderOpen, ListCollapse, RefreshCw, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { type Project, type ProjectMemory, type VaultSync, api, errorMessage } from '@/lib/api';
@@ -104,7 +113,7 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
       <div className="grid flex-1 animate-enter place-items-center p-10">
         <div className="flex max-w-md flex-col items-center gap-3 text-center">
           <div className="grid size-11 place-items-center rounded-xl bg-accent/12 text-accent">
-            <Brain className="size-5" />
+            <BrainIcon className="size-5" />
           </div>
           <h1 className="font-medium">A memory for every project</h1>
           <p className="text-muted">
@@ -113,7 +122,7 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
             it.
           </p>
           <Button variant="primary" onClick={() => void choose()}>
-            <FolderOpen /> Choose the vault…
+            <FolderOpenIcon /> Choose the vault…
           </Button>
         </div>
       </div>
@@ -154,7 +163,7 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
               {memory ? memory.relative : <Skeleton className="h-2.5 w-32" />}
             </span>
             <IconButton label="Collapse folders" size="sm" onClick={() => setCollapse((n) => n + 1)}>
-              <ListCollapse />
+              <ArrowsInLineVerticalIcon />
             </IconButton>
             {memory && (
               <IconButton
@@ -166,7 +175,7 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
                   )
                 }
               >
-                <ExternalLink />
+                <ArrowSquareOutIcon />
               </IconButton>
             )}
           </div>
@@ -186,7 +195,7 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
                 onClick={() => setFilter('')}
                 className="absolute top-1/2 right-1.5 -translate-y-1/2 text-faint hover:text-foreground"
               >
-                <X className="size-3.5" />
+                <XIcon className="size-3.5" />
               </button>
             )}
           </div>
@@ -243,7 +252,7 @@ export function VaultSyncBar({ vault }: { vault: string }) {
           onClick={() => void run(() => api.vaultSync(vault), 'Couldn’t sync the vault')}
           className="flex items-center gap-2 text-left text-xs text-muted hover:text-foreground disabled:opacity-60"
         >
-          {busy ? <RefreshCw className="size-3.5 animate-spin" /> : <Cloud className="size-3.5" />}
+          {busy ? <ArrowsClockwiseIcon className="size-3.5 animate-spin" /> : <CloudIcon className="size-3.5" />}
           <span className="flex-1 truncate">{busy ? 'Syncing…' : 'Sync with GitHub'}</span>
           {!busy && pending > 0 && <span className="text-warning tabular-nums">{pending}</span>}
         </button>
@@ -255,7 +264,7 @@ export function VaultSyncBar({ vault }: { vault: string }) {
           onClick={() => void run(() => api.vaultPublish(vault, 'obsidian-vault'), 'Couldn’t back up the vault')}
           className="flex items-center gap-2 text-left text-xs text-muted hover:text-foreground disabled:opacity-60"
         >
-          {busy ? <RefreshCw className="size-3.5 animate-spin" /> : <CloudUpload className="size-3.5" />}
+          {busy ? <ArrowsClockwiseIcon className="size-3.5 animate-spin" /> : <CloudArrowUpIcon className="size-3.5" />}
           <span className="truncate">{busy ? 'Backing up…' : 'Back up on GitHub (private)'}</span>
         </button>
       )}

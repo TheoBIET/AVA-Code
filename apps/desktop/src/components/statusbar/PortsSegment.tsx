@@ -1,5 +1,5 @@
+import { CaretRightIcon, PlugIcon } from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { ChevronRight, Plug } from 'lucide-react';
 import { useState } from 'react';
 
 import { api, type Port, type Project } from '@/lib/api';
@@ -23,7 +23,7 @@ export function PortsSegment({ projects }: { projects: Project[] }) {
       width={380}
       button={
         <>
-          <Plug className="size-3.5" />
+          <PlugIcon className="size-3.5" />
           {ports && <span className="tabular-nums">{yours.length}</span>}
         </>
       }
@@ -88,7 +88,7 @@ function PortsPanel({
               onClick={() => setShowExternal((s) => !s)}
               className="flex w-full items-center gap-1.5 px-3 py-2 text-[11px] font-medium text-muted hover:text-foreground"
             >
-              <ChevronRight className={`size-3 transition-transform ${showExternal ? 'rotate-90' : ''}`} />
+              <CaretRightIcon className={`size-3 transition-transform ${showExternal ? 'rotate-90' : ''}`} />
               Other ports
               <span className="ml-auto tabular-nums">{external.length}</span>
             </button>

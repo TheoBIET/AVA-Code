@@ -1,15 +1,15 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
 import {
-  ChevronRight,
-  ChevronsUpDown,
-  Download,
-  GitPullRequest,
+  CaretRightIcon,
+  CaretUpDownIcon,
+  DownloadSimpleIcon,
+  GitPullRequestIcon,
   ImageIcon,
-  Layers,
-  Plus,
-  Rocket,
-  SquareTerminal,
-} from 'lucide-react';
+  PlusIcon,
+  RocketIcon,
+  StackIcon,
+  TerminalWindowIcon,
+} from '@getnothing/icons';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Doing, doingOf, lastEventIn } from '@/lib/agentDoing';
@@ -232,7 +232,7 @@ export function ProjectOverview({
         {titleBar && project.path && (
           <TitleBarSlot>
             <IconButton label="Open in Terminal" onClick={() => void api.openInTerminal(project.id, '')}>
-              <SquareTerminal className="size-4" />
+              <TerminalWindowIcon className="size-4" />
             </IconButton>
           </TitleBarSlot>
         )}
@@ -338,7 +338,7 @@ export function ProjectOverview({
                       title={`Clone them into ${project.path ?? 'the project’s folder'}`}
                       onClick={() => void clone(missing.map((s) => s.id))}
                     >
-                      <Download className="size-3.5!" /> Clone {missing.length} missing
+                      <DownloadSimpleIcon className="size-3.5!" /> Clone {missing.length} missing
                     </Button>
                   )}
                   <Button
@@ -350,7 +350,7 @@ export function ProjectOverview({
                   </Button>
                   {!adding && (
                     <Button variant="ghost" className="h-6 px-2 text-xs" onClick={() => setAdding(true)}>
-                      <Plus className="size-3.5!" /> Add service
+                      <PlusIcon className="size-3.5!" /> Add service
                     </Button>
                   )}
                 </SectionHead>
@@ -663,7 +663,7 @@ function RepoMenu({ repos }: { repos: ReposChoice }) {
       onClick={(event) => {
         const box = event.currentTarget.getBoundingClientRect();
         openMenuAt(box.left, box.bottom + 4, [
-          { label: 'All repositories', icon: Layers, checked: repos.all, onSelect: () => repos.onPick(null) },
+          { label: 'All repositories', icon: StackIcon, checked: repos.all, onSelect: () => repos.onPick(null) },
           'separator',
           ...repos.services.map((s) => ({
             label: s.name,
@@ -675,9 +675,9 @@ function RepoMenu({ repos }: { repos: ReposChoice }) {
       }}
       className="-mx-1 flex h-6 items-center gap-1.5 rounded-chip px-1 font-medium text-foreground transition-colors duration-[120ms] hover:bg-hover"
     >
-      {repos.all ? <Layers className="size-3.5 text-muted" /> : <GitHubMark className="size-3.5" />}
+      {repos.all ? <StackIcon className="size-3.5 text-muted" /> : <GitHubMark className="size-3.5" />}
       {label}
-      <ChevronsUpDown className="size-3.5 text-faint" />
+      <CaretUpDownIcon className="size-3.5 text-faint" />
     </button>
   );
 }
@@ -768,7 +768,7 @@ function InFlight({
           onClick={onOpenBoard}
           className="flex items-center rounded-chip text-xs text-muted transition-colors duration-[120ms] hover:text-foreground"
         >
-          Open the board <ChevronRight className="size-3.5" />
+          Open the board <CaretRightIcon className="size-3.5" />
         </button>
       </SectionHead>
       {tasks.length === 0 ? (
@@ -846,7 +846,7 @@ function FlightRow({
       {total > 0 && <Chip>{`${done}/${total}`}</Chip>}
       {pr && (
         <Chip>
-          <GitPullRequest className="size-3" />#{pr}
+          <GitPullRequestIcon className="size-3" />#{pr}
         </Chip>
       )}
       {agent && (
@@ -859,7 +859,7 @@ function FlightRow({
         />
       )}
       <span className="hidden w-[150px] shrink-0 truncate text-xs @xl:block">{where}</span>
-      <ChevronRight
+      <CaretRightIcon
         aria-hidden
         className="-ml-1.5 size-3.5 shrink-0 -translate-x-1 text-faint opacity-0 transition-[opacity,transform] duration-200 ease-out-soft group-hover/flight:translate-x-0 group-hover/flight:opacity-100"
       />
@@ -910,7 +910,7 @@ function NextRelease({ project, onOpen }: { project: Project; onOpen: () => void
       className={`${PLATE} plate-lift group/release flex w-full flex-col gap-2.5 px-4 py-3.5 text-left`}
     >
       <span className="flex w-full items-center gap-2">
-        <Rocket className="size-4 shrink-0 text-muted transition-[transform,color] duration-300 ease-out-soft group-hover/release:translate-x-px group-hover/release:-translate-y-0.5 group-hover/release:text-accent-text" />
+        <RocketIcon className="size-4 shrink-0 text-muted transition-[transform,color] duration-300 ease-out-soft group-hover/release:translate-x-px group-hover/release:-translate-y-0.5 group-hover/release:text-accent-text" />
         <span className="num font-semibold">{next.version}</span>
         {next.due && <span className="text-faint">due {monthDay.format(new Date(`${next.due}T12:00:00`))}</span>}
         <Roll value={`${next.done} of ${next.tasks.length}`} className="ml-auto text-faint" />

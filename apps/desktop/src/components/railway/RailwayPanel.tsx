@@ -1,16 +1,16 @@
 import {
-  ArrowDownUp,
-  Cpu,
-  ExternalLink,
-  FileText,
-  HardDrive,
-  MemoryStick,
-  MoreHorizontal,
-  RefreshCw,
-  RotateCcw,
-  Undo2,
-  X,
-} from 'lucide-react';
+  ArrowCounterClockwiseIcon,
+  ArrowSquareOutIcon,
+  ArrowUUpLeftIcon,
+  ArrowsClockwiseIcon,
+  ArrowsDownUpIcon,
+  CpuIcon,
+  DotsThreeIcon,
+  FileTextIcon,
+  HardDriveIcon,
+  MemoryIcon,
+  XIcon,
+} from '@getnothing/icons';
 import { type MouseEvent as ReactMouseEvent, useEffect, useState } from 'react';
 
 import {
@@ -152,23 +152,27 @@ export function RailwayPanel({
 
   const menu = (event: ReactMouseEvent, deployment: RailwayDeployment, index: number) => {
     const items: MenuItem[] = [
-      { label: 'Build and deploy logs', icon: FileText, onSelect: () => onOpenDeployment(deployment.id) },
+      { label: 'Build and deploy logs', icon: FileTextIcon, onSelect: () => onOpenDeployment(deployment.id) },
       'separator',
       {
         label: ACTIONS.redeploy.label,
-        icon: RefreshCw,
+        icon: ArrowsClockwiseIcon,
         disabled: !deployment.canRedeploy,
         onSelect: () => void act(deployment, 'redeploy'),
       },
     ];
     // Restart is for what runs; roll back is for an older build that worked.
     if (deployment.status === 'SUCCESS' || deployment.status === 'CRASHED' || deployment.status === 'SLEEPING') {
-      items.push({ label: ACTIONS.restart.label, icon: RotateCcw, onSelect: () => void act(deployment, 'restart') });
+      items.push({
+        label: ACTIONS.restart.label,
+        icon: ArrowCounterClockwiseIcon,
+        onSelect: () => void act(deployment, 'restart'),
+      });
     }
     if (index > 0) {
       items.push({
         label: ACTIONS.rollback.label,
-        icon: Undo2,
+        icon: ArrowUUpLeftIcon,
         disabled: !deployment.canRollback,
         onSelect: () => void act(deployment, 'rollback'),
       });
@@ -207,7 +211,7 @@ export function RailwayPanel({
           </span>
         </div>
         <IconButton label="Close" size="sm" onClick={onClose}>
-          <X />
+          <XIcon />
         </IconButton>
       </header>
 
@@ -221,7 +225,7 @@ export function RailwayPanel({
               className="flex min-w-0 items-center gap-1.5 text-left text-[13px] text-muted hover:text-foreground"
             >
               <span className="truncate">{domain}</span>
-              <ExternalLink className="size-3 shrink-0" />
+              <ArrowSquareOutIcon className="size-3 shrink-0" />
             </button>
           ))}
           {(node.repo ?? node.image) && (
@@ -232,13 +236,13 @@ export function RailwayPanel({
 
       {metrics && (metrics.cpu.length > 1 || metrics.memory.length > 1) && (
         <section aria-label="Last 24 hours" className="grid grid-cols-3 gap-1.5 px-4 pb-4">
-          <Small icon={Cpu} label="CPU" value={`${at(metrics.cpu).toFixed(2)} vCPU`}>
+          <Small icon={CpuIcon} label="CPU" value={`${at(metrics.cpu).toFixed(2)} vCPU`}>
             <Sparkline series={[metrics.cpu]} hover={hover} onHover={setHover} height={28} />
           </Small>
-          <Small icon={MemoryStick} label="Memory" value={gbOrMb(at(metrics.memory))}>
+          <Small icon={MemoryIcon} label="Memory" value={gbOrMb(at(metrics.memory))}>
             <Sparkline series={[metrics.memory]} hover={hover} onHover={setHover} height={28} fit />
           </Small>
-          <Small icon={ArrowDownUp} label="Network out" value={gbOrMb(at(metrics.networkTx))}>
+          <Small icon={ArrowsDownUpIcon} label="Network out" value={gbOrMb(at(metrics.networkTx))}>
             <Sparkline series={[metrics.networkTx, metrics.networkRx]} hover={hover} onHover={setHover} height={28} />
           </Small>
         </section>
@@ -277,7 +281,7 @@ export function RailwayPanel({
         <Section key={v.id} title="Volume">
           <div className="flex flex-col gap-1.5 px-4">
             <span className="flex items-center gap-2 text-[13px]">
-              <HardDrive className="size-3.5 text-faint" />
+              <HardDriveIcon className="size-3.5 text-faint" />
               <span className="truncate font-mono text-xs">{v.volume?.mountPath}</span>
               <span className="ml-auto text-xs text-faint">{v.name}</span>
             </span>
@@ -316,7 +320,7 @@ function Small({
   value,
   children,
 }: {
-  icon: typeof Cpu;
+  icon: typeof CpuIcon;
   label: string;
   value: string;
   children: React.ReactNode;
@@ -390,7 +394,7 @@ function DeploymentRow({
         className="absolute top-1.5 right-1.5 opacity-0 group-hover/deploy:opacity-100 focus-visible:opacity-100"
         onClick={onMenu}
       >
-        <MoreHorizontal />
+        <DotsThreeIcon />
       </IconButton>
     </li>
   );

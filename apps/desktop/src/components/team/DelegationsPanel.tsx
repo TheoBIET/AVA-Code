@@ -1,4 +1,4 @@
-import { ChevronRight, Split, TriangleAlert } from 'lucide-react';
+import { ArrowsSplitIcon, CaretRightIcon, WarningIcon } from '@getnothing/icons';
 import { type ReactNode, useState } from 'react';
 
 import { api, type Delegation, type DelegationStats, type Project } from '@/lib/api';
@@ -61,7 +61,7 @@ export function DelegationsEntry({
       }`}
     >
       <span className="grid size-7 shrink-0 place-items-center bg-hover squircle text-muted">
-        <Split className="size-4" />
+        <ArrowsSplitIcon className="size-4" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate font-medium">Delegations</span>
@@ -168,10 +168,10 @@ function Row({ delegation: d, open, onToggle }: { delegation: Delegation; open: 
           </span>
         </span>
         {d.overlaps.length > 0 && isLive(d.status) && (
-          <TriangleAlert aria-label="Overlaps another child" className="size-3.5 shrink-0 text-warning" />
+          <WarningIcon title="Overlaps another child" className="size-3.5 shrink-0 text-warning" />
         )}
         <span className={`shrink-0 text-xs font-medium ${said.tone}`}>{said.word}</span>
-        <ChevronRight className={`size-3.5 shrink-0 text-faint transition-transform ${open ? 'rotate-90' : ''}`} />
+        <CaretRightIcon className={`size-3.5 shrink-0 text-faint transition-transform ${open ? 'rotate-90' : ''}`} />
       </button>
       {open && <Detail delegation={d} />}
     </div>
@@ -221,7 +221,7 @@ function Detail({ delegation: d }: { delegation: Delegation }) {
       )}
       {d.overlaps.map((o) => (
         <p key={o.delegationId} className="flex items-start gap-1.5 text-warning">
-          <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+          <WarningIcon className="mt-0.5 size-3.5 shrink-0" />
           <span>
             Its OWNS overlaps “{o.title}”: <span className="font-mono text-xs">{o.pairs.join(', ')}</span>
           </span>

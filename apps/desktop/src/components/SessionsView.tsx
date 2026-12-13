@@ -1,5 +1,5 @@
+import { GitBranchIcon, PlugIcon } from '@getnothing/icons';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
-import { GitBranch, Plug } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 
 import {
@@ -306,7 +306,7 @@ function ImportDialog({
       <ul className="flex max-h-72 flex-col overflow-y-auto rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)] [&>*+*]:shadow-[0_-1px_0_var(--color-border)]">
         {sessions.map((s) => (
           <li key={s.path} className="flex items-center gap-3 px-3 py-2">
-            <GitBranch className="size-3.5 shrink-0 text-faint" />
+            <GitBranchIcon className="size-3.5 shrink-0 text-faint" />
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate">{s.branch ?? s.name}</span>
               <span className="truncate font-mono text-xs text-faint" title={s.path}>
@@ -427,7 +427,7 @@ function NewSessionDialog({
                     : 'border-border text-muted hover:bg-hover hover:text-foreground'
                 }`}
               >
-                <GitBranch className="size-3.5 shrink-0" />
+                <GitBranchIcon className="size-3.5 shrink-0" />
                 <span className="truncate">{r.name}</span>
               </button>
             ))}
@@ -467,7 +467,7 @@ function NewSessionDialog({
       </fieldset>
       {agent && mcp.unshared > 0 && nth > 2 && (
         <p className="flex items-start gap-2 text-xs text-warning">
-          <Plug className="mt-px size-3.5 shrink-0" />
+          <PlugIcon className="mt-px size-3.5 shrink-0" />
           <span>
             Session {nth}: its agent starts {mcp.unshared} more MCP {mcp.unshared === 1 ? 'server' : 'servers'},{' '}
             {mcp.unshared * nth + (mcp.stdio - mcp.unshared)} in all. Share them between sessions in Skills &amp; MCP.
@@ -475,7 +475,7 @@ function NewSessionDialog({
         </p>
       )}
       <p className="flex items-start gap-2 text-xs text-muted">
-        <GitBranch className="mt-px size-3.5 shrink-0" />
+        <GitBranchIcon className="mt-px size-3.5 shrink-0" />
         <span>
           Creates the branch <span className="font-mono text-foreground">{branch}</span> in{' '}
           <span className="font-mono text-foreground">

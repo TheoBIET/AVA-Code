@@ -1,5 +1,13 @@
+import {
+  CircleNotchIcon,
+  CopyIcon,
+  DatabaseIcon,
+  GitBranchIcon,
+  TargetIcon,
+  TreeStructureIcon,
+  XIcon,
+} from '@getnothing/icons';
 import { listen } from '@tauri-apps/api/event';
-import { Copy, Database, GitBranch, Loader2, Network, Target, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 import { GOAL_CHANGED, sendToAgent } from '@/lib/agentInput';
@@ -122,6 +130,7 @@ function SessionPanel({
   const name = session?.name ?? baseName(path);
   return (
     <aside
+      data-covers-browser
       aria-label={`Session ${name}`}
       className="glass fixed top-[60px] right-3 bottom-10 z-40 flex w-[380px] max-w-[calc(100vw-24px)] animate-lift flex-col rounded-glass glass-strong"
     >
@@ -131,13 +140,13 @@ function SessionPanel({
           <h2 className="truncate text-[13px] font-semibold">{name}</h2>
           {session?.branch && (
             <span className="flex min-w-0 items-center gap-1 text-xs text-muted">
-              <GitBranch className="size-3 shrink-0" />
+              <GitBranchIcon className="size-3 shrink-0" />
               <span className="truncate font-mono text-[11.5px]">{session.branch}</span>
             </span>
           )}
         </div>
         <IconButton label="Close" onClick={onClose}>
-          <X className="size-4" />
+          <XIcon className="size-4" />
         </IconButton>
       </header>
       <div className="px-3 pb-2">
@@ -254,7 +263,7 @@ function GoalSection({
     return (
       <Section
         title="Goal"
-        icon={<Target className="size-3.5" />}
+        icon={<TargetIcon className="size-3.5" />}
         aside={<span className={`font-medium ${words.tone}`}>{words.word}</span>}
       >
         <p className="text-[13px] leading-[19px] font-medium">{goal.text}</p>
@@ -305,7 +314,7 @@ function GoalSection({
     );
   }
   return (
-    <Section title="Goal" icon={<Target className="size-3.5" />}>
+    <Section title="Goal" icon={<TargetIcon className="size-3.5" />}>
       <form onSubmit={(e) => void set(e)} className="flex flex-col gap-2">
         <Input
           value={text}
@@ -360,7 +369,7 @@ function IsolationSection({ path }: { path: string }) {
   };
   return (
     <>
-      <Section title="Ports of its own" icon={<Network className="size-3.5" />}>
+      <Section title="Ports of its own" icon={<TreeStructureIcon className="size-3.5" />}>
         {error && <p className="text-xs text-danger">{error}</p>}
         {!isolation && !error && <p className="text-xs text-muted">Reading the project’s env files…</p>}
         {isolation && (
@@ -387,7 +396,7 @@ function IsolationSection({ path }: { path: string }) {
         )}
       </Section>
       {isolation && (
-        <Section title="Database" icon={<Database className="size-3.5" />}>
+        <Section title="Database" icon={<DatabaseIcon className="size-3.5" />}>
           {isolation.database ? (
             <>
               <p className="text-[13px]">
@@ -405,7 +414,7 @@ function IsolationSection({ path }: { path: string }) {
                 <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted">
                   {isolation.database.variable}={isolation.database.url}
                 </code>
-                <Copy className="size-3 shrink-0 text-faint" />
+                <CopyIcon className="size-3 shrink-0 text-faint" />
               </button>
               <p className="text-xs leading-[17px] text-muted">
                 From {isolation.database.source}. Create it once (migrations, a seed) before the app needs it.
@@ -534,7 +543,7 @@ function AsideItem({ run }: { run: Run }) {
       </p>
       {live && (
         <p className="flex items-center gap-1.5 text-xs text-muted">
-          <Loader2 className="size-3.5 animate-spin text-accent-text" />
+          <CircleNotchIcon className="size-3.5 animate-spin text-accent-text" />
           {run.status === 'queued' ? 'Waiting for its turn…' : 'Reading the session…'}
         </p>
       )}

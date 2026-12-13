@@ -1,4 +1,4 @@
-import { ArrowDown } from 'lucide-react';
+import { ArrowDownIcon } from '@getnothing/icons';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ChatRow } from '@/lib/chatRows';
@@ -164,7 +164,7 @@ export function ChatThread({
           style={{ bottom: composerHeight + 28 }}
           className="absolute left-1/2 z-10 -translate-x-1/2 rounded-full"
         >
-          <ArrowDown />
+          <ArrowDownIcon />
         </IconButton>
       )}
       <div ref={composerBox} className="absolute bottom-2 left-1/2 z-10 w-[min(712px,100%-32px)] -translate-x-1/2">

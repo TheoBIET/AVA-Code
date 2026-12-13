@@ -1,20 +1,20 @@
 import {
-  Copy,
-  Cpu,
-  FileSearch,
-  Globe,
-  MemoryStick,
-  Pause,
-  Play,
-  RotateCw,
-  ScrollText,
-  Square,
-  SquareTerminal,
-  Trash2,
-  ArrowDownUp,
-  Boxes,
-  MoreHorizontal,
-} from 'lucide-react';
+  ArrowClockwiseIcon,
+  ArrowsDownUpIcon,
+  CopyIcon,
+  CpuIcon,
+  DotsThreeIcon,
+  FileMagnifyingGlassIcon,
+  GlobeIcon,
+  MemoryIcon,
+  PackageIcon,
+  PauseIcon,
+  PlayIcon,
+  ScrollIcon,
+  SquareIcon,
+  TerminalWindowIcon,
+  TrashIcon,
+} from '@getnothing/icons';
 import { type MouseEvent, useCallback, useEffect, useState } from 'react';
 
 import { formatMemory, formatRate, type Sample, useDockerStats } from '@/lib/dockerStats';
@@ -109,10 +109,10 @@ export function useDockerActions({ load, setData }: Overview, { onTerminal, onBr
     const running = c.state === 'running';
     const paused = c.state === 'paused';
     const items: MenuItem[] = [
-      { label: 'View logs', icon: ScrollText, onSelect: () => logs(c) },
+      { label: 'View logs', icon: ScrollIcon, onSelect: () => logs(c) },
       {
         label: 'Attach shell',
-        icon: SquareTerminal,
+        icon: TerminalWindowIcon,
         disabled: !running,
         onSelect: () =>
           onTerminal(
@@ -122,25 +122,25 @@ export function useDockerActions({ load, setData }: Overview, { onTerminal, onBr
       },
       {
         label: 'Inspect',
-        icon: FileSearch,
+        icon: FileMagnifyingGlassIcon,
         onSelect: () => onTerminal(['docker', 'inspect', c.name], `inspect ${c.name}`),
       },
       ...c.ports.map((p) => ({
         label: `Open localhost:${p.host}`,
-        icon: Globe,
+        icon: GlobeIcon,
         onSelect: () => onBrowser(`http://localhost:${p.host}`),
       })),
       'separator',
       running
-        ? { label: 'Stop', icon: Square, onSelect: () => void act('container', c.id, 'stop') }
-        : { label: 'Start', icon: Play, onSelect: () => void act('container', c.id, paused ? 'unpause' : 'start') },
-      { label: 'Restart', icon: RotateCw, onSelect: () => void act('container', c.id, 'restart') },
-      ...(running ? [{ label: 'Pause', icon: Pause, onSelect: () => void act('container', c.id, 'pause') }] : []),
+        ? { label: 'Stop', icon: SquareIcon, onSelect: () => void act('container', c.id, 'stop') }
+        : { label: 'Start', icon: PlayIcon, onSelect: () => void act('container', c.id, paused ? 'unpause' : 'start') },
+      { label: 'Restart', icon: ArrowClockwiseIcon, onSelect: () => void act('container', c.id, 'restart') },
+      ...(running ? [{ label: 'Pause', icon: PauseIcon, onSelect: () => void act('container', c.id, 'pause') }] : []),
       'separator',
-      { label: 'Copy ID', icon: Copy, onSelect: () => void navigator.clipboard.writeText(c.id) },
+      { label: 'Copy ID', icon: CopyIcon, onSelect: () => void navigator.clipboard.writeText(c.id) },
       {
         label: 'Remove',
-        icon: Trash2,
+        icon: TrashIcon,
         danger: true,
         onSelect: () => void act('container', c.id, 'remove', `Remove ${c.name}?`),
       },
@@ -152,7 +152,7 @@ export function useDockerActions({ load, setData }: Overview, { onTerminal, onBr
     openMenu(event, [
       {
         label: 'Compose logs',
-        icon: ScrollText,
+        icon: ScrollIcon,
         onSelect: () =>
           onTerminal(
             ['docker', 'compose', '--project-name', project, 'logs', '--follow', '--tail', '200'],
@@ -160,13 +160,13 @@ export function useDockerActions({ load, setData }: Overview, { onTerminal, onBr
           ),
       },
       'separator',
-      { label: 'Compose start', icon: Play, onSelect: () => void act('compose', project, 'start') },
-      { label: 'Compose stop', icon: Square, onSelect: () => void act('compose', project, 'stop') },
-      { label: 'Compose restart', icon: RotateCw, onSelect: () => void act('compose', project, 'restart') },
+      { label: 'Compose start', icon: PlayIcon, onSelect: () => void act('compose', project, 'start') },
+      { label: 'Compose stop', icon: SquareIcon, onSelect: () => void act('compose', project, 'stop') },
+      { label: 'Compose restart', icon: ArrowClockwiseIcon, onSelect: () => void act('compose', project, 'restart') },
       'separator',
       {
         label: 'Compose down',
-        icon: Trash2,
+        icon: TrashIcon,
         danger: true,
         onSelect: () => void act('compose', project, 'down', `Take ${project} down? Its containers and networks go.`),
       },
@@ -267,7 +267,7 @@ export function Metric({
   detail,
   children,
 }: {
-  icon: typeof Cpu;
+  icon: typeof CpuIcon;
   label: string;
   value: string;
   detail?: string;
@@ -340,7 +340,7 @@ export function ContainerCard({
               disabled={busy}
               onClick={() => void actions.act('container', c.id, 'stop')}
             >
-              <Square />
+              <SquareIcon />
             </IconButton>
           ) : (
             <IconButton
@@ -349,11 +349,11 @@ export function ContainerCard({
               disabled={busy}
               onClick={() => void actions.act('container', c.id, c.state === 'paused' ? 'unpause' : 'start')}
             >
-              <Play />
+              <PlayIcon />
             </IconButton>
           )}
           <IconButton label="More" size="sm" onClick={(e) => actions.containerMenu(e, c)}>
-            <MoreHorizontal />
+            <DotsThreeIcon />
           </IconButton>
         </div>
       </div>
@@ -377,15 +377,15 @@ export function ContainerCard({
         <div className="flex flex-col gap-1">
           <div className="grid grid-cols-3 gap-1 text-[11px] tabular-nums">
             <span className="truncate text-muted" title="CPU">
-              <Cpu className="mr-1 inline size-3 text-faint" />
+              <CpuIcon className="mr-1 inline size-3 text-faint" />
               {at ? `${at.cpu.toFixed(1)}%` : '…'}
             </span>
             <span className="truncate text-muted" title="Memory">
-              <MemoryStick className="mr-1 inline size-3 text-faint" />
+              <MemoryIcon className="mr-1 inline size-3 text-faint" />
               {at ? formatMemory(at.memory) : '…'}
             </span>
             <span className="truncate text-muted" title="Received">
-              <ArrowDownUp className="mr-1 inline size-3 text-faint" />
+              <ArrowsDownUpIcon className="mr-1 inline size-3 text-faint" />
               {at ? formatRate(at.rx) : '…'}
             </span>
           </div>
@@ -394,11 +394,11 @@ export function ContainerCard({
       )}
       {running && !compact && (
         <div className="grid grid-cols-1 gap-1.5 @[34rem]:grid-cols-3">
-          <Metric icon={Cpu} label="CPU" value={at ? `${at.cpu.toFixed(1)}%` : '…'}>
+          <Metric icon={CpuIcon} label="CPU" value={at ? `${at.cpu.toFixed(1)}%` : '…'}>
             <Sparkline series={[samples.map((s) => s.cpu)]} hover={hover} onHover={setHover} />
           </Metric>
           <Metric
-            icon={MemoryStick}
+            icon={MemoryIcon}
             label="Memory"
             value={at ? formatMemory(at.memory) : '…'}
             detail={at ? `of ${formatMemory(at.memoryLimit)} · ${at.pids} processes` : undefined}
@@ -406,7 +406,7 @@ export function ContainerCard({
             <Sparkline series={[samples.map((s) => s.memory)]} hover={hover} onHover={setHover} />
           </Metric>
           <Metric
-            icon={ArrowDownUp}
+            icon={ArrowsDownUpIcon}
             label="Network"
             value={at ? `↓ ${formatRate(at.rx)}` : '…'}
             detail={at ? `↑ ${formatRate(at.tx)} sent (dashed)` : undefined}
@@ -427,10 +427,10 @@ export function DockerSummary({ containers, stats }: { containers: DockerContain
   const memory = latest.reduce((sum, s) => sum + s.memory, 0);
   const rx = latest.reduce((sum, s) => sum + s.rx, 0);
   const tiles = [
-    { icon: Boxes, label: 'Running', value: `${running.length}`, detail: `of ${containers.length}` },
-    { icon: Cpu, label: 'CPU', value: latest.length ? `${cpu.toFixed(1)}%` : '–', detail: 'of one core' },
-    { icon: MemoryStick, label: 'Memory', value: latest.length ? formatMemory(memory) : '–', detail: 'in use' },
-    { icon: ArrowDownUp, label: 'Network', value: latest.length ? formatRate(rx) : '–', detail: 'received' },
+    { icon: PackageIcon, label: 'Running', value: `${running.length}`, detail: `of ${containers.length}` },
+    { icon: CpuIcon, label: 'CPU', value: latest.length ? `${cpu.toFixed(1)}%` : '–', detail: 'of one core' },
+    { icon: MemoryIcon, label: 'Memory', value: latest.length ? formatMemory(memory) : '–', detail: 'in use' },
+    { icon: ArrowsDownUpIcon, label: 'Network', value: latest.length ? formatRate(rx) : '–', detail: 'received' },
   ];
   return (
     <div className="grid grid-cols-2 gap-1.5 @[40rem]:grid-cols-4">

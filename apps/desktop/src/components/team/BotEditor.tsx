@@ -1,4 +1,12 @@
-import { Check, ChevronRight, ImageUp, Loader2, Palette, Shuffle, X } from 'lucide-react';
+import {
+  CaretRightIcon,
+  CheckIcon,
+  CircleNotchIcon,
+  ImageSquareIcon,
+  PaletteIcon,
+  ShuffleIcon,
+  XIcon,
+} from '@getnothing/icons';
 import { type ChangeEvent, type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -187,14 +195,14 @@ export function BotEditor({
         <header className="flex h-10 shrink-0 items-center gap-2 pr-0.5 pl-3">
           <p className="flex min-w-0 flex-1 items-center gap-1 text-[13px] text-muted">
             <span className="shrink-0">Bots</span>
-            <ChevronRight className="size-3.5 shrink-0 text-faint" />
+            <CaretRightIcon className="size-3.5 shrink-0 text-faint" />
             <span id="bot-editor-title" className="truncate font-medium text-foreground">
               {draft.id ? draft.name || 'Bot' : 'New bot'}
             </span>
             <span className="truncate text-faint">· {scope}</span>
           </p>
           <IconButton label="Close" onClick={onClose}>
-            <X className="size-4" />
+            <XIcon className="size-4" />
           </IconButton>
         </header>
 
@@ -272,10 +280,10 @@ export function BotEditor({
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       <Button onClick={() => setBuilding(true)}>
-                        <Palette /> Customize…
+                        <PaletteIcon /> Customize…
                       </Button>
                       <Button onClick={() => set({ ava: lookOf(randomAva(KIT)) })}>
-                        <Shuffle /> Another
+                        <ShuffleIcon /> Another
                       </Button>
                     </div>
                   </div>
@@ -284,7 +292,7 @@ export function BotEditor({
                   <div className="flex flex-col items-start gap-2">
                     <div className="flex flex-wrap gap-1.5">
                       <Button onClick={() => upload.current?.click()} disabled={drawing !== null}>
-                        <ImageUp /> {image ? 'Another image…' : 'Choose an image…'}
+                        <ImageSquareIcon /> {image ? 'Another image…' : 'Choose an image…'}
                       </Button>
                       {codex && (
                         <Button
@@ -296,7 +304,11 @@ export function BotEditor({
                               : 'Give the bot a name first'
                           }
                         >
-                          {drawing === null ? <ProviderIcon kind="codex" /> : <Loader2 className="animate-spin" />}
+                          {drawing === null ? (
+                            <ProviderIcon kind="codex" />
+                          ) : (
+                            <CircleNotchIcon className="animate-spin" />
+                          )}
                           Generate with Codex
                         </Button>
                       )}
@@ -329,7 +341,7 @@ export function BotEditor({
                     >
                       {/* The colour of its tile, so the swatch and the tile match. */}
                       <span className="size-5 squircle" style={{ background: faceColor(c.id) }} />
-                      {draft.color === c.id && <Check className="absolute size-3 text-on-accent" strokeWidth={3} />}
+                      {draft.color === c.id && <CheckIcon className="absolute size-3 text-on-accent" variant="bold" />}
                     </button>
                   ))}
                 </div>
@@ -344,7 +356,9 @@ export function BotEditor({
                 onClick={() => setAdvanced((a) => !a)}
                 className="flex items-center gap-1 self-start text-xs font-medium text-muted transition-colors duration-100 hover:text-foreground"
               >
-                <ChevronRight className={`size-3.5 transition-transform duration-100 ${advanced ? 'rotate-90' : ''}`} />
+                <CaretRightIcon
+                  className={`size-3.5 transition-transform duration-100 ${advanced ? 'rotate-90' : ''}`}
+                />
                 Advanced
               </button>
               {advanced && (

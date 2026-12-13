@@ -1,4 +1,4 @@
-import { CornerDownRight, LayoutGrid, List, Plus } from 'lucide-react';
+import { ArrowElbowDownRightIcon, ListBulletsIcon, PlusIcon, SquaresFourIcon } from '@getnothing/icons';
 import { type ReactNode, createContext, useContext, useState } from 'react';
 
 import { type MenuItem, useOverlay } from './Overlay';
@@ -78,8 +78,8 @@ export function SessionGrid({
           <div role="group" aria-label={`Show the ${title.toLowerCase()} as`} className="flex items-center">
             {(
               [
-                ['grid', LayoutGrid, 'A grid'],
-                ['list', List, 'A list'],
+                ['grid', SquaresFourIcon, 'A grid'],
+                ['list', ListBulletsIcon, 'A list'],
               ] as const
             ).map(([id, Icon, name]) => (
               <IconButton
@@ -95,7 +95,7 @@ export function SessionGrid({
             ))}
           </div>
           <IconButton label={newLabel} size="sm" onClick={onNew}>
-            <Plus className="size-3.5!" />
+            <PlusIcon className="size-3.5!" />
           </IconButton>
         </header>
       )}
@@ -122,7 +122,7 @@ export function SessionGrid({
             className="flex press flex-col items-center gap-1 rounded-[10px] px-0.5 pt-2 pb-1.5 text-[11px] leading-[15px] text-faint hover:bg-hover hover:text-foreground"
           >
             <span className="grid size-mark-sm place-items-center squircle shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
-              <Plus className="size-3.5" />
+              <PlusIcon className="size-3.5" />
             </span>
             <span className="min-h-[30px]">New</span>
           </button>
@@ -217,7 +217,7 @@ export function SessionTile({
       {!compact && (
         <span title={title} className="line-clamp-2 min-h-[30px] max-w-full text-center break-words">
           {depth > 0 && (
-            <CornerDownRight aria-label="Delegated" className="mr-0.5 inline size-3 align-[-2px] text-faint" />
+            <ArrowElbowDownRightIcon title="Delegated" className="mr-0.5 inline size-3 align-[-2px] text-faint" />
           )}
           {tag}
           {name}

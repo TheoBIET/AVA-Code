@@ -1,15 +1,14 @@
 import {
-  Folder,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Plus,
-  Search,
-  Settings,
-  SlidersHorizontal,
-  Sparkles,
-  UserRound,
-  Users,
-} from 'lucide-react';
+  FolderIcon,
+  GearIcon,
+  MagnifyingGlassIcon,
+  PlusIcon,
+  SidebarSimpleIcon,
+  SlidersHorizontalIcon,
+  SparkleIcon,
+  UserIcon,
+  UsersIcon,
+} from '@getnothing/icons';
 import {
   type CSSProperties,
   type DragEvent,
@@ -34,6 +33,7 @@ import type { Agents } from '@/lib/useAgents';
 import { layoutOf, nudgeSlot } from '@/lib/viewLayout';
 
 import { ActivityBadge } from './ActivityBadge';
+import { useTooltip } from './Floating';
 import { unconnected, useIntegrationServers } from './IntegrationServers';
 import { Logo } from './Logo';
 import { type MenuItem, useOverlay } from './Overlay';
@@ -83,54 +83,23 @@ type Props = {
   folded: boolean;
 };
 
-type Tip = { label: string; x: number; y: number; side: 'below' | 'right'; edge?: boolean };
-
 /**
  * Tooltips for the sidebar's icons, drawn on the page itself (the glass is a containing block for anything fixed
- * inside it): below in the full sidebar, to the right in the rail.
+ * inside it): below in the full sidebar, to the right in the rail; flipped and slid to stay inside the window (the
+ * account and the limits sit at the very bottom).
  */
-function useTips(side: Tip['side']) {
-  const [tip, setTip] = useState<Tip | null>(null);
+function useTips(side: 'below' | 'right') {
+  const { tipProps, hide, node } = useTooltip({
+    side: side === 'right' ? 'right' : 'bottom',
+    className: 'px-2.5 py-1.5 font-medium',
+  });
   // Folding or unfolding moves every icon: a tooltip left from before would point at nothing.
   const [lastSide, setLastSide] = useState(side);
   if (side !== lastSide) {
     setLastSide(side);
-    setTip(null);
+    hide();
   }
-  const tipProps = (label: string) => {
-    const show = (el: HTMLElement) => {
-      const box = el.getBoundingClientRect();
-      // Below an icon near the window's edge, the tip starts at the icon instead of centring on it, so it stays in.
-      const edge = side === 'below' && box.left < 72;
-      setTip(
-        side === 'right'
-          ? { label, x: box.right + 10, y: box.top + box.height / 2, side }
-          : { label, x: edge ? box.left : box.left + box.width / 2, y: box.bottom + 8, side, edge },
-      );
-    };
-    return {
-      onMouseEnter: (e: React.MouseEvent<HTMLElement>) => show(e.currentTarget),
-      onMouseLeave: () => setTip(null),
-      onFocus: (e: React.FocusEvent<HTMLElement>) => show(e.currentTarget),
-      onBlur: () => setTip(null),
-    };
-  };
-  const centred = tip?.edge ? '' : '-translate-x-1/2';
-  const node =
-    tip &&
-    createPortal(
-      <div
-        role="tooltip"
-        style={{ left: tip.x, top: tip.y }}
-        className={`glass pointer-events-none fixed z-50 animate-fade rounded-control px-2.5 py-1.5 font-medium whitespace-nowrap glass-strong ${
-          tip.side === 'right' ? '-translate-y-1/2' : centred
-        }`}
-      >
-        {tip.label}
-      </div>,
-      document.body,
-    );
-  return { tipProps, setTip, node };
+  return { tipProps, setTip: (_tip: null) => hide(), node };
 }
 
 /**
@@ -194,7 +163,7 @@ export function Sidebar(props: Props) {
   const avatar = props.account?.avatarUrl ? (
     <img src={props.account.avatarUrl} alt="" className="size-full object-cover" draggable={false} />
   ) : (
-    <UserRound className="size-4" />
+    <UserIcon className="size-4" />
   );
   const toggleLabel = `${folded ? 'Unfold' : 'Fold'} the sidebar (${commandShortcut('toggleProjects') ?? ''})`;
   // A session starts from the sessions' + in a project; the button is Home's, for a new project.
@@ -227,7 +196,7 @@ export function Sidebar(props: Props) {
                 {...tipProps(newSession)}
               >
                 <span className="grid size-mark-md place-items-center bg-accent squircle text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] group-hover:bg-accent-hover">
-                  <Plus className="size-4" />
+                  <PlusIcon className="size-4" />
                 </span>
               </button>
             )}
@@ -239,7 +208,7 @@ export function Sidebar(props: Props) {
               {...tipProps(`Search or jump to (${commandShortcut('palette') ?? ''})`)}
             >
               <span className="grid size-mark-md place-items-center bg-well squircle shadow-[inset_0_0_0_1px_var(--color-border-strong)] group-hover:bg-hover">
-                <Search className="size-3.5" />
+                <MagnifyingGlassIcon className="size-3.5" />
               </span>
             </button>
           </div>
@@ -252,10 +221,10 @@ export function Sidebar(props: Props) {
         <div className="flex shrink-0 flex-col items-center gap-1.5 pt-2">
           <QuotaRings agents={props.agents} projects={props.projects} onOpenAgents={props.onOpenAgents} folded />
           <SideButton rail label={toggleLabel} onClick={props.onToggle} tip={tipProps}>
-            <PanelLeftOpen className="size-5" />
+            <SidebarSimpleIcon className="size-5" />
           </SideButton>
           <SideButton rail label="Settings" current={settingsOpen} onClick={props.onOpenSettings} tip={tipProps}>
-            <Settings className="size-5" />
+            <GearIcon className="size-5" />
           </SideButton>
           <button
             type="button"
@@ -293,7 +262,8 @@ export function Sidebar(props: Props) {
         />
         <div data-tauri-drag-region className="h-full flex-1" />
         <SideButton label={toggleLabel} onClick={props.onToggle} tip={tipProps}>
-          <PanelLeftClose className="size-4" />
+          {/* The sidebar is open: its panel drawn filled in, as the explorer's toggle (the folded rail's is empty). */}
+          <SidebarSimpleIcon variant="duotone" className="size-4" />
         </SideButton>
       </div>
 
@@ -305,7 +275,7 @@ export function Sidebar(props: Props) {
           onClick={props.onNewSession}
           className="mx-0.5 mb-2 flex h-target-sm shrink-0 press items-center gap-1.5 rounded-control bg-accent px-3 font-medium text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_color-mix(in_oklab,var(--color-accent)_45%,transparent)] hover:bg-accent-hover"
         >
-          <Sparkles className="size-3.5" />
+          <SparkleIcon className="size-3.5" />
           {newSession}
         </button>
       )}
@@ -314,7 +284,7 @@ export function Sidebar(props: Props) {
         onClick={props.onSearch}
         className="mx-0.5 mb-2 flex h-target-sm shrink-0 press items-center gap-2 rounded-control bg-well px-2 text-faint shadow-[inset_0_0_0_1px_var(--color-border)] hover:text-muted"
       >
-        <Search className="size-3.5" />
+        <MagnifyingGlassIcon className="size-3.5" />
         <span className="flex-1 text-left">Search or jump to…</span>
         <kbd className="font-sans text-[11px] tracking-wide">{commandShortcut('palette')}</kbd>
       </button>
@@ -347,7 +317,7 @@ export function Sidebar(props: Props) {
           </span>
         </button>
         <SideButton label="Settings" current={settingsOpen} onClick={props.onOpenSettings} tip={tipProps}>
-          <Settings className="size-4" />
+          <GearIcon className="size-4" />
         </SideButton>
       </div>
       {tipNode}
@@ -443,7 +413,7 @@ const SWITCHER_IDLE = 4000;
  * switches and folds it back, as do a click elsewhere, Escape, or a few seconds untouched. Enter or Space opens, the
  * arrows move, Enter picks. A dot on its top left says another project needs you, so folding hides nothing.
  */
-function RailSwitcher(props: Props & { tip: (label: string) => object; onTip: (tip: Tip | null) => void }) {
+function RailSwitcher(props: Props & { tip: (label: string) => object; onTip: (tip: null) => void }) {
   const { projects, selectedId, home, settingsOpen, profileOpen, loadingIcons, projectMenu, tip, onTip } = props;
   const { openMenu, menuKey } = useOverlay();
   const activity = useActivity();
@@ -623,7 +593,7 @@ function SharedBadge() {
       aria-hidden
       className="pointer-events-none absolute -top-1 -right-1 grid size-4 place-items-center rounded-full bg-glass-ring shadow-[0_0_0_1.5px_var(--color-surface)]"
     >
-      <Users className="size-2.5 text-foreground" />
+      <UsersIcon className="size-2.5 text-foreground" />
     </span>
   );
 }
@@ -742,7 +712,7 @@ export function SidebarNav({
           onClick={customize}
           className="flex h-[26px] press items-center gap-2.5 rounded-control px-2 text-left text-[12px] text-faint opacity-0 transition-opacity group-focus-within/views:opacity-100 group-hover/views:opacity-100 hover:text-foreground"
         >
-          <SlidersHorizontal className="size-3.5 shrink-0" />
+          <SlidersHorizontalIcon className="size-3.5 shrink-0" />
           Customize views
         </button>
       )}
@@ -880,7 +850,7 @@ function Projects({
   exclude = null,
 }: Props & {
   tip: (label: string) => object;
-  onTip: (tip: Tip | null) => void;
+  onTip: (tip: null) => void;
   /** A project left out of the list: the one the rail's switcher shows on top. */
   exclude?: string | null;
 }) {
@@ -1053,7 +1023,7 @@ function Projects({
                 folded ? 'size-mark-md' : 'size-mark-sm'
               }`}
             >
-              <Plus className={folded ? 'size-4' : 'size-3.5'} />
+              <PlusIcon className={folded ? 'size-4' : 'size-3.5'} />
             </span>
           </button>
         </Slot>,
@@ -1062,6 +1032,7 @@ function Projects({
       {renaming &&
         createPortal(
           <form
+            data-covers-browser
             style={{ left: renaming.x, top: renaming.y }}
             className="glass fixed z-50 animate-lift rounded-control p-1.5 glass-strong"
             onSubmit={(e) => {
@@ -1231,7 +1202,11 @@ function FolderItem({
           {...tip(label)}
           className={`${TILE} ${folded ? RAIL_TILE : ROW_TILE} text-muted hover:bg-hover hover:text-foreground ${ring}`}
         >
-          <Folder className={`${folded ? 'size-5' : 'size-4'} ${LIFT}`} fill="currentColor" fillOpacity={0.25} />
+          <FolderIcon
+            className={`${folded ? 'size-5' : 'size-4'} ${LIFT}`}
+            variant="duotone"
+            style={{ '--nt-icon-duotone-opacity': 0.25 }}
+          />
         </button>
         {children}
       </div>

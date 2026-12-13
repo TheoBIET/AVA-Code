@@ -1,4 +1,4 @@
-import { ChevronRight, Cloud, GitBranch, Tag } from 'lucide-react';
+import { CaretRightIcon, CloudIcon, GitBranchIcon, TagIcon } from '@getnothing/icons';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { type ScmChange, type ScmCommit, type ScmRef, api, errorMessage } from '@/lib/api';
@@ -41,7 +41,7 @@ export function SideSection({
         onClick={onToggle}
         className="flex h-7 shrink-0 items-center gap-1 pr-2 pl-1.5 text-left text-xs font-medium text-muted hover:text-foreground"
       >
-        <ChevronRight className={`size-3.5 shrink-0 transition-transform duration-100 ${open ? 'rotate-90' : ''}`} />
+        <CaretRightIcon className={`size-3.5 shrink-0 transition-transform duration-100 ${open ? 'rotate-90' : ''}`} />
         <span className="shrink-0">{title}</span>
         {detail && <span className="min-w-0 truncate font-normal text-faint">{detail}</span>}
       </button>
@@ -202,7 +202,7 @@ function Through({ lanes, width }: { lanes: { lane: number; color: number }[]; w
 }
 
 function RefChip({ item, current }: { item: ScmRef; current: boolean }) {
-  const Icon = { tag: Tag, remote: Cloud, local: GitBranch }[item.kind];
+  const Icon = { tag: TagIcon, remote: CloudIcon, local: GitBranchIcon }[item.kind];
   return (
     <span
       title={`${{ local: 'Branch', remote: 'Remote branch', tag: 'Tag' }[item.kind]} ${item.name}`}

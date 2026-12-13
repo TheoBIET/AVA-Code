@@ -1,4 +1,4 @@
-import { Ban, FileText } from 'lucide-react';
+import { FileTextIcon, ProhibitIcon } from '@getnothing/icons';
 
 import { CHAT_AGENTS, INTERFACE_KEY, agentInterface, interfaceKey } from '@/lib/agentInterface';
 import { AGENT_NAMES, type AgentKind } from '@/lib/api';
@@ -56,7 +56,7 @@ export const SESSION_AGENTS: Choice<SessionAgent>[] = [
     id: 'none',
     label: 'None',
     detail: 'Sessions open on their files. You start an agent yourself.',
-    icon: <Ban className="size-4 text-muted" />,
+    icon: <ProhibitIcon className="size-4 text-muted" />,
   },
 ];
 
@@ -94,7 +94,7 @@ function ChatPreview() {
         Fix the cart total rounding
       </span>
       <span className="flex items-center gap-1 self-start rounded border border-border px-1.5 py-0.5 text-muted">
-        <FileText className="size-2.5" /> Read src/cart/total.ts
+        <FileTextIcon className="size-2.5" /> Read src/cart/total.ts
       </span>
       <span className="self-start text-foreground">Fixed: the total now rounds once, at the end.</span>
       <span className="mt-auto flex items-center rounded-md border border-border px-2 py-1 text-faint">

@@ -1,16 +1,15 @@
 import {
-  Check,
-  FileJson,
-  Loader2,
-  type LucideIcon,
-  Minus,
-  Monitor,
-  Moon,
-  Palette,
-  Plus,
-  Sparkles,
-  Sun,
-} from 'lucide-react';
+  CheckIcon,
+  CircleNotchIcon,
+  FileCodeIcon,
+  MinusIcon,
+  MonitorIcon,
+  MoonIcon,
+  PaletteIcon,
+  PlusIcon,
+  SparkleIcon,
+  SunIcon,
+} from '@getnothing/icons';
 import { type ReactNode, useEffect, useState } from 'react';
 
 import { type IconBackground, type InstalledTheme, type VsCodeTheme, api, errorMessage } from '@/lib/api';
@@ -32,6 +31,7 @@ import {
 import { type AppIconChoice, GALLERY_ICONS, rememberBackgrounds } from '@/lib/appIcon';
 import { type AvaPreset, DEFAULT_ICON, KIT, avaRecipeOf, choiceKey, pictureChoice } from '@/lib/avaIcon';
 import { shortcutLabel } from '@/lib/commands';
+import type { IconComponent } from '@/lib/icons';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 import { isMac, SYSTEM } from '@/lib/platform';
@@ -241,11 +241,11 @@ export function AppearanceSettings() {
             >
               <span className="inline-flex items-center rounded-control shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
                 <IconButton label="Zoom out" className="[&_svg]:size-3.5!" onClick={() => zoom(-1)}>
-                  <Minus />
+                  <MinusIcon />
                 </IconButton>
                 <span className="min-w-12 text-center tabular-nums">{Math.round(appearance.zoom * 100)}%</span>
                 <IconButton label="Zoom in" className="[&_svg]:size-3.5!" onClick={() => zoom(1)}>
-                  <Plus />
+                  <PlusIcon />
                 </IconButton>
               </span>
             </Row>
@@ -324,13 +324,13 @@ const DENSITY: TabOption<Density>[] = [
   { id: 'compact', label: 'Compact' },
 ];
 
-type Mode = { id: ThemeId; label: string; icon: LucideIcon; ground: 'light' | 'dark' | 'both' };
+type Mode = { id: ThemeId; label: string; icon: IconComponent; ground: 'light' | 'dark' | 'both' };
 
 /** AVA's own looks, first: following macOS, light, dark. */
 const MODES: Mode[] = [
-  { id: 'system', label: 'System', icon: Monitor, ground: 'both' },
-  { id: 'light', label: 'Light', icon: Sun, ground: 'light' },
-  { id: 'dark', label: 'Dark', icon: Moon, ground: 'dark' },
+  { id: 'system', label: 'System', icon: MonitorIcon, ground: 'both' },
+  { id: 'light', label: 'Light', icon: SunIcon, ground: 'light' },
+  { id: 'dark', label: 'Dark', icon: MoonIcon, ground: 'dark' },
 ];
 
 /**
@@ -399,7 +399,7 @@ export function SettingsFileBanner({ path, error }: { path: string | null; error
           : 'bg-plate-2 shadow-[inset_0_0_0_1px_var(--color-border)]'
       }`}
     >
-      <FileJson className={`size-5 shrink-0 ${error ? 'text-danger' : 'text-muted'}`} />
+      <FileCodeIcon className={`size-5 shrink-0 ${error ? 'text-danger' : 'text-muted'}`} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="font-medium">
           {error ? 'settings.json has an error' : 'All settings live in settings.json'}
@@ -458,7 +458,7 @@ function ThemeCard({
       </span>
       <span className="flex items-center justify-between gap-1 px-0.5 pb-0.5 text-[11.5px]">
         <span className="truncate">{name}</span>
-        {selected && <Check className="size-3 shrink-0 text-accent" />}
+        {selected && <CheckIcon className="size-3 shrink-0 text-accent" />}
       </span>
     </button>
   );
@@ -535,11 +535,11 @@ function ImportedThemes({
         </h4>
         <span className="ml-auto flex items-center gap-1.5">
           <Button onClick={() => void fromFile()}>
-            <FileJson className="size-3.5" />
+            <FileCodeIcon className="size-3.5" />
             From a file…
           </Button>
           <Button onClick={() => setPicking((p) => !p)} aria-expanded={picking}>
-            <Palette className="size-3.5" />
+            <PaletteIcon className="size-3.5" />
             Import a theme
           </Button>
         </span>
@@ -570,7 +570,7 @@ function ImportedThemes({
                 onClick={() => void remove(theme)}
                 className="absolute -top-2 -right-2 hidden bg-panel shadow-[inset_0_0_0_1px_var(--color-border-strong)] group-hover:flex"
               >
-                <Minus className="size-3" />
+                <MinusIcon className="size-3" />
               </IconButton>
             </div>
           ))}
@@ -603,9 +603,9 @@ function ImportedThemes({
                   className="flex min-h-10 items-center gap-3 border-b border-border py-1.5 last:border-b-0"
                 >
                   {t.uiTheme === 'vs' || t.uiTheme === 'hc-light' ? (
-                    <Sun className="size-3.5 shrink-0 text-faint" aria-label="Light" />
+                    <SunIcon className="size-3.5 shrink-0 text-faint" title="Light" />
                   ) : (
-                    <Moon className="size-3.5 shrink-0 text-faint" aria-label="Dark" />
+                    <MoonIcon className="size-3.5 shrink-0 text-faint" title="Dark" />
                   )}
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate">{t.label}</span>
@@ -618,7 +618,7 @@ function ImportedThemes({
                     onClick={() => void importFrom(t.path, t.label, t.uiTheme)}
                     className="shrink-0"
                   >
-                    {busy === t.path && <Loader2 className="size-3.5 animate-spin" />}
+                    {busy === t.path && <CircleNotchIcon className="size-3.5 animate-spin" />}
                     {imported ? 'Import again' : 'Import'}
                   </Button>
                 </li>
@@ -700,7 +700,7 @@ function AvaIcons({ selected, onSelect }: { selected: AppIconChoice; onSelect: (
           <span className="text-[13px] text-muted">Pick a preset below, or build your own.</span>
         </div>
         <Button onClick={() => setBuilding(true)}>
-          <Palette />
+          <PaletteIcon />
           Customize
         </Button>
       </div>
@@ -843,7 +843,7 @@ function GeneratedIcons({
           className="flex-1"
         />
         <Button type="submit" disabled={busy || !prompt.trim()}>
-          {busy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+          {busy ? <CircleNotchIcon className="size-4 animate-spin" /> : <SparkleIcon className="size-4" />}
           {busy ? 'Generating…' : 'Generate'}
         </Button>
       </form>

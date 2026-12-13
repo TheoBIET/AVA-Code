@@ -1,21 +1,21 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
 import {
-  Archive,
-  ArchiveRestore,
-  Box,
-  CalendarDays,
-  ChevronRight,
-  CircleDot,
-  ExternalLink,
-  GitBranch,
-  GitPullRequest,
-  Plus,
-  Shirt,
-  Tag,
-  Trash2,
-  UserPlus,
-  X,
-} from 'lucide-react';
+  ArchiveIcon,
+  ArrowSquareOutIcon,
+  BoxArrowUpIcon,
+  CalendarDotsIcon,
+  CaretRightIcon,
+  CubeIcon,
+  GitBranchIcon,
+  GitPullRequestIcon,
+  PlusIcon,
+  RecordIcon,
+  TShirtIcon,
+  TagIcon,
+  TrashIcon,
+  UserPlusIcon,
+  XIcon,
+} from '@getnothing/icons';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -133,7 +133,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
             <span className="shrink-0">{project.name}</span>
             {parents.map((parent) => (
               <span key={parent.id} className="flex min-w-0 items-center gap-1">
-                <ChevronRight className="size-3.5 shrink-0 text-faint" />
+                <CaretRightIcon className="size-3.5 shrink-0 text-faint" />
                 <button
                   type="button"
                   onClick={() => onOpen(parent.id)}
@@ -143,7 +143,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 </button>
               </span>
             ))}
-            <ChevronRight className="size-3.5 shrink-0 text-faint" />
+            <CaretRightIcon className="size-3.5 shrink-0 text-faint" />
             {task.number ? (
               <span className="shrink-0 font-mono text-[11.5px] text-faint">{keyOf(project, task)}</span>
             ) : null}
@@ -155,7 +155,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 label={task.archived ? 'Restore task' : 'Archive task'}
                 onClick={() => void save({ archived: !task.archived })}
               >
-                {task.archived ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
+                {task.archived ? <BoxArrowUpIcon className="size-4" /> : <ArchiveIcon className="size-4" />}
               </IconButton>
               {confirmDelete ? (
                 <Button variant="danger" autoFocus onBlur={() => setConfirmDelete(false)} onClick={remove}>
@@ -163,13 +163,13 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 </Button>
               ) : (
                 <IconButton label="Delete task" onClick={() => setConfirmDelete(true)}>
-                  <Trash2 className="size-4" />
+                  <TrashIcon className="size-4" />
                 </IconButton>
               )}
             </>
           )}
           <IconButton label="Close" onClick={onClose}>
-            <X className="size-4" />
+            <XIcon className="size-4" />
           </IconButton>
         </header>
 
@@ -239,7 +239,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                     />
                   ) : (
                     <Button variant="ghost" className="self-start" onClick={() => setAddingSub(true)}>
-                      <Plus className="size-4" /> Add sub-task
+                      <PlusIcon className="size-4" /> Add sub-task
                     </Button>
                   ))}
               </section>
@@ -308,7 +308,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 </PropertySelect>
               </Property>
               <Property label="Size">
-                <Shirt className="size-3.5 shrink-0 text-muted" />
+                <TShirtIcon className="size-3.5 shrink-0 text-muted" />
                 <PropertySelect
                   label="Size"
                   value={task.size ?? ''}
@@ -332,7 +332,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 )}
               </Property>
               <Property label="Version">
-                <Tag className="size-3.5 shrink-0 text-muted" />
+                <TagIcon className="size-3.5 shrink-0 text-muted" />
                 <VersionField value={task.version} versions={versions} onSave={(version) => save({ version })} />
               </Property>
               <Property label="Tags">
@@ -343,7 +343,9 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 />
               </Property>
               <Property label="Due date">
-                <CalendarDays className={`size-3.5 shrink-0 ${dueLabel(task)?.late ? 'text-danger' : 'text-muted'}`} />
+                <CalendarDotsIcon
+                  className={`size-3.5 shrink-0 ${dueLabel(task)?.late ? 'text-danger' : 'text-muted'}`}
+                />
                 <input
                   type="date"
                   aria-label="Due date"
@@ -353,7 +355,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 />
               </Property>
               <Property label="Services">
-                <Box className="size-3.5 shrink-0 text-muted" />
+                <CubeIcon className="size-3.5 shrink-0 text-muted" />
                 <button
                   type="button"
                   aria-label="Services"
@@ -389,7 +391,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
             </fieldset>
             <div className="mx-2 my-2 border-t border-border" />
             <Property label="Pull request">
-              <GitPullRequest className="size-3.5 shrink-0 text-muted" />
+              <GitPullRequestIcon className="size-3.5 shrink-0 text-muted" />
               <LinkField
                 label="Pull request"
                 value={task.pullRequest}
@@ -399,7 +401,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
             </Property>
             {pull && <CiChecks pull={pull} ready={mergeReady(task, pull)} />}
             <Property label="Issue">
-              <CircleDot className="size-3.5 shrink-0 text-muted" />
+              <RecordIcon className="size-3.5 shrink-0 text-muted" />
               <LinkField label="Issue" value={task.issue} readOnly={readOnly} onSave={(issue) => save({ issue })} />
             </Property>
             <div className="mx-2 my-2 border-t border-border" />
@@ -502,7 +504,7 @@ function AssigneesField({ project, task, actions }: { project: Project; task: Ta
                 onClick={() => toggle(a.id)}
                 className="grid size-5 place-items-center rounded text-muted opacity-0 group-hover/assignee:opacity-100 hover:bg-active hover:text-foreground focus-visible:opacity-100"
               >
-                <X className="size-3" />
+                <XIcon className="size-3" />
               </button>
             </li>
           ))}
@@ -545,7 +547,7 @@ function AssigneesField({ project, task, actions }: { project: Project; task: Ta
           onClick={pick}
           className="flex h-7 items-center gap-2 rounded px-1.5 text-left text-[13px] text-muted outline-none hover:bg-hover hover:text-foreground focus-visible:bg-hover"
         >
-          <UserPlus className="size-3.5 shrink-0" />
+          <UserPlusIcon className="size-3.5 shrink-0" />
           {assigned.length ? 'Add someone' : 'Assign'}
         </button>
       )}
@@ -668,7 +670,7 @@ function LinkField({
       />
       {value && (
         <IconButton label={`Open the ${label.toLowerCase()}`} onClick={() => void openUrl(value)}>
-          <ExternalLink className="size-3.5" />
+          <ArrowSquareOutIcon className="size-3.5" />
         </IconButton>
       )}
     </span>
@@ -689,7 +691,7 @@ function TaskSessions({ project, taskId }: { project: Project; taskId: string })
       <ul className="flex flex-col gap-1">
         {sessions.map((s) => (
           <li key={s.path} className="flex items-center gap-2 text-[13px]">
-            <GitBranch className="size-3.5 shrink-0 text-faint" />
+            <GitBranchIcon className="size-3.5 shrink-0 text-faint" />
             <span className="truncate">{s.name}</span>
             <span className="truncate font-mono text-xs text-muted">{s.branch}</span>
             {s.changes > 0 && <span className="ml-auto text-xs text-warning">{s.changes} changes</span>}

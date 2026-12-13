@@ -1,4 +1,4 @@
-import { Clock, Gauge } from 'lucide-react';
+import { ClockIcon, GaugeIcon } from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import { type Agent, type AgentKind, api, type Project, type QuotaWindow, logFailure } from '@/lib/api';
@@ -169,7 +169,7 @@ export function QuotaRings({
               </span>
             ))
           ) : (
-            <Gauge className="size-4 text-muted" />
+            <GaugeIcon className="size-4 text-muted" />
           )
         }
       >
@@ -235,7 +235,7 @@ function Ring({ cell, size }: { cell: Cell; size: number }) {
       {cell.kind ? (
         <ProviderIcon kind={cell.kind} className={size < 28 ? 'size-[11px]' : 'size-[13px]'} />
       ) : (
-        <Clock className={`text-accent-text ${size < 28 ? 'size-[11px]' : 'size-[13px]'}`} />
+        <ClockIcon className={`text-accent-text ${size < 28 ? 'size-[11px]' : 'size-[13px]'}`} />
       )}
     </span>
   );

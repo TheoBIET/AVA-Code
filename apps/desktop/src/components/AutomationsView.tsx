@@ -1,4 +1,13 @@
-import { CircleStop, Ellipsis, Pencil, Play, Plus, ScrollText, Trash2, Workflow } from 'lucide-react';
+import {
+  DotsThreeIcon,
+  FlowArrowIcon,
+  PencilSimpleIcon,
+  PlayIcon,
+  PlusIcon,
+  ScrollIcon,
+  StopCircleIcon,
+  TrashIcon,
+} from '@getnothing/icons';
 import { type ReactNode, useState } from 'react';
 
 import { AGENT_NAMES, type Automation, api, type Project, type Run } from '@/lib/api';
@@ -70,10 +79,10 @@ export function AutomationsView({ project, projects: all }: { project: Project |
   }
 
   const menu = (automation: Automation) => [
-    { label: 'Run now', icon: Play, onSelect: () => void runNow(automation) },
-    { label: 'Edit…', icon: Pencil, onSelect: () => setEditing(automation) },
+    { label: 'Run now', icon: PlayIcon, onSelect: () => void runNow(automation) },
+    { label: 'Edit…', icon: PencilSimpleIcon, onSelect: () => setEditing(automation) },
     'separator' as const,
-    { label: 'Delete…', icon: Trash2, danger: true, onSelect: () => void remove(automation) },
+    { label: 'Delete…', icon: TrashIcon, danger: true, onSelect: () => void remove(automation) },
   ];
 
   const toggle = (automation: Automation, enabled: boolean) =>
@@ -102,7 +111,7 @@ export function AutomationsView({ project, projects: all }: { project: Project |
               </p>
             </div>
             <Button variant="primary" className="ml-auto" onClick={() => setEditing('new')}>
-              <Plus /> New automation
+              <PlusIcon /> New automation
             </Button>
           </header>
 
@@ -115,7 +124,7 @@ export function AutomationsView({ project, projects: all }: { project: Project |
                   : 'No automation yet. A nightly dependency check, a reviewer when a task enters In review, a weekly changelog: an agent does it, and the result waits here.'}
               </p>
               <Button onClick={() => setEditing('new')}>
-                <Plus /> New automation
+                <PlusIcon /> New automation
               </Button>
             </div>
           )}
@@ -225,7 +234,7 @@ function AutomationRow({
         onChange={onToggle}
       />
       <IconButton label={`${automation.name}’s actions`} onClick={onMenu}>
-        <Ellipsis />
+        <DotsThreeIcon />
       </IconButton>
     </li>
   );
@@ -262,15 +271,15 @@ function RunRow({ run, where, onOpen }: { run: Run; where: string | null; onOpen
           label="Cancel the run"
           onClick={() => void optimistic({ call: () => api.cancelRun(run.id), error: 'Couldn’t cancel the run' })}
         >
-          <CircleStop />
+          <StopCircleIcon />
         </IconButton>
       )}
       <IconButton label="Open the transcript" onClick={onOpen}>
-        <ScrollText />
+        <ScrollIcon />
       </IconButton>
     </li>
   );
 }
 
 /** The icon of the Automations view. */
-export const AutomationsIcon = Workflow;
+export const AutomationsIcon = FlowArrowIcon;

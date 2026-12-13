@@ -1,4 +1,12 @@
-import { ExternalLink, GitFork, Globe, Lock, Mail, MapPin, Star } from 'lucide-react';
+import {
+  ArrowSquareOutIcon,
+  EnvelopeSimpleIcon,
+  GitForkIcon,
+  GlobeIcon,
+  LockIcon,
+  MapPinIcon,
+  StarIcon,
+} from '@getnothing/icons';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import type { SimpleIcon } from 'simple-icons';
 import { encode } from 'uqr';
@@ -283,7 +291,7 @@ function RepoCardView({
     >
       <span className="flex items-center gap-1.5 font-medium">
         <span className="truncate">{repo.name}</span>
-        {repo.private && <Lock className="size-3 shrink-0 text-faint" />}
+        {repo.private && <LockIcon className="size-3 shrink-0 text-faint" />}
       </span>
       {repo.description && (
         <span className={`text-xs text-muted ${lines === 1 ? 'truncate' : 'line-clamp-2'}`}>{repo.description}</span>
@@ -306,12 +314,12 @@ function RepoMeta({ repo }: { repo: GitHubRepoCard }) {
         </span>
       )}
       <span className="flex items-center gap-0.5">
-        <Star className="size-3" />
+        <StarIcon className="size-3" />
         {formatCount(repo.stars)}
       </span>
       {repo.forks > 0 && (
         <span className="flex items-center gap-0.5">
-          <GitFork className="size-3" />
+          <GitForkIcon className="size-3" />
           {formatCount(repo.forks)}
         </span>
       )}
@@ -366,7 +374,7 @@ function ActiveRepos({ gh, block, editing }: BlockProps & { gh: GitHubProfile })
             >
               <span className="flex w-[40%] min-w-0 items-center gap-1 truncate text-[13px] group-hover:underline">
                 <span className="truncate">{block.w >= 3 ? repo.fullName : repo.name}</span>
-                {repo.private && <Lock className="size-3 shrink-0 text-faint" />}
+                {repo.private && <LockIcon className="size-3 shrink-0 text-faint" />}
               </span>
               <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-hover">
                 <span className="block h-full rounded-full bg-accent" style={{ width: `${(commits / most) * 100}%` }} />
@@ -511,7 +519,7 @@ function RepoTile({ block, gh, editing }: BlockProps) {
     <button type="button" onClick={() => open(repo.url)} className="flex h-full w-full flex-col gap-1.5 text-left">
       <span className="flex items-center gap-2">
         <BrandMark url="https://github.com" className="size-8" />
-        {repo.private && <Lock className="ml-auto size-3.5 text-faint" />}
+        {repo.private && <LockIcon className="ml-auto size-3.5 text-faint" />}
       </span>
       <span className="mt-1 truncate font-medium">{block.title ?? repo.name}</span>
       <span className="truncate font-mono text-[11px] text-faint">{repo.fullName}</span>
@@ -555,7 +563,7 @@ export function BrandMark({ url, icon, className = '' }: { url: string; icon?: s
         <img src={icon} alt="" className="size-[60%] object-contain" draggable={false} />
       </span>
     );
-  const Icon = url.startsWith('mailto:') ? Mail : Globe;
+  const Icon = url.startsWith('mailto:') ? EnvelopeSimpleIcon : GlobeIcon;
   return (
     <span className={`grid shrink-0 place-items-center bg-hover squircle text-muted ${className}`}>
       <Icon className="size-[50%]" />
@@ -582,7 +590,7 @@ function LinkTile({ block, editing }: BlockProps) {
     return (
       <div className="flex h-full flex-col justify-between">
         <span className="grid size-10 place-items-center bg-hover squircle text-muted">
-          <Globe className="size-[18px]" />
+          <GlobeIcon className="size-[18px]" />
         </span>
         <p className="text-xs text-muted">Add the link’s address in the panel.</p>
       </div>
@@ -598,7 +606,7 @@ function LinkTile({ block, editing }: BlockProps) {
   const address = (
     <span className="flex min-w-0 items-center gap-1 text-xs text-muted">
       <span className="truncate">{shortUrl(url)}</span>
-      <ExternalLink className="size-3 shrink-0 opacity-0 transition-opacity duration-100 group-hover:opacity-100" />
+      <ArrowSquareOutIcon className="size-3 shrink-0 opacity-0 transition-opacity duration-100 group-hover:opacity-100" />
     </span>
   );
 
@@ -841,7 +849,7 @@ function Location({ block, profile, gh }: BlockProps) {
   return (
     <div className="flex h-full flex-col">
       <span className="grid size-9 place-items-center bg-hover squircle text-muted">
-        <MapPin className="size-4" />
+        <MapPinIcon className="size-4" />
       </span>
       <span className="mt-auto truncate font-medium">{place ?? 'Somewhere'}</span>
       <span className="flex items-baseline gap-1.5 text-xs text-muted tabular-nums">
