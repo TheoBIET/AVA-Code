@@ -1171,6 +1171,17 @@ mod tests {
         port
     }
 
+    /// The proxy's listener closes on its own thread: give it a moment.
+    fn closes(port: u16) -> bool {
+        (0..100).any(|_| {
+            let closed = TcpStream::connect(("127.0.0.1", port)).is_err();
+            if !closed {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            closed
+        })
+    }
+
     #[test]
     fn stopping_or_exiting_closes_the_proxy() {
         let (folder, mut map) = (Path::new("/w"), Map::new());
@@ -1178,13 +1189,13 @@ mod tests {
         let (status, _, proxy) = stop_in(&mut map, folder);
         assert_eq!(status.proxy, None);
         drop(proxy);
-        assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+        assert!(closes(port));
 
         let port = running_with_a_proxy(&mut map, folder, 2);
         let (status, proxy) = exited_in(&mut map, folder, 2, Some(1)).unwrap();
         assert_eq!(status.proxy, None);
         drop(proxy);
-        assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+        assert!(closes(port));
     }
 
     #[test]
