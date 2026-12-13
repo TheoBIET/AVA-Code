@@ -4,17 +4,30 @@
 
 ### Latest (December 2026)
 
-- Design view (`design/` in Rust, `components/design/`, `lib/design/`): a canvas of real HTML/CSS screens drawn from
-  `design/*.design.json` in the project's repository, so what you see is what the code produces. Hand editing (select,
-  move, resize, text, layout, fills, strokes, shadows, images, icons) with layers, properties, tokens, history and code
-  panels, undo and redo. Agents draw live through the `design_*` tools of the `ava-boards` MCP server (batches the user
-  sees, with the agent's presence on the canvas, and `design_screenshot` to check their work); the skill
-  `skills/ava-design` teaches them. Colours are the repository's own theme tokens (read from its CSS, `var(--name)`),
-  and a screen exports as React + Tailwind or HTML (`design_code`). It follows the session. Its keys (`design.*` in
-  `lib/commands.ts`) hold where their `when` clause does: `designFocus` / `designViewFocus` (`data-command-scope`),
-  not `inputFocus` nor `textSelected`. Not yet tried in the real Tauri app: the native Edit menu against ⌘Z/⌘C/⌘V in
-  the Design view, WebKit's contentEditable for text editing, the image dialog, html-to-image capture in WKWebView,
-  and a live end-to-end run with an agent.
+- Design v2, phase 1: the code canvas (2026-12-13; branch `task/design-v2`, built, not yet tried in the real app).
+  The Design view is no longer a mock-up editor: it is a canvas of live frames, each one a real page of the project's
+  running app (`design/{canvas,edit,layout,open,media,server,proxy,capture,mcp}.rs`, `.ava/design/canvas.json`,
+  `lib/design/*`, `components/design/*`). The session's dev server runs in a terminal tab, a local proxy frames it (HMR
+  included) and injects the frame agent (`src/frameAgent` -> `resources/frame-agent.js`) for hover, selection, anchors
+  and captures. Sections, variants A/B/C with a starred pick, phone twins, comments, image references, captures and
+  before/after proofs (noted on the board task). Agents work through the 16 `design_*` tools and the skill
+  `skills/ava-design` (3 variants per surface as real pages, never merged). Next: phase 2, the inbox (typed asks: the
+  agent asks the user to pick and review there); phase 3, visual edit write-back (a change made on the canvas goes
+  into the source).
+  **To test in the real app** (from the task reports; only Chromium and WebKit through Playwright so far):
+  - WKWebView framing `http://127.0.0.1:<port>` (the proxy) under the app's CSP, and the proxy's dev-server pages
+    (HMR WebSocket, Secure cookies: the proxy rewrites them to `SameSite=None; Secure`, which needs a secure context on
+    `127.0.0.1`).
+  - The parent origin is `tauri://localhost`: the frame agent verifies its parent through `ancestorOrigins` or
+    `event.origin`; if WKWebView reports another one, frames never become ready.
+  - Clipboard: copy and paste of frames (`navigator.clipboard` in WKWebView), image paste with ⌘V (the `paste` event may
+    not fire on a non-editable focus) and Copy PNG of a capture (a promised `ClipboardItem`).
+  - Finder drop of images on the canvas (DOM drop, `dragDropEnabled: false` in `tauri.conf.json`).
+  - Captures: html-to-image in WKWebView (rounded corners were fixed for WebKit in Playwright), offscreen capture of
+    frames that are not mounted, element captures, and proofs on a task.
+  - "Logs" focusing the real terminal, the dev server start from the toolbar and from `design_server_start`.
+  - A live end-to-end run: an agent adds sections and variants, the user stars one and comments, the agent replies,
+    builds the pick and attaches a proof.
 - Sessions: side chats, goals, ports and databases of their own, and an MCP diet (2026-12-13).
   **Isolation** (isolation.rs): each session gets a slot (`Session::slot`, unique across projects) and a block of 20
   ports from 41000: `PORT`, `VITE_PORT`, then every other `*_PORT` of `.env.local`/`.env`/`.env.development`/
