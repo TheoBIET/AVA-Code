@@ -20,13 +20,17 @@ export function sameFolder(a: string, b: string): boolean {
   return folderKey(a) === folderKey(b);
 }
 
-/** Where an ask's folder opens: a session (its path), or no session, in the repository `repoFocus` when it is a clone. */
-export type ReviewPlace = { workspace: string | null; repoFocus?: string };
+/**
+ * Where an ask's folder opens: a session (its path), or no session, in the repository `repoFocus` when it is a clone,
+ * or `null` for the project's own folder (no clone focused).
+ */
+export type ReviewPlace = { workspace: string | null; repoFocus?: string | null };
 
 /**
  * Where to open an ask's folder. Outside a session the backend gives the focused repository's root (`repos::main_root`):
  * in a project of several, a top-level service's clone (its folder a plain parent), else the project's folder. Inside
- * one, a session's worktree. `'gone'` when no session has that folder any more.
+ * one, a session's worktree. `'gone'` when no session has that folder any more. The project's own folder takes the
+ * focus off any clone, or the Design view would show the clone focused since the ask.
  */
 export function reviewWorkspace(
   folder: string,
@@ -35,7 +39,7 @@ export function reviewWorkspace(
 ): ReviewPlace | 'gone' {
   const clone = project.services.find((s) => s.parentId === null && s.folder && sameFolder(s.folder, folder));
   if (clone) return { workspace: null, repoFocus: clone.id };
-  if (project.path !== null && sameFolder(folder, project.path)) return { workspace: null };
+  if (project.path !== null && sameFolder(folder, project.path)) return { workspace: null, repoFocus: null };
   const session = sessions.find((s) => sameFolder(s.path, folder));
   return session && !session.missing ? { workspace: session.path } : 'gone';
 }
@@ -44,8 +48,8 @@ export function reviewWorkspace(
 export function reviewMoves(
   project: { workspace?: string | null; repoFocus?: string | null },
   place: ReviewPlace,
-): { workspace?: string | null; repoFocus?: string } {
-  const moves: { workspace?: string | null; repoFocus?: string } = {};
+): { workspace?: string | null; repoFocus?: string | null } {
+  const moves: { workspace?: string | null; repoFocus?: string | null } = {};
   if ((project.workspace ?? null) !== place.workspace) moves.workspace = place.workspace;
   if (place.repoFocus !== undefined && (project.repoFocus ?? null) !== place.repoFocus)
     moves.repoFocus = place.repoFocus;

@@ -170,7 +170,7 @@ describe('folders', () => {
   ];
 
   test('reviewWorkspace: the project folder is no session, a known session is opened, a missing one is gone', () => {
-    expect(reviewWorkspace('/dev/halden-store/', one, sessions)).toEqual({ workspace: null });
+    expect(reviewWorkspace('/dev/halden-store/', one, sessions)).toEqual({ workspace: null, repoFocus: null });
     expect(reviewWorkspace('/s/halden-store/stripe-elements/', one, sessions)).toEqual({
       workspace: '/s/halden-store/stripe-elements',
     });
@@ -192,6 +192,21 @@ describe('folders', () => {
     expect(reviewWorkspace('/dev/tidewater/web/', several, [])).toEqual({ workspace: null, repoFocus: 'web' });
     expect(reviewWorkspace('/dev/tidewater/api', several, [])).toEqual({ workspace: null, repoFocus: 'api' });
     expect(reviewWorkspace('/dev/tidewater/web/packages/ui', several, [])).toBe('gone');
+  });
+
+  test('an ask in the project’s own folder takes the focus off the clone focused since', () => {
+    // The project's folder is a repository of its own, and has a service cloned beside it.
+    const mixed = {
+      path: '/dev/halden-store',
+      services: [{ id: 'docs', parentId: null, folder: '/dev/halden-store/docs' }],
+    };
+    const place = reviewWorkspace('/dev/halden-store', mixed, []);
+    expect(place).toEqual({ workspace: null, repoFocus: null });
+    if (place === 'gone') throw new Error('a place');
+    // docs is focused: the focus goes back to the project's folder, so the Design view shows the ask's root.
+    expect(reviewMoves({ workspace: null, repoFocus: 'docs' }, place)).toEqual({ repoFocus: null });
+    // Nothing focused: nothing to move.
+    expect(reviewMoves({ workspace: null, repoFocus: null }, place)).toEqual({});
   });
 
   test('reviewMoves changes only what differs: the session, and the repository the focus moved off since the ask', () => {
