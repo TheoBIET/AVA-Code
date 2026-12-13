@@ -12,12 +12,12 @@ import {
   StarIcon,
   XIcon,
 } from '@getnothing/icons';
-import { memo, type ReactNode, useEffect, useState } from 'react';
+import { memo, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import type { RunEdit } from '@/lib/design/editQueue';
 import { framePath } from '@/lib/design/frameUrl';
 import type { AlignEdge } from '@/lib/design/geometry';
-import { renameChange, renameValue } from '@/lib/design/layers';
+import { draftAfter, renameChange, renameValue } from '@/lib/design/layers';
 import { pickChange, pickTarget } from '@/lib/design/picks';
 import { openProof } from '@/lib/design/proofs';
 import type { ElementFacts as Facts } from '@/lib/design/protocol';
@@ -101,8 +101,12 @@ function CommitField({
 }) {
   const [text, setText] = useState(value);
   const [error, setError] = useState<string | null>(null);
+  // A new value (an agent's batch) shows unless the user is typing: their text is not replaced under them.
+  const shown = useRef(value);
   useEffect(() => {
-    setText(value);
+    const before = shown.current;
+    shown.current = value;
+    setText((t) => draftAfter(t, before, value));
     setError(null);
   }, [value]);
   const commit = () => {

@@ -269,6 +269,16 @@ export function backChanges(page: Page, ids: string[]): Change[] {
  * What a rename field's text gives: trimmed, control characters as spaces, at most `MAX_NAME` characters (Rust counts
  * characters); null when there is nothing to do (empty, or the name it has).
  */
+/** What a rename field closed with: its text, or null when it was cancelled or left as it opened. */
+export function editedName(value: string | null, initial: string): string | null {
+  return value === null || value === initial ? null : value;
+}
+
+/** A field's text once its value changed from `before` to `next`: the new value, unless the user typed in it. */
+export function draftAfter(draft: string, before: string, next: string): string {
+  return draft === before ? next : draft;
+}
+
 export function renameValue(input: string, current: string): string | null {
   // Tabs and line breaks pasted into a name become spaces.
   const control = (c: string) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127;

@@ -74,6 +74,31 @@ describe('the edit queue', () => {
     expect(xOf(queue.state())).toBe(7);
   });
 
+  test('an undo pressed while nudges are queued waits for them, and what follows builds on its answer', async () => {
+    const stale = state(0, 100);
+    const server = backend(stale);
+    const queue = new EditQueue(server.send, () => stale);
+    const log: string[] = [];
+    const undo = async () => {
+      log.push(`undo at x=${xOf(server.now())}`);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      // The backend puts back the canvas before the last nudge.
+      const back = { ...server.now(), revision: server.now().revision + 1 };
+      back.canvas = applyChanges(back.canvas, [{ op: 'updateFrame', id: 'b', set: { x: 101 } }]);
+      return back;
+    };
+    const first = queue.run('Move B', nudge);
+    const second = queue.run('Move B', nudge);
+    const undone = queue.after(undo);
+    const third = queue.run('Move B', nudge);
+    await Promise.all([first, second, undone]);
+    const last = await third;
+    expect(log).toEqual(['undo at x=102']);
+    // Built on the undo's answer (101), not on the second nudge's (102).
+    expect(xOf(last)).toBe(102);
+    expect(xOf(await undone)).toBe(101);
+  });
+
   test('an empty batch is not sent', async () => {
     const server = backend(state(0, 100));
     const queue = new EditQueue(server.send, () => state(0, 100));

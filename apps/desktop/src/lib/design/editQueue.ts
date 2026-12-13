@@ -46,4 +46,18 @@ export class EditQueue {
     this.tail = turn.catch(() => null);
     return turn;
   }
+
+  /**
+   * Runs `task` (an undo, a redo, an edit made elsewhere) once the edits before it are done; the canvas it answers with
+   * is what the next edit builds on.
+   */
+  after(task: () => Promise<CanvasState | null>): Promise<CanvasState | null> {
+    const turn = this.tail.then(async () => {
+      const next = await task();
+      if (next) this.last = next;
+      return next;
+    });
+    this.tail = turn.catch(() => null);
+    return turn;
+  }
 }

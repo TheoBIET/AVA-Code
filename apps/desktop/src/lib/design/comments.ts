@@ -126,3 +126,16 @@ export function pagesLetGo(reports: AgentReports, mounted: ReadonlySet<string>):
   const tracked = without(reports.tracked, (id) => mounted.has(id));
   return tracked === reports.tracked ? reports : { ...reports, tracked };
 }
+
+/**
+ * The composer once the comment it sent was refused (too long, the design moved): opened again with its text under a
+ * new key, unless another one opened meanwhile.
+ */
+export function reopenRefused<C extends { key: string }>(
+  current: C | null,
+  sent: C,
+  body: string,
+  key: string,
+): C | (C & { draft: string }) {
+  return current ?? { ...sent, key, draft: body };
+}

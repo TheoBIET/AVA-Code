@@ -18,10 +18,10 @@ function isStale(shown: CanvasState | null, next: CanvasState): boolean {
  * The canvas of the copy the Design view shows (the open session's worktree, else the focused repository). Its state
  * comes from the backend: the answers to the edits, every `ava://design-canvas` event (an agent's batch) and a fresh
  * read when the file changes on disk; a state older than the one shown is dropped. The UI never edits the canvas
- * itself: `apply` asks the backend. A new `copy` (the project after a switch of session or repository) checks where
- * the design is and opens it there when it moved.
+ * itself: `apply` asks the backend. A switch of session or repository mounts the view anew (`ProjectView` keys it); a
+ * design found elsewhere at a refresh opens again where it is.
  */
-export function useCanvas(projectId: string, copy?: unknown) {
+export function useCanvas(projectId: string) {
   const [state, setState] = useState<CanvasState | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Bumped to open the design again: the copy shown moved.
@@ -64,21 +64,6 @@ export function useCanvas(projectId: string, copy?: unknown) {
     };
   }, [projectId, reload]);
 
-  // The project changed (a session or a repository was picked): when the design is now elsewhere, it opens there.
-  useEffect(() => {
-    if (copy === undefined) return;
-    let live = true;
-    api.designCanvasOpen(projectId).then(
-      (next) => {
-        if (live && shown.current !== null && shown.current.root !== next.root) setReload((n) => n + 1);
-      },
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [copy, projectId]);
-
   /** Runs an edit on the root shown; a refusal is told, a moved design just opens again where it is now. */
   const edit = useCallback(
     async (title: string, run: (root: string) => Promise<CanvasState>): Promise<CanvasState | null> => {
@@ -104,11 +89,11 @@ export function useCanvas(projectId: string, copy?: unknown) {
     [edit, projectId],
   );
   const undo = useCallback(
-    () => void edit('Couldn’t undo', (root) => api.designCanvasUndo(projectId, root)),
+    () => edit('Couldn’t undo', (root) => api.designCanvasUndo(projectId, root)),
     [edit, projectId],
   );
   const redo = useCallback(
-    () => void edit('Couldn’t redo', (root) => api.designCanvasRedo(projectId, root)),
+    () => edit('Couldn’t redo', (root) => api.designCanvasRedo(projectId, root)),
     [edit, projectId],
   );
   /** Adds a frame (and its twin); the new frames' ids, main first, or none when it was refused. */
@@ -128,15 +113,14 @@ export function useCanvas(projectId: string, copy?: unknown) {
 
 /**
  * The design server of the copy the Design view shows: its status (kept current by `ava://design-server`; a restart
- * gives it a new `proxy`, which frames load from), the project's setting, and starting and stopping it. A new `copy`
- * reads the status again, for the folder now shown.
+ * gives it a new `proxy`, which frames load from), the project's setting, and starting and stopping it.
  */
-export function useServer(projectId: string, copy?: unknown) {
+export function useServer(projectId: string) {
   const [status, setStatus] = useState<ServerStatus | null>(null);
   const [config, setConfigState] = useState<DesignServerConfig | null>(null);
   // The folder whose server is shown: events of other folders' servers are not this view's.
   const folder = useRef<string | null>(null);
-  // Bumped when the project or the copy changes: a reply to a request made before is another view's.
+  // Bumped when the project changes: a reply to a request made before is another view's.
   const epoch = useRef(0);
 
   useEffect(() => {
@@ -166,7 +150,7 @@ export function useServer(projectId: string, copy?: unknown) {
       epoch.current += 1;
       off();
     };
-  }, [projectId, copy]);
+  }, [projectId]);
 
   /** Runs `request` and takes its status unless the view moved on in between. */
   const ask = useCallback((request: Promise<ServerStatus>, failure: string) => {

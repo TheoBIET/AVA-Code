@@ -14,7 +14,7 @@ import {
 import { type DragEvent, memo, type MouseEvent, useMemo, useState } from 'react';
 
 import { type LayerRow, layerRows } from '@/lib/design/layers';
-import { isHidden, itemOf } from '@/lib/design/selection';
+import { isHidden, isLocked, itemOf } from '@/lib/design/selection';
 import type { Page } from '@/lib/design/types';
 import type { IconComponent } from '@/lib/icons';
 
@@ -108,6 +108,11 @@ function LayersPanelView(props: LayersPanelProps) {
   const dimmed = (row: LayerRow) => {
     const found = itemOf(page, row.id);
     return found ? isHidden(page, found.item) : false;
+  };
+  // Its own lock or its section's: it stays where it is, as on the canvas.
+  const locked = (row: LayerRow) => {
+    const found = itemOf(page, row.id);
+    return found ? isLocked(page, found.item) : row.locked;
   };
 
   return (
@@ -207,7 +212,7 @@ function LayersPanelView(props: LayersPanelProps) {
         {rows.map((row, index) => {
           const Icon = KIND_ICON[row.kind];
           const isSelected = selected.includes(row.id);
-          const draggable = row.kind !== 'section' && row.twinOf === null && renaming !== row.id;
+          const draggable = row.kind !== 'section' && row.twinOf === null && !locked(row) && renaming !== row.id;
           const lineHere = drop !== null && 'before' in drop && drop.before === row.id;
           // After a group: under its last row (the main or its last twin).
           const lineBelow =

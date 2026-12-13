@@ -11,6 +11,7 @@ import {
   pageReloaded,
   pagesLetGo,
   type PinView,
+  reopenRefused,
   trackedAnchors,
 } from '@/lib/design/comments';
 import type { EditQueue } from '@/lib/design/editQueue';
@@ -35,6 +36,8 @@ type Composer = {
   /** The capture's file: undefined while it is taken, null when it could not be. */
   capture: string | null | undefined;
   error: string | null;
+  /** The text it opens with: a comment that was refused comes back with it. */
+  draft?: string;
 };
 
 /**
@@ -187,6 +190,8 @@ export function useReview({
         { op: 'addComment', comment: newComment(id, c.frameId, c.facts, file, body, Date.now()) },
       ]);
       if (done) setThread(id);
+      // Refused: its text is not lost.
+      else setComposer((now) => reopenRefused(now, { ...c, capture: file }, body, newId()));
     },
     [composer, newId, queue],
   );

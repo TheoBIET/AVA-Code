@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest';
 
 import {
+  draftAfter,
+  editedName,
   backChanges,
   flagChanges,
   frontChanges,
@@ -280,5 +282,22 @@ describe('flags and pages', () => {
     expect(newPageName([{ name: 'Checkout' }])).toBe('Page 2');
     expect(newPageName([{ name: 'Page 1' }, { name: 'Page 2' }])).toBe('Page 3');
     expect(newPageName([{ name: 'Page 1' }, { name: 'Page 3' }])).toBe('Page 4');
+  });
+});
+
+describe('editedName', () => {
+  test('a field closed without a change says nothing, so a rename made meanwhile by an agent stays', () => {
+    expect(editedName('A', 'A')).toBeNull();
+    expect(editedName(null, 'A')).toBeNull();
+    expect(editedName('B', 'A')).toBe('B');
+  });
+});
+
+describe('draftAfter', () => {
+  test('a field follows a new value unless the user has typed in it', () => {
+    // Untouched: the agent's new URL shows.
+    expect(draftAfter('/cart', '/cart', '/checkout')).toBe('/checkout');
+    // Being typed: the user's text stays.
+    expect(draftAfter('/car', '/cart', '/checkout')).toBe('/car');
   });
 });

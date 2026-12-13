@@ -108,6 +108,7 @@ export function CommentComposer({
   element = null,
   capture,
   captureError,
+  draft = '',
   onSend,
   onCancel,
 }: {
@@ -122,10 +123,12 @@ export function CommentComposer({
   /** The capture's file; undefined while it is taken. */
   capture: string | null | undefined;
   captureError: string | null;
+  /** The text it opens with. */
+  draft?: string;
   onSend: (body: string) => void;
   onCancel: () => void;
 }) {
-  const [body, setBody] = useState('');
+  const [body, setBody] = useState(draft);
   const editor = useRef<Editor | null>(null);
   // Typing starts at once: the composer opens on the click that made it.
   useEffect(() => {

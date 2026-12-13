@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { anchorOf, commentPins, newComment, pageReloaded, pagesLetGo, trackedAnchors } from './comments';
+import { anchorOf, commentPins, newComment, pageReloaded, pagesLetGo, reopenRefused, trackedAnchors } from './comments';
 import type { ElementFacts } from './protocol';
 import type { Comment, Frame, Page } from './types';
 
@@ -176,5 +176,19 @@ describe('what the agents said', () => {
     const [pin] = commentPins(page, [comment('c1')], tracked, scrolls);
     // Stored y 600, scrolled 300: 300 down the frame, at the element's right edge (20 + 350).
     expect(pin?.point).toEqual({ x: 1370, y: 800 });
+  });
+});
+
+describe('reopenRefused', () => {
+  const sent: { key: string; frameId: string; capture: string | null; note: string } = {
+    key: 'k1',
+    frameId: 'f1',
+    capture: 'c.png',
+    note: 'x',
+  };
+  test('a refused comment opens again with its text, unless another composer opened since', () => {
+    expect(reopenRefused(null, sent, 'Make it bigger', 'k2')).toEqual({ ...sent, key: 'k2', draft: 'Make it bigger' });
+    const other = { key: 'k3', frameId: 'f2', capture: null, note: 'y' };
+    expect(reopenRefused(other, sent, 'Make it bigger', 'k2')).toBe(other);
   });
 });

@@ -1,10 +1,11 @@
 import { type CSSProperties, useEffect, useRef } from 'react';
 
-import { MAX_NAME } from '@/lib/design/layers';
+import { editedName, MAX_NAME } from '@/lib/design/layers';
 
 /**
  * A name edited in place, on the canvas (a frame's title, a section's label) or in the layers panel: it opens with the
- * name selected; Enter or a click away saves, Escape cancels. `onDone` gets the text, or null when cancelled. Its keys
+ * name selected; Enter or a click away saves, Escape cancels. `onDone` gets the text, or null when cancelled or
+ * unchanged. Its keys
  * stay its own: the canvas's (V, Delete, the arrows) do not run while it has the focus.
  */
 export function RenameField({
@@ -22,6 +23,8 @@ export function RenameField({
 }) {
   const ref = useRef<HTMLInputElement>(null);
   const done = useRef(false);
+  // The name it opened with: what an unchanged field is compared to, whatever the name became since.
+  const opened = useRef(initial);
   useEffect(() => {
     const input = ref.current;
     if (!input) return;
@@ -31,7 +34,8 @@ export function RenameField({
   const finish = (value: string | null) => {
     if (done.current) return;
     done.current = true;
-    onDone(value);
+    // Left as it opened: nothing to keep (an agent may have renamed it meanwhile).
+    onDone(editedName(value, opened.current));
   };
   return (
     <input

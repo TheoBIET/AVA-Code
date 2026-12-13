@@ -146,8 +146,8 @@ export type CanvasProps = {
   /** The view is on screen (its commands act only then). */
   visible: boolean;
   apply: (label: string, changes: Change[]) => Promise<CanvasState | null>;
-  undo: () => void;
-  redo: () => void;
+  undo: () => Promise<CanvasState | null>;
+  redo: () => Promise<CanvasState | null>;
   addFrame: (spec: NewFrame) => Promise<string[]>;
   onStart: () => void;
   onStop: () => void;
@@ -314,6 +314,14 @@ export function Canvas({
     },
     [page, viewport],
   );
+  // The item being renamed went (an agent, an undo): its field closes and the keys come back to the canvas, rather
+  // than staying with a field that is no longer there.
+  const renamingGone = renaming !== null && (!page || itemOf(page, renaming.id) === null);
+  useEffect(() => {
+    if (!renamingGone) return;
+    setRenaming(null);
+    box.current?.focus({ preventScroll: true });
+  }, [renamingGone]);
   /** A rename field closed: the new name kept (one undo step), unless it was cancelled or is the same. */
   const finishRename = useCallback(
     (id: string, value: string | null) => {
@@ -336,8 +344,9 @@ export function Canvas({
     selected,
     select,
     run,
-    undo,
-    redo,
+    // After the edits already queued (a held arrow's nudges): an undo between two of them would undo the wrong one.
+    undo: () => void queue.after(undo),
+    redo: () => void queue.after(redo),
     canUndo: state.canUndo,
     canRedo: state.canRedo,
     newId,
@@ -648,10 +657,14 @@ export function Canvas({
     const world = rectToWorld(rectFromPoints(d.from, at), camera);
     setTool('move');
     if (d.tool === 'section') {
-      await apply('Add a section', [sectionChange(page, world, newId())]);
+      await queue.after(() => apply('Add a section', [sectionChange(page, world, newId())]));
       return;
     }
-    await addFrame(moved ? drawFrame(page, world) : clickFrame(page, framePreset, screenToWorld(d.from, camera)));
+    const spec = moved ? drawFrame(page, world) : clickFrame(page, framePreset, screenToWorld(d.from, camera));
+    await queue.after(async () => {
+      await addFrame(spec);
+      return null;
+    });
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1023,7 +1036,8 @@ export function Canvas({
     onInteract: useStable(() => interactWith({ type: 'toggle' })),
     onZoom: useStable(zoom),
     onBackground: useStable(
-      (next: Background) => void apply('Canvas background', [{ op: 'setBackground', background: next }]),
+      (next: Background) =>
+        void queue.after(() => apply('Canvas background', [{ op: 'setBackground', background: next }])),
     ),
   };
   const inspector = {
@@ -1242,6 +1256,7 @@ export function Canvas({
               }}
               capture={review.composer.capture}
               captureError={review.composer.error}
+              draft={review.composer.draft}
               onSend={(body) => {
                 void review.sendComment(body);
                 box.current?.focus({ preventScroll: true });
