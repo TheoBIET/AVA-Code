@@ -10,8 +10,10 @@
     "dev:web": "vite",
     "build": "vite build",
     "build:desktop": "tauri build",
+    "build:frame-agent": "vite build --config vite.frame-agent.config.ts",
     "check-types": "tsc --noEmit",
-    "lint": "oxlint",
+    "check:frame-agent": "node scripts/check-frame-agent.mjs",
+    "lint": "oxlint && pnpm check:frame-agent",
     "test": "vitest run",
     "tauri": "tauri"
   },

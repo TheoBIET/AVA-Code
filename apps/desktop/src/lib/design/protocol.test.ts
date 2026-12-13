@@ -66,6 +66,7 @@ describe('parseFrameMessage', () => {
     expect(parseFrameMessage({ ...base, type: 'captureFailed', requestId: 'r', reason: 'no' })).not.toBeNull();
     expect(parseFrameMessage({ ...base, type: 'key', key: 'Escape' })).not.toBeNull();
     expect(parseFrameMessage({ ...base, type: 'key', key: 'Enter' })).toBeNull();
+    expect(parseFrameMessage({ ...base, type: 'down', message: '<b>x</b>' })).toEqual({ ...base, type: 'down' });
   });
 });
 

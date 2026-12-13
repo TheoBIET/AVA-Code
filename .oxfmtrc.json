@@ -27,6 +27,7 @@
     "pnpm-lock.yaml",
     "apps/desktop/src/assets/ava/*.json",
     "site/vendor/**",
-    "site/ava/**"
+    "site/ava/**",
+    "apps/desktop/src-tauri/resources/frame-agent.js"
   ]
 }

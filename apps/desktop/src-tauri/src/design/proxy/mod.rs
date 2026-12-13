@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use super::server::Upstream;
 use rewrite::{
-    AGENT_PATH, ChunkedDecoder, HEALTH_PATH, Head, Injector, LAST_CHUNK, chunk, downstream_response, is_upgrade,
-    method, parse_head, should_inject, status, target, upstream_request,
+    AGENT_PATH, AGENT_TAG, ChunkedDecoder, HEALTH_PATH, Head, Injector, LAST_CHUNK, chunk, downstream_response,
+    is_upgrade, method, parse_head, should_inject, status, target, upstream_request,
 };
 
 /// The script every proxied page loads (`AGENT_PATH`).
@@ -422,11 +422,12 @@ fn escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// The page a frame shows while the dev server does not answer; it reloads once the server is back.
+/// The page a frame shows while the dev server does not answer; it reloads once the server is back. It loads the frame
+/// agent too, which tells the canvas the server is down (the `ava-frame-state` meta) instead of ready.
 fn unreachable_page(explanation: &str) -> String {
     format!(
         r#"<!doctype html>
-<html><head><meta charset="utf-8"><title>The dev server isn't answering</title>
+<html><head><meta charset="utf-8"><meta name="ava-frame-state" content="down">{AGENT_TAG}<title>The dev server isn't answering</title>
 <style>
 body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#fff;color:#3f3f46;font:13px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}}
 main{{max-width:560px;padding:32px}}
@@ -958,6 +959,11 @@ mod tests {
         assert!(text.contains("&lt;b&gt;Error&lt;/b&gt;: boom"), "{text}");
         assert!(text.contains(HEALTH_PATH), "{text}");
         assert!(text.contains("2000"), "{text}");
+        assert_eq!(text.matches(AGENT_TAG).count(), 1, "{text}");
+        assert!(
+            text.contains(r#"<meta name="ava-frame-state" content="down">"#),
+            "{text}"
+        );
         let health = exchange(&proxy, &request(HEALTH_PATH, proxy.port, ""));
         assert_eq!(health.status(), 503);
     }

@@ -1,0 +1,611 @@
+// The frame agent: the script the design proxy puts into every page a canvas frame shows (built into
+// `src-tauri/resources/frame-agent.js`). It answers the canvas's hovers, selections, anchor tracking and captures,
+// and draws the hover and selection boxes in a layer of its own. It runs inside any app: it never throws into the
+// page and never changes the page's DOM beyond its own layer, and it does nothing outside an AVA frame.
+import { toCanvas } from 'html-to-image';
+
+import {
+  frameIdFromName,
+  parseCanvasMessage,
+  PROTOCOL,
+  type CanvasMessage,
+  type ElementFacts,
+  type FrameMessage,
+  type FrameRect,
+} from '../lib/design/protocol';
+import { cannotCapture, captureScale } from './capture';
+import { elementFacts, fiberOf } from './facts';
+import { bands, labelPosition, labelText, outline, type Sides } from './overlay';
+import { clip, errorText, throttle, withTimeout } from './util';
+
+type Outgoing<M = FrameMessage> = M extends unknown ? Omit<M, 'protocol' | 'frameId'> : never;
+type Box = { left: number; top: number; width: number; height: number };
+type Selection = { el: Element; label: string };
+type Layer = {
+  host: HTMLElement;
+  root: ShadowRoot;
+  margin: HTMLDivElement;
+  padding: HTMLDivElement;
+  boxes: HTMLDivElement[];
+  hover: HTMLDivElement;
+  label: HTMLDivElement;
+};
+
+const ACCENT = '#5a5fe4';
+/** The proxy's "The dev server isn't answering" page carries this tag. */
+const DOWN = 'meta[name="ava-frame-state"][content="down"]';
+const WAIT_MS = 5_000;
+const CAPTURE_MS = 15_000;
+const ANCHORS_MS = 100;
+const MAX_PNG = 25_000_000;
+const MAX_SELECTED = 50;
+const MAX_REATTACH = 100;
+const LABEL_HEIGHT = 18;
+
+/** Runs `fn`, swallowing anything it throws: the agent never throws into the page. */
+function safe<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void {
+  return (...args) => {
+    try {
+      fn(...args);
+    } catch {
+      // Nothing of the agent's may break the page.
+    }
+  };
+}
+
+function css(el: HTMLElement, styles: Record<string, string>, important = false): void {
+  for (const [name, value] of Object.entries(styles)) el.style.setProperty(name, value, important ? 'important' : '');
+}
+
+function px(value: string): number {
+  const n = parseFloat(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function query(path: string): Element | null {
+  try {
+    return document.querySelector(path);
+  } catch {
+    return null;
+  }
+}
+
+function unique(selector: string): boolean {
+  try {
+    return document.querySelectorAll(selector).length === 1;
+  } catch {
+    return false;
+  }
+}
+
+function rectOf(el: Element): FrameRect {
+  const r = el.getBoundingClientRect();
+  return { x: r.left, y: r.top, width: r.width, height: r.height };
+}
+
+function here(): string {
+  return location.pathname + location.search + location.hash;
+}
+
+function hasReact(): boolean {
+  const keyed = (node: object | null | undefined) =>
+    !!node && Object.keys(node).some((key) => key.startsWith('__react') || key === '_reactRootContainer');
+  // None yet while the document's head is parsed.
+  const body = document.querySelector('body');
+  if (keyed(document) || keyed(document.documentElement) || keyed(body)) return true;
+  for (const child of Array.from(body ? body.children : []).slice(0, 20)) {
+    if (keyed(child)) return true;
+    for (const grandchild of Array.from(child.children).slice(0, 20)) if (keyed(grandchild)) return true;
+  }
+  return false;
+}
+
+/** The page's own background, for the part of a frame capture the root element does not cover. */
+function pageBackground(): string {
+  const roots: (Element | null)[] = [document.body, document.documentElement];
+  for (const el of roots) {
+    if (!el) continue;
+    const color = getComputedStyle(el).backgroundColor;
+    if (color && color !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(color)) return color;
+  }
+  return '#ffffff';
+}
+
+/** Fonts and the images still loading in `scope`, at most `WAIT_MS`. */
+async function settle(scope: Element, viewportOnly: boolean): Promise<void> {
+  const pending = Array.from(document.images).filter((img) => {
+    if (img.complete || !scope.contains(img)) return false;
+    if (!viewportOnly) return true;
+    const r = img.getBoundingClientRect();
+    return r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+  });
+  const loads = pending.map(
+    (img) =>
+      new Promise<void>((resolve) => {
+        img.addEventListener('load', () => resolve(), { once: true });
+        img.addEventListener('error', () => resolve(), { once: true });
+      }),
+  );
+  await Promise.race([
+    Promise.all([document.fonts.ready, ...loads]),
+    new Promise((resolve) => setTimeout(resolve, WAIT_MS)),
+  ]);
+}
+
+function start(): void {
+  if ('__avaFrameAgent' in window || window.parent === window) return;
+  const frameId = frameIdFromName(window.name);
+  // No id: the page is open outside AVA.
+  if (!frameId) return;
+  Object.defineProperty(window, '__avaFrameAgent', { value: true });
+  const parent = window.parent;
+
+  let zoom = 1;
+  let mode: 'select' | 'interact' | 'comment' = 'select';
+  let hovered: Element | null = null;
+  let selected: Selection[] = [];
+  let anchors: { id: string; path: string }[] = [];
+  let layer: Layer | null = null;
+  let observer: MutationObserver | null = null;
+  let reattached = 0;
+  let lastUrl = here();
+  let lastScroll = { x: scrollX, y: scrollY };
+  let lastError = { message: '', at: 0 };
+  let saidReact = false;
+
+  // The canvas checks who sends; this carries no secret, so any target origin will do.
+  const post = (message: Outgoing) => {
+    try {
+      parent.postMessage({ protocol: PROTOCOL, frameId, ...message }, '*');
+    } catch {
+      // The canvas went away.
+    }
+  };
+
+  const describe = (el: Element): ElementFacts | null => {
+    try {
+      const style = getComputedStyle(el);
+      return elementFacts({
+        el,
+        fiber: fiberOf(el),
+        rect: rectOf(el),
+        scroll: { x: scrollX, y: scrollY },
+        layout: {
+          display: style.display,
+          position: style.position,
+          flexDirection: style.flexDirection,
+          gap: style.gap,
+          padding: style.padding,
+          margin: style.margin,
+          gridTemplateColumns: style.gridTemplateColumns,
+          justifyContent: style.justifyContent,
+          alignItems: style.alignItems,
+        },
+        attributes: el.attributes,
+        unique,
+      });
+    } catch {
+      return null;
+    }
+  };
+
+  // The element under a point of the frame's viewport; the agent's own layer takes no pointer, and is skipped anyway.
+  const at = (x: number, y: number): Element | null => {
+    for (const el of document.elementsFromPoint(x, y)) {
+      if (el === layer?.host) continue;
+      return el === document.documentElement ? null : el;
+    }
+    return null;
+  };
+
+  // ---- The layer: one fixed element in a closed shadow root, styled through the CSSOM so a page's CSP allows it.
+
+  const part = (root: ShadowRoot, styles: Record<string, string>): HTMLDivElement => {
+    const div = document.createElement('div');
+    css(div, {
+      position: 'absolute',
+      'box-sizing': 'border-box',
+      margin: '0',
+      padding: '0',
+      'pointer-events': 'none',
+      display: 'none',
+      ...styles,
+    });
+    root.appendChild(div);
+    return div;
+  };
+
+  const attach = () => {
+    if (!layer || layer.host.isConnected || reattached >= MAX_REATTACH) return;
+    reattached++;
+    document.documentElement.appendChild(layer.host);
+  };
+
+  const ensureLayer = (): Layer => {
+    if (layer) {
+      attach();
+      return layer;
+    }
+    const host = document.createElement('ava-frame-overlay');
+    css(host, { all: 'initial' }, true);
+    css(
+      host,
+      {
+        position: 'fixed',
+        inset: '0',
+        'pointer-events': 'none',
+        'z-index': '2147483647',
+        display: 'block',
+        overflow: 'visible',
+        visibility: 'visible',
+        opacity: '1',
+        transform: 'none',
+      },
+      true,
+    );
+    const root = host.attachShadow({ mode: 'closed' });
+    layer = {
+      host,
+      root,
+      margin: part(root, { 'border-style': 'solid', 'border-color': 'rgba(246, 178, 107, 0.4)' }),
+      padding: part(root, { 'border-style': 'solid', 'border-color': 'rgba(147, 196, 125, 0.45)' }),
+      boxes: [],
+      hover: part(root, { 'border-style': 'dashed', 'border-color': ACCENT }),
+      label: part(root, {
+        background: ACCENT,
+        color: '#ffffff',
+        'font-family': '-apple-system, BlinkMacSystemFont, system-ui, sans-serif',
+        'font-weight': '500',
+        'white-space': 'nowrap',
+      }),
+    };
+    document.documentElement.appendChild(host);
+    watch();
+    return layer;
+  };
+
+  const place = (div: HTMLDivElement, box: Box, extra: Record<string, string> = {}) => {
+    css(div, {
+      display: 'block',
+      left: `${box.left}px`,
+      top: `${box.top}px`,
+      width: `${box.width}px`,
+      height: `${box.height}px`,
+      ...extra,
+    });
+  };
+  const hide = (div: HTMLDivElement) => css(div, { display: 'none' });
+  const sides = (s: Sides) => `${s.top}px ${s.right}px ${s.bottom}px ${s.left}px`;
+  const sidesOf = (style: CSSStyleDeclaration, prefix: string, suffix = ''): Sides => ({
+    top: px(style.getPropertyValue(`${prefix}-top${suffix}`)),
+    right: px(style.getPropertyValue(`${prefix}-right${suffix}`)),
+    bottom: px(style.getPropertyValue(`${prefix}-bottom${suffix}`)),
+    left: px(style.getPropertyValue(`${prefix}-left${suffix}`)),
+  });
+
+  const draw = () => {
+    if (!layer && !hovered && selected.length === 0) return;
+    const l = ensureLayer();
+    const shown = selected.filter((s) => s.el.isConnected);
+    while (l.boxes.length < shown.length) {
+      const box = part(l.root, { 'border-style': 'solid', 'border-color': ACCENT });
+      l.root.insertBefore(box, l.hover);
+      l.boxes.push(box);
+    }
+    l.boxes.forEach((div, i) => {
+      const s = shown[i];
+      if (!s) return hide(div);
+      const o = outline(rectOf(s.el), zoom);
+      place(div, o, { 'border-width': `${o.border}px` });
+    });
+
+    const primary = shown[shown.length - 1];
+    if (primary) {
+      const rect = rectOf(primary.el);
+      const style = getComputedStyle(primary.el);
+      const b = bands(rect, {
+        margin: sidesOf(style, 'margin'),
+        border: sidesOf(style, 'border', '-width'),
+        padding: sidesOf(style, 'padding'),
+      });
+      place(l.margin, outline(b.margin.rect, zoom), { 'border-width': sides(b.margin.sides) });
+      place(l.padding, outline(b.padding.rect, zoom), { 'border-width': sides(b.padding.sides) });
+      const scale = 1 / (zoom > 0 ? zoom : 1);
+      const height = LABEL_HEIGHT * scale;
+      const spot = labelPosition(rect, height);
+      l.label.textContent = primary.label;
+      css(l.label, {
+        display: 'block',
+        left: `${spot.left}px`,
+        top: `${spot.top}px`,
+        height: `${height}px`,
+        'font-size': `${11 * scale}px`,
+        'line-height': `${height}px`,
+        padding: `0 ${5 * scale}px`,
+        'border-radius': `${3 * scale}px`,
+      });
+    } else {
+      hide(l.margin);
+      hide(l.padding);
+      hide(l.label);
+    }
+
+    if (hovered && hovered.isConnected && mode !== 'interact' && !shown.some((s) => s.el === hovered)) {
+      const o = outline(rectOf(hovered), zoom);
+      place(l.hover, o, { 'border-width': `${o.border}px` });
+    } else {
+      hide(l.hover);
+    }
+  };
+
+  let drawQueued = false;
+  const scheduleDraw = () => {
+    if (drawQueued || (!layer && !hovered && selected.length === 0)) return;
+    drawQueued = true;
+    requestAnimationFrame(
+      safe(() => {
+        drawQueued = false;
+        draw();
+      }),
+    );
+  };
+
+  // ---- Anchors: where the elements comments are pinned to are now, relative to the viewport.
+
+  const sendAnchors = () => {
+    if (anchors.length === 0) return;
+    const rects: Record<string, FrameRect | null> = Object.create(null);
+    for (const anchor of anchors) {
+      const el = query(anchor.path);
+      rects[anchor.id] = el && el.getClientRects().length > 0 ? rectOf(el) : null;
+    }
+    post({ type: 'anchors', rects });
+  };
+  const anchorsSoon = throttle(safe(sendAnchors), ANCHORS_MS);
+
+  const changed = () => {
+    scheduleDraw();
+    if (anchors.length > 0) anchorsSoon();
+  };
+
+  // The page's own changes move what the layer shows; the layer's re-attaching is the agent's own and is ignored.
+  const own = (record: MutationRecord) => {
+    const host = layer?.host;
+    if (!host) return false;
+    if (record.target === host) return true;
+    const nodes = [...Array.from(record.addedNodes), ...Array.from(record.removedNodes)];
+    return record.type === 'childList' && nodes.length > 0 && nodes.every((n) => n === host);
+  };
+  function watch() {
+    if (observer) return;
+    observer = new MutationObserver(
+      safe((records: MutationRecord[]) => {
+        attach();
+        if (records.every(own)) return;
+        changed();
+      }),
+    );
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      characterData: true,
+    });
+  }
+
+  // ---- Captures.
+
+  const capture = async (message: Extract<CanvasMessage, { type: 'capture' }>) => {
+    const { requestId } = message;
+    const fail = (reason: string) => post({ type: 'captureFailed', requestId, reason: clip(reason, 300) });
+    try {
+      if (document.querySelector(DOWN)) return fail("The dev server isn't answering.");
+      const host = layer?.host;
+      const filter = (node: HTMLElement) => node !== host;
+      let node: HTMLElement;
+      let width: number;
+      let height: number;
+      let options: Parameters<typeof toCanvas>[1];
+      if (message.target.kind === 'element') {
+        const el = query(message.target.path);
+        if (!(el instanceof HTMLElement) && !(el instanceof SVGElement)) {
+          return fail('The element is no longer on the page.');
+        }
+        const rect = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        const why = cannotCapture({
+          width: rect.width,
+          height: rect.height,
+          display: style.display,
+          visibility: style.visibility,
+        });
+        if (why) return fail(why);
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- html-to-image draws SVG elements too.
+        node = el as HTMLElement;
+        width = rect.width;
+        height = rect.height;
+        await settle(el, false);
+        options = { filter, style: { margin: '0' } };
+      } else {
+        node = document.documentElement;
+        width = node.clientWidth;
+        height = node.clientHeight;
+        await settle(node, true);
+        // The whole document, moved up and left by the scroll so the image is what the viewport shows.
+        options = {
+          filter,
+          width,
+          height,
+          backgroundColor: pageBackground(),
+          style: { marginTop: `${-scrollY}px`, marginLeft: `${-scrollX}px` },
+        };
+      }
+      options.pixelRatio = captureScale(width, height, message.ratio);
+      const canvas = await withTimeout(toCanvas(node, options), CAPTURE_MS, 'The page took more than 15 s to capture.');
+      const url = canvas.toDataURL('image/png');
+      const png = url.slice(url.indexOf(',') + 1);
+      if (png.length > MAX_PNG) return fail('The capture is too large.');
+      post({ type: 'captured', requestId, png, width: canvas.width, height: canvas.height });
+    } catch (error) {
+      fail(errorText(error, 'The page could not be drawn.'));
+    }
+  };
+
+  // ---- What the canvas asks.
+
+  const select = (el: Element | null, additive: boolean) => {
+    const facts = el ? describe(el) : null;
+    if (!el) {
+      if (!additive) selected = [];
+    } else {
+      const entry = { el, label: facts ? labelText(facts) : el.tagName.toLowerCase() };
+      if (!additive) selected = [entry];
+      else if (!selected.some((s) => s.el === el)) selected = [...selected, entry].slice(-MAX_SELECTED);
+    }
+    post({ type: 'selected', facts, additive });
+    draw();
+  };
+
+  const handle = (message: CanvasMessage) => {
+    switch (message.type) {
+      case 'hover': {
+        const el = at(message.x, message.y);
+        if (el === hovered) return;
+        hovered = el;
+        post({ type: 'hovered', facts: el ? describe(el) : null });
+        draw();
+        return;
+      }
+      case 'clearHover':
+        hovered = null;
+        draw();
+        return;
+      case 'select':
+        select(at(message.x, message.y), message.additive);
+        return;
+      case 'selectPath':
+        select(query(message.path), false);
+        return;
+      case 'clearSelection':
+        selected = [];
+        draw();
+        return;
+      case 'zoom':
+        zoom = message.zoom;
+        draw();
+        return;
+      case 'mode':
+        mode = message.mode;
+        draw();
+        return;
+      case 'track':
+        anchors = message.anchors;
+        if (anchors.length > 0) {
+          watch();
+          sendAnchors();
+        }
+        return;
+      case 'capture':
+        void capture(message);
+        return;
+    }
+  };
+
+  addEventListener(
+    'message',
+    safe((event: MessageEvent) => {
+      if (event.source !== parent) return;
+      const message = parseCanvasMessage(event.data);
+      if (message && message.frameId === frameId) handle(message);
+    }),
+  );
+
+  // ---- What the agent tells the canvas by itself.
+
+  const hello = () => {
+    lastUrl = here();
+    if (document.querySelector(DOWN)) return post({ type: 'down' });
+    saidReact = hasReact();
+    post({ type: 'ready', url: lastUrl, title: clip(document.title, 300), react: saidReact });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', safe(hello), { once: true });
+  else hello();
+  // A React app that mounts after the document is parsed is only seen once the page has loaded.
+  addEventListener(
+    'load',
+    safe(() => {
+      if (!saidReact && !document.querySelector(DOWN) && hasReact()) hello();
+    }),
+    { once: true },
+  );
+  addEventListener(
+    'pageshow',
+    safe((event: PageTransitionEvent) => {
+      if (event.persisted) hello();
+    }),
+  );
+
+  const navigated = () => {
+    const url = here();
+    if (url === lastUrl) return;
+    lastUrl = url;
+    hovered = null;
+    post({ type: 'navigated', url });
+    changed();
+  };
+  for (const name of ['pushState', 'replaceState'] as const) {
+    const original = history[name];
+    history[name] = function (this: History, ...args: Parameters<History['pushState']>) {
+      Reflect.apply(original, this, args);
+      safe(navigated)();
+    };
+  }
+  addEventListener('popstate', safe(navigated));
+  addEventListener('hashchange', safe(navigated));
+
+  const scrolled = safe(() => {
+    if (scrollX !== lastScroll.x || scrollY !== lastScroll.y) {
+      lastScroll = { x: scrollX, y: scrollY };
+      post({ type: 'scroll', x: scrollX, y: scrollY });
+    }
+  });
+  let scrollQueued = false;
+  const onScroll = safe(() => {
+    changed();
+    if (scrollQueued) return;
+    scrollQueued = true;
+    requestAnimationFrame(() => {
+      scrollQueued = false;
+      scrolled();
+    });
+  });
+  addEventListener('scroll', onScroll, { capture: true, passive: true });
+  addEventListener('resize', onScroll, { passive: true });
+
+  const report = (message: string) => {
+    const text = clip(message, 300);
+    const now = Date.now();
+    if (text === lastError.message && now - lastError.at < 1000) return;
+    lastError = { message: text, at: now };
+    post({ type: 'error', message: text });
+  };
+  addEventListener(
+    'error',
+    safe((event: ErrorEvent) => report(event.message || 'Script error.')),
+  );
+  addEventListener(
+    'unhandledrejection',
+    safe((event: PromiseRejectionEvent) => report(errorText(event.reason, 'A promise was rejected.'))),
+  );
+
+  // Escape inside a frame (interact mode) is meant for the canvas; the page still gets it.
+  addEventListener(
+    'keydown',
+    safe((event: KeyboardEvent) => {
+      if (event.key === 'Escape') post({ type: 'key', key: 'Escape' });
+    }),
+    true,
+  );
+}
+
+safe(start)();

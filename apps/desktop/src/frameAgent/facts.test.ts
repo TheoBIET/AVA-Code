@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
+import { parseFrameMessage } from '../lib/design/protocol';
 import {
   componentChain,
   fiberOf,
   cssPath,
+  elementFacts,
   fallbackComponent,
   stableClasses,
   textOf,
@@ -229,5 +231,83 @@ describe('cssPath', () => {
     append(body, node('div'));
     const el = append(body, node('div', { attrs: { 'data-testid': 'cart' } }));
     expect(cssPath(el, uniqueIn(body, el))).toBe('div[data-testid="cart"]');
+  });
+});
+
+describe('elementFacts', () => {
+  const layout = {
+    display: 'flex',
+    position: 'static',
+    flexDirection: 'row',
+    gap: '8px',
+    padding: '12px 16px',
+    margin: '0px',
+    gridTemplateColumns: 'none',
+    justifyContent: 'center',
+    alignItems: 'center',
+  };
+  const page = () => {
+    const body = node('body');
+    const form = append(body, node('form', { attrs: { 'data-component': 'CheckoutForm' } }));
+    const button = append(form, node('button', { classes: ['pay', 'px-4'], text: '  Pay   now ' }));
+    return button;
+  };
+
+  it('describes an element in viewport and document coordinates', () => {
+    const facts = elementFacts({
+      el: page(),
+      fiber: null,
+      rect: { x: 10, y: 20, width: 120, height: 40 },
+      scroll: { x: 0, y: 300 },
+      layout,
+      attributes: [
+        { name: 'class', value: 'pay px-4' },
+        { name: 'type', value: 'submit' },
+      ],
+      unique: () => true,
+    });
+    expect(facts).toMatchObject({
+      path: 'button.pay',
+      tag: 'button',
+      component: 'CheckoutForm',
+      owners: [],
+      source: null,
+      text: 'Pay now',
+      rect: { x: 10, y: 20, width: 120, height: 40 },
+      docRect: { x: 10, y: 320, width: 120, height: 40 },
+      classes: ['pay', 'px-4'],
+      layout,
+    });
+    expect({ ...facts.attributes }).toEqual({ type: 'submit' });
+  });
+
+  it('stays within what the canvas accepts, whatever the page holds', () => {
+    const attributes = [
+      { name: '__proto__', value: 'x' },
+      { name: 'style', value: 'x'.repeat(5000) },
+      ...Array.from({ length: 100 }, (_, i) => ({ name: `data-a${i}`, value: String(i) })),
+    ];
+    const el = node('div', { classes: Array.from({ length: 300 }, (_, i) => `c${i}`), text: 'y'.repeat(5000) });
+    const facts = elementFacts({
+      el,
+      fiber: { type: fn('Card') },
+      rect: { x: 0, y: 0, width: 1, height: 1 },
+      scroll: { x: 0, y: 0 },
+      layout,
+      attributes,
+      unique: () => true,
+    });
+    expect(Object.keys(facts.attributes)).toHaveLength(64);
+    expect(facts.attributes.style).toHaveLength(1000);
+    expect(facts.classes).toHaveLength(50);
+    expect(facts.component).toBe('Card');
+    const message = parseFrameMessage({
+      protocol: 'ava-frame/1',
+      frameId: 'f1',
+      type: 'selected',
+      facts,
+      additive: false,
+    });
+    expect(message).not.toBeNull();
   });
 });

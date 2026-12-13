@@ -1,5 +1,5 @@
 // What the frame agent says about an element, as pure functions over plain inputs (ported from lib/annotator.js).
-import type { FrameRect } from '../lib/design/protocol';
+import type { ElementFacts, FrameRect } from '../lib/design/protocol';
 
 export type NodeLike = {
   tagName: string;
@@ -212,4 +212,48 @@ export function textOf(el: NodeLike, max = 120): string | null {
   const flat = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
   if (!flat) return null;
   return flat.length > max ? flat.slice(0, max - 1) + '…' : flat;
+}
+
+const MAX_CLASSES = 50;
+const MAX_ATTRIBUTES = 64;
+const MAX_ATTRIBUTE_VALUE = 1000;
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** What the agent reads off a live element; `elementFacts` turns it into what the canvas is told. */
+export type ElementInput = {
+  el: NodeLike;
+  fiber: FiberLike | null;
+  /** The border box, relative to the frame's viewport. */
+  rect: FrameRect;
+  scroll: { x: number; y: number };
+  layout: ElementFacts['layout'];
+  attributes: ArrayLike<{ name: string; value: string }>;
+  unique: (selector: string) => boolean;
+};
+
+/** The facts about an element, within the sizes the canvas's parser accepts. */
+export function elementFacts(input: ElementInput): ElementFacts {
+  const { el, rect, scroll } = input;
+  const chain = componentChain(input.fiber);
+  const attributes: Record<string, string> = Object.create(null);
+  let kept = 0;
+  for (const { name, value } of Array.from(input.attributes)) {
+    if (kept >= MAX_ATTRIBUTES) break;
+    if (name === 'class' || UNSAFE_KEYS.has(name)) continue;
+    attributes[name] = value.length > MAX_ATTRIBUTE_VALUE ? value.slice(0, MAX_ATTRIBUTE_VALUE - 1) + '…' : value;
+    kept++;
+  }
+  return {
+    path: cssPath(el, input.unique),
+    tag: el.tagName.toLowerCase(),
+    component: chain.component ?? fallbackComponent(el),
+    owners: chain.owners,
+    source: chain.source,
+    text: textOf(el),
+    rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+    docRect: { x: rect.x + scroll.x, y: rect.y + scroll.y, width: rect.width, height: rect.height },
+    classes: Array.from(el.classList).slice(0, MAX_CLASSES),
+    layout: { ...input.layout },
+    attributes,
+  };
 }

@@ -48,6 +48,8 @@ export type CanvasMessage = { protocol: typeof PROTOCOL; frameId: string } & (
 
 export type FrameMessage = { protocol: typeof PROTOCOL; frameId: string } & (
   | { type: 'ready'; url: string; title: string; react: boolean }
+  /** Said instead of `ready` by the proxy's "The dev server isn't answering" page. */
+  | { type: 'down' }
   | { type: 'hovered'; facts: ElementFacts | null }
   | { type: 'selected'; facts: ElementFacts | null; additive: boolean }
   | { type: 'scroll'; x: number; y: number }
@@ -195,6 +197,8 @@ function parseFrame(e: { protocol: typeof PROTOCOL; frameId: string; m: Obj }): 
         return { protocol, frameId, type: 'ready', url: m.url, title: m.title, react: m.react };
       }
       return null;
+    case 'down':
+      return { protocol, frameId, type: 'down' };
     case 'hovered': {
       const facts = readFactsOrNull(m.facts);
       return facts === undefined ? null : { protocol, frameId, type: 'hovered', facts };
