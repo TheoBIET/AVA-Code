@@ -2,6 +2,7 @@ export const MAX_CAPTURE_SIDE = 4096;
 
 /** The pixel ratio for a capture: the requested one, lowered so no side passes `maxSide`. */
 export function captureScale(width: number, height: number, ratio: number, maxSide = MAX_CAPTURE_SIDE): number {
+  if (!(ratio > 0) || !Number.isFinite(ratio)) ratio = 1;
   const longest = Math.max(width, height) * ratio;
   if (!(longest > maxSide)) return ratio;
   return maxSide / Math.max(width, height);

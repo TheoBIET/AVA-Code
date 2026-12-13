@@ -35,13 +35,52 @@ type MutableNode = NodeLike & { children: NodeLike[] };
 const fn = (name: string) => Object.defineProperty(() => null, 'name', { value: name });
 
 describe('componentChain', () => {
-  it('names the component and its owners, skipping wrappers', () => {
-    const root: FiberLike = { type: fn('Root') };
-    const checkout: FiberLike = { type: fn('CheckoutForm'), return: root };
+  it("names the component and its owners, keeping the user's providers", () => {
+    const checkout: FiberLike = { type: fn('CheckoutForm') };
     const provider: FiberLike = { type: fn('ThemeProvider'), return: checkout };
     const pay: FiberLike = { type: fn('PayButton'), return: provider };
     const host: FiberLike = { type: 'div', return: pay };
-    expect(componentChain(host)).toEqual({ component: 'PayButton', owners: ['CheckoutForm'], source: null });
+    expect(componentChain(host)).toEqual({
+      component: 'PayButton',
+      owners: ['ThemeProvider', 'CheckoutForm'],
+      source: null,
+    });
+  });
+
+  it('skips Next internals but keeps user components that look like wrappers', () => {
+    const names = [
+      'AppRouter',
+      'ErrorBoundaryHandler',
+      'OuterLayoutRouter',
+      'InnerLayoutRouter',
+      'RedirectBoundary',
+      'NotFoundBoundary',
+      'LoadingBoundary',
+      'ScrollAndFocusHandler',
+      'RenderFromTemplateContext',
+      'Template',
+      'SegmentViewNode',
+      'ClientPageRoot',
+      'ClientSegmentRoot',
+      'HotReload',
+      'DevRootHTTPAccessFallbackBoundary',
+      'Suspense',
+      'Fragment',
+      'Link',
+    ];
+    let tree: FiberLike | null = null;
+    for (const name of [...names, 'AuthWrapper', 'CheckoutRouter', 'ThemeProvider', 'Cart'])
+      tree = { type: fn(name), return: tree };
+    const host: FiberLike = { type: 'li', return: tree };
+    expect(componentChain(host)).toEqual({
+      component: 'Cart',
+      owners: ['ThemeProvider', 'CheckoutRouter', 'AuthWrapper', 'Link'],
+      source: null,
+    });
+  });
+
+  it('names memo(forwardRef(fn)) from its render function', () => {
+    expect(componentChain({ type: { type: { render: fn('Field') } } }).component).toBe('Field');
   });
 
   it('wraps memo and forwardRef names and honours max', () => {
@@ -167,10 +206,9 @@ describe('cssPath', () => {
   });
 
   it('prefers a stable id', () => {
-    const { body, b1 } = build();
+    const { body } = build();
     const el = append(body, node('div', { id: 'app' }));
     expect(cssPath(el, uniqueIn(body, el))).toBe('div#app');
-    expect(b1).toBeTruthy();
   });
 
   it('uses stable classes, then nth-of-type, and is unique', () => {

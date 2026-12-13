@@ -21,9 +21,36 @@ export type FiberLike = {
 
 export type { FrameRect };
 
-// Wrappers that say nothing about where the element is written.
-const SKIPPED_COMPONENTS =
-  /^(Fragment|Root|Routes|Route|Outlet|Provider|Consumer|Profiler|Suspense|StrictMode|Link|Slot|Primitive)$|(Boundary|Router|Provider|Consumer|Context|Wrapper)$/;
+// Wrappers that say nothing about where the element is written: React's own and Next's internals, by exact name.
+// User components that merely look like wrappers (ThemeProvider, AuthWrapper, Link) are kept.
+const SKIPPED_COMPONENTS = new Set([
+  'Fragment',
+  'Profiler',
+  'Suspense',
+  'StrictMode',
+  'Provider',
+  'Consumer',
+  'Routes',
+  'Route',
+  'Outlet',
+  'Slot',
+  'Primitive',
+  'AppRouter',
+  'ErrorBoundaryHandler',
+  'ScrollAndFocusHandler',
+  'HotReload',
+  'ClientPageRoot',
+  'ClientSegmentRoot',
+  'SegmentViewNode',
+  'Template',
+  'RenderFromTemplateContext',
+  'OuterLayoutRouter',
+  'InnerLayoutRouter',
+  'RedirectBoundary',
+  'NotFoundBoundary',
+  'LoadingBoundary',
+  'DevRootHTTPAccessFallbackBoundary',
+]);
 
 const FIBER_DEPTH = 40;
 
@@ -114,11 +141,18 @@ function componentName(type: unknown): string | null {
     displayName?: string;
     name?: string;
     render?: { displayName?: string; name?: string };
-    type?: { displayName?: string; name?: string };
+    type?: { displayName?: string; name?: string; render?: { displayName?: string; name?: string } };
   };
   const name =
-    t.displayName || t.name || t.render?.displayName || t.render?.name || t.type?.displayName || t.type?.name;
-  return name && name.length > 1 && !SKIPPED_COMPONENTS.test(name) ? name : null;
+    t.displayName ||
+    t.name ||
+    t.render?.displayName ||
+    t.render?.name ||
+    t.type?.displayName ||
+    t.type?.name ||
+    t.type?.render?.displayName ||
+    t.type?.render?.name;
+  return name && name.length > 1 && !SKIPPED_COMPONENTS.has(name) ? name : null;
 }
 
 // React 19 keeps where an element was created as a stack (`_debugStack`); the first frame outside React's own files

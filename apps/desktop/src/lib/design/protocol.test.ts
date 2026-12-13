@@ -107,3 +107,67 @@ describe('frame names', () => {
     expect(frameIdFromName('ava-frame:')).toBeNull();
   });
 });
+
+describe('parsers copy only what they know', () => {
+  it('drops extra fields and returns a fresh object', () => {
+    const input = { ...base, type: 'scroll', x: 1, y: 2, extra: 'x' };
+    const out = parseFrameMessage(input);
+    expect(out).toEqual({ ...base, type: 'scroll', x: 1, y: 2 });
+    expect(out).not.toBe(input);
+    const canvas = parseCanvasMessage({ ...base, type: 'hover', x: 1, y: 2, evil: {} });
+    expect(canvas).toEqual({ ...base, type: 'hover', x: 1, y: 2 });
+    const hovered = parseFrameMessage({
+      ...base,
+      type: 'hovered',
+      facts: { ...facts, extra: 1, rect: { ...facts.rect, z: 1 } },
+    });
+    expect(hovered).toEqual({ ...base, type: 'hovered', facts });
+  });
+
+  it('does not copy prototype-polluting attribute keys', () => {
+    const attributes = JSON.parse('{"__proto__":"x","constructor":"y","prototype":"z","id":"ok"}');
+    const out = parseFrameMessage({ ...base, type: 'hovered', facts: { ...facts, attributes } });
+    expect(out).not.toBeNull();
+    if (out?.type !== 'hovered' || !out.facts) throw new Error('unexpected');
+    expect(Object.keys(out.facts.attributes)).toEqual(['id']);
+    expect(Object.getPrototypeOf(out.facts.attributes)).toBeNull();
+    const rects = JSON.parse('{"__proto__":null,"a":null}');
+    const anchors = parseFrameMessage({ ...base, type: 'anchors', rects });
+    if (anchors?.type !== 'anchors') throw new Error('unexpected');
+    expect(Object.keys(anchors.rects)).toEqual(['a']);
+  });
+
+  it('rejects what passes a cap', () => {
+    const hovered = (patch: object) => parseFrameMessage({ ...base, type: 'hovered', facts: { ...facts, ...patch } });
+    expect(hovered({ owners: Array(6).fill('A') })).not.toBeNull();
+    expect(hovered({ owners: Array(7).fill('A') })).toBeNull();
+    expect(hovered({ text: 'x'.repeat(2000) })).not.toBeNull();
+    expect(hovered({ text: 'x'.repeat(2001) })).toBeNull();
+    const attrs = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`a${i}`, 'v']));
+    expect(hovered({ attributes: attrs(64) })).not.toBeNull();
+    expect(hovered({ attributes: attrs(65) })).toBeNull();
+    expect(hovered({ attributes: { a: 'x'.repeat(1001) } })).toBeNull();
+    const anchors = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `a${i}`, path: 'p' }));
+    expect(parseCanvasMessage({ ...base, type: 'track', anchors: anchors(500) })).not.toBeNull();
+    expect(parseCanvasMessage({ ...base, type: 'track', anchors: anchors(501) })).toBeNull();
+    const captured = (png: string) =>
+      parseFrameMessage({ ...base, type: 'captured', requestId: 'r', png, width: 1, height: 1 });
+    expect(captured('x'.repeat(25_000_000))).not.toBeNull();
+    expect(captured('x'.repeat(25_000_001))).toBeNull();
+  });
+
+  it('never throws on hostile shapes', () => {
+    const hostile = [
+      { ...base, type: 'hovered', facts: { layout: null, attributes: [] } },
+      { ...base, type: 'track', anchors: [null, 1] },
+      Object.create(null),
+      { protocol: 'ava-frame/1', frameId: 'f', type: Symbol('x') },
+      () => 1,
+      5n,
+    ];
+    for (const h of hostile) {
+      expect(() => parseFrameMessage(h)).not.toThrow();
+      expect(() => parseCanvasMessage(h)).not.toThrow();
+    }
+  });
+});

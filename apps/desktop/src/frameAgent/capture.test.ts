@@ -20,3 +20,9 @@ it('cannotCapture explains hidden and empty elements', () => {
   );
   expect(cannotCapture({ width: 10, height: 10, display: 'block', visibility: 'visible' })).toBeNull();
 });
+
+it('captureScale ignores a bad ratio', () => {
+  expect(captureScale(100, 100, 0)).toBe(1);
+  expect(captureScale(100, 100, Number.NaN)).toBe(1);
+  expect(captureScale(100, 100, -2)).toBe(1);
+});
