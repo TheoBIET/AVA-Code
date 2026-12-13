@@ -450,8 +450,10 @@ pub fn terminal_open(
 
     let folder = cwd.to_string_lossy().into_owned();
     // The project's design server: its log is read for its URL (design/server.rs).
-    if design_server {
-        crate::design::server::attach(&app, &cwd, id);
+    if design_server && !crate::design::server::attach(&app, &cwd, id) {
+        // Stopped before this terminal came up: nobody wants its process.
+        terminals.close(id);
+        return Err("The design server was stopped.".into());
     }
     std::thread::spawn(move || {
         let mut buf = [0u8; 16 * 1024];
@@ -476,7 +478,7 @@ pub fn terminal_open(
                         );
                     }
                     if design_server {
-                        crate::design::server::output(&app, std::path::Path::new(&folder), &buf[..n]);
+                        crate::design::server::output(&app, std::path::Path::new(&folder), id, &buf[..n]);
                     }
                     if output.send(InvokeResponseBody::Raw(buf[..n].to_vec())).is_err() {
                         abandoned = true;
@@ -497,7 +499,7 @@ pub fn terminal_open(
             })
             .map(|s| s.exit_code());
         if design_server {
-            crate::design::server::exited(&app, std::path::Path::new(&folder), code);
+            crate::design::server::exited(&app, std::path::Path::new(&folder), id, code);
         }
         let _ = app.emit("terminal-exit", Exit { id, code });
         if let Some(event) = started {

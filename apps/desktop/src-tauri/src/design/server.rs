@@ -419,29 +419,95 @@ pub fn config_for(store: &Store, project_id: &str, folder: &Path) -> Option<Desi
         .or_else(|| guess(folder))
 }
 
+type Map = HashMap<PathBuf, Server>;
+
+/// Registers a new run of `folder`. `Err` is the status of a run already starting or running; `Ok` is the new run's
+/// generation, its status, and the terminal of the run it replaced (still open when that one timed out or exited).
+fn begin(
+    map: &mut Map,
+    folder: &Path,
+    config: &DesignServerConfig,
+) -> std::result::Result<(u64, ServerStatus, Option<u32>), Box<ServerStatus>> {
+    if let Some(server) = map.get(folder)
+        && matches!(server.state, ServerState::Starting | ServerState::Running)
+    {
+        return Err(Box::new(server.status(folder)));
+    }
+    let old = map.get_mut(folder);
+    let (generation, leftover) = old.map_or((1, None), |s| (s.generation + 1, s.terminal.take()));
+    let server = Server::new(config, generation);
+    let status = server.status(folder);
+    map.insert(folder.to_path_buf(), server);
+    Ok((generation, status, leftover))
+}
+
+/// A terminal opened for the server of `cwd`. `false` when the server no longer wants it (stopped in between): the
+/// caller must close the terminal.
+fn attach_in(map: &mut Map, cwd: &Path, terminal: u32) -> Option<ServerStatus> {
+    let folder = owner(map, cwd)?;
+    let server = map.get_mut(&folder)?;
+    if server.state != ServerState::Starting || server.terminal.is_some() {
+        return None;
+    }
+    server.terminal = Some(terminal);
+    Some(server.status(&folder))
+}
+
+/// Output of `terminal`; ignored unless it is the server's current terminal.
+fn output_in(map: &mut Map, cwd: &Path, terminal: u32, bytes: &[u8]) -> Option<ServerStatus> {
+    let folder = owner(map, cwd)?;
+    let server = map.get_mut(&folder)?;
+    if server.terminal != Some(terminal) {
+        return None;
+    }
+    server.feed(bytes).then(|| server.status(&folder))
+}
+
+/// `terminal` ended; ignored unless it is the server's current terminal.
+fn exited_in(map: &mut Map, cwd: &Path, terminal: u32, code: Option<u32>) -> Option<ServerStatus> {
+    let folder = owner(map, cwd)?;
+    let server = map.get_mut(&folder)?;
+    if server.terminal != Some(terminal) || matches!(server.state, ServerState::Stopped | ServerState::Exited) {
+        return None;
+    }
+    server.exit(code);
+    Some(server.status(&folder))
+}
+
+/// Marks the server stopped; answers its status and the terminal to close.
+fn stop_in(map: &mut Map, folder: &Path) -> (ServerStatus, Option<u32>) {
+    let Some(server) = map.get_mut(folder) else {
+        return (stopped(folder), None);
+    };
+    let terminal = server.terminal.take();
+    server.state = ServerState::Stopped;
+    server.upstream = None;
+    server.proxy = None;
+    server.error = None;
+    server.exit_code = None;
+    server.generation += 1;
+    (server.status(folder), terminal)
+}
+
 /// Starts the server of `folder`: the UI is asked (`design-server-run`) to open a terminal tab running the command, and
 /// the server is `Starting` until its upstream answers. Already starting or running, it is left as it is.
 pub fn start(app: &AppHandle, project_id: &str, folder: &Path) -> Result<ServerStatus> {
     let config = config_for(&app.state::<Store>(), project_id, folder)
         .ok_or("No dev command found for this project: set one in the design settings.")?;
     let servers = app.state::<Servers>();
-    let status = {
-        let mut map = servers.lock();
-        if let Some(server) = map.get(folder)
-            && matches!(server.state, ServerState::Starting | ServerState::Running)
-        {
-            return Ok(server.status(folder));
-        }
-        let generation = map.get(folder).map_or(0, |s| s.generation) + 1;
-        let server = Server::new(&config, generation);
-        let status = server.status(folder);
-        map.insert(folder.to_path_buf(), server);
-        std::thread::spawn({
-            let (app, folder) = (app.clone(), folder.to_path_buf());
-            move || probe(&app, &folder, generation)
-        });
-        status
+    let begun = begin(&mut servers.lock(), folder, &config);
+    let (generation, status, leftover) = match begun {
+        Ok(run) => run,
+        Err(status) => return Ok(*status),
     };
+    // A run that timed out or was replaced must not keep its process (and the port).
+    if let Some(id) = leftover {
+        app.state::<crate::terminal::Terminals>().close(id);
+    }
+    std::thread::spawn({
+        let (app, folder) = (app.clone(), folder.to_path_buf());
+        move || probe(&app, &folder, generation)
+    });
     let _ = app.emit(
         DESIGN_SERVER_RUN,
         Run {
@@ -456,71 +522,43 @@ pub fn start(app: &AppHandle, project_id: &str, folder: &Path) -> Result<ServerS
     Ok(status)
 }
 
-/// A terminal opened for the design server started in `cwd` (`folder/dir`): the server owns it from here.
-pub fn attach(app: &AppHandle, cwd: &Path, terminal: u32) {
+/// A terminal opened for the design server started in `cwd` (`folder/dir`): the server owns it from here. `false`
+/// when it does not want it (it was stopped before the terminal came up): the caller closes the terminal.
+pub fn attach(app: &AppHandle, cwd: &Path, terminal: u32) -> bool {
     let servers = app.state::<Servers>();
-    let status = {
-        let mut map = servers.lock();
-        let Some(folder) = owner(&map, cwd) else { return };
-        let server = map.get_mut(&folder).expect("owner came from the map");
-        if server.state != ServerState::Starting || server.terminal.is_some() {
-            return;
-        }
-        server.terminal = Some(terminal);
-        server.status(&folder)
+    let Some(status) = attach_in(&mut servers.lock(), cwd, terminal) else {
+        return false;
     };
     let _ = app.emit(EVENT, status);
+    true
 }
 
-/// Output of the server's terminal.
-pub fn output(app: &AppHandle, cwd: &Path, bytes: &[u8]) {
+/// Output of the server's terminal `terminal`.
+pub fn output(app: &AppHandle, cwd: &Path, terminal: u32, bytes: &[u8]) {
     let servers = app.state::<Servers>();
-    let status = {
-        let mut map = servers.lock();
-        let Some(folder) = owner(&map, cwd) else { return };
-        let server = map.get_mut(&folder).expect("owner came from the map");
-        server.feed(bytes).then(|| server.status(&folder))
-    };
+    let status = output_in(&mut servers.lock(), cwd, terminal, bytes);
     if let Some(status) = status {
         let _ = app.emit(EVENT, status);
     }
 }
 
-/// The server's terminal ended. A server that was stopped on purpose is not an exit.
-pub fn exited(app: &AppHandle, cwd: &Path, code: Option<u32>) {
+/// The server's terminal `terminal` ended. A server that was stopped on purpose, or whose terminal was replaced, is
+/// not an exit.
+pub fn exited(app: &AppHandle, cwd: &Path, terminal: u32, code: Option<u32>) {
     let servers = app.state::<Servers>();
-    let status = {
-        let mut map = servers.lock();
-        let Some(folder) = owner(&map, cwd) else { return };
-        let server = map.get_mut(&folder).expect("owner came from the map");
-        if server.terminal.is_none() || matches!(server.state, ServerState::Stopped | ServerState::Exited) {
-            return;
-        }
-        server.exit(code);
-        server.status(&folder)
-    };
-    let _ = app.emit(EVENT, status);
+    let status = exited_in(&mut servers.lock(), cwd, terminal, code);
+    if let Some(status) = status {
+        let _ = app.emit(EVENT, status);
+    }
 }
 
 /// Stops the server: its terminal is closed (and its process with it).
 pub fn stop(app: &AppHandle, folder: &Path) -> ServerStatus {
-    let status = {
-        let servers = app.state::<Servers>();
-        let mut map = servers.lock();
-        let Some(server) = map.get_mut(folder) else {
-            return stopped(folder);
-        };
-        if let Some(id) = server.terminal.take() {
-            app.state::<crate::terminal::Terminals>().close(id);
-        }
-        server.state = ServerState::Stopped;
-        server.upstream = None;
-        server.proxy = None;
-        server.error = None;
-        server.exit_code = None;
-        server.generation += 1;
-        server.status(folder)
-    };
+    let servers = app.state::<Servers>();
+    let (status, terminal) = stop_in(&mut servers.lock(), folder);
+    if let Some(id) = terminal {
+        app.state::<crate::terminal::Terminals>().close(id);
+    }
     let _ = app.emit(EVENT, &status);
     status
 }
@@ -574,10 +612,14 @@ fn probe(app: &AppHandle, folder: &Path, generation: u64) {
             _ => return,
         };
         let elapsed = started.elapsed();
-        let listening = if sniffed.is_none() && config.url.is_none() && elapsed >= PORT_FALLBACK {
-            crate::status::listening_under(folder)
+        // Nothing but the setting or the log names the server until a process under the folder listens: the session's
+        // `PORT` alone could be another program's.
+        let (env_port, listening) = if sniffed.is_none() && config.url.is_none() {
+            let found = crate::status::listening_under(folder);
+            let env = env_port.filter(|p| found.contains(p));
+            (env, if elapsed >= PORT_FALLBACK { found } else { Vec::new() })
         } else {
-            Vec::new()
+            (env_port, Vec::new())
         };
         let outcome = match upstream_for(&config, sniffed.as_deref(), env_port, &listening) {
             Some(url) => match parse_upstream(&url) {
@@ -595,6 +637,7 @@ fn probe(app: &AppHandle, folder: &Path, generation: u64) {
             other => other,
         };
         let Some(outcome) = outcome else { continue };
+        let mut leftover = None;
         let status = {
             let mut map = servers.lock();
             let Some(server) = map.get_mut(folder).filter(|s| s.generation == generation) else {
@@ -609,10 +652,15 @@ fn probe(app: &AppHandle, folder: &Path, generation: u64) {
                 Err(message) => {
                     server.state = ServerState::Exited;
                     server.error = Some(message);
+                    // Its process must not keep the port: the terminal's own end is then ignored.
+                    leftover = server.terminal.take();
                 }
             }
             server.status(folder)
         };
+        if let Some(id) = leftover {
+            app.state::<crate::terminal::Terminals>().close(id);
+        }
         let _ = app.emit(EVENT, status);
         return;
     }
@@ -792,5 +840,51 @@ mod tests {
         assert_eq!(owner(&map, Path::new("/a/b/apps/web")), Some(PathBuf::from("/a/b")));
         assert_eq!(owner(&map, Path::new("/a/c")), Some(PathBuf::from("/a")));
         assert_eq!(owner(&map, Path::new("/z")), None);
+    }
+
+    fn config() -> DesignServerConfig {
+        DesignServerConfig {
+            command: "pnpm run dev".into(),
+            dir: String::new(),
+            url: None,
+        }
+    }
+
+    #[test]
+    fn a_stale_terminal_neither_exits_nor_feeds_the_new_run() {
+        let (folder, mut map) = (Path::new("/w"), Map::new());
+        begin(&mut map, folder, &config()).unwrap();
+        assert!(attach_in(&mut map, folder, 1).is_some());
+        let (_, terminal) = stop_in(&mut map, folder);
+        assert_eq!(terminal, Some(1));
+        begin(&mut map, folder, &config()).unwrap();
+        assert!(attach_in(&mut map, folder, 2).is_some());
+        assert!(output_in(&mut map, folder, 1, b"old\n").is_none());
+        assert!(exited_in(&mut map, folder, 1, Some(1)).is_none());
+        assert_eq!(map[folder].state, ServerState::Starting);
+        assert!(map[folder].log.last(5).is_empty());
+        assert!(exited_in(&mut map, folder, 2, Some(0)).is_some());
+    }
+
+    #[test]
+    fn starting_again_hands_back_the_terminal_of_the_run_it_replaces() {
+        let (folder, mut map) = (Path::new("/w"), Map::new());
+        begin(&mut map, folder, &config()).unwrap();
+        attach_in(&mut map, folder, 7);
+        // Running: left as it is.
+        assert!(begin(&mut map, folder, &config()).is_err());
+        // Timed out (Exited) with its terminal still open: the next start must close it.
+        map.get_mut(folder).unwrap().state = ServerState::Exited;
+        let (generation, _, leftover) = begin(&mut map, folder, &config()).unwrap();
+        assert_eq!((generation, leftover), (2, Some(7)));
+        assert_eq!(map[folder].terminal, None);
+    }
+
+    #[test]
+    fn a_terminal_that_comes_up_after_a_stop_is_refused() {
+        let (folder, mut map) = (Path::new("/w"), Map::new());
+        begin(&mut map, folder, &config()).unwrap();
+        stop_in(&mut map, folder);
+        assert!(attach_in(&mut map, folder, 3).is_none());
     }
 }
