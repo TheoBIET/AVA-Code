@@ -1,6 +1,9 @@
 //! Screenshots of a design, taken by the UI (it has the DOM): the backend asks the page with an `ava://design-capture`
 //! event and waits for its answer through `design_capture_done`.
 
+// `request` and `Shot` wait for Task 3, which asks for screenshots again.
+#![allow(dead_code)]
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{LazyLock, Mutex, MutexGuard, mpsc};

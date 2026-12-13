@@ -3,15 +3,6 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 
 import { browserBackend } from './browserBackend';
 import type { CloudflareBackend } from './cloudflare';
-import type {
-  CaptureSource,
-  Change,
-  CodeFormat,
-  DesignFile,
-  DesignState,
-  HistoryItem,
-  RepoTokens,
-} from './design/types';
 import type { LintResult } from './diagnostics';
 import type { EditorConfig } from './editorOptions';
 import type { CatalogIntegration } from './integrations';
@@ -2454,40 +2445,6 @@ export type Backend = CloudflareBackend & {
   /** Starts it now, whatever its trigger (on the task when given). */
   runAutomationNow: (id: string, taskId: string | null) => Promise<Run>;
   listeningPorts: () => Promise<Port[]>;
-  /** The project's design files (`design/*.design.json`) with their screen counts. */
-  designFiles: (projectId: string) => Promise<DesignFile[]>;
-  /** Opens a design; `file` is project-relative (`design/app.design.json` by default). Fails with "No design yet". */
-  designOpen: (projectId: string, file: string | null) => Promise<DesignState>;
-  /** The absolute path the design file has, or would have, in the view's copy: what events are matched against. */
-  designPath: (projectId: string, file: string | null) => Promise<string>;
-  designCreate: (projectId: string, name: string) => Promise<DesignState>;
-  /**
-   * Applies a batch made by hand, all or nothing. The whole new state also arrives as `ava://design`. `expected` is
-   * the absolute path of the file the view shows: refused (`DESIGN_MOVED`) when the view's copy is another one now.
-   */
-  designApply: (
-    projectId: string,
-    file: string | null,
-    expected: string,
-    label: string,
-    changes: Change[],
-  ) => Promise<DesignState>;
-  designUndo: (projectId: string, file: string | null, expected: string) => Promise<DesignState>;
-  designRedo: (projectId: string, file: string | null, expected: string) => Promise<DesignState>;
-  /** Reads the file again if it changed on disk. */
-  designRefresh: (projectId: string, file: string | null) => Promise<DesignState>;
-  designHistory: (projectId: string, file: string | null) => Promise<HistoryItem[]>;
-  /** The repository's own theme (CSS variables and Tailwind classes). */
-  designRepoTokens: (projectId: string, file: string | null) => Promise<RepoTokens>;
-  designCode: (projectId: string, file: string | null, node: string, format: CodeFormat) => Promise<string>;
-  /** The system's file picker for an image to put in a design; null when cancelled. */
-  designPickImage: (projectId: string) => Promise<string | null>;
-  /** Copies an image into `design/assets/` and returns the `src` for an image node. */
-  designAddAsset: (projectId: string, file: string | null, sourcePath: string) => Promise<string>;
-  /** An image of a design as a `data:` URL; `src` is the image node's `src`. */
-  designAssetUrl: (projectId: string, file: string | null, src: string) => Promise<string>;
-  /** A design already open in the backend, by its absolute path, with its repository's theme: what a screenshot renders. */
-  designOpenPath: (file: string) => Promise<CaptureSource>;
   /** Answers a screenshot the backend asked for (`ava://design-capture`); `width` and `height` are the node's CSS size. */
   designCaptureDone: (
     requestId: string,
@@ -2896,22 +2853,6 @@ const tauriBackend: Backend = {
   runAutomationNow: (id, taskId) => invoke('run_automation_now', { id, taskId }),
   stopAgentProcess: (pid) => invoke('stop_agent_process', { pid }),
   listeningPorts: () => invoke('listening_ports'),
-  designFiles: (projectId) => invoke('design_files', { projectId }),
-  designOpen: (projectId, file) => invoke('design_open', { projectId, file }),
-  designPath: (projectId, file) => invoke('design_path', { projectId, file }),
-  designCreate: (projectId, name) => invoke('design_create', { projectId, name }),
-  designApply: (projectId, file, expected, label, changes) =>
-    invoke('design_apply', { projectId, file, expected, label, changes }),
-  designUndo: (projectId, file, expected) => invoke('design_undo', { projectId, file, expected }),
-  designRedo: (projectId, file, expected) => invoke('design_redo', { projectId, file, expected }),
-  designRefresh: (projectId, file) => invoke('design_refresh', { projectId, file }),
-  designHistory: (projectId, file) => invoke('design_history', { projectId, file }),
-  designRepoTokens: (projectId, file) => invoke('design_repo_tokens', { projectId, file }),
-  designPickImage: (projectId) => invoke('design_pick_image', { projectId }),
-  designCode: (projectId, file, node, format) => invoke('design_code', { projectId, file, node, format }),
-  designAddAsset: (projectId, file, sourcePath) => invoke('design_add_asset', { projectId, file, sourcePath }),
-  designAssetUrl: (projectId, file, src) => invoke('design_asset_url', { projectId, file, src }),
-  designOpenPath: (file) => invoke('design_open_path', { file }),
   designCaptureDone: (requestId, png, error, width, height) =>
     invoke('design_capture_done', { requestId, png, error, width, height }),
   gitHubAccount: () => invoke('github_account'),

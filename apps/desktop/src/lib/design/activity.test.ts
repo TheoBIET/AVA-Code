@@ -12,9 +12,9 @@ import {
   recordActivity,
   rootOfFile,
 } from './activity';
-import type { DesignState } from './types';
+import type { DesignChanged } from './events';
 
-const FILE = '/work/app/design/app.design.json';
+const FILE = '/work/app/.ava/design/canvas.json';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -37,9 +37,9 @@ describe('authorColor', () => {
 });
 
 describe('rootOfFile', () => {
-  it('drops /design/<name>.design.json', () => {
-    expect(rootOfFile(FILE)).toBe('/work/app');
-    expect(rootOfFile('/other/file.json')).toBeNull();
+  it('reads the canvas file of a folder', () => {
+    expect(rootOfFile('/u/ava/sessions/shop/feat-x/.ava/design/canvas.json')).toBe('/u/ava/sessions/shop/feat-x');
+    expect(rootOfFile('/u/shop/design/app.design.json')).toBeNull();
   });
 });
 
@@ -74,10 +74,10 @@ describe('recordActivity', () => {
   });
 
   it('forgets files that went quiet when another batch lands', () => {
-    recordActivity('/old/design/a.design.json', 'Claude', ['x']);
+    recordActivity('/old/.ava/design/canvas.json', 'Claude', ['x']);
     vi.advanceTimersByTime(ACTIVITY_MS + 10);
     recordActivity(FILE, 'Claude', ['a']);
-    expect(hasActivity('/old/design/a.design.json')).toBe(false);
+    expect(hasActivity('/old/.ava/design/canvas.json')).toBe(false);
     expect(hasActivity(FILE)).toBe(true);
   });
 
@@ -87,15 +87,14 @@ describe('recordActivity', () => {
   });
 
   it('sees any of several roots: a project folder and its repositories', () => {
-    recordActivity('/work/app/web/design/app.design.json', 'Claude', ['a']);
+    recordActivity('/work/app/web/.ava/design/canvas.json', 'Claude', ['a']);
     expect(getActivity(['/work/app', '/work/app/web'])?.author).toBe('Claude');
     expect(getActivity(['/work/app', '/work/app/api'])).toBeNull();
   });
 });
 
 describe('ingestState', () => {
-  const state = (author: string | null): DesignState =>
-    ({ file: FILE, author, touched: ['n1'] }) as unknown as DesignState;
+  const state = (author: string | null): DesignChanged => ({ file: FILE, author, touched: ['n1'] });
 
   it('ignores you, the disk and files nobody changed', () => {
     for (const author of ['you', 'on disk', null]) ingestState(state(author));

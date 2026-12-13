@@ -246,8 +246,9 @@ pub(crate) fn choose_folder(start: &Path) -> Option<String> {
     picked(Command::new("/usr/bin/osascript").args(["-e", &script]).output().ok()?)
 }
 
-/// `choose file` of an image type through AppleScript, for an image of a design.
+/// `choose file` of an image type through AppleScript, for an image of a design. Unused until the v2 canvas.
 #[cfg(target_os = "macos")]
+#[allow(dead_code)]
 pub(crate) fn choose_image(start: &Path) -> Option<String> {
     let script = format!(
         "POSIX path of (choose file with prompt \"Choose an image\" of type {{\"public.image\"}} default location (POSIX file \"{}\"))",
@@ -258,6 +259,7 @@ pub(crate) fn choose_image(start: &Path) -> Option<String> {
 
 /// An image file through `zenity` (or KDE's `kdialog`), as `choose_folder` does.
 #[cfg(not(target_os = "macos"))]
+#[allow(dead_code)]
 pub(crate) fn choose_image(start: &Path) -> Option<String> {
     let start = format!("{}/", start.to_string_lossy());
     let output = match agents::find_program("zenity") {

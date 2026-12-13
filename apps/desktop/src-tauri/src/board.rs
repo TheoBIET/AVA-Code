@@ -607,7 +607,6 @@ fn answer(request: &Value, app: &AppHandle, caller: &Caller) -> Option<Value> {
                     .into_iter()
                     .filter(|t| !member || crate::workforce::MEMBER_TOOLS.contains(&t["name"].as_str().unwrap_or(""))),
             );
-            all.extend(crate::design::mcp::tools());
             json!({ "tools": all })
         }
         "tools/call" => {
@@ -616,12 +615,7 @@ fn answer(request: &Value, app: &AppHandle, caller: &Caller) -> Option<Value> {
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let args = request.pointer("/params/arguments").cloned().unwrap_or(json!({}));
-            // The design tools answer with content blocks of their own (a screenshot is an image).
-            let content = if name.starts_with("design_") {
-                crate::design::mcp::call(name, &args, app, caller)
-            } else {
-                call(name, &args, app, caller).map(|text| vec![json!({ "type": "text", "text": text })])
-            };
+            let content = call(name, &args, app, caller).map(|text| vec![json!({ "type": "text", "text": text })]);
             match content {
                 Ok(blocks) => json!({ "content": blocks }),
                 Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),

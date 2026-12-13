@@ -6,8 +6,7 @@
  */
 import { useMemo, useSyncExternalStore } from 'react';
 
-import { onDesignState } from './events';
-import type { DesignState } from './types';
+import { type DesignChanged, onDesignState } from './events';
 
 /** How long a file, a screen or a session counts as being edited after a batch. */
 export const ACTIVITY_MS = 5000;
@@ -36,9 +35,9 @@ export function authorColor(author: string): string {
   return PALETTE[hash % PALETTE.length] ?? 'var(--color-accent)';
 }
 
-/** The root of the repository a design file is in (`<root>/design/<name>.design.json`); null for any other path. */
+/** The root of the repository a design file is in (`<root>/.ava/design/canvas.json`); null for any other path. */
 export function rootOfFile(file: string): string | null {
-  const match = /^(.*)\/design\/[^/]+\.design\.json$/.exec(file);
+  const match = /^(.*)\/\.ava\/design\/canvas\.json$/.exec(file);
   return match ? (match[1] ?? null) : null;
 }
 
@@ -72,7 +71,7 @@ export function recordActivity(file: string, author: string, touched: string[]) 
 }
 
 /** Feeds a state the backend emitted: only the batches of agents count. */
-export function ingestState(state: DesignState) {
+export function ingestState(state: DesignChanged) {
   if (!state.author || QUIET.has(state.author)) return;
   recordActivity(state.file, state.author, state.touched);
 }

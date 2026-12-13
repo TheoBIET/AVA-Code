@@ -121,13 +121,6 @@ export type CommandId =
   | 'dictate'
   | 'splitRight'
   | 'splitDown'
-  | 'design.undo'
-  | 'design.redo'
-  | 'design.copy'
-  | 'design.paste'
-  | 'design.duplicate'
-  | 'design.wrap'
-  | 'design.newScreen'
   | 'showTests'
   | 'testRunAll'
   | 'testRerunFailed'
@@ -285,8 +278,8 @@ const editing = (
 ): Command => ({ id, label, group: 'Editing', keys, scope: 'editor', hidden, when });
 
 /** Where the Design view's keys apply: its canvas and layers, or anywhere in the view (undo and redo). */
-const DESIGN = 'designFocus && !inputFocus && !textSelected';
-const DESIGN_VIEW = 'designViewFocus && !inputFocus';
+export const DESIGN = 'designFocus && !inputFocus && !textSelected';
+export const DESIGN_VIEW = 'designViewFocus && !inputFocus';
 
 const EDITOR_COMMANDS: Command[] = [
   editing('editor.undo', 'Undo', ['mod+z'], true),
@@ -480,16 +473,6 @@ export const COMMANDS: Command[] = [
   { id: 'testRerunFailed', label: 'Re-run failed tests', group: 'Testing', keys: ['mod+; e'] },
   { id: 'testRunFile', label: 'Run the tests in this file', group: 'Testing', keys: ['mod+; f'] },
   { id: 'testRunAtCursor', label: 'Run the test at the cursor', group: 'Testing', keys: ['mod+; c'] },
-  // The Design view's keys only count inside it (`data-command-scope`, see `contextAt`) and never in a text field, so
-  // ⌘C, ⌘V and ⌘Z keep copy, paste and undo everywhere else. `designFocus` is the canvas and the layers, and gives way
-  // while text is selected; `designViewFocus` is the whole view (undo and redo).
-  { id: 'design.undo', label: 'Design: undo', group: 'Design', keys: ['mod+z'], when: DESIGN_VIEW },
-  { id: 'design.redo', label: 'Design: redo', group: 'Design', keys: ['mod+shift+z'], when: DESIGN_VIEW },
-  { id: 'design.copy', label: 'Design: copy', group: 'Design', keys: ['mod+c'], when: DESIGN },
-  { id: 'design.paste', label: 'Design: paste', group: 'Design', keys: ['mod+v'], when: DESIGN },
-  { id: 'design.duplicate', label: 'Design: duplicate', group: 'Design', keys: ['mod+d'], when: DESIGN },
-  { id: 'design.wrap', label: 'Design: wrap in a frame', group: 'Design', keys: ['mod+alt+g'], when: DESIGN },
-  { id: 'design.newScreen', label: 'Design: new screen', group: 'Design', keys: [], when: DESIGN },
   ...EDITOR_COMMANDS,
 ];
 

@@ -138,19 +138,6 @@ describe('commandFor', () => {
     expect(commandFor(press('d', { meta: true }), { editorTextFocus: true }, true)).toBe('editor.addNextOccurrence');
   });
 
-  it('keeps the Design view’s keys to its canvas, away from text', () => {
-    const copy = press('c', { meta: true });
-    expect(commandFor(copy)).toBeNull();
-    expect(commandFor(copy, { designFocus: true })).toBe('design.copy');
-    expect(commandFor(copy, { designFocus: true, inputFocus: true })).toBeNull();
-    expect(commandFor(copy, { designFocus: true, textSelected: true })).toBeNull();
-    // Undo and redo hold in the whole view, its panels too, but not in its fields.
-    expect(commandFor(press('z', { meta: true }), { designViewFocus: true })).toBe('design.undo');
-    expect(commandFor(press('z', { meta: true }), { designViewFocus: true, inputFocus: true })).toBeNull();
-    // In an editor, ⌘D stays the editor's.
-    expect(commandFor(press('d', { meta: true }), { editorTextFocus: true }, true)).toBe('editor.addNextOccurrence');
-  });
-
   it('lets the last entry win, VS Code’s ids too', () => {
     applyKeybindings([
       { key: 'mod+shift+y', command: 'palette' },

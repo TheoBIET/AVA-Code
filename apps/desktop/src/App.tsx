@@ -6,7 +6,6 @@ import { FILE_MANAGER } from '@/lib/platform';
 
 import { CommandPalette, type PaletteMode } from './components/CommandPalette';
 import { CompanionOverlay } from './components/companion/CompanionOverlay';
-import { CaptureHost } from './components/design/CaptureHost';
 import { DictationIndicator } from './components/DictationIndicator';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HOME_TAB_KEY, HomeView } from './components/HomeView';
@@ -475,8 +474,6 @@ export function App() {
         </main>
         <StatusBar projects={projects ?? []} />
       </div>
-
-      <CaptureHost />
 
       {joining !== null && (
         <JoinSharedDialog

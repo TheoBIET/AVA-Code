@@ -1,5 +1,3 @@
-import { isTauri } from '@tauri-apps/api/core';
-
 import catalogJson from '../../src-tauri/src/integrations/catalog.json';
 /*
  * In-memory backend for `pnpm dev:web`: lets the UI run in a browser without Tauri, for fast UI iteration and
@@ -78,7 +76,6 @@ import {
 import { defaultSpec, isScheduled, nextAfter } from './automations';
 import { delegationStats } from './delegationItems';
 import { sampleHomeChats } from './demoHomeChat';
-import { browserDesign, browserDesignDev } from './design/browserDesign';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { applyTextEdits } from './lspProtocol';
 import { queueRun } from './memberRuns';
@@ -3029,24 +3026,7 @@ const sampleBackend: Backend = {
       automation.action,
     );
   },
-  designFiles: (projectId) => browserDesign.files(projectId),
-  designOpen: (projectId, file) => browserDesign.open(projectId, file),
-  designPath: (_projectId, file) => browserDesign.path(file),
-  designCreate: (projectId, name) => browserDesign.create(projectId, name),
-  designApply: (projectId, file, expected, label, changes) =>
-    browserDesign.apply(projectId, file, expected, label, changes),
-  designUndo: (projectId, file, expected) => browserDesign.undo(projectId, file, expected),
-  designRedo: (projectId, file, expected) => browserDesign.redo(projectId, file, expected),
-  designRefresh: (projectId, file) => browserDesign.refresh(projectId, file),
-  designHistory: (projectId, file) => browserDesign.history(projectId, file),
-  designRepoTokens: () => browserDesign.repoTokens(),
-  designCode: () => browserDesign.code(),
-  designPickImage: () => browserDesign.pickImage(),
-  designAddAsset: () => browserDesign.addAsset(),
-  designAssetUrl: () => browserDesign.assetUrl(),
-  designOpenPath: (file) => browserDesign.openPath(file),
-  designCaptureDone: async (requestId, png, error, width, height) =>
-    browserDesign.captureDone(requestId, png, error, width, height),
+  designCaptureDone: async () => {},
   listeningPorts: async () => [
     port(1430, 'node', '[::1]:1430', '/Users/jules/dev/halden-store'),
     port(3000, 'node', '*:3000', '/Users/jules/dev/halden-store'),
@@ -4327,6 +4307,3 @@ export function sampleCodeActions(line: string, problems: string[]): SampleCodeA
   });
   return actions;
 }
-
-// Dev helpers for the design view (an agent's batch, a screenshot request), for `pnpm dev:web` and its Playwright runs.
-if (import.meta.env.DEV && !isTauri()) Object.assign(window, { __avaDesign: browserDesignDev });

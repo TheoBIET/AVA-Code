@@ -1,18 +1,17 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
-import { subscribeBrowserCapture, subscribeBrowserDesign } from './browserDesign';
-import type { CaptureRequest, DesignState } from './types';
+import type { CaptureRequest } from './types';
 
-/**
- * Calls `listener` with every state the backend emits as `ava://design` (the whole document after each change); in a
- * plain browser, with the ones the in-memory stand-in emits. Returns the unsubscribe.
- */
-export function onDesignState(listener: (state: DesignState) => void): () => void {
-  if (!isTauri()) return subscribeBrowserDesign(listener);
+/** What the backend emits as `ava://design` after a change: the canvas file, who made it and the nodes it touched. */
+export type DesignChanged = { file: string; author: string | null; touched: string[] };
+
+/** Subscribes to an event of the backend; a plain browser has no backend, so there it never fires. */
+function subscribe<T>(event: string, listener: (payload: T) => void): () => void {
+  if (!isTauri()) return () => {};
   let off: (() => void) | null = null;
   let closed = false;
-  void listen<DesignState>('ava://design', (event) => listener(event.payload)).then((unlisten) => {
+  void listen<T>(event, (e) => listener(e.payload)).then((unlisten) => {
     if (closed) unlisten();
     else off = unlisten;
   });
@@ -22,20 +21,12 @@ export function onDesignState(listener: (state: DesignState) => void): () => voi
   };
 }
 
-/**
- * Calls `listener` with every screenshot the backend asks for (`ava://design-capture`); in a plain browser, with the
- * ones the dev helper asks for. Returns the unsubscribe.
- */
+/** Calls `listener` with every change the backend emits as `ava://design`. Returns the unsubscribe. */
+export function onDesignState(listener: (state: DesignChanged) => void): () => void {
+  return subscribe('ava://design', listener);
+}
+
+/** Calls `listener` with every screenshot the backend asks for (`ava://design-capture`). Returns the unsubscribe. */
 export function onDesignCapture(listener: (request: CaptureRequest) => void): () => void {
-  if (!isTauri()) return subscribeBrowserCapture(listener);
-  let off: (() => void) | null = null;
-  let closed = false;
-  void listen<CaptureRequest>('ava://design-capture', (event) => listener(event.payload)).then((unlisten) => {
-    if (closed) unlisten();
-    else off = unlisten;
-  });
-  return () => {
-    closed = true;
-    off?.();
-  };
+  return subscribe('ava://design-capture', listener);
 }

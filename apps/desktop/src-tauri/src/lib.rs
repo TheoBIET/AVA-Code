@@ -290,7 +290,6 @@ pub fn run() {
             sync::start(app.handle().clone());
             app.manage(browser::Servers::default());
             app.manage(watch::Watches::default());
-            app.manage(design::docs::Designs::default());
             app.manage(lsp::Servers::default());
             app.manage(copilot::Copilot::default());
             app.manage(status::Awake::start(keep_awake));
@@ -654,22 +653,7 @@ pub fn run() {
             profile::save_home_layout,
             set_unsaved,
             watch::watch_folder,
-            design::design_files,
-            design::design_path,
-            design::design_open,
-            design::design_create,
-            design::design_apply,
-            design::design_undo,
-            design::design_redo,
-            design::design_refresh,
-            design::design_history,
-            design::design_repo_tokens,
-            design::design_code,
             design::design_capture_done,
-            design::design_open_path,
-            design::design_add_asset,
-            design::design_pick_image,
-            design::design_asset_url,
             format::format_file,
             editorconfig::editor_config,
             lsp::lsp_start,
