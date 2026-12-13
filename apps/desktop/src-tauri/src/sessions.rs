@@ -1246,7 +1246,7 @@ fn first_rollout(homes: &[PathBuf], cwd: &str, since: &str) -> Option<String> {
 }
 
 /// `sessions/YYYY/MM/DD/*.jsonl`.
-fn collect_jsonl(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
+pub(crate) fn collect_jsonl(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();

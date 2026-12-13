@@ -1,5 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
-import { Copy, Database, GitBranch, Loader2, Network, Target, X } from 'lucide-react';
+import { Copy, Database, GitBranch, Loader2, Network, PictureInPicture2, Target, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 import { GOAL_CHANGED, sendToAgent } from '@/lib/agentInput';
@@ -20,6 +20,7 @@ import { keep, peek } from '@/lib/cache';
 import { baseName, formatAgo } from '@/lib/format';
 import { native } from '@/lib/native';
 import { notify } from '@/lib/notify';
+import { requestPopout } from '@/lib/popout';
 
 import { AgentMark } from './AgentMark';
 import { MarkdownEditor } from './MarkdownEditor';
@@ -136,6 +137,12 @@ function SessionPanel({
             </span>
           )}
         </div>
+        <IconButton
+          label="Open the session in a new window"
+          onClick={() => requestPopout({ projectId: project.id, session: path }) && onClose()}
+        >
+          <PictureInPicture2 className="size-4" />
+        </IconButton>
         <IconButton label="Close" onClick={onClose}>
           <X className="size-4" />
         </IconButton>

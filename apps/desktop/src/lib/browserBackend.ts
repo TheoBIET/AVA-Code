@@ -74,6 +74,7 @@ import {
   DELEGATIONS_CHANGED,
   type Isolation,
   type SessionGoal,
+  type SessionSubagents,
 } from './api';
 import { defaultSpec, isScheduled, nextAfter } from './automations';
 import { delegationStats } from './delegationItems';
@@ -129,6 +130,7 @@ import {
   sampleRailwayLogs,
   sampleRailwayMetrics,
 } from './sampleRailway';
+import { SAMPLE_E2E_MORE, sampleSubagents } from './sampleSubagents';
 import { joinGlobals, sampleBots, sampleEvents, sampleMessages, withTeams } from './sampleWorkforce';
 import { markWorking } from './sessionActivity';
 import { staffed } from './tasks';
@@ -1661,6 +1663,42 @@ const sampleBackend: Backend = {
   limitFallbacks: async (_projectId, agent, account) => {
     await delay(200);
     return sampleFallbacks(agent, account);
+  },
+  sessionSubagents: async (folder) => {
+    await delay(120);
+    const found = liveSubagents(folder);
+    // As the backend: the last steps only.
+    return { ...found, subagents: found.subagents.map((s) => ({ ...s, last: s.last.slice(-6) })) };
+  },
+  subagentCounts: async (folders) => {
+    await delay(80);
+    return folders.map((folder) => {
+      const { subagents } = liveSubagents(folder);
+      return { folder, total: subagents.length, running: subagents.filter((s) => s.status === 'running').length };
+    });
+  },
+  subagentTranscript: async (folder, id) => {
+    await delay(150);
+    const found = liveSubagents(folder).subagents.find((s) => s.id === id);
+    if (!found) throw new Error('This subagent is not in the session’s transcript.');
+    return found.last;
+  },
+  watchSubagents: async () => {},
+  unwatchSubagents: async () => {},
+  popoutOpen: async (label, _title, spec) => {
+    localStorage.setItem(`ava.popout.${label}`, JSON.stringify(spec));
+    const opened = window.open(`${window.location.pathname}?window=popout&id=${encodeURIComponent(label)}`, label);
+    opened?.focus();
+  },
+  popoutSpec: async (label) => {
+    const saved = localStorage.getItem(`ava.popout.${label}`);
+    return saved ? (JSON.parse(saved) as unknown) : null;
+  },
+  popoutClose: async (label) => {
+    popoutChannel?.postMessage({ type: 'close', label });
+  },
+  popoutFocus: async (label) => {
+    window.open('', label)?.focus();
   },
   limitHandover: async (projectId, folder, taskId, from) => {
     await delay(300);
@@ -3407,6 +3445,33 @@ function watchdogStatus(): WatchdogStatus {
     cpuThreshold: 95,
   };
 }
+
+/** When the preview started: the running subagent goes on from there. */
+const previewStart = Date.now();
+
+/** A session's subagents in the preview, with every step; the running one does a little more every few seconds. */
+function liveSubagents(folder: string): SessionSubagents {
+  const found = sampleSubagents[folder];
+  if (!found) return { agent: null, conversation: null, subagents: [] };
+  const elapsed = Date.now() - previewStart;
+  const more = SAMPLE_E2E_MORE.slice(0, Math.floor(elapsed / 8000));
+  return {
+    ...found,
+    subagents: found.subagents.map((s) =>
+      s.status === 'running'
+        ? {
+            ...s,
+            tokens: (s.tokens ?? 0) + Math.floor(elapsed / 1000) * 37,
+            toolUses: (s.toolUses ?? 0) + more.filter((m) => m.kind === 'tool').length,
+            last: [...s.last, ...more],
+          }
+        : s,
+    ),
+  };
+}
+
+/** Pop-out windows in the preview are browser tabs; they talk to the main one on this channel. */
+const popoutChannel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('ava-popout');
 
 export const browserBackend: Backend = new URLSearchParams(location.search).has('fail')
   ? new Proxy(sampleBackend, {

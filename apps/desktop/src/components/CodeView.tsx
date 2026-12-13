@@ -11,6 +11,7 @@ import {
   GitMerge,
   Globe,
   MessagesSquare,
+  PictureInPicture2,
   Smartphone,
   LayoutGrid,
   Plus,
@@ -51,6 +52,7 @@ import {
   type FileContent,
   type LineChange,
   type Project,
+  type ProjectSessions,
   api,
   errorMessage,
   logFailure,
@@ -65,6 +67,7 @@ import {
 } from '@/lib/appearance';
 import { BRAND_COLORS, DockerIcon } from '@/lib/brandIcons';
 import { browserHomePage } from '@/lib/browserNav';
+import { peek } from '@/lib/cache';
 import { openCodeActions, runSourceAction } from '@/lib/codeActions';
 import { runCommand, commandShortcut, useCommand } from '@/lib/commands';
 import { parseConflicts, resolveAll } from '@/lib/conflicts';
@@ -100,8 +103,17 @@ import {
   serveFile,
   simulatorOverview,
 } from '@/lib/native';
+import { native } from '@/lib/native';
 import { notify } from '@/lib/notify';
 import { keyLabel, modKey, FILE_MANAGER, MACHINE } from '@/lib/platform';
+import {
+  POPOUT_REQUEST,
+  type PopoutRequest,
+  type PopoutTab,
+  isPopoutRequest,
+  openPopout,
+  popoutLabel,
+} from '@/lib/popout';
 import { reportActivity } from '@/lib/presence';
 import { noteOpened } from '@/lib/recent';
 import { claudeLaunch, resumeArgs } from '@/lib/resume';
@@ -126,7 +138,7 @@ import { setEditTarget } from '@/lib/workspaceEdit';
 import { AgentMark } from './AgentMark';
 import { AvaPet } from './ava/AvaPet';
 import { type AgentTarget, BrowserPane } from './BrowserPane';
-import { ChatPane, stopChat } from './ChatPane';
+import { ChatPane, chatProcess, stopChat } from './ChatPane';
 import { CodeEditor } from './CodeEditor';
 import { DockerDashboard } from './DockerMonitor';
 import { FileIcon } from './FileExplorer';
@@ -138,8 +150,15 @@ import { ProviderIcon } from './ProviderIcon';
 import { SimulatorPane } from './SimulatorPane';
 import { SkeletonCode } from './Skeleton';
 import { StatusBarSlot } from './statusbar/StatusBar';
+import { SubagentsPanel } from './SubagentsPanel';
 import { type TabOption, Tabs } from './Tabs';
-import { TerminalPane, clearFocusedTerminal, findInFocusedTerminal, stopTerminal } from './TerminalPane';
+import {
+  TerminalPane,
+  clearFocusedTerminal,
+  findInFocusedTerminal,
+  stopTerminal,
+  terminalProcess,
+} from './TerminalPane';
 import { type PanelState, TerminalPanel } from './TerminalPanel';
 import { Button } from './ui';
 
@@ -643,6 +662,85 @@ export function CodeView({
     editor.setInterface(tab.path, to, conversation, resumeArgs(kind, mode, '', conversation).args);
   }
 
+  /**
+   * A session's agents (its terminals and chats) or one terminal or chat in a window of their own, attached to the same
+   * processes; their tabs here show where they went. False when there is nothing to show there.
+   */
+  function popOut(request: PopoutRequest): boolean {
+    const live = (tab: EditorTab): PopoutTab | null => {
+      if (tab.kind !== 'terminal' && tab.kind !== 'chat') return null;
+      const process = tab.kind === 'chat' ? chatProcess(tab.path.slice('chat:'.length)) : terminalProcess(tab.path);
+      // In the app a pane attaches to a running process; the preview plays its recording again.
+      if (native && process === null) return null;
+      return {
+        path: tab.path,
+        kind: tab.kind,
+        title: tab.title ?? (tab.kind === 'chat' ? 'Chat' : 'Terminal'),
+        agent: tab.agent ?? null,
+        workspace: tab.workspace ?? project.path ?? null,
+        process,
+        conversation: tab.conversation ?? null,
+        member: tab.member ?? null,
+      };
+    };
+    const sessions = peek<ProjectSessions>(`sessions:${project.id}`)?.sessions ?? [];
+    if (request.tab) {
+      const tab = tabs.find((t) => t.path === request.tab);
+      const shown = tab ? live(tab) : null;
+      if (!tab || !shown) return false;
+      const session = sessions.find((s) => s.path === shown.workspace) ?? null;
+      void openPopout({
+        label: popoutLabel('tab', tab.path),
+        title: shown.title,
+        projectId: project.id,
+        session: session?.path ?? null,
+        branch: session?.branch ?? null,
+        agent: shown.agent,
+        tabs: [shown],
+      });
+      return true;
+    }
+    const folder = request.session ?? root ?? null;
+    if (!folder) return false;
+    const shown = tabs
+      .filter((t) => t.agent && (t.workspace ?? project.path) === folder)
+      .map(live)
+      .filter((t): t is PopoutTab => t !== null);
+    if (!shown.length) return false;
+    const session = sessions.find((s) => s.path === folder) ?? null;
+    void openPopout({
+      label: popoutLabel('session', folder),
+      title: session?.name ?? (folder === project.path ? project.name : baseName(folder)),
+      projectId: project.id,
+      session: session?.path ?? null,
+      branch: session?.branch ?? null,
+      agent: session?.agent ?? shown[0]?.agent ?? null,
+      tabs: shown,
+    });
+    return true;
+  }
+  const popOutRef = useRef(popOut);
+  popOutRef.current = popOut;
+  useEffect(() => {
+    const onRequest = (e: Event) => {
+      if (!(e instanceof CustomEvent) || !isPopoutRequest(e.detail) || e.detail.projectId !== project.id) return;
+      if (popOutRef.current(e.detail)) e.preventDefault();
+    };
+    window.addEventListener(POPOUT_REQUEST, onRequest);
+    return () => window.removeEventListener(POPOUT_REQUEST, onRequest);
+  }, [project.id]);
+  // ⌘⇧N: the focused agent tab's session in a window, else the current session's agents.
+  useCommand('popOutSession', () => {
+    const shown = tabs.find((t) => t.path === active);
+    const folder = shown?.agent ? (shown.workspace ?? project.path ?? null) : (root ?? null);
+    if (!popOut({ projectId: project.id, session: folder })) {
+      notify.info(
+        'Nothing to open in a window',
+        'Start an agent in this session: its terminal or chat can then have a window of its own.',
+      );
+    }
+  });
+
   /** What a new tab can be: the + menu, and the launcher of an empty group. */
   function newTabItems(): MenuItem[] {
     return [
@@ -772,8 +870,33 @@ export function CodeView({
               'separator' as const,
             ]
           : [];
+      const windowed =
+        tab.kind === 'chat' || tab.kind === 'terminal'
+          ? [
+              {
+                label: 'Open in new window',
+                icon: PictureInPicture2,
+                onSelect: () => {
+                  if (!popOut({ projectId: project.id, tab: path }))
+                    notify.info('Nothing to open in a window', 'This tab has no running process yet.');
+                },
+              },
+              ...(tab.agent
+                ? [
+                    {
+                      label: 'Open its session in new window',
+                      shortcut: commandShortcut('popOutSession'),
+                      onSelect: () =>
+                        void popOut({ projectId: project.id, session: tab.workspace ?? project.path ?? null }),
+                    },
+                  ]
+                : []),
+              'separator' as const,
+            ]
+          : [];
       return [
         ...switching,
+        ...windowed,
         { label: 'Close', onSelect: () => editor.close(path, at) },
         ...closing,
         pinning,
@@ -1257,6 +1380,12 @@ export function CodeView({
               className={`relative min-h-0 min-w-0 flex-col overflow-hidden rounded-b-plate ${shown ? 'flex' : 'hidden'}`}
             >
               {at >= 0 && dropHint(at)}
+              {shown &&
+                (tab.kind === 'terminal' || tab.kind === 'chat') &&
+                tab.agent &&
+                CHAT_AGENTS.includes(tab.agent as AgentKind) && (
+                  <SubagentsPanel folder={tab.workspace ?? project.path ?? null} tab={tab.path} />
+                )}
               {pane}
             </div>
           );

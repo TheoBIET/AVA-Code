@@ -5,6 +5,7 @@ import {
   MessageSquare,
   MessagesSquare,
   PanelRight,
+  PictureInPicture2,
   SquareTerminal,
   Target,
 } from 'lucide-react';
@@ -18,9 +19,19 @@ import { type ChatState, emptyChat, foldChat, hasConversation, replayChat } from
 import { runCommand } from '@/lib/commands';
 import { type DemoChat, playDemoChat } from '@/lib/demoChat';
 import { baseName } from '@/lib/format';
-import { chatAnswer, chatClose, chatHistory, chatInterrupt, chatOpen, chatSend, native } from '@/lib/native';
+import {
+  chatAnswer,
+  chatAttach,
+  chatClose,
+  chatHistory,
+  chatInterrupt,
+  chatOpen,
+  chatSend,
+  native,
+} from '@/lib/native';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
+import { requestPopout, usePoppedOut } from '@/lib/popout';
 import { agentAsking, agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 import { keyOf } from '@/lib/tasks';
 import { gateLaunch, type LaunchWait, launchLabel } from '@/lib/watchdog';
@@ -41,6 +52,7 @@ import {
 } from './chat/ComposerParts';
 import { LaunchWaiting } from './LaunchWaiting';
 import { plainText } from './MarkdownEditor';
+import { PoppedOutNotice } from './PoppedOut';
 import { useSessionsWithAgent } from './room/useRoomAgents';
 import { openSessionPanel } from './SessionPanel';
 import { type TabOption, Tabs } from './Tabs';
@@ -53,6 +65,21 @@ const VIEWS: TabOption<'chat' | 'terminal'>[] = [
 
 /** The agents of the chats, by chat: to end one before its conversation goes on elsewhere. */
 const processes = new Map<string, number>();
+
+/** The process of a chat open in this window, for a pop-out window to attach to. */
+export function chatProcess(chatId: string): number | null {
+  return processes.get(chatId) ?? null;
+}
+
+/** Whether the events since the last user message have not ended its turn yet. */
+function turnRunning(events: ChatEvent[]): boolean {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const type = events[i]?.type;
+    if (type === 'turnEnd' || type === 'exit') return false;
+    if (type === 'user') return true;
+  }
+  return false;
+}
 
 /** Ends a chat's agent and waits for it to be gone. */
 export async function stopChat(chatId: string): Promise<void> {
@@ -114,6 +141,8 @@ export function ChatPane({
   onSent,
   onOpenFile,
   onSwitch,
+  attach = null,
+  popOut = true,
 }: {
   projectId: string;
   /** For the session's task, shown in the bar and the side panel. */
@@ -145,6 +174,10 @@ export function ChatPane({
   onOpenFile: (path: string) => void;
   /** Shows the agent in a terminal instead; without it, the chat has no Terminal view. */
   onSwitch?: () => void;
+  /** A chat already open in the main window (a pop-out window's): shown here, its agent left running when this goes. */
+  attach?: number | null;
+  /** The bar offers to open the chat in a window of its own. */
+  popOut?: boolean;
 }) {
   const [chat, setChat] = useState<ChatState>(emptyChat);
   const [running, setRunning] = useState(false);
@@ -170,6 +203,10 @@ export function ChatPane({
   const latest = useRef({ onConversation, workspace, prompt, picks, demoPlay });
   latest.current = { onConversation, workspace, prompt, picks, demoPlay };
   const known = useRef(conversation);
+  // Shown in a pop-out window: this pane steps aside, then takes the chat back.
+  const popped = usePoppedOut(attach === null ? `chat:${chatId}` : null);
+  /** Where the agent's events go in this pane, set once the chat starts. */
+  const eventsTo = useRef<(event: ChatEvent) => void>(() => {});
 
   useEffect(() => {
     if (visible && workspace) seen(workspace);
@@ -228,8 +265,35 @@ export function ChatPane({
         }
       }
     };
+    eventsTo.current = onEvent;
     setStopped(false);
     setReady(false);
+    // A pop-out window's pane attaches to the chat the main window started: no launch, no new process.
+    if (attach !== null && native) {
+      void (async () => {
+        const history = await chatHistory(chatId);
+        if (cancelled) return;
+        setChat(replayChat(history));
+        setRunning(turnRunning(history));
+        try {
+          await chatAttach(attach, onEvent);
+        } catch (e: unknown) {
+          onEvent({ type: 'exit', error: e instanceof Error ? e.message : String(e) });
+          return;
+        }
+        if (cancelled) return;
+        process.current = attach;
+        setProcessId(attach);
+        setReady(true);
+      })();
+      return () => {
+        cancelled = true;
+        cancelAnimationFrame(frame.current);
+        frame.current = 0;
+        process.current = null;
+        setProcessId(null);
+      };
+    }
     // The agent asks the watchdog first: it may wait in line while the machine is short of resources.
     const launch = gateLaunch(projectId, launchLabel(agent, null, latest.current.workspace), setWaiting);
     void (async () => {
@@ -296,6 +360,31 @@ export function ChatPane({
     // The agent starts when the tab opens (or restarts); the rest is read as it is then.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId, generation]);
+
+  // Back from a pop-out window: what was said there shows, and the events come here again.
+  const wasPopped = useRef(false);
+  useEffect(() => {
+    if (popped) {
+      wasPopped.current = true;
+      return;
+    }
+    if (!wasPopped.current) return;
+    wasPopped.current = false;
+    const id = process.current;
+    if (!native || id === null) return;
+    let cancelled = false;
+    void chatHistory(chatId).then(async (history) => {
+      if (cancelled) return;
+      setChat(replayChat(history));
+      setRunning(turnRunning(history));
+      await chatAttach(id, (event) => eventsTo.current(event)).catch((e: unknown) =>
+        notify.error('Couldn’t bring the chat back', e),
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [popped, chatId]);
 
   // What is said while a turn runs, or before the agent is ready, goes out afterwards.
   useEffect(() => {
@@ -467,6 +556,7 @@ export function ChatPane({
 
   return (
     <div className="relative flex min-h-0 flex-1">
+      {popped && <PoppedOutNotice label={popped} what="chat" />}
       {waiting && <LaunchWaiting wait={waiting} />}
       <ChatThread
         who={who}
@@ -546,6 +636,14 @@ export function ChatPane({
                 options={VIEWS}
                 onChange={(view) => view === 'terminal' && onSwitch()}
               />
+            )}
+            {popOut && attach === null && !home && (
+              <IconButton
+                label="Open in new window"
+                onClick={() => void requestPopout({ projectId, tab: `chat:${chatId}` })}
+              >
+                <PictureInPicture2 />
+              </IconButton>
             )}
             <IconButton
               label={panel ? 'Hide the side panel' : 'Show the task, tools, changes and a terminal'}

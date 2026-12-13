@@ -55,6 +55,7 @@ mod mcp_share;
 mod memory;
 mod memory_graph;
 mod memory_import;
+mod popout;
 mod pricing;
 mod profile;
 mod projects;
@@ -75,6 +76,7 @@ mod skills;
 mod status;
 mod store;
 mod stt;
+mod subagents;
 mod sync;
 mod tasks;
 mod terminal;
@@ -200,14 +202,11 @@ fn dark_canvas(theme: Option<&str>, light: Option<&str>, dark: Option<&str>, sys
     !(id.contains("light") || id.contains("latte"))
 }
 
-/// The window opens on the theme's ground rather than the webview's white, before the page (and its launch screen,
-/// AVA alone) paints.
-fn launch_canvas(app: &tauri::App, settings: &std::path::PathBuf) {
-    let Some(main) = app.get_webview_window("main") else {
-        return;
-    };
-    let text = |key: &str| user_settings::value(settings, key).and_then(|v| v.as_str().map(str::to_owned));
-    let system_dark = main.theme().is_ok_and(|t| t == tauri::Theme::Dark);
+/// The theme's ground, as settings.json sets it, for `window` (macOS's appearance when the theme follows it).
+fn canvas_of<R: tauri::Runtime>(settings: &std::path::Path, window: &tauri::WebviewWindow<R>) -> tauri::window::Color {
+    let settings = settings.to_path_buf();
+    let text = |key: &str| user_settings::value(&settings, key).and_then(|v| v.as_str().map(str::to_owned));
+    let system_dark = window.theme().is_ok_and(|t| t == tauri::Theme::Dark);
     let dark = dark_canvas(
         text("theme").as_deref(),
         text("theme.light").as_deref(),
@@ -215,7 +214,23 @@ fn launch_canvas(app: &tauri::App, settings: &std::path::PathBuf) {
         system_dark,
     );
     let (r, g, b) = if dark { CANVAS_DARK } else { CANVAS_LIGHT };
-    let _ = main.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
+    tauri::window::Color(r, g, b, 255)
+}
+
+/// The window opens on the theme's ground rather than the webview's white, before the page (and its launch screen,
+/// AVA alone) paints.
+fn launch_canvas(app: &tauri::App, settings: &std::path::Path) {
+    let Some(main) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = main.set_background_color(Some(canvas_of(settings, &main)));
+}
+
+/// The theme's ground for a window opened later (a pop-out), so it never flashes white.
+pub(crate) fn canvas_color(app: &tauri::AppHandle) -> Option<tauri::window::Color> {
+    let settings = app.try_state::<user_settings::SettingsPath>()?;
+    let main = app.get_webview_window("main")?;
+    Some(canvas_of(&settings.0, &main))
 }
 
 pub fn run() {
@@ -248,18 +263,23 @@ pub fn run() {
             if window.label() == companion::WINDOW {
                 return;
             }
-            // The pet does not outlive the app's window.
-            if window.label() == "main"
-                && matches!(event, tauri::WindowEvent::Destroyed)
-                && let Some(pet) = window.app_handle().get_webview_window(companion::WINDOW)
-            {
-                let _ = pet.destroy();
+            // The pet and the pop-out windows do not outlive the app's window.
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(pet) = window.app_handle().get_webview_window(companion::WINDOW) {
+                    let _ = pet.destroy();
+                }
+                popout::close_all(window.app_handle());
+            }
+            // A pop-out window closed: the main window takes back its terminals and chats.
+            if popout::is_popout(window.label()) && matches!(event, tauri::WindowEvent::Destroyed) {
+                popout::closed(window.app_handle(), window.label());
             }
             if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
                 save_window_soon(window.app_handle().clone());
             }
             // Closing the window with unsaved files: the page asks what to do with them first.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "main"
                 && hold_quit(window.app_handle())
             {
                 api.prevent_close();
@@ -281,6 +301,8 @@ pub fn run() {
             app.manage(usage::UsageState::default());
             app.manage(terminal::Terminals::default());
             app.manage(chat::Chats::default());
+            app.manage(popout::Popouts::default());
+            app.manage(subagents::Watches::default());
             app.manage(events::Events::open(dir.join("events")));
             app.manage(updates::Pending::default());
             app.manage(discord::Presence::start());
@@ -481,6 +503,16 @@ pub fn run() {
             mcp_share::mcp_sharing,
             mcp_share::set_mcp_shared,
             terminal::terminal_open,
+            terminal::terminal_attach,
+            popout::popout_open,
+            popout::popout_spec,
+            popout::popout_close,
+            popout::popout_focus,
+            subagents::session_subagents,
+            subagents::subagent_counts,
+            subagents::subagent_transcript,
+            subagents::watch_subagents,
+            subagents::unwatch_subagents,
             terminal::terminal_write,
             terminal::terminal_stage_drop,
             terminal::terminal_resize,
@@ -490,6 +522,7 @@ pub fn run() {
             chat::chat_answer,
             chat::chat_interrupt,
             chat::chat_close,
+            chat::chat_attach,
             chat::chat_history,
             chat::chat_file,
             chat::chat_processes,

@@ -33,6 +33,17 @@ export async function terminalOpen(
   return invoke('terminal_open', { projectId, command, agent, member, dir, cols, rows, output, ticket, account });
 }
 
+/**
+ * Shows a terminal that is already open in this page from now on: what it wrote last arrives first, then what it
+ * writes. A pop-out window takes a session's terminals this way, and the main window takes them back.
+ */
+export async function terminalAttach(id: number, onData: (bytes: Uint8Array) => void): Promise<void> {
+  if (!native) needsApp();
+  const output = new Channel<ArrayBuffer | number[]>();
+  output.onmessage = (data) => onData(data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data));
+  return invoke('terminal_attach', { id, output });
+}
+
 /** A dropped file's bytes, kept in a temporary folder: the shell-quoted path to type for it. */
 export async function terminalStageDrop(file: File): Promise<string> {
   if (!native) needsApp();
@@ -77,6 +88,13 @@ export async function chatOpen(start: ChatStart, onEvent: (event: ChatEvent) => 
   const events = new Channel<ChatEvent>();
   events.onmessage = onEvent;
   return invoke('chat_open', { ...start, events });
+}
+/** A chat already open gets its events here from now on (a pop-out window, or the main window taking it back). */
+export async function chatAttach(id: number, onEvent: (event: ChatEvent) => void): Promise<void> {
+  if (!native) needsApp();
+  const events = new Channel<ChatEvent>();
+  events.onmessage = onEvent;
+  return invoke('chat_attach', { id, events });
 }
 export const chatSend = (id: number, text: string, attachments: string[] = []) =>
   invoke<void>('chat_send', { id, text, attachments });

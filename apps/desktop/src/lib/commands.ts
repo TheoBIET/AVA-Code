@@ -62,6 +62,7 @@ export type CommandId =
   | 'newSession'
   | 'importSessions'
   | 'removeMergedSessions'
+  | 'popOutSession'
   | 'newTerminal'
   | 'togglePanel'
   | 'newPanelTerminal'
@@ -411,6 +412,7 @@ export const COMMANDS: Command[] = [
   { id: 'newSession', label: 'New session…', group: 'Files', keys: [] },
   { id: 'importSessions', label: 'Bring in worktrees started outside AVA…', group: 'Files', keys: [] },
   { id: 'removeMergedSessions', label: 'Remove merged sessions…', group: 'Files', keys: [] },
+  { id: 'popOutSession', label: 'Open the session in a new window', group: 'Files', keys: ['mod+shift+n'] },
   { id: 'toggleExplorer', label: 'Show or hide the file explorer', group: 'Files', keys: ['ctrl+shift+b', 'mod+b'] },
   { id: 'toggleProjects', label: 'Fold or unfold the sidebar', group: 'Navigation', keys: ['mod+alt+b'] },
   { id: 'newTerminal', label: 'New terminal tab', group: 'Editor', keys: ['ctrl+shift+`'] },

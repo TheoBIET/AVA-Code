@@ -4,6 +4,31 @@
 
 ### Latest (December 2026)
 
+- Pop-out windows and subagents (2026-12-13). **Pop-out** (popout.rs, `lib/popout.ts`, `PopoutWindow.tsx`): a
+  session's agent tabs (its terminals and chats) or one terminal or chat tab open in a native window of its own, label
+  `popout-session-<hash of folder>` or `popout-tab-<hash>` (so the window plugin remembers its size and place), loading
+  `index.html?window=popout&id=<label>` (capability `capabilities/popout.json`). From the session's menu (sidebar), the
+  tab's menu, the chat's bar, the session panel's header and ⌘⇧N (`popOutSession`). The processes stay one:
+  `terminal_attach` swaps the PTY's output channel (Rust keeps the last 1 MiB to replay; a pane that attaches nudges
+  the PTY size so the agent redraws) and `chat_attach` the chat's event channel (its transcript replays). The main
+  window shows "Opened in another window" (Show window, Bring back) in place of the pane and does not resize the PTY
+  meanwhile; when the window closes (`popout-closed`, emitted on its Destroyed) the main pane attaches again. A
+  terminal now waits 15 s for a page to take it back before it counts as abandoned. Pop-outs close with the main
+  window; ⌘W closes one. Preview: a browser tab, spec in localStorage, a BroadcastChannel for close. Not tried yet in
+  the real Tauri app (only the preview, in WebKit). Not done: a pop-out whose tabs change after it opened (a new agent
+  tab in the session stays in the main window); plain shell terminals (no `workspace`) are not part of a session's
+  pop-out.
+  **Subagents** (subagents.rs, `lib/subagents.ts`, `SubagentsPanel.tsx`): the newest transcript of a folder (Claude
+  Code's `projects/<encoded folder>/*.jsonl` in every account, or Codex's newest rollout with that `cwd`). Claude Code
+  2.x writes each subagent to `<session>/subagents/agent-<id>.jsonl` with `agent-<id>.meta.json`; the parent's Agent
+  tool results (`completed` with totals, or `async_launched`) and `<task-notification>`s (status, tokens, tool uses,
+  duration) say how each ended; older versions' `isSidechain` lines in the parent are read too. Codex: rollouts whose
+  `session_meta.source.subagent.thread_spawn.parent_thread_id` is the parent, ended by `task_complete` /
+  `turn_aborted`. Running until it ends; silent 10 min without ending is "stopped". Files are read incrementally and
+  cached; a notify watcher on `projects/` and `sessions/` emits `subagents-changed`. A collapsible panel over each
+  agent tab and in the pop-out (state, type, tokens, tool calls, duration, last steps; a row opens the read-only
+  transcript) and a count on the session's list row in the sidebar. Preview data: `lib/sampleSubagents.ts`.
+
 - Design view (`design/` in Rust, `components/design/`, `lib/design/`): a canvas of real HTML/CSS screens drawn from
   `design/*.design.json` in the project's repository, so what you see is what the code produces. Hand editing (select,
   move, resize, text, layout, fills, strokes, shadows, images, icons) with layers, properties, tokens, history and code
