@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { type CaptureHostDeps, type Offscreen, type OffscreenSpec, serveCapture } from '@/lib/design/captureHost';
 import type { Bridge } from '@/lib/design/captures';
 import { onCaptureRequest } from '@/lib/design/events';
+import { FRAME_SANDBOX } from '@/lib/design/frameUrl';
 import { frameName } from '@/lib/design/protocol';
 
 import { liveFrame, useFrameBridge, whenLive } from './useFrameBridge';
@@ -24,6 +25,7 @@ function OffscreenFrame({ job }: { job: Job }) {
       ref={iframe}
       name={frameName(job.frameId)}
       src={job.src}
+      sandbox={FRAME_SANDBOX}
       title=""
       aria-hidden
       tabIndex={-1}

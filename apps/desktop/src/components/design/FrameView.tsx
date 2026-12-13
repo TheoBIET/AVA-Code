@@ -7,6 +7,7 @@ import { authorColor, type FramePresence } from '@/lib/design/activity';
 import { type CanvasInk, frameBadge, frameSize, leftMessage, thumbPath } from '@/lib/design/canvasView';
 import { type AgentSetup, base64ToBytes, captureFrame, greetOnReady } from '@/lib/design/captures';
 import type { FrameStatus } from '@/lib/design/frameStatus';
+import { FRAME_SANDBOX } from '@/lib/design/frameUrl';
 import { type Camera, rectToScreen } from '@/lib/design/geometry';
 import { putMedia, useMediaUrl } from '@/lib/design/media';
 import { TaskQueue } from '@/lib/design/mounts';
@@ -237,6 +238,7 @@ const FrameBody = memo(function FrameBody({
           name={frameName(frame.id)}
           src={src}
           title={frame.name}
+          sandbox={FRAME_SANDBOX}
           allow="clipboard-read; clipboard-write"
           className="block border-0"
           style={{ width: frame.width, height: frame.height }}

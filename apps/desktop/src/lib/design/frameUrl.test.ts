@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { demoSrc, framePath, frameSrc, realUrl } from './frameUrl';
+import { demoSrc, FRAME_SANDBOX, framePath, frameSrc, realUrl } from './frameUrl';
 import type { ServerStatus } from './types';
 
 const running = (over: Partial<ServerStatus> = {}): ServerStatus => ({
@@ -82,4 +82,16 @@ test('realUrl opens the dev server itself', () => {
   expect(realUrl(running({ upstream: 'http://localhost:3000/' }), '/cart')).toBe('http://localhost:3000/cart');
   expect(realUrl(running({ upstream: null }), '/cart')).toBeNull();
   expect(realUrl(null, '/cart')).toBeNull();
+});
+
+describe('FRAME_SANDBOX', () => {
+  test('a framed page runs as a page of its own origin but cannot navigate AVA’s window', () => {
+    const tokens = FRAME_SANDBOX.split(' ');
+    // Scripts and its own origin (storage, cookies, HMR, the agent's checks), forms, popups out of the sandbox.
+    for (const needed of ['allow-scripts', 'allow-same-origin', 'allow-forms', 'allow-popups', 'allow-modals']) {
+      expect(tokens).toContain(needed);
+    }
+    expect(tokens).toContain('allow-popups-to-escape-sandbox');
+    expect(tokens.filter((t) => t.startsWith('allow-top-navigation'))).toEqual([]);
+  });
 });

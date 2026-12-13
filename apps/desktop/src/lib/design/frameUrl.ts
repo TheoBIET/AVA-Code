@@ -17,6 +17,23 @@ function isPath(url: string): boolean {
 const trimSlash = (url: string) => url.replace(/\/+$/, '');
 
 /**
+ * The sandbox of every iframe that shows a page of the app (on the canvas and offscreen for captures). The page keeps
+ * its scripts and its own origin (the proxy's, never AVA's: storage, cookies, HMR and the frame agent work as in a
+ * tab), forms, modals, downloads and popups (opened as normal windows), but never navigates AVA's window: a
+ * `target="_top"` link, an OAuth redirect or `top.location = …` would otherwise take the whole app away.
+ */
+export const FRAME_SANDBOX = [
+  'allow-scripts',
+  'allow-same-origin',
+  'allow-forms',
+  'allow-popups',
+  'allow-popups-to-escape-sandbox',
+  'allow-modals',
+  'allow-downloads',
+  'allow-pointer-lock',
+].join(' ');
+
+/**
  * The address a frame of `root` loads for `url`: null unless the server is running, has a proxy and serves `root` (a
  * server of another session's folder never shows in this canvas). Built from the status each time: a restarted
  * server's proxy has another port.
