@@ -96,6 +96,7 @@ export type CommandId =
   | 'navigateBack'
   | 'openKeybindings'
   | 'sendToClaude'
+  | 'addToChat'
   | 'gitFetch'
   | 'runTask'
   | 'gitPull'
@@ -384,6 +385,8 @@ export const COMMANDS: Command[] = [
   { id: 'inbox', label: 'Open the inbox: what needs you', group: 'General', keys: ['mod+shift+i'] },
   { id: 'settings', label: 'Open settings', group: 'General', keys: ['mod+,'] },
   { id: 'sendToClaude', label: 'Mention the selection in Claude Code', group: 'Editor', keys: ['mod+alt+k'] },
+  // ⌘L is Cursor's, but here it expands the line selection, as in VS Code: keybindings.json can swap them.
+  { id: 'addToChat', label: 'Add the selection to the chat', group: 'Editor', keys: ['mod+alt+l'] },
   { id: 'openKeybindings', label: 'Edit keyboard shortcuts (keybindings.json)', group: 'General', keys: [] },
   { id: 'profile', label: 'Go to your profile', group: 'General', keys: ['mod+shift+u'] },
   { id: 'newProject', label: 'New project', group: 'Projects', keys: ['mod+n'] },

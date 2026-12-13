@@ -2,6 +2,8 @@ import {
   Braces,
   CircleDashed,
   CornerDownLeft,
+  FolderPlus,
+  GitPullRequest,
   type LucideIcon,
   Search,
   SquareCheck,
@@ -15,6 +17,7 @@ import { type Project, api } from '@/lib/api';
 import { COMMANDS, commandShortcut, runCommand, shortcutLabel, VIEW_SLOTS } from '@/lib/commands';
 import { baseName } from '@/lib/format';
 import { openAbsolute } from '@/lib/lsp';
+import { findPullUrl, projectOfPull, type PullRef } from '@/lib/pulls';
 import { recentFiles } from '@/lib/recent';
 import {
   type FileSymbol,
@@ -77,6 +80,8 @@ export function CommandPalette({
   onOpenView,
   onOpenFile,
   onJoinShared,
+  onOpenPull,
+  onAddRepo,
   onClose,
 }: {
   mode: PaletteMode;
@@ -89,6 +94,10 @@ export function CommandPalette({
   onOpenFile: (path: string, line?: number) => void;
   /** A shared project's link pasted in the field: the join dialog, with that link. */
   onJoinShared: (link: string) => void;
+  /** A GitHub pull request's link pasted in the field: that pull request, in AVA. */
+  onOpenPull: (pull: PullRef, projectId: string | null) => void;
+  /** The same of a repository no project has: a project for it. */
+  onAddRepo: (pull: PullRef) => void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
@@ -283,6 +292,29 @@ export function CommandPalette({
       ? bestFirst(groups)
       : ['projects', 'tasks', 'files', 'commands', 'symbols', 'workspace'];
     const found = order.flatMap((g) => groups.get(g) ?? []);
+    const first = (item: Item) => ({ item, match: { score: Infinity, ranges: [], label: true } });
+    // A pull request's link: it opens in AVA, or its repository is offered as a project.
+    const pull = findPullUrl(raw);
+    if (pull && (filter === 'all' || filter === 'commands')) {
+      const owner = projectOfPull(projects, pull);
+      const open: Item = {
+        key: 'pull',
+        group: 'commands',
+        label: `Open pull request #${pull.number}`,
+        hint: `${pull.owner}/${pull.repo}${owner ? ` · ${owner.name}` : ''}`,
+        icon: <TileIcon icon={GitPullRequest} accent />,
+        run: () => onOpenPull(pull, owner?.id ?? null),
+      };
+      const add: Item = {
+        key: 'pull-repo',
+        group: 'commands',
+        label: `Add ${pull.owner}/${pull.repo} as a project`,
+        hint: 'No project has this repository',
+        icon: <TileIcon icon={FolderPlus} />,
+        run: () => onAddRepo(pull),
+      };
+      return owner ? [first(open), ...found] : [first(open), first(add), ...found];
+    }
     // A shared project's link: joining it comes first.
     const link = raw.split(/\s+/).find(isJoinLink);
     if (!link || (filter !== 'all' && filter !== 'commands')) return found;
@@ -294,8 +326,8 @@ export function CommandPalette({
       icon: <TileIcon icon={Users} />,
       run: () => onJoinShared(link),
     };
-    return [{ item: join, match: { score: Infinity, ranges: [], label: true } }, ...found];
-  }, [items, query, filter, onJoinShared]);
+    return [first(join), ...found];
+  }, [items, query, filter, projects, onJoinShared, onOpenPull, onAddRepo]);
 
   useEffect(() => setActive(0), [query, filter]);
 

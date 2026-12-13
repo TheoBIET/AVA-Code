@@ -17,6 +17,7 @@ import { ProfileView } from './components/profile/ProfileView';
 import { projectColor } from './components/ProjectBanner';
 import { toProjectTab } from './components/projectTabs';
 import { type ProjectTab, ProjectView } from './components/ProjectView';
+import { PullRequestDialog } from './components/PullRequestDialog';
 import { ResumeAgents } from './components/ResumeAgents';
 import { useGoalLoop } from './components/SessionPanel';
 import { SettingsModal, type SettingsSection } from './components/SettingsView';
@@ -37,6 +38,7 @@ import { dismissLaunch, useRememberLaunch } from './lib/launch';
 import { MEMBER_RUN_EVENT, type MemberRun, queueRun } from './lib/memberRuns';
 import { reportActivity, usePresence } from './lib/presence';
 import { requestProject } from './lib/projectRequest';
+import { openPull, type PullRef } from './lib/pulls';
 import { discardEverywhere, quitApp, saveEverywhere, unsavedEverywhere } from './lib/unsaved';
 import { useAgents } from './lib/useAgents';
 import { useGitHub } from './lib/useGitHub';
@@ -363,6 +365,15 @@ export function App() {
     return true;
   }
 
+  /** A pasted pull request of a repository AVA does not know: a project for it (its clone picked on the overview). */
+  async function addRepoFor(pull: PullRef) {
+    const project = await actions.createProject(pull.repo, '', true);
+    if (!project) return;
+    await actions.addService(project.id, pull.repo, `https://github.com/${pull.owner}/${pull.repo}`);
+    openProject(project.id, 'overview');
+    openPull(pull.url, project.id);
+  }
+
   async function openFolder() {
     const project = await actions.openProjectFolder();
     if (!project) return;
@@ -517,6 +528,8 @@ export function App() {
             requestAnimationFrame(() => requestOpenFile(path, line));
           }}
           onJoinShared={setJoining}
+          onOpenPull={(pull, projectId) => openPull(pull.url, projectId)}
+          onAddRepo={(pull) => void addRepoFor(pull)}
           onClose={() => setPalette(null)}
         />
       )}
@@ -542,6 +555,7 @@ export function App() {
 
       <LaunchUpdate />
       <DictationIndicator />
+      <PullRequestDialog />
       <CompanionOverlay onOpenSettings={() => setSettings('companion')} />
       <ResumeAgents projects={projects} onOpen={(id) => openProject(id, 'code')} />
 
