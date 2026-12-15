@@ -39,6 +39,7 @@ mod folders;
 mod format;
 mod github;
 mod gitlab;
+mod gitlab_mr;
 mod gitlab_overview;
 mod goals;
 mod home_chat;

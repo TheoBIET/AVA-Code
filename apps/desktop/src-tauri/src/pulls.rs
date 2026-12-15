@@ -1,12 +1,13 @@
 //! A GitHub pull request in AVA: what it is (one GraphQL query: its state, branches, size, reviews, whether its base
 //! has a merge queue and who is looking), and the reviewer's moves from its header: approve, request changes, merge or
-//! add to the merge queue, through `gh` (signed in by the GitHub CLI; AVA keeps no token).
+//! add to the merge queue, through `gh` (signed in by the GitHub CLI; AVA keeps no token). A GitLab merge request's
+//! link gets the same, from `gitlab_mr.rs`.
 
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::ci::{pull_parts, run_gh};
-use crate::github;
+use crate::{github, gitlab_mr};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -22,6 +23,8 @@ pub struct PullReview {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PullView {
+    /// `github` or `gitlab`: the dialog names it a pull request or a merge request.
+    pub provider: String,
     pub url: String,
     pub owner: String,
     pub repo: String,
@@ -48,6 +51,8 @@ pub struct PullView {
     pub in_merge_queue: bool,
     /// Its base branch merges through a merge queue: merging adds it to the queue.
     pub merge_queue: bool,
+    /// GitLab: the queue is the project's merge train (else merging waits for the running pipeline).
+    pub merge_train: bool,
     /// The merge methods the repository allows, best first: `squash`, `merge`, `rebase`.
     pub merge_methods: Vec<String>,
     /// Who is signed in to `gh`, and whether the pull request is theirs (GitHub refuses its author's review).
@@ -143,6 +148,7 @@ fn parse(data: &Value, owner: &str, repo: &str, number_asked: u64) -> Result<Pul
         })
         .collect();
     Ok(PullView {
+        provider: "github".into(),
         url: text(pull, "/url"),
         owner: owner.to_owned(),
         repo: repo.to_owned(),
@@ -168,6 +174,7 @@ fn parse(data: &Value, owner: &str, repo: &str, number_asked: u64) -> Result<Pul
         merge_state: text(pull, "/mergeStateStatus"),
         in_merge_queue: pull.get("isInMergeQueue").and_then(Value::as_bool).unwrap_or(false),
         merge_queue,
+        merge_train: false,
         merge_methods,
         viewer,
         reviews,
@@ -220,14 +227,23 @@ async fn gh(args: Vec<String>) -> Result<()> {
     .await
 }
 
+/// A GitHub pull request or a GitLab merge request, read now.
 #[tauri::command]
 pub async fn pull_view(url: String) -> Result<PullView> {
+    if gitlab_mr::parse(&url).is_some() {
+        return gitlab_mr::view(&url).await;
+    }
     view(&url).await
 }
 
 /// Approves the pull request or asks for changes, then reads it again.
 #[tauri::command]
 pub async fn pull_review(url: String, verdict: String, body: String) -> Result<PullView> {
+    if gitlab_mr::parse(&url).is_some() {
+        gitlab_mr::review(&url, &verdict, &body).await?;
+        crate::ci::ci_refresh(Some(url.clone()));
+        return gitlab_mr::view(&url).await;
+    }
     let current = view(&url).await?;
     if current.mine {
         return Err("This is your pull request: GitHub does not let its author review it.".into());
@@ -240,6 +256,12 @@ pub async fn pull_review(url: String, verdict: String, body: String) -> Result<P
 /// Merges the pull request (`method`, one the repository allows), or adds it to its base's merge queue.
 #[tauri::command]
 pub async fn pull_merge(url: String, method: String) -> Result<PullView> {
+    if gitlab_mr::parse(&url).is_some() {
+        let current = gitlab_mr::view(&url).await?;
+        gitlab_mr::merge(&url, &method, &current).await?;
+        crate::ci::ci_refresh(Some(current.url.clone()));
+        return gitlab_mr::view(&url).await;
+    }
     let current = view(&url).await?;
     gh(merge_args(&current.url, current.merge_queue, &method)?).await?;
     crate::ci::ci_refresh(Some(current.url.clone()));
