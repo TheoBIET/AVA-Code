@@ -174,8 +174,11 @@ export type Companion = {
   time: Record<string, Record<string, number>>;
 };
 
+/** Where a repository lives: github.com, a GitLab (gitlab.com or self-hosted), or a GitHub Enterprise on its own host. */
+export type RepoProvider = 'github' | 'gitlab' | 'githubEnterprise';
+
 export type Repo = {
-  provider: 'github' | 'gitlab';
+  provider: RepoProvider;
   /** The repository's web page. */
   url: string;
   host: string;
@@ -192,6 +195,19 @@ export type GitHubAccount = {
 
 /** Whether the GitHub CLI (`gh`) can link an account. */
 export type GitHubCliStatus = 'notInstalled' | 'signedOut' | 'ready';
+
+/** A linked GitLab account, one per host. Its token stays with the GitLab CLI; the backend asks `glab` for it. */
+export type GitLabAccount = {
+  /** `gitlab.com` or a self-hosted instance's host. */
+  host: string;
+  login: string;
+  name: string | null;
+  avatarUrl: string;
+  webUrl: string;
+};
+
+/** The GitLab CLI: installed or not, and the hosts it knows, signed in or not. */
+export type GitLabCliState = { installed: boolean; hosts: { host: string; signedIn: boolean }[] };
 
 /** Whether the Railway CLI is installed and signed in: AVA uses its login and stores no token. */
 export type RailwayCliStatus = 'notInstalled' | 'signedOut' | 'ready';
@@ -309,11 +325,14 @@ export type GitHubRepo = {
 };
 
 /** An account repositories can be listed from: the user's own, or one of their organizations. */
-export type GitHubOwner = { login: string; name: string | null; avatarUrl: string; kind: 'user' | 'org' };
+export type GitHubOwner = { login: string; name: string | null; avatarUrl: string; kind: 'user' | 'org' | 'group' };
 
-/** The GitHub organization (or account) a project follows: its repositories can be brought in as services. */
+/** The GitHub organization (or account), or the GitLab group, a project follows: its repositories can be brought in. */
 export type OrgLink = {
-  provider: 'github';
+  provider: 'github' | 'gitlab';
+  /** The GitLab instance; absent for GitHub. */
+  host?: string | null;
+  /** A GitHub login, or a GitLab group's full path (`acme/platform`). */
   login: string;
   /** When it was followed (ms): repositories created after are suggested. */
   linkedAt: number;
@@ -1257,8 +1276,9 @@ export type GitStatus = {
   ignored: string[];
 };
 
-/** What GitHub knows about a repository, for the overview. */
+/** What GitHub (or GitLab) knows about a repository, for the overview. */
 export type RepoOverview = {
+  provider: RepoProvider;
   path: string;
   url: string;
   description: string | null;
@@ -1303,6 +1323,7 @@ export type ProfileReadme = {
 
 /** A repository in a few numbers, for the overview of all of a project's repositories at once. */
 export type RepoSummary = {
+  provider: RepoProvider;
   path: string;
   url: string;
   private: boolean;
@@ -2841,8 +2862,23 @@ export type Backend = CloudflareBackend & {
   /** The user's own account, then their organizations. */
   gitHubOwners: () => Promise<GitHubOwner[]>;
   gitHubOwnerRepos: (login: string) => Promise<GitHubRepo[]>;
-  /** Follows a GitHub organization or account; null stops (the services stay). */
-  linkProjectOrg: (projectId: string, login: string | null) => Promise<Project>;
+  /** GitLab accounts linked in AVA, one per host. */
+  gitLabAccounts: () => Promise<GitLabAccount[]>;
+  gitLabCliStatus: () => Promise<GitLabCliState>;
+  connectGitLab: (host: string) => Promise<GitLabAccount>;
+  disconnectGitLab: (host: string) => Promise<null>;
+  /** Every project the account on `host` is a member of. */
+  gitLabRepos: (host: string) => Promise<GitHubRepo[]>;
+  /** The user's own namespace, then their groups (`kind` `group`, `login` the group's full path). */
+  gitLabGroups: (host: string) => Promise<GitHubOwner[]>;
+  gitLabGroupRepos: (host: string, group: string) => Promise<GitHubRepo[]>;
+  /** Follows a GitHub organization or account, or a GitLab group (`provider` `gitlab` on `host`); null stops. */
+  linkProjectOrg: (
+    projectId: string,
+    login: string | null,
+    provider?: 'github' | 'gitlab',
+    host?: string | null,
+  ) => Promise<Project>;
   dismissOrgRepos: (projectId: string, names: string[]) => Promise<Project>;
   setRepoFocus: (projectId: string, serviceId: string | null) => Promise<Project>;
   locateServiceFolders: (projectId: string) => Promise<Project>;
@@ -3305,7 +3341,15 @@ const tauriBackend: Backend = {
   gitHubRepos: () => invoke('github_repos'),
   gitHubOwners: () => invoke('github_owners'),
   gitHubOwnerRepos: (login) => invoke('github_owner_repos', { login }),
-  linkProjectOrg: (projectId, login) => invoke('link_project_org', { projectId, login }),
+  gitLabAccounts: () => invoke('gitlab_accounts'),
+  gitLabCliStatus: () => invoke('gitlab_cli_status'),
+  connectGitLab: (host) => invoke('gitlab_connect', { host }),
+  disconnectGitLab: (host) => invoke('gitlab_disconnect', { host }),
+  gitLabRepos: (host) => invoke('gitlab_repos', { host }),
+  gitLabGroups: (host) => invoke('gitlab_groups', { host }),
+  gitLabGroupRepos: (host, group) => invoke('gitlab_group_repos', { host, group }),
+  linkProjectOrg: (projectId, login, provider, host) =>
+    invoke('link_project_org', { projectId, login, provider: provider ?? null, host: host ?? null }),
   dismissOrgRepos: (projectId, names) => invoke('dismiss_org_repos', { projectId, names }),
   setRepoFocus: (projectId, serviceId) => invoke('set_repo_focus', { projectId, serviceId }),
   locateServiceFolders: (projectId) => invoke('locate_service_folders', { projectId }),

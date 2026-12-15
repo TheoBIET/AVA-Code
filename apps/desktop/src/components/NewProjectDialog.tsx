@@ -3,14 +3,21 @@ import { type FormEvent, useEffect, useState } from 'react';
 
 import { api, errorMessage, type GitHubOwner } from '@/lib/api';
 import { MACHINE } from '@/lib/platform';
+import { useGitLabAccounts } from '@/lib/useGitLab';
 
 import { GitHubMark } from './GitHubMark';
+import { GitLabMark } from './GitLabMark';
 import { Choices } from './SettingsParts';
 import { SkeletonList } from './Skeleton';
 import { Button, Input } from './ui';
 
-/** What a project starts as: one repository, several, or a GitHub organization's. */
+/** What a project starts as: one repository, several, or a GitHub organization's (or a GitLab group's). */
 export type NewProjectKind = 'repo' | 'repos' | 'org';
+
+/** An organization or account to follow: a GitHub login, or a GitLab group's full path on its host. */
+export type OwnerRef = { provider: 'github' | 'gitlab'; host: string | null; login: string };
+
+const ownerKey = (o: OwnerRef) => `${o.provider}:${o.host ?? ''}:${o.login}`;
 
 const KINDS = [
   {
@@ -22,13 +29,13 @@ const KINDS = [
   {
     id: 'repos',
     label: 'Several repositories',
-    detail: 'A folder for their clones. Pick them from GitHub next, from anywhere.',
+    detail: 'A folder for their clones. Pick them from GitHub or GitLab next, from anywhere.',
     icon: <PackageIcon className="size-4" />,
   },
   {
     id: 'org',
-    label: 'A GitHub organization',
-    detail: 'Its repositories in one go; the ones it makes later are suggested.',
+    label: 'An organization',
+    detail: 'A GitHub organization or a GitLab group: its repositories in one go, the ones it makes later suggested.',
     icon: <GitHubMark className="size-4" />,
   },
 ] as const;
@@ -45,16 +52,16 @@ export function NewProjectDialog({
   onOpenSettings,
   onClose,
 }: {
-  /** GitHub is linked: its organizations can be listed. */
+  /** GitHub is linked: its organizations can be listed (GitLab's groups are read from its linked accounts). */
   connected: boolean;
-  onCreate: (name: string, kind: NewProjectKind, owner: string | null) => Promise<boolean>;
+  onCreate: (name: string, kind: NewProjectKind, owner: OwnerRef | null) => Promise<boolean>;
   onOpenFolder: () => Promise<void>;
   onOpenSettings: () => void;
   onClose: () => void;
 }) {
   const [kind, setKind] = useState<NewProjectKind>('repo');
   const [name, setName] = useState('');
-  const [owner, setOwner] = useState<string | null>(null);
+  const [owner, setOwner] = useState<OwnerRef | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -64,7 +71,9 @@ export function NewProjectDialog({
   }, [onClose]);
 
   // An organization names the project until a name is typed.
-  const shownName = name.trim() || (kind === 'org' ? (owner ?? '') : '');
+  // A GitLab group goes by its last part: `platform` of `halden/platform`.
+  const ownerName = owner?.login.split('/').pop() ?? '';
+  const shownName = name.trim() || (kind === 'org' ? ownerName : '');
   const ready = shownName !== '' && (kind !== 'org' || owner !== null);
 
   async function submit(event: FormEvent) {
@@ -101,7 +110,7 @@ export function NewProjectDialog({
           <span className="text-xs text-muted">Name</span>
           <Input
             autoFocus
-            placeholder={kind === 'org' ? (owner ?? 'My organization') : 'My project'}
+            placeholder={kind === 'org' ? ownerName || 'My organization' : 'My project'}
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
@@ -147,7 +156,10 @@ export function NewProjectDialog({
   );
 }
 
-/** The user's GitHub account and their organizations, to pick the one the project follows. */
+/**
+ * The user's GitHub account and organizations, and their GitLab namespace and groups on each linked host, to pick the
+ * one the project follows.
+ */
 export function OwnerList({
   connected,
   value,
@@ -155,11 +167,13 @@ export function OwnerList({
   onOpenSettings,
 }: {
   connected: boolean;
-  value: string | null;
-  onChange: (login: string) => void;
+  value: OwnerRef | null;
+  onChange: (owner: OwnerRef) => void;
   onOpenSettings: () => void;
 }) {
+  const gitLabAccounts = useGitLabAccounts();
   const [owners, setOwners] = useState<GitHubOwner[] | null>(null);
+  const [groups, setGroups] = useState<{ host: string; list: GitHubOwner[] }[]>([]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (!connected) return;
@@ -172,15 +186,43 @@ export function OwnerList({
       live = false;
     };
   }, [connected]);
+  const hosts = (gitLabAccounts ?? []).map((a) => a.host).join(',');
+  useEffect(() => {
+    if (!hosts) return;
+    let live = true;
+    void Promise.all(
+      hosts.split(',').map((host) =>
+        api.gitLabGroups(host).then(
+          (list) => ({ host, list }),
+          (e: unknown) => {
+            if (live) setError(errorMessage(e));
+            return { host, list: [] };
+          },
+        ),
+      ),
+    ).then((found) => live && setGroups(found));
+    return () => {
+      live = false;
+    };
+  }, [hosts]);
 
-  if (!connected) {
+  if (!connected && !hosts) {
     return (
       <div className="flex items-center gap-3 rounded-plate bg-plate-2 px-3.5 py-3 text-muted">
-        <span className="flex-1">Link your GitHub account in Settings to list its organizations.</span>
+        <span className="flex-1">Link your GitHub or GitLab account in Settings to list its organizations.</span>
         <Button onClick={onOpenSettings}>Open settings</Button>
       </div>
     );
   }
+  const several = Boolean(connected && hosts) || groups.length > 1;
+  const choices: { ref: OwnerRef; owner: GitHubOwner }[] = [
+    ...(owners ?? []).map((owner) => ({ ref: { provider: 'github' as const, host: null, login: owner.login }, owner })),
+    ...groups.flatMap(({ host, list }) =>
+      list.map((owner) => ({ ref: { provider: 'gitlab' as const, host, login: owner.login }, owner })),
+    ),
+  ];
+  const loading = (connected && !owners) || (hosts !== '' && groups.length === 0);
+  const picked = value ? ownerKey(value) : null;
   return (
     <fieldset className="flex flex-col gap-1.5">
       <legend className="mb-1.5 text-xs text-muted">Organization</legend>
@@ -190,26 +232,44 @@ export function OwnerList({
         className="flex max-h-44 flex-col overflow-y-auto rounded-plate bg-panel p-1 shadow-[inset_0_0_0_1px_var(--color-border)]"
       >
         {error && <p className="px-2.5 py-2 text-danger">{error}</p>}
-        {!owners && !error && <SkeletonList rows={3} dense label="Loading your organizations" />}
-        {owners?.map((o) => (
+        {choices.map(({ ref, owner }) => (
           <button
-            key={o.login}
+            key={ownerKey(ref)}
             type="button"
             role="radio"
-            aria-checked={value === o.login}
-            onClick={() => onChange(o.login)}
+            aria-checked={picked === ownerKey(ref)}
+            onClick={() => onChange(ref)}
             className={`flex items-center gap-2.5 rounded-control px-2.5 py-1.5 text-left transition-colors duration-[120ms] ${
-              value === o.login ? 'bg-active' : 'hover:bg-hover'
+              picked === ownerKey(ref) ? 'bg-active' : 'hover:bg-hover'
             }`}
           >
-            <img src={o.avatarUrl} alt="" className="size-5 shrink-0 squircle" />
-            <span className="min-w-0 flex-1 truncate font-medium">{o.login}</span>
-            <span className="text-xs text-faint">{o.kind === 'user' ? 'Your account' : 'Organization'}</span>
+            {owner.avatarUrl ? (
+              <img src={owner.avatarUrl} alt="" className="size-5 shrink-0 squircle" />
+            ) : (
+              <span className="size-5 shrink-0 bg-active squircle" />
+            )}
+            <span className="min-w-0 flex-1 truncate font-medium">{owner.login}</span>
+            {several &&
+              (ref.provider === 'gitlab' ? (
+                <span className="flex items-center gap-1 text-xs text-faint">
+                  <GitLabMark className="size-3" />
+                  {ref.host}
+                </span>
+              ) : (
+                <GitHubMark className="size-3 text-faint" />
+              ))}
+            <span className="text-xs text-faint">{ownerKind(owner.kind)}</span>
           </button>
         ))}
+        {loading && <SkeletonList rows={3} dense label="Loading your organizations" />}
       </div>
     </fieldset>
   );
+}
+
+function ownerKind(kind: GitHubOwner['kind']): string {
+  if (kind === 'user') return 'Your account';
+  return kind === 'group' ? 'Group' : 'Organization';
 }
 
 /** As the backend names the folder: lowercase, accents dropped, dashes between words. */

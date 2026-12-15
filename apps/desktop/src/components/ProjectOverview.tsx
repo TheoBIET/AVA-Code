@@ -17,10 +17,11 @@ import { type Project, type RepoSummary, type Service, type Task, api } from '@/
 import { useSettingValue, useUserSettingValue } from '@/lib/appearance';
 import { optimistic } from '@/lib/optimistic';
 import { useProjectRequest } from '@/lib/projectRequest';
-import { focusedAmong, focusedService, githubRepos, isMultiRepo, repoServices } from '@/lib/repos';
+import { focusedAmong, focusedService, hostedRepos, isMultiRepo, repoKey, repoServices } from '@/lib/repos';
 import { type TaskAgent, elapsedLabel } from '@/lib/taskAgents';
 import { STATUSES, isStarted, keyOf, progress, shownServices } from '@/lib/tasks';
 import type { GitHub } from '@/lib/useGitHub';
+import { useGitLabAccounts } from '@/lib/useGitLab';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { AgentMark } from './AgentMark';
@@ -28,6 +29,7 @@ import { AssigneeAvatar, AssigneesProvider, AvatarStack, useEveryone } from './A
 import { CoverPicker } from './CoverPicker';
 import { FolderField } from './FolderField';
 import { GitHubMark } from './GitHubMark';
+import { GitLabMark, ProviderMark } from './GitLabMark';
 import { IconPicker } from './IconPicker';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MonorepoSplit } from './MonorepoSplit';
@@ -119,29 +121,46 @@ export function ProjectOverview({
   onBrowse,
 }: Props) {
   const [adding, setAdding] = useState(false);
-  // The repository picker: every repository the user reaches, or an organization's, ticked at first.
-  const [picking, setPicking] = useState<{ owner: string | null; preselect: boolean; propose: boolean } | null>(null);
+  // The repository picker: every repository the user reaches on GitHub or on a GitLab, or an organization's (a GitLab
+  // group's), ticked at first.
+  const [picking, setPicking] = useState<{
+    provider: 'github' | 'gitlab';
+    host: string | null;
+    owner: string | null;
+    preselect: boolean;
+    propose: boolean;
+  } | null>(null);
+  const gitLabAccounts = useGitLabAccounts();
   const [following, setFollowing] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const services = shownServices(project.services);
   const { cloning, clone, missing } = useCloning(project, actions);
-  const repoPaths = [...new Set(project.services.flatMap((s) => (s.repo?.provider === 'github' ? [s.repo.path] : [])))];
+  // Repositories by the key the backend reads them with: `owner/name` on GitHub, `host/path` on a GitLab.
+  const repoPaths = [...new Set(project.services.flatMap((s) => (s.repo ? [repoKey(s.repo)] : [])))];
   const [repoChoice, setRepoChoice] = useState<string | null>(null);
   // A project of several repositories: the header's switcher picks the one the header and the side column show (the
   // one Source control and Releases follow too), or all of them; the README's tabs pick only the README.
   const several = isMultiRepo(project);
   const [allOn, setAll] = useAllRepos(project.id, 'overview', false);
   const all = several && allOn;
-  const focused = focusedAmong(project, githubRepos(project));
+  const focused = focusedAmong(project, hostedRepos(project));
   // A project of one repository: the repository the other views follow, else the first; its README tabs pick the
   // repository of the whole page, as before.
-  const otherFocus = focusedService(project)?.repo?.path;
+  const otherRepo = focusedService(project)?.repo;
+  const otherFocus = otherRepo ? repoKey(otherRepo) : undefined;
   const fallback = otherFocus && repoPaths.includes(otherFocus) ? otherFocus : (repoPaths[0] ?? null);
   const chosen = repoChoice && (repoChoice === PROFILE || repoPaths.includes(repoChoice)) ? repoChoice : null;
-  const repoPath = several ? (focused?.repo?.path ?? null) : (chosen ?? fallback);
+  const focusedKey = focused?.repo ? repoKey(focused.repo) : null;
+  const repoPath = several ? focusedKey : (chosen ?? fallback);
   const org = project.org?.login ?? null;
-  // "Add repositories…" and "Follow a GitHub organization…" from the project's menu: here, once the overview shows.
+  const orgSource = {
+    provider: project.org?.provider ?? 'github',
+    host: project.org?.provider === 'gitlab' ? (project.org.host ?? 'gitlab.com') : null,
+  };
+  // GitLab groups have no profile README.
+  const githubOrg = project.org?.provider === 'gitlab' ? null : org;
+  // "Add repositories…" and "Follow an organization…" from the project's menu: here, once the overview shows.
   const [addAsked, takeAdd] = useProjectRequest(project.id, 'addRepos');
   const [followAsked, takeFollow] = useProjectRequest(project.id, 'followOrg');
   const [folderAsked, takeFolder] = useProjectRequest(project.id, 'parentFolder');
@@ -154,7 +173,13 @@ export function ProjectOverview({
     if (!addAsked || !shown) return;
     takeAdd();
     // A new organization's project starts with its repositories ticked.
-    setPicking({ owner: org, preselect: org !== null && repoServices(project).length === 0, propose: true });
+    setPicking({
+      ...orgSource,
+      owner: org,
+      preselect: org !== null && repoServices(project).length === 0,
+      propose: true,
+    });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the org's provider and host come with `org` and `project`
   }, [addAsked, shown, takeAdd, org, project]);
   useEffect(() => {
     if (!followAsked || !shown) return;
@@ -163,8 +188,8 @@ export function ProjectOverview({
   }, [followAsked, shown, takeFollow]);
   const repo = useRepoOverview(all ? null : repoPath);
   const summary = useReposSummary(all ? repoPaths : null);
-  const profile = useProfileReadme(all && org ? org : null);
-  const profileWaits = all && org !== null && profile.syncedAt === null && !profile.error;
+  const profile = useProfileReadme(all && githubOrg ? githubOrg : null);
+  const profileWaits = all && githubOrg !== null && profile.syncedAt === null && !profile.error;
   // On "All repositories" the README is the organization's profile, else the first repository's.
   let readmeOf = several ? chosen : null;
   if (readmeOf === PROFILE && !all) readmeOf = null;
@@ -250,7 +275,7 @@ export function ProjectOverview({
               project={project}
               actions={actions}
               repo={repo}
-              repos={several ? { all, focused, summary, onPick: pickRepo, services: githubRepos(project) } : null}
+              repos={several ? { all, focused, summary, onPick: pickRepo, services: hostedRepos(project) } : null}
               editing={editing}
               shown={shown}
               onEdit={onEdit}
@@ -344,10 +369,37 @@ export function ProjectOverview({
                   <Button
                     variant="ghost"
                     className="h-6 px-2 text-xs"
-                    onClick={() => setPicking({ owner: org, preselect: false, propose: false })}
+                    onClick={() =>
+                      setPicking({
+                        provider: 'github',
+                        host: null,
+                        owner: orgSource.provider === 'github' ? org : null,
+                        preselect: false,
+                        propose: false,
+                      })
+                    }
                   >
                     <GitHubMark className="size-3.5!" /> From GitHub
                   </Button>
+                  {/* Once a GitLab account is linked, or the project already has GitLab repositories. */}
+                  {((gitLabAccounts?.length ?? 0) > 0 ||
+                    project.services.some((s) => s.repo?.provider === 'gitlab')) && (
+                    <Button
+                      variant="ghost"
+                      className="h-6 px-2 text-xs"
+                      onClick={() =>
+                        setPicking({
+                          provider: 'gitlab',
+                          host: orgSource.host ?? gitLabAccounts?.[0]?.host ?? null,
+                          owner: orgSource.provider === 'gitlab' ? org : null,
+                          preselect: false,
+                          propose: false,
+                        })
+                      }
+                    >
+                      <GitLabMark className="size-3.5!" /> From GitLab
+                    </Button>
+                  )}
                   {!adding && (
                     <Button variant="ghost" className="h-6 px-2 text-xs" onClick={() => setAdding(true)}>
                       <PlusIcon className="size-3.5!" /> Add service
@@ -451,6 +503,8 @@ export function ProjectOverview({
       {picking && (
         <RepoPicker
           connected={Boolean(github.account)}
+          provider={picking.provider}
+          host={picking.host}
           owner={picking.owner}
           preselect={picking.preselect}
           linkedUrls={new Set(project.services.flatMap((s) => (s.repo ? [s.repo.url] : [])))}
@@ -470,10 +524,16 @@ export function ProjectOverview({
           connected={Boolean(github.account)}
           onOpenSettings={onOpenSettings}
           onClose={() => setFollowing(false)}
-          onFollow={async (login) => {
-            if (!(await actions.linkOrg(project.id, login))) return;
+          onFollow={async (owner) => {
+            if (!(await actions.linkOrg(project.id, owner.login, owner.provider, owner.host))) return;
             setFollowing(false);
-            setPicking({ owner: login, preselect: true, propose: true });
+            setPicking({
+              provider: owner.provider,
+              host: owner.host,
+              owner: owner.login,
+              preselect: true,
+              propose: true,
+            });
           }}
         />
       )}
@@ -584,23 +644,23 @@ function Header({
           {project.org && (
             <button
               type="button"
-              title={`Follows github.com/${project.org.login}: its new repositories are suggested`}
-              onClick={() => void openUrl(`https://github.com/${project.org?.login ?? ''}`)}
+              title={`Follows ${orgPage(project.org).replace('https://', '')}: its new repositories are suggested`}
+              onClick={() => project.org && void openUrl(orgPage(project.org))}
               className="flex items-center gap-1.5 text-muted hover:text-foreground"
             >
-              <GitHubMark className="size-3.5" />
+              <ProviderMark provider={project.org.provider} className="size-3.5" />
               <span className="font-mono text-xs">{project.org.login}</span>
             </button>
           )}
           {repos && <RepoMenu repos={repos} />}
           {repos?.all && repos.summary.value && <AllReposStats repos={repos.summary.value} state={repos.summary} />}
           {repos?.all && repos.summary.error && !repos.summary.value && (
-            <span className="text-faint">GitHub: {repos.summary.error}</span>
+            <span className="text-faint">{repos.summary.error}</span>
           )}
           {repo.overview && (
             <RepoStats repo={repo.overview} state={repo} onBrowse={onBrowse} website={project.website} />
           )}
-          {repo.error && !repo.overview && !repos?.all && <span className="text-faint">GitHub: {repo.error}</span>}
+          {repo.error && !repo.overview && !repos?.all && <span className="text-faint">{repo.error}</span>}
         </div>
         {/* Without an organization's page to link to, every repository's own links. */}
         {repos?.all && !project.org && repos.summary.value && (
@@ -610,7 +670,7 @@ function Header({
         )}
         {repo.overview && repo.overview.topics.length > 0 && (
           <div className="mt-2.5">
-            <Topics topics={repo.overview.topics} />
+            <Topics topics={repo.overview.topics} repo={repo.overview} />
           </div>
         )}
       </div>
@@ -651,6 +711,13 @@ type ReposChoice = {
   services: Service[];
 };
 
+/** The page of the organization (or GitLab group) a project follows. */
+function orgPage(org: NonNullable<Project['org']>): string {
+  return org.provider === 'gitlab'
+    ? `https://${org.host ?? 'gitlab.com'}/${org.login}`
+    : `https://github.com/${org.login}`;
+}
+
 /** Which repository the header and the side column show, or all of them: a menu, as an organization can hold many. */
 function RepoMenu({ repos }: { repos: ReposChoice }) {
   const { openMenuAt } = useOverlay();
@@ -675,7 +742,11 @@ function RepoMenu({ repos }: { repos: ReposChoice }) {
       }}
       className="-mx-1 flex h-6 items-center gap-1.5 rounded-chip px-1 font-medium text-foreground transition-colors duration-[120ms] hover:bg-hover"
     >
-      {repos.all ? <StackIcon className="size-3.5 text-muted" /> : <GitHubMark className="size-3.5" />}
+      {repos.all ? (
+        <StackIcon className="size-3.5 text-muted" />
+      ) : (
+        <ProviderMark provider={repos.focused?.repo?.provider ?? 'github'} className="size-3.5" />
+      )}
       {label}
       <CaretUpDownIcon className="size-3.5 text-faint" />
     </button>

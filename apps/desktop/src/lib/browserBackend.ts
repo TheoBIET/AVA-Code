@@ -37,6 +37,7 @@ import {
   type GitHubOwner,
   type GitHubRepo,
   type GitHubRepoCard,
+  type GitLabAccount,
   type LinkPreview,
   type Profile,
   MAX_TASK_DEPTH,
@@ -957,6 +958,68 @@ const ORG_REPOS: Record<string, OrgRepo[]> = {
   ],
 };
 
+/** The demo user's GitLab accounts: gitlab.com and Halden's own instance. */
+let gitLabAccounts: GitLabAccount[] = [
+  {
+    host: 'gitlab.com',
+    login: 'jules-moreau',
+    name: 'Jules Moreau',
+    avatarUrl: initials('Jules Moreau', '#5e6ad2'),
+    webUrl: 'https://gitlab.com/jules-moreau',
+  },
+];
+
+/** The hosts the demo's GitLab CLI is signed in to. */
+const GITLAB_HOSTS = ['gitlab.com', 'gitlab.halden.dev'];
+
+/** GitLab projects by group: name, description, private, pushed and created (hours ago), archived, fork. */
+const GITLAB_REPOS: Record<string, Record<string, OrgRepo[]>> = {
+  'gitlab.com': {
+    'halden/store': [
+      ['email-worker', 'Sends the store’s order and shipping emails', true, 6, 24 * 300],
+      ['search-indexer', 'Feeds the product search from the catalogue', true, 30, 24 * 20],
+    ],
+    'halden/platform': [
+      ['infra', 'Terraform and the Kubernetes manifests', true, 3, 24 * 520],
+      ['terraform-modules', 'Shared modules for every environment', false, 24 * 6, 24 * 410],
+      ['ci-templates', 'The pipelines every project includes', false, 24 * 14, 24 * 380, true],
+    ],
+    'jules-moreau': [['dotfiles', 'Shell, editor and git settings', false, 24 * 40, 24 * 900]],
+  },
+  'gitlab.halden.dev': {
+    'halden/warehouse': [
+      ['stock-sync', 'Stock levels from the warehouse system', true, 12, 24 * 200],
+      ['label-printer', 'Shipping labels for the packing stations', true, 24 * 9, 24 * 150],
+    ],
+  },
+};
+
+function gitLabProjects(host: string, group: string | null): GitHubRepo[] {
+  const groups = GITLAB_REPOS[host] ?? {};
+  return Object.entries(groups)
+    .filter(([g]) => group === null || g === group || g.startsWith(`${group}/`))
+    .flatMap(([g, list]) =>
+      list.map(([name, description, isPrivate, pushed, created, archived, fork]) => ({
+        name,
+        fullName: `${g}/${name}`,
+        url: `https://${host}/${g}/${name}`,
+        description,
+        private: isPrivate,
+        pushedAt: new Date(Date.now() - pushed * hour).toISOString(),
+        createdAt: new Date(Date.now() - created * hour).toISOString(),
+        archived: archived ?? false,
+        fork: fork ?? false,
+      })),
+    )
+    .sort((a, b) => b.pushedAt.localeCompare(a.pushedAt));
+}
+
+function gitLabAccountOf(host: string): GitLabAccount {
+  const found = gitLabAccounts.find((a) => a.host === host);
+  if (!found) throw new Error(`Connect your GitLab account on ${host} in Settings first.`);
+  return found;
+}
+
 function orgRepos(login: string): GitHubRepo[] {
   if (login === 'jules-moreau') return structuredClone(sampleRepos);
   return (ORG_REPOS[login] ?? []).map(([name, description, isPrivate, pushed, created, archived, fork]) => ({
@@ -988,8 +1051,12 @@ function repo(url: string): Repo | null {
   const match = /^(?:https?:\/\/)?([^/]+)\/(.+?)(?:\.git)?\/?$/.exec(url.trim());
   if (!match?.[1] || !match[2]?.includes('/')) return null;
   const host = match[1];
+  // Halden's own GitHub Enterprise answers as GitHub; any other host is a GitLab.
+  let provider: Repo['provider'] = 'gitlab';
+  if (host === 'github.com') provider = 'github';
+  else if (host === 'github.halden.dev') provider = 'githubEnterprise';
   return {
-    provider: host === 'github.com' ? 'github' : 'gitlab',
+    provider,
     url: `https://${host}/${match[2]}`,
     host,
     path: match[2],
@@ -1552,7 +1619,7 @@ const sampleBackend: Backend = {
   },
   repoOverview: async (path) => {
     await new Promise((resolve) => setTimeout(resolve, 600));
-    return sampleOverview(path);
+    return isHostedKey(path) ? gitLabOverview(path) : sampleOverview(path);
   },
   profileReadme: async (login) => {
     await delay();
@@ -1560,7 +1627,7 @@ const sampleBackend: Backend = {
   },
   reposSummary: async (paths) => {
     await new Promise((resolve) => setTimeout(resolve, 400));
-    return paths.map(sampleSummary);
+    return paths.map((p) => (isHostedKey(p) ? gitLabSummary(p) : sampleSummary(p)));
   },
   readImage: async () =>
     'data:image/svg+xml;utf8,' +
@@ -3466,12 +3533,64 @@ const sampleBackend: Backend = {
     if (!account) throw new Error('Connect your GitHub account in Settings first.');
     return orgRepos(login);
   },
-  linkProjectOrg: async (projectId, login) => {
+  gitLabAccounts: async () => structuredClone(gitLabAccounts),
+  gitLabCliStatus: async () => {
+    await delay();
+    return { installed: true, hosts: GITLAB_HOSTS.map((host) => ({ host, signedIn: true })) };
+  },
+  connectGitLab: async (host) => {
+    await delay();
+    const name = 'Jules Moreau';
+    const account: GitLabAccount = {
+      host,
+      login: host === 'gitlab.com' ? 'jules-moreau' : 'jmoreau',
+      name,
+      avatarUrl: initials(name, '#5e6ad2'),
+      webUrl: `https://${host}/${host === 'gitlab.com' ? 'jules-moreau' : 'jmoreau'}`,
+    };
+    gitLabAccounts = [...gitLabAccounts.filter((a) => a.host !== host), account];
+    return account;
+  },
+  disconnectGitLab: async (host) => {
+    gitLabAccounts = gitLabAccounts.filter((a) => a.host !== host);
+    return null;
+  },
+  gitLabRepos: async (host) => {
+    await delay(500);
+    gitLabAccountOf(host);
+    return gitLabProjects(host, null);
+  },
+  gitLabGroups: async (host) => {
+    await delay();
+    const account = gitLabAccountOf(host);
+    const groups = Object.keys(GITLAB_REPOS[host] ?? {}).filter((g) => g !== account.login);
+    const tops = [...new Set(groups.map((g) => g.split('/')[0] ?? g))];
+    return [
+      { login: account.login, name: account.name, avatarUrl: account.avatarUrl, kind: 'user' as const },
+      ...[...tops, ...groups.filter((g) => !tops.includes(g))].map((login) => ({
+        login,
+        name: null,
+        avatarUrl: initials(login.split('/').pop() ?? login, '#0f766e'),
+        kind: 'group' as const,
+      })),
+    ];
+  },
+  gitLabGroupRepos: async (host, group) => {
+    await delay(500);
+    gitLabAccountOf(host);
+    return gitLabProjects(host, group);
+  },
+  linkProjectOrg: async (projectId, login, provider, host) => {
     const project = find(projectId);
-    if (login && project.org?.login === login) return structuredClone(project);
+    const gitlab = provider === 'gitlab';
+    if (login && project.org?.login === login && (project.org.host ?? null) === (gitlab ? (host ?? null) : null))
+      return structuredClone(project);
+    if (!login) return save({ ...project, org: null });
     return save({
       ...project,
-      org: login ? { provider: 'github', login, linkedAt: Date.now(), dismissed: [] } : null,
+      org: gitlab
+        ? { provider: 'gitlab', host: host ?? 'gitlab.com', login, linkedAt: Date.now(), dismissed: [] }
+        : { provider: 'github', login, linkedAt: Date.now(), dismissed: [] },
     });
   },
   dismissOrgRepos: async (projectId, names) => {
@@ -4028,6 +4147,87 @@ function sampleSource(path: string): string {
   return `${name}\n`;
 }
 
+/** `host/path`: a repository off github.com (a GitLab project in the demo). */
+const isHostedKey = (key: string) => (key.split('/')[0] ?? '').includes('.');
+
+/** A demo GitLab project's overview: the store's numbers, GitLab's links, no watchers nor Pages. */
+function gitLabOverview(key: string): RepoOverview {
+  const [host = 'gitlab.com', ...rest] = key.split('/');
+  const path = rest.join('/');
+  const name = rest[rest.length - 1] ?? path;
+  const url = `https://${host}/${path}`;
+  const base = storeOverview(path);
+  const listed = Object.values(GITLAB_REPOS[host] ?? {})
+    .flat()
+    .find(([n]) => n === name);
+  return {
+    ...base,
+    provider: 'gitlab',
+    path,
+    url,
+    description: listed?.[1] ?? 'Sends the store’s order and shipping emails.',
+    homepage: null,
+    pages: null,
+    topics: ['worker', 'email', 'go'],
+    stars: 4,
+    forks: 1,
+    watchers: 0,
+    openIssues: 3,
+    license: null,
+    private: true,
+    languages: [
+      { name: 'Go', bytes: 7152 },
+      { name: 'Dockerfile', bytes: 2400 },
+      { name: 'Shell', bytes: 448 },
+    ],
+    readmeHtml: `<h1 data-sourcepos="1:1-1:14" dir="auto">${name}</h1>
+<p data-sourcepos="3:1-3:80" dir="auto">${listed?.[1] ?? 'Sends the store’s emails'}. Reads the order events from the queue and renders the templates with MJML.</p>
+<h2 data-sourcepos="5:1-5:15" dir="auto">Running it</h2>
+<pre class="code highlight"><code>make run
+make test</code></pre>
+<p dir="auto">See <a href="${url}/-/blob/main/CONTRIBUTING.md">CONTRIBUTING</a>.</p>`,
+    readmePath: 'README.md',
+    releases: [
+      {
+        tag: 'v1.8.2',
+        name: 'Retries',
+        publishedAt: base.releases[0]?.publishedAt ?? null,
+        url: `${url}/-/releases/v1.8.2`,
+        prerelease: false,
+      },
+      {
+        tag: 'v1.8.1',
+        name: null,
+        publishedAt: base.releases[2]?.publishedAt ?? null,
+        url: `${url}/-/releases/v1.8.1`,
+        prerelease: false,
+      },
+    ],
+    tags: ['v1.8.2', 'v1.8.1', 'v1.8.0'],
+    contributors: base.contributors.slice(0, 4).map((c) => ({ ...c, url: `${url}/-/commits/main?author=${c.login}` })),
+    commits: base.commits.map((c) => ({ ...c, url: `${url}/-/commit/${c.sha}` })),
+  };
+}
+
+function gitLabSummary(key: string): RepoSummary {
+  const o = gitLabOverview(key);
+  return {
+    provider: 'gitlab',
+    path: o.path,
+    url: o.url,
+    private: o.private,
+    archived: false,
+    pushedAt: o.pushedAt,
+    stars: o.stars,
+    forks: o.forks,
+    watchers: 0,
+    openIssues: o.openIssues,
+    openPullRequests: 2,
+    languages: o.languages,
+    latestRelease: o.releases[0] ?? null,
+  };
+}
+
 /** What GitHub says of a demo repository: Tidewater's are the surf school's, the others read as Halden's store. */
 function sampleOverview(path: string): RepoOverview {
   const store = storeOverview(path);
@@ -4125,6 +4325,7 @@ function sampleSummary(path: string): RepoSummary {
   const overview = sampleOverview(path);
   const released = repo?.release;
   return {
+    provider: 'github',
     path,
     url: overview.url,
     private: overview.private,
@@ -4181,6 +4382,7 @@ function storeOverview(path: string): RepoOverview {
     return d.getTime() / 1000;
   })();
   return {
+    provider: 'github',
     path,
     url: `https://github.com/${path}`,
     description: 'The Halden web store: storefront, back office and the shared checkout.',
