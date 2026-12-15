@@ -145,7 +145,7 @@ import {
 import { SAMPLE_E2E_MORE, sampleSubagents } from './sampleSubagents';
 import { joinGlobals, sampleBots, sampleEvents, sampleMessages, withTeams } from './sampleWorkforce';
 import { markWorking } from './sessionActivity';
-import { CATEGORIES as COLUMN_KINDS, DEFAULT_WORKFLOW, columnId, columnOf, firstOf, staffed } from './tasks';
+import { CATEGORIES as COLUMN_KINDS, DEFAULT_WORKFLOW, columnId, columnOf, firstOf, isDone, staffed } from './tasks';
 import { deriveStates } from './workforce';
 
 const none = {
@@ -2105,7 +2105,7 @@ const sampleBackend: Backend = {
       views: [],
     };
     projects = [...projects.filter((p) => p.id !== joined.id), joined];
-    const openTasks = local.tasks.filter((t) => t.status !== 'done' && !t.archived && t.parentId === null).length;
+    const openTasks = local.tasks.filter((t) => !isDone(local, t.status) && !t.archived && t.parentId === null).length;
     return {
       access: 'joined',
       project: structuredClone(joined),
@@ -2114,7 +2114,8 @@ const sampleBackend: Backend = {
     };
   },
   copyOpenTasks: async (from, to) => {
-    const open = find(from).tasks.filter((t) => t.status !== 'done' && !t.archived && t.parentId === null);
+    const source = find(from);
+    const open = source.tasks.filter((t) => !isDone(source, t.status) && !t.archived && t.parentId === null);
     const copies = open.map((t) => ({ ...structuredClone(t), id: crypto.randomUUID() }));
     return save({ ...find(to), tasks: [...find(to).tasks, ...copies] });
   },

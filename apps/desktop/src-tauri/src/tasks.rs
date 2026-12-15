@@ -28,7 +28,6 @@ pub struct Status(Cow<'static, str>);
 
 impl Status {
     pub const TODO: Self = Self(Cow::Borrowed("todo"));
-    pub const IN_REVIEW: Self = Self(Cow::Borrowed("inReview"));
 
     pub fn new(id: impl Into<String>) -> Self {
         Self(Cow::Owned(id.into()))
@@ -46,6 +45,7 @@ impl Status {
     pub const DRAFT: Self = Self(Cow::Borrowed("draft"));
     pub const IN_PROGRESS: Self = Self(Cow::Borrowed("inProgress"));
     pub const IN_TESTING: Self = Self(Cow::Borrowed("inTesting"));
+    pub const IN_REVIEW: Self = Self(Cow::Borrowed("inReview"));
     pub const WAITING_FOR_MERGE: Self = Self(Cow::Borrowed("waitingForMerge"));
     pub const DONE: Self = Self(Cow::Borrowed("done"));
 }

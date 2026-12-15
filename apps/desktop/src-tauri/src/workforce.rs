@@ -1155,14 +1155,8 @@ fn request_review(app: &AppHandle, store: &Store, caller: &Caller, args: &Value)
             return Err("Ask another member to review your work.".into());
         }
         let title = task_title(&d.projects[index], &task_id)?;
-        set_task(
-            &mut d.projects[index],
-            &task_id,
-            None,
-            Some(Status::IN_REVIEW),
-            None,
-            actor,
-        )?;
+        let review = workflow::review(&d.projects[index]);
+        set_task(&mut d.projects[index], &task_id, None, Some(review), None, actor)?;
         let note = text("body").filter(|n| !n.trim().is_empty()).unwrap_or_default();
         let body = format!("Please review “{title}”.\n\n{note}").trim().to_owned();
         let project_id = d.projects[index].id.clone();
