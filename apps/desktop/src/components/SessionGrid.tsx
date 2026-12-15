@@ -61,6 +61,7 @@ export function SessionGrid({
   newLabel,
   children,
   after = null,
+  defaultLayout,
 }: {
   title: string;
   /** The list's accessible name. */
@@ -77,9 +78,11 @@ export function SessionGrid({
   children: ReactNode;
   /** Under the grid: a note, a button. */
   after?: ReactNode;
+  /** The layout until the user picks one, when the count should not decide it. */
+  defaultLayout?: SidebarLayout;
 }) {
   const compact = useSidebarFolded();
-  const [layout, setLayout] = useSidebarLayout(layoutKey, count);
+  const [layout, setLayout] = useSidebarLayout(layoutKey, count, defaultLayout);
   const look: SessionLook = compact ? 'rail' : layout;
   return (
     <section aria-label={title} className={compact ? 'flex flex-col items-center' : 'flex flex-col'}>
