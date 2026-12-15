@@ -26,7 +26,9 @@ mod cursor;
 mod cursor_usage;
 mod dap;
 mod dap_adapters;
+mod dap_attach;
 mod dap_config;
+mod dap_task;
 mod delegations;
 mod design;
 mod discord;
@@ -88,6 +90,7 @@ mod subagents;
 mod sync;
 mod tasks;
 mod terminal;
+mod test_debug;
 mod testing;
 mod themes;
 mod updates;
@@ -417,6 +420,7 @@ pub fn run() {
             file_ops::import_file,
             file_ops::import_folder,
             scripts::project_scripts,
+            test_debug::test_debug_config,
             testing::test_discover,
             testing::test_run,
             testing::test_stop,
@@ -746,6 +750,10 @@ pub fn run() {
             dap::dap_request,
             dap::dap_stop,
             dap::debug_set_breakpoints,
+            dap::debug_source,
+            dap::debug_set_exception_filters,
+            dap_attach::debug_processes,
+            dap_config::debug_exception_filters,
             dap_config::debug_breakpoints,
             dap_config::dap_configurations,
             dap_adapters::dap_adapters,

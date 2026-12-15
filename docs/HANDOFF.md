@@ -343,10 +343,30 @@
   mapped. Verified for real on this Mac (ignored tests, `AVA_DAP_SERVERS=<servers dir> cargo test dap:: --
   --include-ignored`): js-debug 1.151 with node 26 (child session, stop, variables, evaluate, output, end) and CodeLLDB
   1.12.3 on a `rustc -g` binary. Browser demo: `lib/sampleDebug.ts` (Halden's "Checkout: replay a payment", paused
-  in pay.ts). Not done: debugpy tried for real, frames outside the project opened (`source` request for
-  `sourceReference`), function/data/exception breakpoint UI, attach pickers (`${command:pickProcess}`), compounds,
-  a background `preLaunchTask` (it would block until it exits), debugging a test from the Tests view, multiple runs at
-  once.
+  in pay.ts). Not done then: see the next entry for what followed; function and data breakpoints remain.
+- Debugger, second pass. **Exception breakpoints**: the adapter's `exceptionBreakpointFilters` as checkboxes above the
+  breakpoint list (`lib/debugExceptions.ts`; before a session, the list `dap_adapters` gives per adapter), chosen per
+  project in `Data::exception_breakpoints` (adapter id → filters; none saved = the adapter's defaults), sent to live
+  sessions (`debug_set_exception_filters`). A stop on an exception asks `exceptionInfo`: type and message under the line
+  (`lib/debugExceptionWidget.ts`) and atop the panel. **Attach** (`dap_attach.rs`): `${command:pickProcess}` and
+  `pickNodeProcess` open a picker of the user's processes (`components/ProcessPicker.tsx`, `lib/debugAttach.ts`,
+  `debug_processes`: `ps`); Node by `processId` gets its inspector opened with SIGUSR1 (only for a Node process) and
+  is attached by port; CodeLLDB by `pid` or `program`; debugpy by `connect`/`host`+`port` talks to the listening debugpy
+  directly (it is an adapter already). An attach session stops by detaching (`terminateDebuggee` only if the
+  config says so); "Attach to Node process" is generated. **Debug a test** (`test_debug.rs`, `lib/testDebug.ts`): a bug
+  button beside Run in the Tests view and the gutter, ⌘; ⌘C at the cursor; Vitest/Jest through js-debug
+  (`outputCapture: std`, endless timeouts, `-t` exact name), pytest as `-m pytest <node id>` under debugpy, cargo
+  test as CodeLLDB's `cargo` (`test --no-run --message-format=json-render-diagnostics`, then the test binary with
+  `<name> --exact --test-threads=1 --nocapture`). **Frames outside the project** open read-only (`debug_source`: the
+  `source` request for a `sourceReference`, else the file if a stack named it). **Compounds** (`request: compound`,
+  `stopAll`) start their members together (`lib/debug.ts`: `launch`, `membersOf`). **Background preLaunchTask**
+  (`dap_task.rs`): tasks.json `isBackground`, ready when its `endsPattern` (or `$tsc-watch`, `$esbuild-watch`)
+  matches or after 1.5 s of quiet, stopped with the session. Fixed on the way: debugpy's child processes
+  (`startDebugging` with `connect`; the parent no longer ends with its last child, a js-debug rule), CodeLLDB gets
+  `sourceLanguages` through `--settings` as its extension does (Rust "on panic"). Real-adapter tests in `dap_real.rs`
+  (ignored; `AVA_DAP_SERVERS=<dir> cargo test dap::real -- --include-ignored --test-threads=1`, `real_install` fills the
+  dir). Not tried for real: a compound and a background preLaunchTask with real adapters (unit-tested only), debugpy
+  attach by `processId`, the UI against real adapters (browser demo only: `lib/sampleDebug.ts`).
 - Code tab, "Switch from VS Code" tier 1, git (second share). **Gutter** (`lib/gitGutter.ts`, `lib/hunks.ts`): change
   bars against the index; a click opens a peek under the change (old and new lines, Stage, Revert, previous/next,
   Escape), ⌥F5 / ⇧⌥F5 move between changes (the peek too; a diff tab's chunks otherwise). Staging part of a file:

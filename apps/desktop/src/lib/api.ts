@@ -143,11 +143,28 @@ export type DebugAdapterStatus = {
   name: string;
   installed: boolean;
   plan: { how: string; blocked: string | null };
+  /** What it can stop on, as the version AVA installs announces it: shown before a session of it runs. */
+  exceptionFilters: ExceptionFilter[];
 };
+
+/** A kind of exception an adapter can stop on (caught, uncaught…). */
+export type ExceptionFilter = { filter: string; label: string; description?: string; default?: boolean };
+
+/** A process of the user's, to attach to; `command` may be a title it gave itself. */
+export type DebugProcess = { pid: number; name: string; command: string; elapsed: number; node: boolean };
 
 /** What a debug session says: it started (`session`), the adapter's capabilities, a DAP event, breakpoints taken, it ended. */
 export type DapMessage =
-  | { kind: 'session'; session: string; parent: string | null; name: string; root: string; adapter: DebugAdapterId }
+  | {
+      kind: 'session';
+      session: string;
+      parent: string | null;
+      name: string;
+      root: string;
+      adapter: DebugAdapterId;
+      /** AVA joined a program already running: stopping leaves it alive. */
+      attached: boolean;
+    }
   | { kind: 'capabilities'; session: string; capabilities: Record<string, unknown> }
   | { kind: 'event'; session: string; event: string; body: Record<string, unknown> | null }
   | {
@@ -2562,6 +2579,19 @@ export type Backend = CloudflareBackend & {
   dapRequest: (session: string, command: string, args: Record<string, unknown>) => Promise<unknown>;
   /** Stops the session and the ones around it, the program with them. */
   dapStop: (session: string) => Promise<void>;
+  /** The text of a frame's source outside the project, from the adapter or the disk. */
+  debugSource: (session: string, source: Record<string, unknown>) => Promise<string>;
+  /** The exceptions a project stops on, by adapter; an adapter not there keeps its defaults. */
+  debugExceptionFilters: (projectId: string) => Promise<Record<string, string[]>>;
+  debugSetExceptionFilters: (
+    projectId: string,
+    adapter: DebugAdapterId,
+    filters: string[],
+  ) => Promise<Record<string, string[]>>;
+  /** The user's processes, the newest first, for `${command:pickProcess}`. */
+  debugProcesses: () => Promise<DebugProcess[]>;
+  /** The launch configuration that debugs a test alone. */
+  testDebugConfig: (projectId: string, runnerId: string, target: TestTarget) => Promise<Record<string, unknown>>;
   debugBreakpoints: (projectId: string) => Promise<Breakpoint[]>;
   /** Saves a file's breakpoints (sent to the sessions running); the project's breakpoints back. */
   debugSetBreakpoints: (projectId: string, path: string, breakpoints: Breakpoint[]) => Promise<Breakpoint[]>;
@@ -3106,6 +3136,12 @@ const tauriBackend: Backend = {
   },
   dapRequest: (session, command, args) => invoke('dap_request', { session, command, arguments: args }),
   dapStop: (session) => invoke('dap_stop', { session }),
+  debugSource: (session, source) => invoke('debug_source', { session, source }),
+  debugExceptionFilters: (projectId) => invoke('debug_exception_filters', { projectId }),
+  debugSetExceptionFilters: (projectId, adapter, filters) =>
+    invoke('debug_set_exception_filters', { projectId, adapter, filters }),
+  debugProcesses: () => invoke('debug_processes'),
+  testDebugConfig: (projectId, runnerId, target) => invoke('test_debug_config', { projectId, runnerId, target }),
   debugBreakpoints: (projectId) => invoke('debug_breakpoints', { projectId }),
   debugSetBreakpoints: (projectId, path, breakpoints) =>
     invoke('debug_set_breakpoints', { projectId, path, breakpoints }),

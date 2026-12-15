@@ -1,10 +1,14 @@
 import { useSyncExternalStore } from 'react';
 
-import { type Breakpoint, type DapMessage, type DebugConfig, api, errorMessage } from './api';
+import { type Breakpoint, type DapMessage, type DebugAdapterId, type DebugConfig, api, errorMessage } from './api';
 import { setGlobalContext } from './commands';
+import { withProcess } from './debugAttach';
+import { type ExceptionText, describeException } from './debugExceptions';
+import { notify } from './notify';
 
 /**
- * The debugger's state: one debug run at a time (its sessions: js-debug starts a child per program), where it stopped,
+ * The debugger's state: one debug run at a time (its sessions: js-debug starts a child per program, a compound
+ * configuration one per configuration), where it stopped,
  * the frame looked at, its variables, the watch expressions and the Debug console; and the breakpoints, per project.
  * The Run and Debug view, the editor (gutter, current line, hover) and the commands (F5, F10…) share it. The
  * adapters run in Rust (`dap.rs`); this side asks them through `dap_request`.
@@ -37,6 +41,9 @@ export type DebugSession = {
   parent: string | null;
   name: string;
   root: string;
+  adapter: DebugAdapterId;
+  /** AVA joined a program already running: stopping leaves it alive. */
+  attached: boolean;
   capabilities: Record<string, unknown>;
   threads: DebugThread[];
   /** Where and why it stopped; null while it runs. */
@@ -55,6 +62,12 @@ export type ConsoleLine = {
 
 export type DebugLocation = { path: string; line: number; column: number; at: number };
 
+/** A frame's source outside the project: its text comes from the adapter, or from the disk. */
+export type OutsideSource = { file: string; line: number; column: number; at: number };
+
+/** The exception a session stopped on, and the line of the project it is shown at. */
+export type StoppedException = ExceptionText & { session: string; path: string | null; line: number };
+
 export type WatchValue = { value: string; ref: number; error: boolean };
 
 export type DebugStatus = 'idle' | 'starting' | 'running' | 'stopped';
@@ -66,10 +79,12 @@ export type DebugState = {
   status: DebugStatus;
   error: string | null;
   sessions: Record<string, DebugSession>;
-  rootId: string | null;
   focus: { session: string; threadId: number; frameId: number | null } | null;
   /** The focused frame's place in the project, for the editor; null outside it. */
   location: DebugLocation | null;
+  /** The focused frame's source when it is outside the project. */
+  outside: OutsideSource | null;
+  exception: StoppedException | null;
   scopes: Scope[];
   /** Children by `variablesReference`, for this stop. */
   children: Record<number, Variable[]>;
@@ -79,7 +94,9 @@ export type DebugState = {
   watchValues: Record<string, WatchValue>;
   breakpoints: Record<string, Breakpoint[]>;
   /** Whether the adapter took a breakpoint, by `path:line`. */
-  verified: Record<string, { verified: boolean; message: string | null }>;
+  verified: Record<string, { verified: boolean; message: string | null; session: string }>;
+  /** The exceptions each project stops on, by adapter; one not there keeps its defaults. */
+  exceptionFilters: Record<string, Record<string, string[]>>;
 };
 
 const EMPTY: DebugState = {
@@ -89,9 +106,10 @@ const EMPTY: DebugState = {
   status: 'idle',
   error: null,
   sessions: {},
-  rootId: null,
   focus: null,
   location: null,
+  outside: null,
+  exception: null,
   scopes: [],
   children: {},
   console: [],
@@ -100,6 +118,7 @@ const EMPTY: DebugState = {
   watchValues: {},
   breakpoints: {},
   verified: {},
+  exceptionFilters: {},
 };
 
 let state: DebugState = EMPTY;
@@ -150,8 +169,11 @@ export async function loadBreakpoints(projectId: string): Promise<void> {
   if (loaded.has(projectId)) return;
   loaded.add(projectId);
   try {
-    const list = await api.debugBreakpoints(projectId);
-    set((s) => ({ breakpoints: { ...s.breakpoints, [projectId]: list } }));
+    const [list, filters] = await Promise.all([api.debugBreakpoints(projectId), api.debugExceptionFilters(projectId)]);
+    set((s) => ({
+      breakpoints: { ...s.breakpoints, [projectId]: list },
+      exceptionFilters: { ...s.exceptionFilters, [projectId]: filters },
+    }));
   } catch {
     loaded.delete(projectId);
   }
@@ -209,6 +231,29 @@ export async function changeAllBreakpoints(projectId: string, change: 'enable' |
   }
 }
 
+/** Chooses the exceptions an adapter stops on in a project, at once in the sessions running. */
+export async function setExceptionFilters(projectId: string, adapter: DebugAdapterId, filters: string[]) {
+  const keep = (all: Record<string, string[]>) =>
+    set((s) => ({ exceptionFilters: { ...s.exceptionFilters, [projectId]: all } }));
+  keep({ ...state.exceptionFilters[projectId], [adapter]: filters });
+  try {
+    keep(await api.debugSetExceptionFilters(projectId, adapter, filters));
+  } catch (e) {
+    say(`Could not save the exception breakpoints: ${errorMessage(e)}\n`, 'error');
+  }
+}
+
+/** A breakpoint one session bound stays bound when another of the run has no such file. */
+function bound(
+  verified: DebugState['verified'],
+  at: string,
+  next: { verified: boolean; message: string | null; session: string },
+) {
+  const before = verified[at];
+  const other = before?.verified && before.session !== next.session && state.sessions[before.session];
+  return other && !next.verified ? before : next;
+}
+
 export function verifiedOf(path: string, line: number) {
   return state.verified[key(path, line)] ?? null;
 }
@@ -256,11 +301,21 @@ const OUTPUT_CATEGORIES = ['stdout', 'stderr', 'important'] as const;
 
 function statusAfter(left: number, sessions: Record<string, DebugSession>, now: DebugStatus): DebugStatus {
   if (left === 0) return 'idle';
-  return anyStopped(sessions) ? 'stopped' : now;
+  if (anyStopped(sessions)) return 'stopped';
+  return now === 'stopped' ? 'running' : now;
 }
 
 function anyStopped(sessions: Record<string, DebugSession>) {
   return Object.values(sessions).some((s) => s.stopped);
+}
+
+/** The sessions at the top of their family: what starting and stopping are about. */
+const roots = () => Object.values(state.sessions).filter((s) => !s.parent);
+
+/** js-debug's parent session runs no program: its children (the leaves) do. */
+function leaves() {
+  const all = Object.values(state.sessions);
+  return all.filter((s) => !all.some((o) => o.parent === s.id));
 }
 
 function onMessage(message: DapMessage) {
@@ -270,6 +325,8 @@ function onMessage(message: DapMessage) {
       parent: message.parent,
       name: message.name,
       root: message.root,
+      adapter: message.adapter,
+      attached: message.attached,
       capabilities: {},
       threads: [],
       stopped: null,
@@ -277,7 +334,7 @@ function onMessage(message: DapMessage) {
     };
     set((s) => ({
       sessions: { ...s.sessions, [message.session]: session },
-      rootId: message.parent ? s.rootId : message.session,
+      status: s.status === 'idle' ? 'running' : s.status,
     }));
     return;
   }
@@ -289,7 +346,8 @@ function onMessage(message: DapMessage) {
     set((s) => {
       const verified = { ...s.verified };
       for (const b of message.breakpoints) {
-        verified[key(message.path, b.line)] = { verified: b.verified, message: b.message };
+        const at = key(message.path, b.line);
+        verified[at] = bound(verified, at, { verified: b.verified, message: b.message, session: message.session });
         if (b.id !== null) breakpointIds.set(`${message.session}:${b.id}`, key(message.path, b.line));
       }
       return { verified };
@@ -297,6 +355,7 @@ function onMessage(message: DapMessage) {
     return;
   }
   if (message.kind === 'ended') {
+    const gone = state.sessions[message.session];
     set((s) => {
       const sessions = { ...s.sessions };
       delete sessions[message.session];
@@ -304,15 +363,19 @@ function onMessage(message: DapMessage) {
       const focusGone = s.focus?.session === message.session;
       return {
         sessions,
-        rootId: s.rootId === message.session ? null : s.rootId,
-        status: statusAfter(left, sessions, s.status),
+        status: left === 0 && starting > 0 ? 'starting' : statusAfter(left, sessions, s.status),
         focus: focusGone ? null : s.focus,
         location: focusGone || left === 0 ? null : s.location,
+        outside: focusGone || left === 0 ? null : s.outside,
+        exception: s.exception?.session === message.session ? null : s.exception,
         scopes: focusGone ? [] : s.scopes,
         verified: left === 0 ? {} : s.verified,
       };
     });
-    if (Object.keys(state.sessions).length === 0) say('Debugging ended.\n', 'console');
+    if (Object.keys(state.sessions).length === 0) {
+      say(gone?.attached ? 'Detached.\n' : 'Debugging ended.\n', 'console');
+    } else if (gone && !gone.parent && lastRun?.stopAll) void stopDebugging();
+    else refocus();
     return;
   }
   const body = message.body ?? {};
@@ -343,7 +406,8 @@ function onMessage(message: DapMessage) {
       const at = typeof b.id === 'number' ? breakpointIds.get(`${message.session}:${b.id}`) : undefined;
       if (at) {
         const text = typeof b.message === 'string' ? b.message : null;
-        set((s) => ({ verified: { ...s.verified, [at]: { verified: Boolean(b.verified), message: text } } }));
+        const next = { verified: Boolean(b.verified), message: text, session: message.session };
+        set((s) => ({ verified: { ...s.verified, [at]: bound(s.verified, at, next) } }));
       }
       return;
     }
@@ -369,10 +433,19 @@ function markRunning(sessionId: string, threadId: number | null) {
       status: anyStopped(sessions) ? 'stopped' : 'running',
       focus: focusHere ? null : s.focus,
       location: focusHere ? null : s.location,
+      outside: focusHere ? null : s.outside,
+      exception: s.exception?.session === sessionId ? null : s.exception,
       scopes: focusHere ? [] : s.scopes,
       children: focusHere ? {} : s.children,
     };
   });
+}
+
+/** Another session (or thread) still paused is looked at once the one that was goes on. */
+function refocus() {
+  if (state.focus) return;
+  const paused = Object.values(state.sessions).find((s) => s.stopped);
+  if (paused) void lookAt(paused.id, paused.stopped?.threadId ?? null);
 }
 
 async function request<T>(session: string, command: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -414,15 +487,50 @@ async function onStopped(sessionId: string, body: Record<string, unknown>) {
     allThreads: Boolean(body.allThreadsStopped),
   };
   updateSession(sessionId, () => ({ stopped, frames: {} }));
-  set({ status: 'stopped' });
+  set({ status: 'stopped', exception: null });
+  const top = await lookAt(sessionId, threadId);
+  if (body.reason !== 'exception') return;
+  const thread = threadId ?? state.focus?.threadId ?? 0;
+  const info = state.sessions[sessionId]?.capabilities.supportsExceptionInfoRequest
+    ? await request<Record<string, unknown>>(sessionId, 'exceptionInfo', { threadId: thread }).catch(() => null)
+    : null;
+  // Gone on meanwhile.
+  if (!state.sessions[sessionId]?.stopped) return;
+  const exception = describeException(info, body);
+  const path = top ? framePath(sessionId, top) : null;
+  set({ exception: { ...exception, session: sessionId, path, line: top?.line ?? 0 } });
+  say(`${[exception.type, exception.message].filter(Boolean).join(': ')}\n`, 'stderr');
+}
+
+/** Looks at where a thread stands; the frame chosen. */
+async function lookAt(sessionId: string, threadId: number | null): Promise<StackFrame | null> {
   const threads = await loadThreads(sessionId);
   const thread = threadId ?? threads[0]?.id;
-  if (thread === undefined) return;
+  if (thread === undefined) return null;
   const frames = await loadFrames(sessionId, thread);
   // The top frame, as VS Code: or the first one in the project when the top one is not (a library's).
   const top = frames.find((f) => framePath(sessionId, f) && f.presentationHint !== 'subtle') ?? frames[0] ?? null;
   await selectFrame(sessionId, thread, top);
-  if (body.reason === 'exception' && body.text) say(`${String(body.text)}\n`, 'stderr');
+  return top;
+}
+
+/** The texts of the sources outside the project, by what their tab is named after: they outlive the session. */
+const outsideTexts = new Map<string, Promise<string>>();
+
+export function outsideText(file: string): Promise<string> {
+  return outsideTexts.get(file) ?? Promise.reject(new Error('The debug session this came from has ended.'));
+}
+
+/** A frame's source outside the project, its text asked for; null when it has none. */
+function outsideOf(sessionId: string, frame: StackFrame): OutsideSource | null {
+  const source = frame.source;
+  const file = source?.path || source?.name;
+  if (!source || !file || !(source.path || source.sourceReference)) return null;
+  const text = api.debugSource(sessionId, source);
+  // Not handled here: whoever opens the tab shows the error.
+  text.catch(() => {});
+  outsideTexts.set(file, text);
+  return { file, line: frame.line, column: frame.column, at: Date.now() };
 }
 
 /** Looks at a frame: its place in the editor, its scopes, the watch expressions in it. */
@@ -431,6 +539,7 @@ export async function selectFrame(sessionId: string, threadId: number, frame: St
   set({
     focus: { session: sessionId, threadId, frameId: frame?.id ?? null },
     location: path && frame ? { path, line: frame.line, column: frame.column, at: Date.now() } : null,
+    outside: !path && frame ? outsideOf(sessionId, frame) : null,
     scopes: [],
     children: {},
   });
@@ -497,7 +606,7 @@ export function canSetVariables(): boolean {
 /** Evaluates in the frame looked at. */
 export async function evaluate(expression: string, context: 'repl' | 'watch' | 'hover'): Promise<WatchValue> {
   const focus = state.focus;
-  const session = focus?.session ?? state.rootId;
+  const session = focus?.session ?? leaves()[0]?.id;
   if (!session) throw new Error('Nothing is being debugged.');
   const result = await request<{ result: string; variablesReference?: number }>(session, 'evaluate', {
     expression,
@@ -567,21 +676,55 @@ export async function refreshWatches() {
 
 // ---- Starting, stepping, stopping ---------------------------------------------------------------------------------
 
+/** What was started last, its processes picked: what Restart starts again. */
+type Run = { projectId: string; config: DebugConfig; members: DebugConfig[]; file: string | null; stopAll: boolean };
+let lastRun: Run | null = null;
+/** Counts the runs: what a run given up still says is not listened to. */
+let generation = 0;
+/** The configurations of the run not started yet (building, launching). */
+let starting = 0;
+
+/** The configurations a compound one starts together; others are their own. */
+async function membersOf(projectId: string, config: DebugConfig, file: string | null): Promise<DebugConfig[]> {
+  if (config.request !== 'compound') return [config];
+  const names: unknown[] = Array.isArray(config.config.configurations) ? config.config.configurations : [];
+  const { configs } = await api.dapConfigurations(projectId, file);
+  return names.flatMap((name) => configs.filter((c) => c.name === name && c.request !== 'compound').slice(0, 1));
+}
+
 /** Starts debugging a configuration; `file` is the open file, for `${file}`. */
 export async function startDebugging(projectId: string, config: DebugConfig, file: string | null) {
-  if (state.status !== 'idle') return;
+  if (state.status !== 'idle') {
+    notify.info('Already debugging', 'Stop the program being debugged first.');
+    return;
+  }
+  const members: DebugConfig[] = [];
+  for (const member of await membersOf(projectId, config, file)) {
+    const ready = await withProcess(projectId, member);
+    if (!ready) return;
+    members.push(ready);
+  }
+  if (debugState().status !== 'idle' || members.length === 0) return;
+  await launch({ projectId, config, members, file, stopAll: config.config.stopAll === true });
+}
+
+async function launch(run: Run) {
+  lastRun = run;
+  generation += 1;
+  const mine = generation;
   breakpointIds.clear();
-  loadWatches(projectId);
+  loadWatches(run.projectId);
   set({
-    projectId,
-    config,
-    file,
+    projectId: run.projectId,
+    config: run.config,
+    file: run.file,
     status: 'starting',
     error: null,
     sessions: {},
-    rootId: null,
     focus: null,
     location: null,
+    outside: null,
+    exception: null,
     scopes: [],
     children: {},
     console: [],
@@ -589,38 +732,60 @@ export async function startDebugging(projectId: string, config: DebugConfig, fil
     watchValues: {},
     verified: {},
   });
-  try {
-    await api.dapStart(projectId, config.config, file, onMessage);
-    if (debugState().status === 'starting') set({ status: Object.keys(state.sessions).length ? 'running' : 'idle' });
-  } catch (e) {
-    const message = errorMessage(e);
-    say(`${message}\n`, 'error');
-    set({ status: 'idle', error: message, sessions: {}, rootId: null });
-  }
+  const listen = (message: DapMessage) => {
+    if (mine === generation) onMessage(message);
+    // Stopped while it was still building: its program is not wanted any more.
+    else if (message.kind === 'session' && !message.parent) void api.dapStop(message.session).catch(() => {});
+  };
+  starting = run.members.length;
+  const errors: string[] = [];
+  await Promise.all(
+    run.members.map(async (member) => {
+      try {
+        await api.dapStart(run.projectId, member.config, run.file, listen);
+      } catch (e) {
+        if (mine !== generation) return;
+        const message = run.members.length > 1 ? `${member.name}: ${errorMessage(e)}` : errorMessage(e);
+        errors.push(message);
+        say(`${message}\n`, 'error');
+      } finally {
+        if (mine === generation) starting -= 1;
+      }
+    }),
+  );
+  if (mine !== generation) return;
+  const none = errors.length === run.members.length;
+  if (errors.length > 0) set({ error: errors.join('\n'), ...(none ? { status: 'idle', sessions: {} } : {}) });
+  if (state.status === 'starting') set({ status: Object.keys(state.sessions).length ? 'running' : 'idle' });
 }
 
 export async function stopDebugging() {
-  const root = state.rootId ?? Object.keys(state.sessions)[0];
-  if (!root) {
+  const running = roots();
+  if (starting > 0) {
+    // What is still building has no session to stop: its messages are not listened to any more.
+    generation += 1;
+    starting = 0;
+    if (running.length === 0) say('Stopped.\n', 'console');
+    for (const session of Object.keys(state.sessions)) onMessage({ kind: 'ended', session });
+  }
+  if (running.length === 0) {
     set({ status: 'idle' });
     return;
   }
-  try {
-    await api.dapStop(root);
-  } catch (e) {
-    say(`${errorMessage(e)}\n`, 'error');
-  }
+  await Promise.all(
+    running.map((session) => api.dapStop(session.id).catch((e: unknown) => say(`${errorMessage(e)}\n`, 'error'))),
+  );
 }
 
 export async function restartDebugging() {
-  const { projectId, config, file } = state;
-  if (!projectId || !config) return;
+  const run = lastRun;
+  if (!run) return;
   await stopDebugging();
   // The sessions' `ended` come through the channel: wait for them, a few seconds at most.
   const deadline = Date.now() + 5000;
   while (state.status !== 'idle' && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
-  set({ status: 'idle', sessions: {}, rootId: null });
-  await startDebugging(projectId, config, file);
+  set({ status: 'idle', sessions: {} });
+  await launch(run);
 }
 
 type Step = 'continue' | 'next' | 'stepIn' | 'stepOut' | 'pause';
@@ -628,11 +793,9 @@ type Step = 'continue' | 'next' | 'stepIn' | 'stepOut' | 'pause';
 /** Continue, step over, into, out of, or pause the thread looked at. */
 export async function step(command: Step) {
   const focus = state.focus;
-  const all = Object.values(state.sessions);
-  // js-debug's parent session runs no program: its children (the leaves) do.
-  const leaves = all.filter((s) => !all.some((o) => o.parent === s.id));
+  const programs = leaves();
   const sessionId =
-    focus?.session ?? (leaves.find((s) => s.stopped) ?? (command === 'pause' ? leaves[0] : undefined))?.id ?? null;
+    focus?.session ?? (programs.find((s) => s.stopped) ?? (command === 'pause' ? programs[0] : undefined))?.id ?? null;
   if (!sessionId) return;
   const session = state.sessions[sessionId];
   let threadId: number | null | undefined = focus?.threadId ?? session?.stopped?.threadId ?? session?.threads[0]?.id;
@@ -643,6 +806,7 @@ export async function step(command: Step) {
   try {
     if (command !== 'pause') markRunning(sessionId, null);
     await request(sessionId, command, { threadId });
+    if (command === 'continue') refocus();
   } catch (e) {
     say(`${errorMessage(e)}\n`, 'error');
   }

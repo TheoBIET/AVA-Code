@@ -3,6 +3,7 @@ import {
   ArrowCounterClockwiseIcon,
   ArrowElbowDownRightIcon,
   ArrowsInLineVerticalIcon,
+  BugIcon,
   CaretRightIcon,
   CheckCircleIcon,
   CircleDashedIcon,
@@ -18,6 +19,7 @@ import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from '
 
 import type { Project, TestNode, TestRunner } from '@/lib/api';
 import { commandShortcut } from '@/lib/commands';
+import { debugTest } from '@/lib/testDebug';
 import {
   type TestResult,
   type TestStatus,
@@ -155,6 +157,16 @@ export function TestPanel({
                 }}
               >
                 <PlayIcon className="size-3.5" />
+              </IconButton>
+              <IconButton
+                label={`Debug ${node.kind === 'file' ? 'the tests in this file' : node.label}`}
+                size="sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void debugTest(project.id, node);
+                }}
+              >
+                <BugIcon className="size-3.5" />
               </IconButton>
               <IconButton
                 label="Go to the test"

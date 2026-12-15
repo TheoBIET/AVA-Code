@@ -81,7 +81,10 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   child sessions through `startDebugging`; events to `lib/debug.ts` through a Channel), `dap_config.rs`: its
   configurations (`.vscode/launch.json` as JSONC, `${…}` variables, generated ones, CodeLLDB's `cargo`, a mappable
   `preLaunchTask`) and the breakpoints in `ava.json`, `dap_adapters.rs`: js-debug, CodeLLDB and debugpy installed on
-  demand into `servers/`, `editorconfig.rs`: `.editorconfig` for a file, `testing.rs`: the Tests view (Vitest, Jest, pytest and cargo test
+  demand into `servers/`, `dap_attach.rs`: attaching (the user's processes for `${command:pickProcess}`, a Node
+  process given by id opened with SIGUSR1), `dap_task.rs`: a `preLaunchTask` that runs on (tasks.json `isBackground`,
+  ready by its `endsPattern`), `test_debug.rs`: the launch configuration that debugs one test, `dap_real.rs`: tests
+  against the real adapters (ignored), `editorconfig.rs`: `.editorconfig` for a file, `testing.rs`: the Tests view (Vitest, Jest, pytest and cargo test
   found, listed, run and stopped), `themes.rs`: VS Code colour themes (installed ones listed, imported into `themes/`), `watch.rs`: the open folder's changes on disk, `wsl.rs`: Windows, where AVA runs its tools in WSL (the `Command`
   every module spawns with, path translation between `\\wsl.localhost\...` and Linux), `scripts.rs`: the Run view (package.json scripts, Cargo, Makefile, justfile, Deno, `.vscode/tasks.json`), `updates.rs`: AVA's own updates (stable or experimental
   channel) and its GitHub releases as patch notes), `companion.rs`: the companion (AVA: the app icon's or one of its own,

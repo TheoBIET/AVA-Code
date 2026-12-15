@@ -116,12 +116,12 @@ export function statusOf(node: TestNode, results: ReadonlyMap<string, TestResult
   return 'none';
 }
 
-function runnerOf(projectId: string, node: TestNode): TestRunner | undefined {
+export function runnerOf(projectId: string, node: TestNode): TestRunner | undefined {
   return get(projectId).runners?.find((r) => node.id.startsWith(`${r.id}::`));
 }
 
 /** What a runner is given to run a node: a file, a suite and what it holds, or one test. */
-function targetOf(runner: TestRunner, node: TestNode): TestTarget {
+export function targetOf(runner: TestRunner, node: TestNode): TestTarget {
   if (node.kind === 'test') return { file: node.file, name: node.name, exact: true, group: node.group };
   if (node.kind === 'suite') return { file: node.file, name: node.name, exact: false, group: node.group };
   // A Rust file runs by its module path (none for the crate's root: the whole target).
