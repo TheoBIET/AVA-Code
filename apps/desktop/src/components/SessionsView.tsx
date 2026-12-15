@@ -356,7 +356,8 @@ function NewSessionDialog({
   const pickable = repos.filter((r): r is typeof r & { serviceId: string } => r.serviceId !== null);
   const fromTask = pickable.filter((r) => taskService.includes(r.serviceId));
   const lastUsed = pickable.filter((r) => r.serviceId === localStorage.getItem(lastKey)).slice(0, 1);
-  const byDefault = fromTask.length > 0 ? fromTask : lastUsed;
+  const firstRepo = pickable.filter((r) => r === repos[0]);
+  const byDefault = [fromTask, lastUsed, firstRepo].find((list) => list.length > 0) ?? [];
   const chosen = pickedRepos ? pickable.filter((r) => pickedRepos.includes(r.serviceId)) : byDefault;
   const repo = chosen[0] ?? repos[0] ?? null;
   const several = chosen.length > 1;
