@@ -20,6 +20,12 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.16 (2026-12-15)
+
+### Fixed
+
+- **Scrollbars are thin again**: a quiet rounded bar that shows while the pointer is over the pane, instead of the thick grey bar always there. The terminal's bar matches.
+
 ## 0.7.0-exp.14 (2026-12-15)
 
 ### New
