@@ -97,6 +97,31 @@ impl OrgChart {
         line
     }
 
+    /// Everyone under `id`: its reports, theirs, and so on down, nearest first.
+    pub fn under(&self, id: &str) -> Vec<&str> {
+        let mut all: Vec<&str> = Vec::new();
+        let mut next = 0;
+        let mut at = id;
+        loop {
+            for report in self.reports_of(at) {
+                if report != id && !all.contains(&report) {
+                    all.push(report);
+                }
+            }
+            let Some(below) = all.get(next) else { break };
+            at = below;
+            next += 1;
+        }
+        all
+    }
+
+    /// Keeps only the nodes `known` holds: a chart saved from a page opened before a member left does not bring its
+    /// place and lines back.
+    fn only(&mut self, known: impl Fn(&str) -> bool) {
+        self.nodes.retain(|n| known(&n.id));
+        self.links.retain(|l| known(&l.report) && known(&l.manager));
+    }
+
     /// Whether following `id`'s managers comes back to it.
     fn in_loop(&self, id: &str) -> bool {
         let mut at = id;
@@ -211,9 +236,16 @@ fn clean(mut chart: OrgChart) -> Result<OrgChart> {
 /// Saves the team's org chart: its nodes' places, its departments and who reports to whom.
 #[tauri::command]
 pub fn save_team_chart(store: State<'_, Store>, project_id: String, chart: OrgChart) -> Result<Project> {
-    let chart = clean(chart)?;
+    let mut chart = clean(chart)?;
     store.write(|d| {
         let project = find(d, &project_id)?;
+        let team = &project.team;
+        chart.only(|id| {
+            id == YOU
+                || id == ORCHESTRATOR
+                || team.members.iter().any(|m| m.id == id)
+                || team.people.iter().any(|p| p.id == id)
+        });
         project.team.chart = chart;
         Ok(project.clone())
     })
@@ -285,6 +317,41 @@ mod tests {
     fn an_old_team_loads_with_an_empty_chart() {
         let team: crate::bots::Team = serde_json::from_str(r#"{ "bots": [], "members": [] }"#).unwrap();
         assert_eq!(team.chart, OrgChart::default());
+    }
+
+    #[test]
+    fn under_a_node_is_its_whole_subtree() {
+        let c = chart(vec![
+            line("dev", "lead-dev"),
+            line("pay", "dev"),
+            line("lead-dev", ORCHESTRATOR),
+            line("qa", ORCHESTRATOR),
+        ]);
+        assert_eq!(c.under(ORCHESTRATOR), vec!["lead-dev", "qa", "dev", "pay"]);
+        assert!(c.under("pay").is_empty());
+    }
+
+    #[test]
+    fn a_saved_chart_keeps_only_the_team_s_nodes() {
+        let mut c = OrgChart {
+            nodes: vec![
+                ChartNode {
+                    id: "gone".into(),
+                    x: 0.0,
+                    y: 0.0,
+                },
+                ChartNode {
+                    id: "dev".into(),
+                    x: 0.0,
+                    y: 0.0,
+                },
+            ],
+            departments: Vec::new(),
+            links: vec![line("dev", "gone"), line("dev", ORCHESTRATOR)],
+        };
+        c.only(|id| id == "dev" || id == ORCHESTRATOR);
+        assert_eq!(c.nodes.len(), 1);
+        assert_eq!(c.links, vec![line("dev", ORCHESTRATOR)]);
     }
 
     #[test]

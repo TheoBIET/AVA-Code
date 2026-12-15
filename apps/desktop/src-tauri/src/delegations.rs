@@ -1132,19 +1132,19 @@ fn lead_name(data: &Data, caller: &Caller, project: &crate::store::Project) -> S
         .map_or_else(|| "An agent".into(), |k| k.name().to_owned())
 }
 
-/// A word when the caller hands work to a member that is not one of its reports on the team's chart, while it has
-/// some: a hint, never a refusal.
+/// A word when the caller hands work to a member that is not under it on the team's chart (one of its reports, or
+/// theirs), while it has reports: a hint, never a refusal.
 fn not_a_report(d: &Data, caller: &Caller, delegation: &Delegation) -> Option<String> {
     let member = delegation.member_id.as_deref()?;
     let p = d.projects.iter().find(|p| p.id == delegation.project_id)?;
     let me = crate::org_chart::caller_node(caller);
     let reports = p.team.chart.reports_of(&me);
-    if reports.is_empty() || reports.contains(&member) {
+    if reports.is_empty() || p.team.chart.under(&me).contains(&member) {
         return None;
     }
     let names: Vec<String> = reports.iter().map(|r| crate::org_chart::node_name(d, p, r)).collect();
     Some(format!(
-        " Note: on the team's chart, {} does not report to you; your reports are {}.",
+        " Note: on the team's chart, {} is not under you; your reports are {}.",
         crate::org_chart::node_name(d, p, member),
         names.join(", ")
     ))
@@ -2302,6 +2302,40 @@ mod tests {
             result: None,
             timeout_minutes: None,
         }
+    }
+
+    #[test]
+    fn delegating_outside_one_s_line_on_the_chart_only_adds_a_note() {
+        let mut d = Data::default();
+        let mut p: crate::store::Project = serde_json::from_value(json!({
+            "id": "p", "name": "p", "createdAt": 0, "services": [],
+            "team": { "bots": [], "members": [], "chart": { "links": [
+                { "report": "orchestrator", "manager": "you" },
+                { "report": "dev", "manager": "orchestrator" },
+                { "report": "pay", "manager": "dev" },
+                { "report": "qa", "manager": "orchestrator" }
+            ] } }
+        }))
+        .unwrap();
+        p.id = "p".into();
+        d.projects.push(p);
+        let to = |member: &str| Delegation {
+            member_id: Some(member.into()),
+            ..delegation("a", Status::Running, 0, None)
+        };
+        let caller = |member: &str| Caller {
+            project: Some("p".into()),
+            member: Some(member.into()),
+            ..Default::default()
+        };
+        // Anyone under the caller, however deep: no note. You are above everyone.
+        assert!(not_a_report(&d, &caller(ORCHESTRATOR), &to("pay")).is_none());
+        assert!(not_a_report(&d, &Caller::default(), &to("qa")).is_none());
+        // Outside its line: a note, and the delegation still goes.
+        let note = not_a_report(&d, &caller("dev"), &to("qa")).unwrap();
+        assert!(note.contains("is not under you"), "{note}");
+        // No reports at all: nothing to say.
+        assert!(not_a_report(&d, &caller("qa"), &to("dev")).is_none());
     }
 
     #[test]
