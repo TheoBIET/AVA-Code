@@ -266,8 +266,8 @@ pub fn migrate(store: &Store) {
 }
 
 /// The agent's CLI, with the environment of its account.
-fn command_for(program: &Path, env: &[crate::agents::EnvChange]) -> std::process::Command {
-    let mut command = std::process::Command::new(program);
+fn command_for(program: &Path, env: &[crate::agents::EnvChange]) -> crate::wsl::Command {
+    let mut command = crate::wsl::Command::new(program);
     for (key, value) in env {
         match value {
             Some(value) => command.env(key, value),

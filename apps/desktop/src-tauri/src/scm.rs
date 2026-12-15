@@ -1,8 +1,8 @@
 //! The Source control tab, as VS Code's: staged and unstaged changes, staging, discarding, the file at HEAD or in the
 //! index for a diff, branches, and fetch / pull / push against the upstream.
 
+use crate::wsl::Command;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 use tauri::State;

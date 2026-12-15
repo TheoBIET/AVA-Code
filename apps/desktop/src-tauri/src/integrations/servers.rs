@@ -86,7 +86,7 @@ fn states(
 }
 
 fn tracked(dir: &Path) -> bool {
-    std::process::Command::new("git")
+    crate::wsl::Command::new("git")
         .args(["ls-files", "--error-unmatch", FILE])
         .current_dir(dir)
         .output()

@@ -7,9 +7,10 @@
 //! run go ahead: skipping work is worse than a run that finds nothing. What it found reaches the prompt as
 //! `{{precheck}}`. A run started by hand is never prechecked.
 
+use crate::wsl::Command;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, TimeZone, Utc};
@@ -510,6 +511,8 @@ pub fn exec(call: &Call) -> Option<Out> {
                     // SAFETY: signals the process group this call leads (made with `process_group(0)`).
                     unsafe { libc::kill(-pid, libc::SIGKILL) };
                 }
+                #[cfg(windows)]
+                crate::wsl::kill_tree(child.id());
                 let _ = child.kill();
                 let _ = child.wait();
                 break None;

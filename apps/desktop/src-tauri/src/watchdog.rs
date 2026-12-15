@@ -6,9 +6,9 @@
 //! a ticket first (`watchdog_admit`); a queued ticket waits until the machine is fine again, then the queue lets its
 //! starts go one by one, a few seconds apart. "Start anyway" is always there.
 
+use crate::wsl::Command;
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 

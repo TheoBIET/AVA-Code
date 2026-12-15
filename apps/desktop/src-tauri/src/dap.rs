@@ -5,11 +5,12 @@
 //! `runInTerminal` (the program run with its output in the Debug console) and `startDebugging` (js-debug's child
 //! sessions, on a new connection to the same server).
 
+use crate::wsl::Command;
 use std::collections::HashMap;
 use std::io::{BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -216,6 +217,8 @@ fn kill_tree(child: &mut Child) {
         // touches no memory of ours.
         unsafe { libc::kill(-pid, libc::SIGKILL) };
     }
+    #[cfg(windows)]
+    crate::wsl::kill_tree(child.id());
     let _ = child.kill();
     let _ = child.wait();
 }

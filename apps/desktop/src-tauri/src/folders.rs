@@ -1,8 +1,9 @@
 //! A project's folder on this Mac: found among the developer folders of the home folder, or picked by the person.
 
+#[cfg(not(windows))]
+use crate::wsl::Command;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use tauri::State;
 
@@ -227,6 +228,7 @@ fn applescript_text(path: &Path) -> String {
 }
 
 /// The path a picker printed, without its trailing newline and slash; `None` when it was cancelled.
+#[cfg(not(windows))]
 fn picked(output: std::process::Output) -> Option<String> {
     if !output.status.success() {
         return None;
@@ -256,8 +258,29 @@ pub(crate) fn choose_image(start: &Path) -> Option<String> {
     picked(Command::new("/usr/bin/osascript").args(["-e", &script]).output().ok()?)
 }
 
+/// Windows' own folder dialog, which reaches the WSL distros' shares (`\\wsl.localhost\...`).
+#[cfg(windows)]
+pub(crate) fn choose_folder(start: &Path) -> Option<String> {
+    let folder = rfd::FileDialog::new()
+        .set_title("Choose the project's folder")
+        .set_directory(start)
+        .pick_folder()?;
+    Some(folder.to_string_lossy().into_owned())
+}
+
+/// Windows' own file dialog, for an image of a design.
+#[cfg(windows)]
+pub(crate) fn choose_image(start: &Path) -> Option<String> {
+    let file = rfd::FileDialog::new()
+        .set_title("Choose an image")
+        .set_directory(start)
+        .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "svg"])
+        .pick_file()?;
+    Some(file.to_string_lossy().into_owned())
+}
+
 /// An image file through `zenity` (or KDE's `kdialog`), as `choose_folder` does.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) fn choose_image(start: &Path) -> Option<String> {
     let start = format!("{}/", start.to_string_lossy());
     let output = match agents::find_program("zenity") {
@@ -285,7 +308,7 @@ pub(crate) fn choose_image(start: &Path) -> Option<String> {
 }
 
 /// GNOME's `zenity` on Linux (KDE's `kdialog` when it is missing), which needs no plugin either.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) fn choose_folder(start: &Path) -> Option<String> {
     let start = format!("{}/", start.to_string_lossy());
     let output = match agents::find_program("zenity") {

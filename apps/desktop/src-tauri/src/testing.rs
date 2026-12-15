@@ -3,11 +3,12 @@
 //! `cargo test -- --list` builds everything first), cached per folder; then run, the output streamed to the view.
 //! The runners' reports are read by the UI (`lib/testResults.ts`).
 
+use crate::wsl::Command;
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -169,8 +170,10 @@ fn stop_group(pid: u32) {
     }
 }
 
-#[cfg(not(unix))]
-fn stop_group(_pid: u32) {}
+#[cfg(windows)]
+fn stop_group(pid: u32) {
+    crate::wsl::kill_tree(pid);
+}
 
 /// The runner's kind and folder, from its id, as discovery found it (or found again).
 fn runner_of(root: &Path, id: &str) -> Option<(&'static str, String)> {

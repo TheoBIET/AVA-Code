@@ -457,7 +457,7 @@ pub(crate) fn forget_claude_servers(store: &Store) {
         if !servers::is_ours(entry, value) {
             continue;
         }
-        let mut command = std::process::Command::new(&program);
+        let mut command = crate::wsl::Command::new(&program);
         command.args(["mcp", "remove", "--scope", "user", &id]);
         for (key, value) in &env {
             match value {

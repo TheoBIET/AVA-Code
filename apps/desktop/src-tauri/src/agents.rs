@@ -5,10 +5,11 @@
 //! gets a folder in the app data dir, sharing settings, skills and plugins with the default one through symlinks.
 //! Signing in and launching run the CLI in Terminal, so its own interactive login flow works unchanged.
 
+use crate::wsl::Command;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -1048,7 +1049,8 @@ pub fn program_path() -> std::ffi::OsString {
 fn search_dirs() -> Vec<PathBuf> {
     let home = home();
     let mut dirs: Vec<PathBuf> = login_path().to_vec();
-    if let Some(path) = std::env::var_os("PATH") {
+    // Windows' own PATH holds Windows programs, while AVA's tools run in WSL.
+    if let Some(path) = std::env::var_os("PATH").filter(|_| !crate::wsl::ACTIVE) {
         dirs.extend(std::env::split_paths(&path));
     }
     // Version managers before system folders, as Orca orders them.
@@ -1071,13 +1073,24 @@ fn search_dirs() -> Vec<PathBuf> {
         nodes.sort();
         dirs.extend(nodes.into_iter().rev());
     }
-    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+    dirs.extend(
+        [
+            "/opt/homebrew/bin",
+            "/home/linuxbrew/.linuxbrew/bin",
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+        ]
+        .map(crate::wsl::native_path),
+    );
     dirs
 }
 
 fn is_executable(path: &Path) -> bool {
     let Ok(meta) = fs::metadata(path) else {
-        return false;
+        // Windows: a link in WSL to an absolute Linux path (`~/.local/bin/claude`) does not resolve through the share;
+        // WSL runs it all the same.
+        return crate::wsl::ACTIVE && fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
     };
     #[cfg(unix)]
     {
@@ -1098,6 +1111,15 @@ pub(crate) const DEFAULT_SHELL: &str = "/bin/bash";
 fn login_path() -> &'static [PathBuf] {
     static PATH: OnceLock<Vec<PathBuf>> = OnceLock::new();
     PATH.get_or_init(|| {
+        // Windows: the PATH of the login shell in WSL, its folders reached through the distro's share.
+        if crate::wsl::ACTIVE {
+            return crate::wsl::login_path()
+                .unwrap_or_default()
+                .split(':')
+                .filter(|d| d.starts_with('/'))
+                .map(crate::wsl::native_path)
+                .collect();
+        }
         const MARK: &str = "__AVA_PATH__";
         let shell = std::env::var("SHELL").unwrap_or_else(|_| DEFAULT_SHELL.to_owned());
         let output = run(
@@ -1107,10 +1129,8 @@ fn login_path() -> &'static [PathBuf] {
         let text = output
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default();
-        text.split(MARK)
-            .nth(1)
-            .map(|path| std::env::split_paths(path).collect())
-            .unwrap_or_default()
+        let path = text.split(MARK).nth(1).unwrap_or_default();
+        std::env::split_paths(path).collect()
     })
 }
 

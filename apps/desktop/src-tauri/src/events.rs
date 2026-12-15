@@ -625,6 +625,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn codex_notify_runs_the_accounts_own_notify_with_the_same_payload() {
         // The account's own notify, read from its config.toml; AVA's own, or none, is no notify of the user's.
@@ -654,7 +655,7 @@ mod tests {
                 .iter()
                 .map(|w| w.as_str().unwrap().to_owned())
                 .collect();
-            let status = std::process::Command::new(&argv[0])
+            let status = crate::wsl::Command::new(&argv[0])
                 .args(&argv[1..])
                 .arg(r#"{"type":"agent-turn-complete"}"#)
                 // The fake curl first: no post ever leaves (AVA may be running on its port).

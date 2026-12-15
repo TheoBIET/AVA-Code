@@ -684,7 +684,7 @@ fn device_id() -> String {
     static ID: OnceLock<String> = OnceLock::new();
     ID.get_or_init(|| {
         use sha2::{Digest, Sha256};
-        let uuid = std::process::Command::new("ioreg")
+        let uuid = crate::wsl::Command::new("ioreg")
             .args(["-rd1", "-c", "IOPlatformExpertDevice"])
             .output()
             .ok()
@@ -695,7 +695,7 @@ fn device_id() -> String {
                     .and_then(|l| l.split('"').nth(3).map(str::to_owned))
             });
         let seed = uuid.unwrap_or_else(|| {
-            std::process::Command::new("hostname")
+            crate::wsl::Command::new("hostname")
                 .output()
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
                 .unwrap_or_default()
@@ -1713,7 +1713,7 @@ fn heartbeat(app: &impl Host, shared: &[(String, SharedLink)]) {
 
 /// The git branch a folder is on.
 pub(crate) fn branch_of(folder: &str) -> Option<String> {
-    let out = std::process::Command::new("git")
+    let out = crate::wsl::Command::new("git")
         .args(["-C", folder, "rev-parse", "--abbrev-ref", "HEAD"])
         .output()
         .ok()?;
@@ -1723,12 +1723,14 @@ pub(crate) fn branch_of(folder: &str) -> Option<String> {
 
 /// The repository a folder belongs to, the same for all its worktrees: its git common dir.
 fn repository_of(folder: &str) -> Option<std::path::PathBuf> {
-    let out = std::process::Command::new("git")
+    let out = crate::wsl::Command::new("git")
         .args(["-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"])
         .output()
         .ok()?;
     let dir = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    (out.status.success() && !dir.is_empty()).then(|| std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.into()))
+    // Windows: git printed the Linux path, in WSL.
+    let dir = crate::wsl::native_path(&dir);
+    (out.status.success() && !dir.as_os_str().is_empty()).then(|| std::fs::canonicalize(&dir).unwrap_or(dir))
 }
 
 /// The running agents: their repository and branch.
@@ -1881,7 +1883,7 @@ fn worktree_of(folder: &str) -> std::result::Result<String, String> {
         if target.exists() {
             continue;
         }
-        let output = std::process::Command::new("git")
+        let output = crate::wsl::Command::new("git")
             .args(["-C", folder, "worktree", "add", "-b", &branch])
             .arg(&target)
             // English messages, to tell an existing branch from another failure.
@@ -2752,7 +2754,7 @@ mod tests {
         let repo = root.join("My Store");
         std::fs::create_dir_all(&repo).unwrap();
         let git = |args: &[&str]| {
-            let ok = std::process::Command::new("git")
+            let ok = crate::wsl::Command::new("git")
                 .arg("-C")
                 .arg(&repo)
                 .args(args)
@@ -2782,7 +2784,7 @@ mod tests {
             folder.ends_with("My Store-shared-2"),
             "numbered with its branch: {folder}"
         );
-        let branch = std::process::Command::new("git")
+        let branch = crate::wsl::Command::new("git")
             .args(["-C", &folder, "branch", "--show-current"])
             .output()
             .unwrap();

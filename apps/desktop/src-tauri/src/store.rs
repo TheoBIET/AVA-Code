@@ -305,12 +305,20 @@ struct Stamp {
 }
 
 fn stamp(path: &Path) -> Option<Stamp> {
-    use std::os::unix::fs::MetadataExt;
     let meta = fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+    // Windows has no inode at hand: the creation time changes as well when a new file is renamed over it.
+    #[cfg(not(unix))]
+    let inode = meta
+        .created()
+        .ok()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos() as u64);
     Some(Stamp {
         len: meta.len(),
         modified: meta.modified().ok(),
-        inode: meta.ino(),
+        inode,
     })
 }
 

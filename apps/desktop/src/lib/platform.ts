@@ -1,5 +1,7 @@
-/** AVA runs on macOS and Linux: the few places that differ ask this. */
+/** AVA runs on macOS, Linux and Windows (its tools in WSL): the few places that differ ask this. */
 export const isMac = navigator.platform.toLowerCase().includes('mac');
+
+export const isWindows = navigator.platform.toLowerCase().startsWith('win');
 
 /** ⌘ on a Mac, Ctrl elsewhere: the key a click or a shortcut is modified with. */
 export function modKey(event: { metaKey: boolean; ctrlKey: boolean }): boolean {
@@ -25,4 +27,9 @@ export const MACHINE = isMac ? 'Mac' : 'computer';
 export const SYSTEM = isMac ? 'macOS' : 'the system';
 
 /** The system's file manager, for "Show in …". */
-export const FILE_MANAGER = isMac ? 'Finder' : 'Files';
+function fileManager(): string {
+  if (isMac) return 'Finder';
+  return isWindows ? 'Explorer' : 'Files';
+}
+
+export const FILE_MANAGER = fileManager();

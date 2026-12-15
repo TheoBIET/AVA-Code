@@ -3,8 +3,8 @@
 //! (CodeLLDB's `cargo`, a `preLaunchTask` the Run view knows), and the breakpoints, kept per project in `ava.json`.
 //! `dap.rs` runs the sessions.
 
+use crate::wsl::Command;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};

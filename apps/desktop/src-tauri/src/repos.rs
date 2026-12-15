@@ -2,8 +2,8 @@
 //! cloned there), the one the one-repo views follow, the GitHub organization it follows, and turning a project of one
 //! repository into one of several, whose folder is a parent of their clones.
 
+use crate::wsl::Command;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 use tauri::State;

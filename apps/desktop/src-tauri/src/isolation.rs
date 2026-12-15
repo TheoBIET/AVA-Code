@@ -6,7 +6,7 @@
 //! of its own. Written to `.env.ava` in the worktree (kept out of git through `.git/info/exclude`) and given as
 //! variables to the session's terminals, chats and headless runs.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -478,7 +478,7 @@ pub(crate) fn exclude_entry(worktree: &Path, entry: &str) {
     let Ok(common) = crate::sessions::git(worktree, &["rev-parse", "--git-common-dir"]) else {
         return;
     };
-    let common = PathBuf::from(common.trim());
+    let common = crate::wsl::native_path(common.trim());
     let common = if common.is_absolute() {
         common
     } else {

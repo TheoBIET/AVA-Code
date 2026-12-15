@@ -15,10 +15,11 @@
 //! Patterns are paths from the repository's root: `src/a.ts`, `src/lib` (the folder and all under it), `src/*.ts`,
 //! `src/**/test_*.rs`. A pattern covers what it matches and everything under it.
 
+use crate::wsl::Command;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -960,6 +961,8 @@ fn run_done(dir: &Path, command: &str, timeout: Duration) -> (Option<i32>, Strin
                     // SAFETY: signals the process group DONE MEANS leads (made with `process_group(0)`).
                     unsafe { libc::kill(-pid, libc::SIGKILL) };
                 }
+                #[cfg(windows)]
+                crate::wsl::kill_tree(child.id());
                 let _ = child.wait();
                 break None;
             }

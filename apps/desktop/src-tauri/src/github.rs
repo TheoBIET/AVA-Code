@@ -1,8 +1,8 @@
 //! The user's GitHub account, linked through the GitHub CLI (`gh`). Ava stores no token: it asks `gh` for one on every
 //! call, so signing out of `gh` also cuts Ava off.
 
+use crate::wsl::Command;
 use std::path::PathBuf;
-use std::process::Command;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;

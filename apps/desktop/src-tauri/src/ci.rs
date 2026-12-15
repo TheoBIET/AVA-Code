@@ -15,9 +15,9 @@
 //! fix it does not loop. Fix it sends the failing step's log to the agent: its terminal when one is open (the UI's), else
 //! a headless run on the pull request's branch.
 
+use crate::wsl::Command;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Condvar, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 

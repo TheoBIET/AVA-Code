@@ -1,0 +1,671 @@
+//! Windows: AVA runs on Windows, the work runs in WSL, as Orca does it. Projects live in the default distro and are
+//! opened through its share (`\\wsl.localhost\Ubuntu\home\me\project`); git, gh, the agents, terminals and every other
+//! developer tool run inside the distro through `wsl.exe`.
+//!
+//! The rest of the backend stays written for one Unix: it imports [`Command`] from here instead of
+//! `std::process`. On macOS and Linux that is `std::process::Command` itself. On Windows it is a stand-in with the same
+//! methods that, when spawned, runs the program in WSL (`wsl.exe --cd <dir> --exec env K=V <program> <args>`) and
+//! turns every Windows path among its directory, arguments and environment into its Linux form. A Windows program
+//! (`*.exe`, `*.cmd`) stays on Windows: Explorer, `cmd.exe`.
+//!
+//! At launch, [`setup`] reads the distro (its name, the user's home and shell) once and sets `HOME` to the home's
+//! Windows path and `SHELL` to the shell, so the code that reads `~/.claude` or launches the login shell works as is.
+
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+
+#[cfg(not(windows))]
+pub use std::process::Command;
+#[cfg(windows)]
+pub use windows::Command;
+
+/// The Windows path of a path a program in WSL printed (`/home/me/x` → `\\wsl.localhost\Ubuntu\home\me\x`); the path
+/// itself elsewhere, or when it is not an absolute Linux path.
+pub fn native_path(path: &str) -> PathBuf {
+    #[cfg(windows)]
+    if path.starts_with('/')
+        && !path.starts_with("//")
+        && let Some(distro) = windows::distro()
+    {
+        return PathBuf::from(to_windows(path, &distro.name));
+    }
+    PathBuf::from(path)
+}
+
+/// The form a program in WSL understands of a path AVA holds: its Linux path on Windows, the path itself elsewhere.
+pub fn linux_path(path: &Path) -> OsString {
+    #[cfg(windows)]
+    if let Some(linux) = path.to_str().and_then(to_linux) {
+        return linux.into();
+    }
+    path.as_os_str().to_owned()
+}
+
+/// The default WSL distro's name, on Windows once WSL answered.
+#[allow(dead_code)]
+pub fn default_distro() -> Option<String> {
+    #[cfg(windows)]
+    return windows::distro().map(|d| d.name.clone());
+    #[cfg(not(windows))]
+    None
+}
+
+/// The PATH the user's login shell sets up in WSL (`:`-separated Linux folders), read once; `None` off Windows.
+#[allow(dead_code)]
+pub fn login_path() -> Option<&'static str> {
+    #[cfg(windows)]
+    return windows::login_path();
+    #[cfg(not(windows))]
+    None
+}
+
+/// Whether AVA runs its tools in WSL, i.e. it runs on Windows.
+#[allow(dead_code)]
+pub const ACTIVE: bool = cfg!(windows);
+
+/// `\\wsl.localhost\Ubuntu\home\me` (or `\\wsl$\...`, either slash): the distro and the Linux path.
+pub fn parse_unc(path: &str) -> Option<(String, String)> {
+    // What `canonicalize` gives: `\\?\UNC\wsl.localhost\...`.
+    let unc;
+    let path = match path.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => {
+            unc = format!(r"\\{rest}");
+            unc.as_str()
+        }
+        None => path,
+    };
+    let mut chars = path.chars();
+    if !matches!(chars.next(), Some('\\' | '/')) || !matches!(chars.next(), Some('\\' | '/')) {
+        return None;
+    }
+    let normalized = path[2..].replace('\\', "/");
+    let mut parts = normalized.splitn(3, '/');
+    let host = parts.next()?;
+    if !host.eq_ignore_ascii_case("wsl.localhost") && !host.eq_ignore_ascii_case("wsl$") {
+        return None;
+    }
+    let distro = parts.next().filter(|d| !d.is_empty())?;
+    let tail = parts.next().unwrap_or("");
+    let linux = format!("/{}", from_windows_name_chars(tail.trim_end_matches('/')));
+    Some((distro.to_owned(), linux))
+}
+
+/// The Linux form of a Windows path: a WSL share's path, or a drive's (`C:\x` → `/mnt/c/x`). `None` for anything else.
+pub fn to_linux(path: &str) -> Option<String> {
+    if let Some((_, linux)) = parse_unc(path) {
+        return Some(linux);
+    }
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    let bytes = path.as_bytes();
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/') {
+        let rest = from_windows_name_chars(&path[3..].replace('\\', "/"));
+        let rest = rest.trim_end_matches('/');
+        let drive = (bytes[0] as char).to_ascii_lowercase();
+        return Some(if rest.is_empty() {
+            format!("/mnt/{drive}")
+        } else {
+            format!("/mnt/{drive}/{rest}")
+        });
+    }
+    None
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+/// The Windows path of a Linux path in `distro`: a drive's own path for `/mnt/c/...`, the distro's share otherwise.
+pub fn to_windows(linux: &str, distro: &str) -> String {
+    let mut parts = linux.trim_start_matches('/').splitn(3, '/');
+    if parts.next() == Some("mnt")
+        && let Some(drive) = parts.next()
+        && drive.len() == 1
+        && drive.as_bytes()[0].is_ascii_alphabetic()
+    {
+        let rest = parts.next().unwrap_or("");
+        return format!(
+            "{}:\\{}",
+            drive.to_ascii_uppercase(),
+            to_windows_name_chars(rest).replace('/', "\\")
+        );
+    }
+    if linux == "/" {
+        return format!("\\\\wsl.localhost\\{distro}\\");
+    }
+    format!(
+        "\\\\wsl.localhost\\{distro}{}",
+        to_windows_name_chars(linux).replace('/', "\\")
+    )
+}
+
+/// WSL shows the Linux name characters a Windows path cannot hold as U+F000 plus the character; this undoes it.
+fn from_windows_name_chars(text: &str) -> String {
+    text.chars()
+        .map(|c| match c as u32 {
+            0xF05C | 0xF03A | 0xF02A | 0xF03F | 0xF022 | 0xF03C | 0xF03E | 0xF07C => {
+                char::from_u32(c as u32 - 0xF000).unwrap_or(c)
+            }
+            _ => c,
+        })
+        .collect()
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn to_windows_name_chars(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => char::from_u32(0xF000 + c as u32).unwrap_or(c),
+            _ => c,
+        })
+        .collect()
+}
+
+/// An argument, an environment value or a directory as a program in WSL needs it: Windows paths in Linux form.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn translate(value: &OsStr) -> OsString {
+    let Some(text) = value.to_str() else {
+        return value.to_owned();
+    };
+    to_linux(text).map_or_else(|| value.to_owned(), OsString::from)
+}
+
+/// `PATH` given to a program in WSL: Windows separators and paths in Linux form.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn translate_path_list(value: &OsStr) -> OsString {
+    let Some(text) = value.to_str() else {
+        return value.to_owned();
+    };
+    if !text.contains(';') && !text.contains('\\') {
+        return value.to_owned();
+    }
+    text.split(';')
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| to_linux(dir).unwrap_or_else(|| dir.to_owned()))
+        .collect::<Vec<_>>()
+        .join(":")
+        .into()
+}
+
+/// Whether a program stays on Windows rather than running in WSL: a Windows program, which a Linux one never is, by its
+/// extension. `C:\...\bin\code` (VS Code's shell script, on WSL's PATH) runs in WSL, as `/mnt/c/.../bin/code`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_native(program: &OsStr) -> bool {
+    let lower = program.to_string_lossy().to_ascii_lowercase();
+    [".exe", ".cmd", ".bat", ".com"].iter().any(|ext| lower.ends_with(ext))
+}
+
+/// The `wsl.exe` arguments that run `program` with `args` in `dir`, with `env` set (`None` removes a variable).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn wsl_args(
+    distro: Option<&str>,
+    program: &OsStr,
+    args: &[OsString],
+    dir: Option<&Path>,
+    env: &[(OsString, Option<OsString>)],
+) -> Vec<OsString> {
+    let mut out: Vec<OsString> = Vec::new();
+    // The distro of the directory when it is a share's path, the default one otherwise.
+    let dir_distro = dir.and_then(|d| d.to_str()).and_then(parse_unc).map(|(d, _)| d);
+    if let Some(distro) = dir_distro.as_deref().or(distro) {
+        out.push("-d".into());
+        out.push(distro.into());
+    }
+    if let Some(dir) = dir {
+        out.push("--cd".into());
+        out.push(translate(dir.as_os_str()));
+    }
+    // `--exec` passes the arguments as they are; WSL expands `$name` in what follows `--` even without a shell.
+    out.push("--exec".into());
+    if !env.is_empty() {
+        out.push("env".into());
+        for (key, value) in env {
+            if value.is_none() {
+                out.push("-u".into());
+                out.push(key.clone());
+            }
+        }
+        for (key, value) in env {
+            if let Some(value) = value {
+                let value = if key == "PATH" {
+                    translate_path_list(value)
+                } else {
+                    translate(value)
+                };
+                let mut pair = key.clone();
+                pair.push("=");
+                pair.push(value);
+                out.push(pair);
+            }
+        }
+    }
+    out.push(translate(program));
+    out.extend(args.iter().map(|a| translate(a)));
+    out
+}
+
+/// Windows: ends a process and the ones it started (`wsl.exe` and the program it runs in WSL), as a Unix process
+/// group's kill does.
+#[cfg(windows)]
+pub fn kill_tree(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("taskkill.exe")
+        .args(["/T", "/F", "/PID", &pid.to_string()])
+        .creation_flags(0x0800_0000)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+/// Reads the default distro once and points `HOME` and `SHELL` at its user's. Call it first thing at launch, before
+/// any thread starts. Nothing to do off Windows.
+pub fn setup() {
+    #[cfg(windows)]
+    windows::setup();
+}
+
+/// What the page shows about WSL: whether AVA found a distro, and which.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WslStatus {
+    /// Whether AVA runs its tools in WSL (on Windows).
+    pub active: bool,
+    pub distro: Option<String>,
+    pub home: Option<String>,
+    /// Whether WSL shares Windows' network (`networkingMode=mirrored` in `%USERPROFILE%\.wslconfig`): agents in WSL
+    /// reach AVA's boards and IDE server on `127.0.0.1` only then.
+    pub mirrored: bool,
+}
+
+#[tauri::command]
+pub fn wsl_status() -> WslStatus {
+    #[cfg(windows)]
+    {
+        let distro = windows::distro();
+        let config = std::env::var_os("USERPROFILE")
+            .and_then(|dir| std::fs::read_to_string(PathBuf::from(dir).join(".wslconfig")).ok())
+            .unwrap_or_default();
+        WslStatus {
+            active: true,
+            distro: distro.map(|d| d.name.clone()),
+            home: distro.map(|d| d.home.clone()),
+            mirrored: mirrored(&config),
+        }
+    }
+    #[cfg(not(windows))]
+    WslStatus {
+        active: false,
+        distro: None,
+        home: None,
+        mirrored: false,
+    }
+}
+
+/// Whether a `.wslconfig` turns on mirrored networking (`[wsl2]` `networkingMode=mirrored`).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn mirrored(config: &str) -> bool {
+    config.lines().any(|line| {
+        let line = line.trim();
+        let Some((key, value)) = line.split_once('=') else {
+            return false;
+        };
+        key.trim().eq_ignore_ascii_case("networkingMode")
+            && value
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case("mirrored")
+    })
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::ffi::{OsStr, OsString};
+    use std::io;
+    use std::os::windows::process::CommandExt;
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, ExitStatus, Output, Stdio};
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+
+    /// No console window flashes for each program AVA runs.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    pub struct Distro {
+        pub name: String,
+        /// The user's home, as a Linux path.
+        pub home: String,
+        /// The user's login shell, as a Linux path.
+        pub shell: String,
+    }
+
+    static DISTRO: OnceLock<Option<Distro>> = OnceLock::new();
+
+    /// The default distro, read once (`None` when WSL is missing or has no distro).
+    pub fn distro() -> Option<&'static Distro> {
+        DISTRO.get_or_init(read_distro).as_ref()
+    }
+
+    fn read_distro() -> Option<Distro> {
+        const SCRIPT: &str =
+            r#"printf '%s\n%s\n%s\n' "$WSL_DISTRO_NAME" "$HOME" "$(getent passwd "$(id -un)" | cut -d: -f7)""#;
+        let mut command = std::process::Command::new("wsl.exe");
+        command
+            .args(["--exec", "sh", "-c", SCRIPT])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        // The first call boots the distro's VM, which takes a few seconds.
+        let output = output_within(&mut command, Duration::from_secs(30))?;
+        if !output.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let mut lines = text.lines().map(str::trim);
+        let name = lines.next().filter(|l| !l.is_empty())?.to_owned();
+        let home = lines.next().filter(|l| l.starts_with('/'))?.to_owned();
+        let shell = lines
+            .next()
+            .filter(|l| l.starts_with('/'))
+            .unwrap_or("/bin/bash")
+            .to_owned();
+        Some(Distro { name, home, shell })
+    }
+
+    fn output_within(command: &mut std::process::Command, timeout: Duration) -> Option<Output> {
+        let mut child = command.spawn().ok()?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => return child.wait_with_output().ok(),
+                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+                _ => {
+                    let _ = child.kill();
+                    return None;
+                }
+            }
+        }
+    }
+
+    /// What the login shell sets `PATH` to: `wsl.exe --exec` alone gives a bare one, without nvm, Homebrew or
+    /// `~/.local/bin`.
+    pub fn login_path() -> Option<&'static str> {
+        static PATH: OnceLock<Option<String>> = OnceLock::new();
+        PATH.get_or_init(|| {
+            const MARK: &str = "__AVA_PATH__";
+            let distro = distro()?;
+            let mut command = std::process::Command::new("wsl.exe");
+            command
+                .args(["-d", &distro.name, "--exec", &distro.shell, "-ilc"])
+                .arg(format!("printf '{MARK}%s{MARK}' \"$PATH\""))
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            let output = output_within(&mut command, Duration::from_secs(15))?;
+            let text = String::from_utf8_lossy(&output.stdout);
+            text.split(MARK).nth(1).filter(|p| !p.is_empty()).map(str::to_owned)
+        })
+        .as_deref()
+    }
+
+    pub fn setup() {
+        let Some(distro) = distro() else {
+            eprintln!("ava: WSL: no distro found; tools that run in WSL fail until one is installed");
+            return;
+        };
+        eprintln!(
+            "ava: WSL: {} (home {}, shell {})",
+            distro.name, distro.home, distro.shell
+        );
+        // SAFETY: called first thing in `run`, before any other thread exists.
+        unsafe {
+            std::env::set_var("HOME", super::to_windows(&distro.home, &distro.name));
+            std::env::set_var("SHELL", &distro.shell);
+        }
+    }
+
+    /// `std::process::Command`'s methods AVA uses, run in WSL when spawned (see the module's documentation).
+    pub struct Command {
+        program: OsString,
+        args: Vec<OsString>,
+        dir: Option<PathBuf>,
+        env: Vec<(OsString, Option<OsString>)>,
+        stdin: Option<Stdio>,
+        stdout: Option<Stdio>,
+        stderr: Option<Stdio>,
+    }
+
+    impl Command {
+        pub fn new(program: impl AsRef<OsStr>) -> Self {
+            Self {
+                program: program.as_ref().to_owned(),
+                args: Vec::new(),
+                dir: None,
+                env: Vec::new(),
+                stdin: None,
+                stdout: None,
+                stderr: None,
+            }
+        }
+
+        pub fn arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Self {
+            self.args.push(arg.as_ref().to_owned());
+            self
+        }
+
+        pub fn args<I, S>(&mut self, args: I) -> &mut Self
+        where
+            I: IntoIterator<Item = S>,
+            S: AsRef<OsStr>,
+        {
+            self.args.extend(args.into_iter().map(|a| a.as_ref().to_owned()));
+            self
+        }
+
+        pub fn current_dir(&mut self, dir: impl AsRef<Path>) -> &mut Self {
+            self.dir = Some(dir.as_ref().to_owned());
+            self
+        }
+
+        pub fn env(&mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> &mut Self {
+            let key = key.as_ref().to_owned();
+            self.env.retain(|(k, _)| *k != key);
+            self.env.push((key, Some(value.as_ref().to_owned())));
+            self
+        }
+
+        pub fn envs<I, K, V>(&mut self, vars: I) -> &mut Self
+        where
+            I: IntoIterator<Item = (K, V)>,
+            K: AsRef<OsStr>,
+            V: AsRef<OsStr>,
+        {
+            for (key, value) in vars {
+                self.env(key, value);
+            }
+            self
+        }
+
+        pub fn env_remove(&mut self, key: impl AsRef<OsStr>) -> &mut Self {
+            let key = key.as_ref().to_owned();
+            self.env.retain(|(k, _)| *k != key);
+            self.env.push((key, None));
+            self
+        }
+
+        pub fn stdin(&mut self, cfg: impl Into<Stdio>) -> &mut Self {
+            self.stdin = Some(cfg.into());
+            self
+        }
+
+        pub fn stdout(&mut self, cfg: impl Into<Stdio>) -> &mut Self {
+            self.stdout = Some(cfg.into());
+            self
+        }
+
+        pub fn stderr(&mut self, cfg: impl Into<Stdio>) -> &mut Self {
+            self.stderr = Some(cfg.into());
+            self
+        }
+
+        #[cfg(test)]
+        pub fn get_envs(&self) -> impl Iterator<Item = (&OsStr, Option<&OsStr>)> {
+            self.env.iter().map(|(k, v)| (k.as_os_str(), v.as_deref()))
+        }
+
+        pub fn spawn(&mut self) -> io::Result<Child> {
+            self.build().spawn()
+        }
+
+        pub fn output(&mut self) -> io::Result<Output> {
+            self.build().output()
+        }
+
+        pub fn status(&mut self) -> io::Result<ExitStatus> {
+            self.build().status()
+        }
+
+        /// The real command: the program itself when it is a Windows one, `wsl.exe` running it otherwise.
+        fn build(&mut self) -> std::process::Command {
+            let mut command = if super::is_native(&self.program) {
+                let mut command = std::process::Command::new(&self.program);
+                command.args(&self.args);
+                if let Some(dir) = &self.dir {
+                    command.current_dir(dir);
+                }
+                for (key, value) in &self.env {
+                    match value {
+                        Some(value) => command.env(key, value),
+                        None => command.env_remove(key),
+                    };
+                }
+                command
+            } else {
+                // The login shell's PATH unless the caller gave one, as a program started from a shell has it.
+                let mut env = self.env.clone();
+                if !env.iter().any(|(k, _)| k == "PATH")
+                    && let Some(path) = login_path()
+                {
+                    env.insert(0, ("PATH".into(), Some(path.into())));
+                }
+                let mut command = std::process::Command::new("wsl.exe");
+                command.args(super::wsl_args(
+                    distro().map(|d| d.name.as_str()),
+                    &self.program,
+                    &self.args,
+                    self.dir.as_deref(),
+                    &env,
+                ));
+                command
+            };
+            command.creation_flags(CREATE_NO_WINDOW);
+            if let Some(stdin) = self.stdin.take() {
+                command.stdin(stdin);
+            }
+            if let Some(stdout) = self.stdout.take() {
+                command.stdout(stdout);
+            }
+            if let Some(stderr) = self.stderr.take() {
+                command.stderr(stderr);
+            }
+            command
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn share_paths_parse_either_spelling_and_slash() {
+        assert_eq!(
+            parse_unc(r"\\wsl.localhost\Ubuntu\home\me\project"),
+            Some(("Ubuntu".into(), "/home/me/project".into()))
+        );
+        assert_eq!(parse_unc("//wsl$/Debian/"), Some(("Debian".into(), "/".into())));
+        assert_eq!(
+            parse_unc(r"\\wsl.localhost\Ubuntu"),
+            Some(("Ubuntu".into(), "/".into()))
+        );
+        assert_eq!(parse_unc(r"\\server\share\x"), None);
+        assert_eq!(
+            parse_unc(r"\\?\UNC\wsl.localhost\Ubuntu\home\me"),
+            Some(("Ubuntu".into(), "/home/me".into()))
+        );
+        assert_eq!(to_linux(r"\\?\C:\Users").as_deref(), Some("/mnt/c/Users"));
+        assert_eq!(parse_unc("/home/me"), None);
+    }
+
+    #[test]
+    fn windows_paths_turn_linux_and_back() {
+        assert_eq!(to_linux(r"C:\Users\me\x").as_deref(), Some("/mnt/c/Users/me/x"));
+        assert_eq!(to_linux("D:/").as_deref(), Some("/mnt/d"));
+        assert_eq!(to_linux("--flag"), None);
+        assert_eq!(to_linux("/usr/bin/git"), None);
+        assert_eq!(to_windows("/home/me/x", "Ubuntu"), r"\\wsl.localhost\Ubuntu\home\me\x");
+        assert_eq!(to_windows("/mnt/c/Users/me", "Ubuntu"), r"C:\Users\me");
+        assert_eq!(to_windows("/", "Ubuntu"), r"\\wsl.localhost\Ubuntu\");
+        // A Linux name with a character Windows refuses survives the round trip.
+        let windows = to_windows("/home/me/a:b", "Ubuntu");
+        assert_eq!(parse_unc(&windows).map(|(_, l)| l).as_deref(), Some("/home/me/a:b"));
+    }
+
+    #[test]
+    fn wsl_arguments_carry_the_folder_the_environment_and_linux_paths() {
+        let args = wsl_args(
+            Some("Ubuntu"),
+            OsStr::new(r"\\wsl.localhost\Ubuntu\usr\bin\git"),
+            &["-C".into(), r"\\wsl.localhost\Ubuntu\home\me\p".into(), "status".into()],
+            Some(Path::new(r"\\wsl.localhost\Arch\home\me")),
+            &[
+                ("GIT_TERMINAL_PROMPT".into(), Some("0".into())),
+                (
+                    "CLAUDE_CONFIG_DIR".into(),
+                    Some(r"\\wsl.localhost\Arch\home\me\.claude-2".into()),
+                ),
+                ("PATH".into(), Some(r"\\wsl.localhost\Arch\usr\bin;C:\tools".into())),
+                ("NODE_OPTIONS".into(), None),
+            ],
+        );
+        let args: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(
+            args,
+            [
+                "-d",
+                "Arch",
+                "--cd",
+                "/home/me",
+                "--exec",
+                "env",
+                "-u",
+                "NODE_OPTIONS",
+                "GIT_TERMINAL_PROMPT=0",
+                "CLAUDE_CONFIG_DIR=/home/me/.claude-2",
+                "PATH=/usr/bin:/mnt/c/tools",
+                "/usr/bin/git",
+                "-C",
+                "/home/me/p",
+                "status",
+            ]
+        );
+    }
+
+    #[test]
+    fn mirrored_networking_is_read_from_wslconfig() {
+        assert!(mirrored(
+            "[wsl2]\nmemory=8GB\nnetworkingMode = Mirrored # shares localhost\n"
+        ));
+        assert!(!mirrored("[wsl2]\nnetworkingMode=NAT\n"));
+        assert!(!mirrored(""));
+    }
+
+    #[test]
+    fn windows_programs_stay_on_windows() {
+        assert!(is_native(OsStr::new("explorer.exe")));
+        assert!(is_native(OsStr::new(r"C:\Windows\System32\cmd.exe")));
+        assert!(!is_native(OsStr::new("git")));
+        assert!(!is_native(OsStr::new(r"\\wsl.localhost\Ubuntu\usr\bin\gh")));
+        assert!(!is_native(OsStr::new(r"C:\Program Files\Microsoft VS Code\bin\code")));
+    }
+}

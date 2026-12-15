@@ -2,9 +2,10 @@
 //! hunk from the gutter, the lines selected in a diff), a patch is built from them and `git apply --cached` puts it in
 //! the index. The working tree is never touched.
 
+use crate::wsl::Command;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use serde::Deserialize;
 use tauri::State;

@@ -297,7 +297,7 @@ mod tests {
         assert!(dir(&root).join("previous-statusline.sh").exists());
 
         // The script saves the payload and still prints the previous status line.
-        let output = std::process::Command::new("/bin/sh")
+        let output = crate::wsl::Command::new("/bin/sh")
             .arg(script(&dir(&root)))
             .env_remove("CLAUDE_CONFIG_DIR")
             .stdin(std::process::Stdio::piped())

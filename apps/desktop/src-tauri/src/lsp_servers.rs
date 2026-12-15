@@ -3,8 +3,9 @@
 //! with the Mac's Node, binaries from GitHub releases (checked against the sha256 GitHub publishes), `go install` or
 //! `dotnet tool install` when those exist. settings.json's `languageServers.<language>: false` turns one off.
 
+use crate::wsl::Command;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, SystemTime};
 
 use serde::Serialize;

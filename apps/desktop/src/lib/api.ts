@@ -1788,6 +1788,8 @@ export type KeepAwakeStatus = { mode: KeepAwakeMode; active: boolean };
 export type MacosPermissionId = 'accessibility' | 'screenRecording' | 'microphone' | 'fullDiskAccess' | 'automation';
 export type MacosPermissionStatus = 'granted' | 'notGranted' | 'unknown';
 export type MacosPermission = { id: MacosPermissionId; status: MacosPermissionStatus };
+/** Windows: the WSL distro AVA runs its tools in, and whether agents there reach AVA on 127.0.0.1. */
+export type WslStatus = { active: boolean; distro: string | null; home: string | null; mirrored: boolean };
 export type CliUpdate = { kind: AgentKind; name: string; current: string; latest: string };
 /** `cpu` in percent of one core, `memory` in bytes. */
 export type Load = { cpu: number; memory: number };
@@ -2697,6 +2699,8 @@ export type Backend = CloudflareBackend & {
   setKeepAwake: (mode: KeepAwakeMode) => Promise<KeepAwakeStatus>;
   /** macOS privacy permissions AVA's features need; never triggers a system prompt. */
   macosPermissions: () => Promise<MacosPermission[]>;
+  /** Windows: the WSL distro AVA runs its tools in. */
+  wslStatus: () => Promise<WslStatus>;
   /** Opens the System Settings privacy pane for this permission. */
   openMacosPermission: (id: MacosPermissionId) => Promise<void>;
   cliUpdates: () => Promise<CliUpdate[]>;
@@ -3186,6 +3190,7 @@ const tauriBackend: Backend = {
   keepAwakeStatus: () => invoke('keep_awake_status'),
   setKeepAwake: (mode) => invoke('set_keep_awake', { mode }),
   macosPermissions: () => invoke('macos_permissions'),
+  wslStatus: () => invoke('wsl_status'),
   openMacosPermission: (id) => invoke('open_macos_permission', { id }),
   cliUpdates: () => invoke('cli_updates'),
   cliUpdate: (kind) => invoke('cli_update', { kind }),

@@ -108,7 +108,7 @@ fn new_folder(root: &std::path::Path, name: &str, init: bool) -> Result<std::pat
         return Ok(dir);
     }
     let git = crate::agents::find_program("git").unwrap_or_else(|| "/usr/bin/git".into());
-    let status = std::process::Command::new(git)
+    let status = crate::wsl::Command::new(git)
         .args(["init", "--quiet"])
         .current_dir(&dir)
         .status()

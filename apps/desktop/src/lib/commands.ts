@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef } from 'react';
 
-import { isMac } from './platform';
+import { isMac, isWindows } from './platform';
 import { parseWhen, type WhenContext, whenHolds } from './when';
 
 /**
@@ -1033,8 +1033,8 @@ function contextAt(target: Element | null, editor: EditorTarget | null): WhenCon
   const field = isTextField(target);
   return {
     isMac,
-    isLinux: !isMac,
-    isWindows: false,
+    isLinux: !isMac && !isWindows,
+    isWindows,
     inputFocus: field,
     textInputFocus: field,
     terminalFocus: Boolean(target?.closest('.xterm')),

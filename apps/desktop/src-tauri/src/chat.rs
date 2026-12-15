@@ -2,10 +2,11 @@
 //! child process spoken to over JSON lines (Claude Code's stream-json, Codex's app-server). What the agent says becomes
 //! `ChatEvent`s for the page, and they are kept in `chats/<id>.jsonl` so a chat comes back after a restart.
 
+use crate::wsl::Command;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 

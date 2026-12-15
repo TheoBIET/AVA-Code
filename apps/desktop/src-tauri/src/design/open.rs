@@ -769,7 +769,7 @@ mod tests {
         let root = scratch("exclude");
         let git = |args: &[&str]| {
             assert!(
-                std::process::Command::new("git")
+                crate::wsl::Command::new("git")
                     .args(args)
                     .current_dir(&root)
                     .output()
@@ -792,7 +792,7 @@ mod tests {
     #[test]
     fn a_canvas_already_there_is_excluded_when_first_opened() {
         let root = scratch("exclude-open");
-        let status = std::process::Command::new("git")
+        let status = crate::wsl::Command::new("git")
             .args(["init", "-q"])
             .current_dir(&root)
             .status()

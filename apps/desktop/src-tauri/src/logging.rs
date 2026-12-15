@@ -30,6 +30,30 @@ pub fn start(dir: &Path) {
     eprintln!("{} AVA {} started", now(), env!("CARGO_PKG_VERSION"));
 }
 
+/// Windows: standard error becomes the log file (a GUI app has none of its own).
+#[cfg(windows)]
+fn redirect(dir: &Path) -> std::io::Result<()> {
+    use std::os::windows::io::IntoRawHandle;
+    fs::create_dir_all(dir)?;
+    let path = dir.join("ava.log");
+    if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_LEN) {
+        let _ = fs::rename(&path, dir.join("ava.log.1"));
+    }
+    let file = OpenOptions::new().create(true).append(true).open(&path)?;
+    // SAFETY: the handle is open and given away: it lives as long as the process does.
+    if unsafe {
+        windows_sys::Win32::System::Console::SetStdHandle(
+            windows_sys::Win32::System::Console::STD_ERROR_HANDLE,
+            file.into_raw_handle() as _,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
 fn redirect(dir: &Path) -> std::io::Result<()> {
     use std::os::fd::AsRawFd;
     fs::create_dir_all(dir)?;

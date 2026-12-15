@@ -296,7 +296,7 @@ fn own_codex_notify(home: Option<&std::path::Path>) -> Option<Vec<String>> {
 /// Applies an agent's environment to a process AVA starts without a terminal (a chat, a headless run): never a terminal
 /// tag, not even one AVA itself inherited, then `env`'s changes.
 pub(crate) fn apply_env<'a>(
-    process: &mut std::process::Command,
+    process: &mut crate::wsl::Command,
     env: impl IntoIterator<Item = &'a crate::agents::EnvChange>,
 ) {
     for (variable, value) in env {
@@ -497,6 +497,27 @@ fn lead_args(app: &AppHandle, kind: crate::agents::AgentKind, claude_json: &std:
 
 /// Opens a terminal in the project's current folder: the user's shell, or `command` run by it (a login shell, so the
 /// PATH is the one of a terminal, not of an app). Bytes arrive on `output`; `terminal-exit` says when it ends.
+/// Windows: the shell runs in WSL, in the folder's Linux form, with the environment AVA gave it; Windows' own
+/// environment stays out.
+#[cfg(windows)]
+fn in_wsl(cmd: &CommandBuilder, cwd: &std::path::Path, changes: &[crate::agents::EnvChange]) -> CommandBuilder {
+    let argv = cmd.get_argv();
+    let env: Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> = changes
+        .iter()
+        .map(|(k, v)| (k.into(), v.as_ref().map(Into::into)))
+        .collect();
+    let mut wsl = CommandBuilder::new("wsl.exe");
+    let distro = crate::wsl::default_distro();
+    wsl.args(crate::wsl::wsl_args(
+        distro.as_deref(),
+        &argv[0],
+        &argv[1..],
+        Some(cwd),
+        &env,
+    ));
+    wsl
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn terminal_open(
@@ -562,19 +583,26 @@ pub fn terminal_open(
     };
     match command.filter(|c| !c.is_empty()) {
         Some(command) => {
-            let line = command.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ");
+            // Windows: the paths in the line in their Linux form, for the shell in WSL.
+            let line = command
+                .iter()
+                .map(|a| quote(&crate::wsl::linux_path(std::path::Path::new(a)).to_string_lossy()))
+                .collect::<Vec<_>>()
+                .join(" ");
             cmd.args(["-l", "-c", &line]);
         }
         None => cmd.arg("-l"),
     }
     cmd.cwd(&cwd);
-    cmd.env("TERM", "xterm-256color");
-    cmd.env("COLORTERM", "truecolor");
-    cmd.env("TERM_PROGRAM", "AVA");
+    let mut changes: Vec<crate::agents::EnvChange> = vec![
+        ("TERM".into(), Some("xterm-256color".into())),
+        ("COLORTERM".into(), Some("truecolor".into())),
+        ("TERM_PROGRAM".into(), Some("AVA".into())),
+    ];
     // The boards know the branch an agent started on: claims on a shared board are by branch.
     let branch = agent.and_then(|_| crate::sync::branch_of(&cwd.to_string_lossy()));
     if let Some(branch) = &branch {
-        cmd.env(crate::board::BRANCH_VARIABLE, branch);
+        changes.push((crate::board::BRANCH_VARIABLE.to_owned(), Some(branch.clone())));
     }
     let mut env = agent_cmd
         .as_ref()
@@ -585,13 +613,16 @@ pub fn terminal_open(
     // ask is typed. A shell gets none, not even one AVA itself inherited.
     let id = terminals.next.fetch_add(1, Ordering::Relaxed) + 1;
     env.push((crate::board::TERMINAL_VARIABLE.to_owned(), agent.map(|_| tag_of(id))));
-    for (variable, value) in env {
+    changes.extend(env);
+    changes.push(("NO_COLOR".into(), None));
+    for (variable, value) in &changes {
         match value {
             Some(value) => cmd.env(variable, value),
             None => cmd.env_remove(variable),
         }
     }
-    cmd.env_remove("NO_COLOR");
+    #[cfg(windows)]
+    let cmd = in_wsl(&cmd, &cwd, &changes);
 
     let pair = native_pty_system()
         .openpty(PtySize {
@@ -1007,7 +1038,7 @@ mod tests {
 
     #[test]
     fn a_chat_or_a_run_never_has_a_terminal_tag() {
-        let mut process = std::process::Command::new("true");
+        let mut process = crate::wsl::Command::new("true");
         process.env(crate::board::TERMINAL_VARIABLE, "0a1b2c3d-7");
         let env = vec![
             ("AVA_PROJECT_ID".to_owned(), Some("p1".to_owned())),
@@ -1030,7 +1061,7 @@ mod tests {
         assert!(envs.contains(&("AVA_PROJECT_ID".to_owned(), Some("p1".to_owned()))));
         assert!(envs.contains(&("GONE".to_owned(), None)));
         // Even when the environment given would set one.
-        let mut process = std::process::Command::new("true");
+        let mut process = crate::wsl::Command::new("true");
         apply_env(
             &mut process,
             &[(

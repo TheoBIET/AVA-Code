@@ -42,6 +42,7 @@ import {
   type BranchBuild,
   type KeepAwakeStatus,
   type MacosPermission,
+  type WslStatus,
   type MacosPermissionId,
   type MacosPermissionStatus,
   type Project,
@@ -59,7 +60,7 @@ import { COMMIT_AGENT_KEY, quickAgent } from '@/lib/gitmoji';
 import type { IconComponent } from '@/lib/icons';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
-import { keyLabel, isMac, MACHINE, SYSTEM } from '@/lib/platform';
+import { keyLabel, isMac, isWindows, MACHINE, SYSTEM } from '@/lib/platform';
 import { repoServices } from '@/lib/repos';
 import {
   AGENT_KEY,
@@ -837,7 +838,64 @@ function GeneralSettings() {
       <SettingsFileBanner path={file?.path ?? null} error={file?.error ?? null} />
       <KeepAwakeSettings />
       {isMac && <MacosPermissionsSettings />}
+      {isWindows && <WslSettings />}
     </>
+  );
+}
+
+function mirroredLabel(status: WslStatus | null): string {
+  return status?.mirrored ? 'On' : 'Off';
+}
+
+/** Windows: AVA runs projects, terminals, git and agents in WSL; this says in which distro, and what is missing. */
+function WslSettings() {
+  const [status, setStatus] = useState<WslStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+  const refresh = () => {
+    setLoading(true);
+    void api.wslStatus().then(
+      (next) => {
+        setStatus(next);
+        setLoading(false);
+      },
+      () => setLoading(false),
+    );
+  };
+  useEffect(refresh, []);
+  return (
+    <Section
+      title="WSL"
+      detail="On Windows, AVA runs your projects, terminals, git and agents in WSL. Open project folders under \\wsl.localhost\<distro>\."
+      action={
+        <Button onClick={refresh} disabled={loading}>
+          <ArrowsClockwiseIcon className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
+          Check again
+        </Button>
+      }
+    >
+      <Card>
+        <Row
+          label="Distro"
+          detail={
+            status?.distro
+              ? `Home: ${status.home ?? '?'}`
+              : 'No WSL distro found. Install one in PowerShell with wsl --install, then restart AVA.'
+          }
+        >
+          <span className={`text-[13px] ${status?.distro ? 'text-success' : 'text-warning'}`}>
+            {status === null && loading ? '…' : (status?.distro ?? 'Missing')}
+          </span>
+        </Row>
+        <Row
+          label="Mirrored networking"
+          detail="Agents in WSL reach AVA's boards and editor on 127.0.0.1 only with it. Add networkingMode=mirrored under [wsl2] in %UserProfile%\.wslconfig, then run wsl --shutdown."
+        >
+          <span className={`text-[13px] ${status?.mirrored ? 'text-success' : 'text-warning'}`}>
+            {status === null && loading ? '…' : mirroredLabel(status)}
+          </span>
+        </Row>
+      </Card>
+    </Section>
   );
 }
 

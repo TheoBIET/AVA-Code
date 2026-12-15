@@ -6,8 +6,8 @@
 //! bot lives in its project (`Team::bots`) and goes with it. A member references its bot, never copies it: editing the
 //! bot changes every member, while each member keeps its runtime, its own instructions and its own memory in the vault.
 
+use crate::wsl::Command;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use base64::Engine;

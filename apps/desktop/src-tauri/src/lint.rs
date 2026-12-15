@@ -2,8 +2,8 @@
 //! oxlint or ESLint and the TypeScript compiler for JavaScript and TypeScript, Ruff for Python. Each runs from the
 //! nearest folder that has it installed, on the file as saved.
 
+use crate::wsl::Command;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 use serde_json::Value;

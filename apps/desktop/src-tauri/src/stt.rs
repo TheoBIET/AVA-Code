@@ -100,7 +100,7 @@ pub async fn stt_setup_whisper(on_line: Channel<String>) -> Result<()> {
     }
     let brew = crate::agents::find_program("brew").ok_or("Homebrew is needed: https://brew.sh")?;
     crate::github::blocking(move || {
-        let mut child = std::process::Command::new(brew)
+        let mut child = crate::wsl::Command::new(brew)
             .args(["install", "whisper-cpp"])
             .env("HOMEBREW_NO_AUTO_UPDATE", "1")
             .env("HOMEBREW_NO_ENV_HINTS", "1")
@@ -220,7 +220,7 @@ pub async fn stt_transcribe(store: State<'_, Store>, model: String, language: St
     crate::github::blocking(move || {
         let wav = std::env::temp_dir().join(format!("ava-dictation-{}.wav", uuid::Uuid::new_v4()));
         std::fs::write(&wav, bytes).map_err(|e| e.to_string())?;
-        let out = std::process::Command::new(program)
+        let out = crate::wsl::Command::new(program)
             .arg("-m")
             .arg(&model)
             .arg("-f")

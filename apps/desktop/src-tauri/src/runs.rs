@@ -8,10 +8,11 @@
 //! says `runs.useApiKey` (otherwise `claude -p` would spend API credits). `commit::ask`, the one-shot answer (commit
 //! messages, Ctrl+K), builds its command line and environment here too.
 
+use crate::wsl::Command;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Duration;
@@ -1242,11 +1243,11 @@ pub(crate) fn settle(
 
 /// Asks the process group to end, then makes sure a few seconds later.
 fn stop_group(pid: u32) {
-    let Ok(pid) = i32::try_from(pid) else { return };
-    if pid <= 0 {
-        return;
-    }
+    #[cfg(windows)]
+    crate::wsl::kill_tree(pid);
     #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(pid)
+        && pid > 0
     {
         // SAFETY: `kill` with a negative pid signals the process group the run's child leads (made with
         // `process_group(0)`); it touches no memory of ours.

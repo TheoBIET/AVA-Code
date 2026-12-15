@@ -3,10 +3,11 @@
 //! (`@codemirror/lsp-client`); this side frames the JSON-RPC messages and passes them along, `ava://lsp` for what a
 //! server says. Edits a server makes to files no editor holds are applied here (`lsp_apply_edit`).
 
+use crate::wsl::Command;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;

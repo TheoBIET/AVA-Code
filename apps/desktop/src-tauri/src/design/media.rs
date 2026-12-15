@@ -252,7 +252,7 @@ mod tests {
     #[test]
     fn a_capture_keeps_the_design_folder_out_of_git_and_is_capped() {
         let root = scratch("exclude");
-        let status = std::process::Command::new("git")
+        let status = crate::wsl::Command::new("git")
             .args(["init", "-q"])
             .current_dir(&root)
             .status()

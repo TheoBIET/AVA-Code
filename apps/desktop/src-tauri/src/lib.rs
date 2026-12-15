@@ -96,6 +96,7 @@ mod watch;
 mod watchdog;
 mod website;
 mod workforce;
+mod wsl;
 
 use tauri::Manager;
 #[cfg(target_os = "macos")]
@@ -241,6 +242,8 @@ pub(crate) fn canvas_color(app: &tauri::AppHandle) -> Option<tauri::window::Colo
 }
 
 pub fn run() {
+    // Windows: the default WSL distro's home and shell, before any thread starts.
+    wsl::setup();
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.menu(menu);
@@ -351,6 +354,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             logging::log_ui_error,
+            wsl::wsl_status,
             bots::list_bots,
             bots::can_draw_bot_avatar,
             bots::draw_bot_avatar,

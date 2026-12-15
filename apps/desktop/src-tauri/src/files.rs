@@ -1,11 +1,11 @@
 //! The file explorer: a project's folder, one directory at a time, with what git says about each file. Paths cross
 //! the bridge relative to the project's folder and never leave it.
 
+use crate::wsl::Command;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 use tauri::State;
@@ -124,6 +124,9 @@ pub fn open_with_default(store: State<'_, Store>, project_id: String, path: Stri
 pub(crate) fn open_default(target: &Path) -> Result<()> {
     let program = if cfg!(target_os = "macos") {
         "/usr/bin/open"
+    } else if cfg!(windows) {
+        // Explorer opens a WSL share's file with the Windows app for it, and its folders in a window.
+        "explorer.exe"
     } else {
         "xdg-open"
     };
@@ -148,9 +151,29 @@ pub(crate) fn open_terminal(dir: &Path) -> Result<()> {
     spawn(Command::new("/usr/bin/open").args(["-a", "Terminal"]).arg(dir))
 }
 
+/// A new terminal window on Windows: a WSL shell in Windows Terminal (a console window without it), in `target` when it
+/// is a folder, else running it (an executable script) from its folder.
+#[cfg(windows)]
+pub(crate) fn open_terminal(target: &Path) -> Result<()> {
+    let (dir, script) = if target.is_dir() {
+        (target, None)
+    } else {
+        (target.parent().unwrap_or(target), Some(target))
+    };
+    let mut wsl: Vec<std::ffi::OsString> = vec!["wsl.exe".into(), "--cd".into(), crate::wsl::linux_path(dir)];
+    if let Some(script) = script {
+        wsl.push("--exec".into());
+        wsl.push(crate::wsl::linux_path(script));
+    }
+    if spawn(Command::new("wt.exe").args(&wsl)).is_ok() {
+        return Ok(());
+    }
+    spawn(Command::new("cmd.exe").args(["/c", "start", ""]).args(&wsl))
+}
+
 /// A new terminal window on Linux, in `target` when it is a folder, else running it (an executable script) from its
 /// folder. `x-terminal-emulator` is the terminal Debian and Ubuntu chose; the others are tried when it is missing.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) fn open_terminal(target: &Path) -> Result<()> {
     let (dir, script) = if target.is_dir() {
         (target, None)

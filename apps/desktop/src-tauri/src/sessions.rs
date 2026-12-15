@@ -2,8 +2,8 @@
 //! an agent works beside the others without touching the project's folder. Git knows the worktrees; AVA keeps only what
 //! git cannot tell (the session's name, base, task and agent), and lists the worktrees made elsewhere too.
 
+use crate::wsl::Command;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -1021,7 +1021,8 @@ fn parse_worktrees(text: &str) -> Vec<Worktree> {
         for line in block.lines() {
             if let Some(path) = line.strip_prefix("worktree ") {
                 tree = Some(Worktree {
-                    path: path.to_owned(),
+                    // Windows: git printed the Linux path, in WSL.
+                    path: crate::wsl::native_path(path).to_string_lossy().into_owned(),
                     branch: None,
                     prunable: false,
                     locked: false,

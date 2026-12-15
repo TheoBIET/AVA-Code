@@ -11,11 +11,12 @@
 //! plain JSON (no SSE stream), which the Streamable HTTP transport allows. Sharing is a per-server choice (Settings in
 //! the MCP view), off by default: servers that keep state per client (a browser, a shell) should stay unshared.
 
+use crate::wsl::Command;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
@@ -272,6 +273,8 @@ impl Bridge {
         unsafe {
             libc::kill(-(i32::try_from(self.pid).unwrap_or(i32::MAX)), libc::SIGTERM);
         }
+        #[cfg(windows)]
+        crate::wsl::kill_tree(self.pid);
         let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
         let _ = child.kill();
         let _ = child.wait();

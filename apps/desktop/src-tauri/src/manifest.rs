@@ -356,7 +356,7 @@ pub(crate) async fn read_folder(dir: &std::path::Path, root: &str) -> Result<(Op
     };
     let listed = folder.clone();
     let files = github::blocking(move || {
-        let output = std::process::Command::new("git")
+        let output = crate::wsl::Command::new("git")
             .args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
             .current_dir(&listed)
             .output()

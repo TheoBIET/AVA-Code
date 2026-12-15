@@ -1,9 +1,9 @@
 //! The Code tab: reading and saving a file of the project's folder, listing its files for quick open, and searching
 //! them, as VS Code does. Git decides what counts (tracked and untracked files, not ignored ones).
 
+use crate::wsl::Command;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 use tauri::State;

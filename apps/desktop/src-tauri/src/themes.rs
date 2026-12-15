@@ -274,7 +274,7 @@ pub async fn pick_theme_file() -> Result<Option<String>> {
 #[cfg(target_os = "macos")]
 fn choose_json() -> Option<String> {
     let script = "POSIX path of (choose file with prompt \"Choose a VS Code colour theme (.json)\")";
-    let output = std::process::Command::new("/usr/bin/osascript")
+    let output = crate::wsl::Command::new("/usr/bin/osascript")
         .args(["-e", script])
         .output()
         .ok()?;
@@ -286,7 +286,7 @@ fn choose_json() -> Option<String> {
 #[cfg(not(target_os = "macos"))]
 fn choose_json() -> Option<String> {
     let zenity = crate::agents::find_program("zenity")?;
-    let output = std::process::Command::new(zenity)
+    let output = crate::wsl::Command::new(zenity)
         .args([
             "--file-selection",
             "--file-filter=*.json",

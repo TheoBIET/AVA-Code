@@ -3,8 +3,8 @@
 //! TCP), CodeLLDB for Rust, C and C++ (the release's vsix for this Mac, its `codelldb` over stdio) and debugpy for
 //! Python (pip, in a venv of its own, `python -m debugpy.adapter` over stdio).
 
+use crate::wsl::Command;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 use tauri::State;

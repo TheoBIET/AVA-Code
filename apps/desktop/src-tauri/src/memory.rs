@@ -1033,7 +1033,7 @@ pub struct VaultSync {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = std::process::Command::new("git")
+    let out = crate::wsl::Command::new("git")
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -1129,7 +1129,7 @@ pub async fn vault_publish(vault: String, name: String) -> Result<VaultSync> {
         }
         commit_all(vault)?;
         let gh = crate::github::gh_path().ok_or("The GitHub CLI (gh) is not installed.")?;
-        let out = std::process::Command::new(gh)
+        let out = crate::wsl::Command::new(gh)
             .args(["repo", "create", name, "--private", "--source"])
             .arg(vault)
             .args(["--remote", "origin", "--push"])

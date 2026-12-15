@@ -142,6 +142,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn installs_updates_and_leaves_links_alone() {
         let root = std::env::temp_dir().join(format!("ava-skills-{}", std::process::id()));

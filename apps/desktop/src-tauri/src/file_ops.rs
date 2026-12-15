@@ -1,9 +1,9 @@
 //! Changing a project's files from the explorer: new files and folders, rename, duplicate, paste, and delete (to the
 //! Trash, so it can be undone from Finder). Paths are relative to the project's folder and never leave it.
 
+use crate::wsl::Command;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use tauri::State;
 

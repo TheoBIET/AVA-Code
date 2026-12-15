@@ -1,9 +1,10 @@
 //! Commits from the Changes view: the message, written by an agent following the commit skill (gitmoji by default,
 //! from `TheoBIET/skills/gitmoji`), and the commit itself.
 
+use crate::wsl::Command;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use tauri::State;
 

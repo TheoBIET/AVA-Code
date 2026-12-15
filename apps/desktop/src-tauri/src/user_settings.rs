@@ -2,9 +2,9 @@
 //! settings window shows, in a file you can edit by hand. The UI reads it again when it changes; a file that does not
 //! parse is reported and left alone, never overwritten.
 
+use crate::wsl::Command;
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;

@@ -20,6 +20,15 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.13 (2026-12-15)
+
+### New
+
+- **AVA Code on Windows (preview)**: a Windows installer (`-setup.exe`) that updates itself. AVA runs on Windows and
+  does the work in WSL, as Orca does: terminals, agents, git and gh run in your default WSL distro, and projects open
+  from `\\wsl.localhost\<distro>\`. Install WSL first (`wsl --install`). Settings → General → WSL shows the distro
+  AVA found, and whether mirrored networking is on: agents in WSL need it to reach AVA's boards and editor.
+
 ## 0.7.0-exp.12 (2026-12-13)
 
 ### New
