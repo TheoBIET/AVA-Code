@@ -25,3 +25,18 @@ test('a view the user placed and showed stays shown even if auto-hidden', () => 
   );
   expect(slots[0]).toEqual({ id: 'design', shown: true });
 });
+
+test('a new view (a project Inbox) joins a saved layout at its end, shown', () => {
+  const slots = arrangeViews(
+    ['overview', 'inbox', 'tasks', 'code'],
+    { order: ['tasks', 'overview', 'code'], hidden: ['code'] },
+    new Set<string>(),
+    'overview',
+  );
+  expect(slots).toEqual([
+    { id: 'tasks', shown: true },
+    { id: 'overview', shown: true },
+    { id: 'code', shown: false },
+    { id: 'inbox', shown: true },
+  ]);
+});

@@ -529,7 +529,7 @@ export function InboxView({ projects, actions, onOpen, scoped = false }: Props) 
                     <span className="flex min-w-0 flex-1 flex-col">
                       <Title item={item} />
                       <span className="truncate text-xs text-muted">
-                        {scoped ? '' : `${projectOf(item)?.name ?? ''} · `}back{' '}
+                        {scoped ? 'Back' : `${projectOf(item)?.name ?? ''} · back`}{' '}
                         {item.snoozedUntil ? backLabel(item.snoozedUntil) : 'soon'}
                       </span>
                     </span>
