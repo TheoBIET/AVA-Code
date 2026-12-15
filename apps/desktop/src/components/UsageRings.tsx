@@ -1,10 +1,11 @@
 import { ClockIcon, GaugeIcon } from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
-import { type Agent, type AgentKind, api, type Project, type QuotaWindow, logFailure } from '@/lib/api';
+import { type Agent, type AgentKind, api, type Project, logFailure } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
 import { formatDuration } from '@/lib/format';
 import { foregroundInterval } from '@/lib/interval';
+import { heat, ringGeometry, shortestFirst, tightest } from '@/lib/quotaWindows';
 import { localDay } from '@/lib/timeTracking';
 import type { Agents } from '@/lib/useAgents';
 
@@ -38,19 +39,7 @@ function useTodayCost() {
   return cost;
 }
 
-/** The tightest usage limit of an agent's active account, in percent; null when it reports none. */
-function tightestPercent(agent: Agent): number | null {
-  const account = agent.accounts.find((a) => a.active) ?? agent.accounts[0];
-  const windows = account?.quota?.windows ?? [];
-  const tightest = windows.reduce<QuotaWindow | null>((m, w) => (m && m.usedPercent >= w.usedPercent ? m : w), null);
-  return tightest ? Math.min(100, Math.max(0, tightest.usedPercent)) : null;
-}
-
-/** A limit's tone: calm below 80%, amber from 80%, coral from 90%. */
-function heat(percent: number | null): 'calm' | 'warm' | 'hot' {
-  if (percent === null || percent < 80) return 'calm';
-  return percent < 90 ? 'warm' : 'hot';
-}
+const clampPercent = (percent: number) => Math.min(100, Math.max(0, percent));
 
 const VALUE_TONE = { calm: 'text-foreground', warm: 'text-warning', hot: 'text-danger' } as const;
 const ARC_TONE = { calm: '', warm: 'stroke-warning', hot: 'stroke-danger' } as const;
@@ -71,22 +60,39 @@ function hoursMinutes(seconds: number): string {
   return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}`;
 }
 
-/** What a ring says: its arc, the figure under it and the tooltip. */
+type Tone = 'calm' | 'warm' | 'hot';
+
+/** One arc of a ring: a limit window's share used, from 0 to 1, and its heat. */
+type Arc = { share: number; tone: Tone };
+
+/** What a ring says: its arcs, the figure under it and the tooltip. */
 type Cell = {
   key: string;
   kind: AgentKind | null;
   value: string;
-  /** From 0 to 1; null draws the track alone. */
-  share: number | null;
-  tone: 'calm' | 'warm' | 'hot';
+  /** One per limit window, from the outside in; none draws the track alone. */
+  arcs: Arc[];
+  tone: Tone;
   title: string;
 };
 
-/** An agent's ring: its active account's tightest limit, each window and today's cost in the tooltip. */
+/** Where a window's ring sits, said in the tooltip when there are several. */
+function placeOf(index: number, count: number): string {
+  if (count < 2) return '';
+  if (index === 0) return ' (outer ring)';
+  if (index === count - 1) return ' (inner ring)';
+  return count === 3 ? ' (middle ring)' : '';
+}
+
+/**
+ * An agent's ring: a concentric arc per limit window of its active account, the shortest outside, each in its own
+ * heat; the tightest one's figure under it; every window with its reset, and today's cost, in the tooltip.
+ */
 function agentCell(agent: Agent, today: number | null): Cell {
   const account = agent.accounts.find((a) => a.active) ?? agent.accounts[0];
-  const windows = account?.quota?.windows ?? [];
-  const percent = tightestPercent(agent);
+  const windows = shortestFirst(account?.quota?.windows ?? []);
+  const worst = tightest(windows);
+  const percent = worst ? clampPercent(worst.usedPercent) : null;
   let unavailable = 'No limits reported yet';
   if (agent.kind === 'kilo') unavailable = 'Balance not available';
   if (agent.kind === 'antigravity') unavailable = 'Usage not available';
@@ -96,8 +102,8 @@ function agentCell(agent: Agent, today: number | null): Cell {
   const title = [
     agent.kind === 'cursor' && account?.plan ? `${agent.name} · ${account.plan}` : agent.name,
     ...windows.map(
-      (w) =>
-        `${w.label}: ${Math.round(w.usedPercent)}% used${w.resetsAt !== null ? `, resets in ${until(w.resetsAt)}` : ''}`,
+      (w, i) =>
+        `${w.label}${placeOf(i, windows.length)}: ${Math.round(w.usedPercent)}% used${w.resetsAt !== null ? `, resets in ${until(w.resetsAt)}` : ''}`,
     ),
     ...(agent.kind === 'kilo' && agent.balance != null ? [`Balance: ${money(agent.balance)}`] : []),
     ...(windows.length === 0 && agent.balance == null ? [unavailable] : []),
@@ -107,15 +113,16 @@ function agentCell(agent: Agent, today: number | null): Cell {
     key: agent.kind,
     kind: agent.kind,
     value,
-    share: percent === null ? null : percent / 100,
+    arcs: windows.map((w) => ({ share: clampPercent(w.usedPercent) / 100, tone: heat(w.usedPercent) })),
     tone: heat(percent),
     title,
   };
 }
 
 /**
- * The agents' limits at the sidebar's foot: a ring per installed agent in its own colour, its logo inside, filled to
- * its tightest limit (amber from 80%, coral from 90%), then today's time against the daily goal. Folded into the rail,
+ * The agents' limits at the sidebar's foot: a ring per installed agent in its own colour, with a concentric arc per
+ * limit window (the shortest outside, each amber from 80%, coral from 90%), its logo inside up to two windows and the
+ * tightest window's figure from three; then today's time against the daily goal. Folded into the rail,
  * the agents' rings alone, stacked. A click opens the limits panel, where each provider can leave the sidebar.
  */
 export function QuotaRings({
@@ -144,7 +151,7 @@ export function QuotaRings({
       key: 'today',
       kind: null,
       value: hoursMinutes(spent),
-      share: Math.min(1, spent / goal),
+      arcs: [{ share: Math.min(1, spent / goal), tone: 'calm' }],
       tone: 'calm',
       title: `${hoursMinutes(spent)} in AVA today, of a ${hoursMinutes(goal)} goal`,
     });
@@ -202,41 +209,57 @@ export function QuotaRings({
   );
 }
 
-const STROKE = 2.5;
-
 /**
- * A ring filled to its share in the provider's colour, over a track of the same hue, the provider's mark inside;
- * today's time is an iris ring around a clock.
+ * Concentric arcs, one per limit window, each filled to its share in the provider's colour (or its heat) over a track
+ * of the same hue; inside, the provider's mark, or from three windows the tightest one's figure. Today's time is an
+ * iris ring around a clock.
  */
 function Ring({ cell, size }: { cell: Cell; size: number }) {
-  const radius = (size - STROKE) / 2;
-  const circumference = 2 * Math.PI * radius;
+  const { stroke, radii, logo } = ringGeometry(cell.arcs.length, size);
   const hue = cell.kind ? HUES[cell.kind] : 'var(--color-accent)';
   const track: Record<string, string> = { stroke: `color-mix(in oklab, ${hue} 22%, transparent)` };
+  const icon = size < 28 ? 'size-[11px]' : 'size-[13px]';
+  let middle = <ClockIcon className={`text-accent-text ${icon}`} />;
+  if (cell.kind) {
+    const figure = Math.round(Math.max(...cell.arcs.map((arc) => arc.share)) * 100);
+    middle = logo ? (
+      <ProviderIcon kind={cell.kind} className={icon} />
+    ) : (
+      <span
+        className={`num leading-none font-semibold tracking-tight ${figure >= 100 ? 'text-[7px]' : 'text-[8px]'} ${VALUE_TONE[cell.tone]}`}
+      >
+        {figure}
+      </span>
+    );
+  }
   return (
     <span className="relative grid shrink-0 place-items-center" style={{ width: size, height: size }}>
       <svg width={size} height={size} className="absolute inset-0 -rotate-90" aria-hidden="true">
-        <circle cx={size / 2} cy={size / 2} r={radius} fill="none" strokeWidth={STROKE} style={track} />
-        {cell.share !== null && cell.share > 0 && (
-          <circle
-            cx={size / 2}
-            cy={size / 2}
-            r={radius}
-            fill="none"
-            strokeWidth={STROKE}
-            strokeLinecap="round"
-            strokeDasharray={circumference}
-            strokeDashoffset={circumference * (1 - cell.share)}
-            className={`transition-[stroke-dashoffset] duration-500 motion-reduce:transition-none ${ARC_TONE[cell.tone]}`}
-            style={cell.tone === 'calm' ? { stroke: hue } : undefined}
-          />
-        )}
+        {radii.map((radius, i) => {
+          const arc = cell.arcs[i];
+          const circumference = 2 * Math.PI * radius;
+          return (
+            <g key={i}>
+              <circle cx={size / 2} cy={size / 2} r={radius} fill="none" strokeWidth={stroke} style={track} />
+              {arc && arc.share > 0 && (
+                <circle
+                  cx={size / 2}
+                  cy={size / 2}
+                  r={radius}
+                  fill="none"
+                  strokeWidth={stroke}
+                  strokeLinecap="round"
+                  strokeDasharray={circumference}
+                  strokeDashoffset={circumference * (1 - arc.share)}
+                  className={`transition-[stroke-dashoffset] duration-500 motion-reduce:transition-none ${ARC_TONE[arc.tone]}`}
+                  style={arc.tone === 'calm' ? { stroke: hue } : undefined}
+                />
+              )}
+            </g>
+          );
+        })}
       </svg>
-      {cell.kind ? (
-        <ProviderIcon kind={cell.kind} className={size < 28 ? 'size-[11px]' : 'size-[13px]'} />
-      ) : (
-        <ClockIcon className={`text-accent-text ${size < 28 ? 'size-[11px]' : 'size-[13px]'}`} />
-      )}
+      {middle}
     </span>
   );
 }
