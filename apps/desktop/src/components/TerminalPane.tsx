@@ -35,7 +35,7 @@ import {
   terminalWrite,
 } from '@/lib/native';
 import { isMac, keyLabel } from '@/lib/platform';
-import { usePoppedOut } from '@/lib/popout';
+import { processStarted, usePoppedOut } from '@/lib/popout';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 import { gateLaunch, type LaunchGate, type LaunchWait, launchLabel } from '@/lib/watchdog';
 
@@ -471,7 +471,10 @@ export function TerminalPane({
           if (run.closed) void terminalClose(opened);
           else {
             id.current = opened;
-            if (tab) processes.set(tab, opened);
+            if (tab) {
+              processes.set(tab, opened);
+              processStarted();
+            }
           }
         },
         (e: unknown) => setError(String(e)),

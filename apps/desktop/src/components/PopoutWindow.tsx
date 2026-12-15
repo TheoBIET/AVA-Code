@@ -1,12 +1,11 @@
 import { ChatIcon, GitBranchIcon, TerminalWindowIcon } from '@getnothing/icons';
-import { listen } from '@tauri-apps/api/event';
 import { useEffect, useState } from 'react';
 
 import { CHAT_AGENTS } from '@/lib/agentInterface';
 import { type AgentKind, type Project, api } from '@/lib/api';
 import { native } from '@/lib/native';
 import { isMac } from '@/lib/platform';
-import { bindPopoutPage, type PopoutSpec } from '@/lib/popout';
+import { bindPopoutPage, type PopoutSpec, tellTitle } from '@/lib/popout';
 
 import { AgentMark } from './AgentMark';
 import { ChatPane } from './ChatPane';
@@ -27,8 +26,8 @@ function close(label: string) {
 }
 
 /**
- * A pop-out window's whole page (`?window=popout&id=…`): a session's agents (its terminals and chats, a tab each) or one
- * chat, without the sidebar, attached to the processes the main window opened. Its subagents fold open above them.
+ * A pop-out window's whole page (`?window=popout&id=…`): a session's terminals and chats (a tab each, as the main window
+ * has them now) or one of them, without the sidebar, attached to the processes the main window opened. Its subagents fold open above them.
  * Closing it, ⌘W or Bring back hands the panes back to the main window; the agents never stop.
  */
 export function PopoutWindow({ label }: { label: string }) {
@@ -43,24 +42,23 @@ export function PopoutWindow({ label }: { label: string }) {
         () => setSpec(null),
       );
     void load();
-    const unbind = bindPopoutPage(label);
-    // Opened again from the main window: it may show more now.
-    const again = native ? listen('popout-spec', () => void load()) : null;
-    return () => {
-      unbind();
-      void again?.then((stop) => stop());
-    };
+    // The main window's tabs changed, or it was opened again: it may show more now, or less.
+    return bindPopoutPage(label, () => void load());
   }, [label]);
 
   useEffect(() => {
     if (!spec) return;
     document.title = spec.title;
     setActive((shown) => (shown && spec.tabs.some((t) => t.path === shown) ? shown : (spec.tabs[0]?.path ?? null)));
+  }, [spec]);
+  const projectId = spec?.projectId;
+  useEffect(() => {
+    if (!projectId) return;
     api.listProjects().then(
-      (projects) => setProject(projects.find((p) => p.id === spec.projectId) ?? null),
+      (projects) => setProject(projects.find((p) => p.id === projectId) ?? null),
       () => {},
     );
-  }, [spec]);
+  }, [projectId]);
 
   // ⌘W closes the window, as everywhere on the Mac.
   useEffect(() => {
@@ -124,7 +122,11 @@ export function PopoutWindow({ label }: { label: string }) {
         {spec.tabs.map((tab) => {
           const shown = tab.path === active;
           return (
-            <div key={tab.path} className={`relative min-h-0 flex-1 flex-col ${shown ? 'flex' : 'hidden'}`}>
+            // Another process is another pane: it attaches to that one.
+            <div
+              key={`${tab.path}:${tab.process}`}
+              className={`relative min-h-0 flex-1 flex-col ${shown ? 'flex' : 'hidden'}`}
+            >
               {tab.kind === 'chat' && tab.agent ? (
                 <ChatPane
                   projectId={spec.projectId}
@@ -153,7 +155,7 @@ export function PopoutWindow({ label }: { label: string }) {
                   workspace={tab.workspace}
                   visible={shown}
                   attach={tab.process}
-                  onTitle={() => {}}
+                  onTitle={(title) => tellTitle(tab.path, title)}
                 />
               )}
             </div>

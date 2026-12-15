@@ -35,6 +35,15 @@
   with a fake clock (sent once, not when typed/worked/replaced, waits again, redraws, restart, every agent of a
   folder), persistence. Not tried in the real app against a real limit (no quota burnt): the paste into Claude Code's
   limit menu (Escape then paste) and Codex's prompt are the parts most worth a look.
+- Pop-out windows follow their session (2026-12-15). `components/usePopouts.ts` (moved out of CodeView) keeps each open
+  window's spec in `lib/popout.ts` (`specs`) and, on every change of the tabs or a process starting
+  (`processStarted`), recomputes it (`tabsToShow`, `lib/popoutTabs.ts`): a tab of the session's folder joins once its
+  PTY or chat process runs (its pane here shows "Opened in another window"), a closed one leaves (a one-tab window
+  closes; a session's window stays, empty, for the next), titles follow both ways (a session renamed, a program's
+  terminal title from the pop-out, `popout-title`). `popout_update` replaces the spec and the window title without
+  focusing; the window reloads its spec on `popout-spec` (preview: localStorage + `{type:'spec'}` on the
+  BroadcastChannel). Plain shell terminals of the session are included now; the dev server's terminal is not. Attach
+  and detach are unchanged. A tab whose process ended keeps its old process id in the window (its last output shows).
 - Windows follow-ups (0.7.0-exp.14): distro setting `wsl.distro`, NAT networking (`board/wsl_host.rs`), `windows-wsl` CI workflow with tests against a real distro. `cargo test` on Windows needs the Common Controls manifest (workflow passes it; proper fix in `build.rs`).
 - Windows (2026-12-15, 0.7.0-exp.13, never run on a real Windows machine yet): an NSIS installer from the release
   workflow (`build-windows`, added to latest.json as `windows-x86_64`; a failed Windows build does not hold the release
@@ -183,7 +192,7 @@
   window; ⌘W closes one. Preview: a browser tab, spec in localStorage, a BroadcastChannel for close. Not tried yet in
   the real Tauri app (only the preview, in WebKit). Not done: a pop-out whose tabs change after it opened (a new agent
   tab in the session stays in the main window); plain shell terminals (no `workspace`) are not part of a session's
-  pop-out.
+  pop-out. (Both done since: "Pop-out windows follow their session" above.)
   **Subagents** (subagents.rs, `lib/subagents.ts`, `SubagentsPanel.tsx`): the newest transcript of a folder (Claude
   Code's `projects/<encoded folder>/*.jsonl` in every account, or Codex's newest rollout with that `cwd`). Claude Code
   2.x writes each subagent to `<session>/subagents/agent-<id>.jsonl` with `agent-<id>.meta.json`; the parent's Agent

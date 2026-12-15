@@ -1840,6 +1840,10 @@ const sampleBackend: Backend = {
     const opened = window.open(`${window.location.pathname}?window=popout&id=${encodeURIComponent(label)}`, label);
     opened?.focus();
   },
+  popoutUpdate: async (label, _title, spec) => {
+    localStorage.setItem(`ava.popout.${label}`, JSON.stringify(spec));
+    popoutChannel?.postMessage({ type: 'spec', label });
+  },
   popoutSpec: async (label) => {
     const saved = localStorage.getItem(`ava.popout.${label}`);
     return saved ? (JSON.parse(saved) as unknown) : null;

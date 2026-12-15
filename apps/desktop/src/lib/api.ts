@@ -2430,6 +2430,8 @@ export type Backend = CloudflareBackend & {
   unwatchSubagents: (folder: string) => Promise<void>;
   /** Opens (or brings to the front) the pop-out window `label`, showing `spec` (lib/popout.ts). */
   popoutOpen: (label: string, title: string, spec: unknown) => Promise<void>;
+  /** Changes what the open pop-out window `label` shows, leaving it where it is; nothing once it closed. */
+  popoutUpdate: (label: string, title: string, spec: unknown) => Promise<void>;
   /** What the pop-out window `label` shows; null once it closed. */
   popoutSpec: (label: string) => Promise<unknown>;
   popoutClose: (label: string) => Promise<void>;
@@ -3032,6 +3034,7 @@ const tauriBackend: Backend = {
   watchSubagents: (folder) => invoke('watch_subagents', { folder }),
   unwatchSubagents: (folder) => invoke('unwatch_subagents', { folder }),
   popoutOpen: (label, title, spec) => invoke('popout_open', { label, title, spec }),
+  popoutUpdate: (label, title, spec) => invoke('popout_update', { label, title, spec }),
   popoutSpec: (label) => invoke('popout_spec', { label }),
   popoutClose: (label) => invoke('popout_close', { label }),
   popoutFocus: (label) => invoke('popout_focus', { label }),

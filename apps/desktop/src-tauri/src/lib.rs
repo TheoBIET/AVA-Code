@@ -540,6 +540,7 @@ pub fn run() {
             terminal::terminal_attach,
             popout::popout_open,
             popout::popout_spec,
+            popout::popout_update,
             popout::popout_close,
             popout::popout_focus,
             subagents::session_subagents,

@@ -33,7 +33,7 @@ import {
 } from '@/lib/native';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
-import { requestPopout, usePoppedOut } from '@/lib/popout';
+import { processStarted, requestPopout, usePoppedOut } from '@/lib/popout';
 import { agentAsking, agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 import { keyOf } from '@/lib/tasks';
 import { gateLaunch, type LaunchWait, launchLabel } from '@/lib/watchdog';
@@ -347,6 +347,7 @@ export function ChatPane({
         process.current = started;
         setProcessId(started);
         processes.set(chatId, started);
+        processStarted();
       }
     })();
     return () => {
