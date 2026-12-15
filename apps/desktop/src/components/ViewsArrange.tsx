@@ -26,9 +26,9 @@ const DRAG = 'application/x-ava-view';
 
 /**
  * Drag and drop for a list of views: a row picks up (it dims), and a line shows where it will land, above or below
- * the row under the pointer.
+ * the row under the pointer; in a grid (`axis` x), before or after the tile, along the row.
  */
-export function useSlotDrag<S extends ViewSlot>(items: S[], onChange: (items: S[]) => void) {
+export function useSlotDrag<S extends ViewSlot>(items: S[], onChange: (items: S[]) => void, axis: 'x' | 'y' = 'y') {
   const [dragging, setDragging] = useState<string | null>(null);
   const [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null);
   const end = () => {
@@ -47,7 +47,7 @@ export function useSlotDrag<S extends ViewSlot>(items: S[], onChange: (items: S[
       e.preventDefault();
       e.stopPropagation();
       const box = e.currentTarget.getBoundingClientRect();
-      const after = e.clientY > box.top + box.height / 2;
+      const after = axis === 'x' ? e.clientX > box.left + box.width / 2 : e.clientY > box.top + box.height / 2;
       setDrop((d) => (d?.id === id && d.after === after ? d : { id, after }));
     },
     onDrop: (e: DragEvent<HTMLElement>) => {
@@ -61,8 +61,17 @@ export function useSlotDrag<S extends ViewSlot>(items: S[], onChange: (items: S[
   return { dragging, drop, props };
 }
 
-/** The line where a dragged view would land. */
-export function DropLine({ at }: { at: 'before' | 'after' }) {
+/** The line where a dragged view would land: across a row, or (`vertical`) beside a tile of a grid. */
+export function DropLine({ at, vertical = false }: { at: 'before' | 'after'; vertical?: boolean }) {
+  if (vertical)
+    return (
+      <span
+        aria-hidden
+        className={`pointer-events-none absolute inset-y-1.5 z-10 w-0.5 rounded-full bg-accent ${
+          at === 'before' ? '-left-[3px]' : '-right-[3px]'
+        }`}
+      />
+    );
   return (
     <span
       aria-hidden

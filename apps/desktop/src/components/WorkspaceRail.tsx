@@ -664,12 +664,6 @@ function Item({
           <span className={`font-mono ${branchState?.branchTone ?? ''}`}>{branch ?? 'Project folder'}</span>
         </>
       }
-      tag={
-        <>
-          {repo?.service && <RepoIcon service={repo.service} />}
-          {pull && <CiDot pull={pull} className="mr-1 align-[1px]" />}
-        </>
-      }
       said={said}
       title={call ? `${title} · ${call}` : title}
       menu={menu}

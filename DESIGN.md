@@ -145,15 +145,17 @@ Short and small, never in the way; all of it off under reduced motion (only colo
 
 - **Sidebar**: a 248 px glass pane floating 8 px from the window's edges. From the top: the traffic lights' row with
   **Home**, a labelled pill with AVA, the character, alone, without a ground (the AVA picked in Appearance; never one
-  more squircle among the projects), and Fold (⌥⌘B); the projects as a row of logos on tiles (drag to reorder, onto another to make a folder).
+  more squircle among the projects), and Fold (⌥⌘B); the projects as logos on tiles, five to a row (drag to reorder, onto another to make a folder).
   One size scale for every mark of the sidebar and the rail (`styles.css`, `MARK` in `SidebarSlot.tsx`): `mark-sm`,
   28 px on a 34 px `target-sm`, in the sidebar (Home's logo, the projects' logos, the sessions' marks in grid and
   list, the rings, the New project tile, you); `mark-md`, 28 px on a 40 px `target-md`, in the rail (the same, plus
   the + and ⌘K as 28 px squircles). Logos fill their squircle edge to edge; badges are 14 px in the sidebar, 16 in
   the rail. The current one's tile is filled with its own colour, a soft gradient from the top left and a hairline of
   it (Home's in iris); a logo lifts a little on hover, 150 ms. **New session** (New project on Home), the one primary
-  action; Search or jump to (⌘K); the views, every one of a project's, always listed (no More menu), or Home's own (Overview, Inbox, Team, Automations, Chat, then
-  Memory); the arrow keys move between them. Then the project's sessions, a grid of agent marks or a list (a 36 px
+  action; Search or jump to (⌘K); the views, every one of a project's (its Inbox among them, that project's items alone), or Home's own (Overview, Inbox, Team, Automations, Chat, then
+  Memory), under a Views header like the sessions' (grid or list, a menu with Customize views, a +): a list of rows,
+  or icons four to a row, names in the tooltip; dragged to their place in both; the hidden ones in a folded Hidden
+  section, each shown again in a click; the arrow keys move between them. Then the project's sessions, a grid of agent marks five to a row (names in the tooltip) or a list (a 36 px
   row: agent mark, name, branch in mono, the state in a word and its colour), chosen in the Sessions header and
   remembered; worktrees made outside AVA are one faint line under them. At the foot, the agents' limits: a 24 px ring per
   provider in its colour (amber from 80 %, coral from 90 %), its logo inside, the figure under it, then today's time as
