@@ -59,7 +59,7 @@ function within<T>(promise: Promise<T>, ms: number, reason: string): Promise<T> 
 export async function serveCapture(
   request: CaptureRequest,
   deps: CaptureHostDeps,
-  { readyMs = 10_000, captureMs = 20_000 }: { readyMs?: number; captureMs?: number } = {},
+  { readyMs = 10_000, captureMs = 28_000 }: { readyMs?: number; captureMs?: number } = {},
 ): Promise<CaptureOutcome> {
   const { root, frameId, path, ratio, frame = null, server = null } = request;
   const target = path === null ? ({ kind: 'frame' } as const) : ({ kind: 'element', path } as const);

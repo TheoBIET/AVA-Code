@@ -17,18 +17,24 @@ import type { Frame, ServerStatus } from '@/lib/design/types';
 import { Button } from '../ui';
 import { measureText, titleFit } from './chrome';
 import { RenameField } from './RenameField';
+import { shoot } from './shots';
 import { useFrameBridge } from './useFrameBridge';
 
 /** How long a frame stays loaded once it is no longer wanted live (panning past it does not reload it). */
 const IDLE_MS = 1500;
 /** How long its last capture may take before the page is let go without one. */
 const THUMB_MS = 8000;
+/** How long a frame stays without a page or a capture before its page is captured out of sight. */
+const FIRST_MS = 2500;
 /** A frame smaller than this on screen shows no notice over it, only its dot. */
 const NOTICE_MIN = { width: 180, height: 110 };
 
 /** The captures of frames being let go, one at a time across the app: each takes a page's whole main thread. */
 const captures = new TaskQueue(1);
 const captureKey = (root: string, frameId: string) => `${root}\n${frameId}`;
+
+/** The pages captured once for a frame never shown live, by frame and address: one that fails is not tried again. */
+const firstCaptures = new Set<string>();
 
 /** The frames of `root` whose last capture runs now (the others on their way out have not started theirs). */
 export function capturingFrames(root: string): Set<string> {
@@ -133,6 +139,34 @@ export const FrameView = memo(function FrameView(props: Props) {
       captures.cancel(key);
     };
   }, [retiring, bridge, projectId, root, frame.id, onRetired]);
+
+  // Near the screen with no room for its page and no capture yet: one is taken out of sight, or it would stay blank.
+  const { server } = props;
+  const latest = useRef({ frame, server });
+  latest.current = { frame, server };
+  const bare = !mounted && camera !== null && thumb === null;
+  useEffect(() => {
+    const first = `${captureKey(root, frame.id)}\n${src}`;
+    if (!bare || !src || firstCaptures.has(first)) return;
+    const key = `first\n${first}`;
+    const timer = window.setTimeout(() => {
+      void captures.add(key, async (signal) => {
+        const shot = await shoot({ root, ...latest.current }, { kind: 'frame' }, 1).catch(() => null);
+        if (signal.aborted) return;
+        firstCaptures.add(first);
+        if (!shot) return;
+        const file = await api.designMediaSave(projectId, 'thumbnail', base64ToBytes(shot.png), {
+          frame: frame.id,
+          root,
+        });
+        putMedia(projectId, root, file, `data:image/png;base64,${shot.png}`);
+      });
+    }, FIRST_MS);
+    return () => {
+      window.clearTimeout(timer);
+      captures.cancel(key);
+    };
+  }, [bare, src, projectId, root, frame.id]);
 
   // The zoom (the agent draws its boxes 1 px wide at any zoom), what the pointer does in the page and the elements the
   // comments' pins follow: told to every page that says `ready` (a reload or a link followed starts a page that knows

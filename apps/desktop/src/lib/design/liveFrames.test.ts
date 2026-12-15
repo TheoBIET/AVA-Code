@@ -39,8 +39,11 @@ describe('pickLive', () => {
     expect(pickLive(near, camera, viewport, { margin: 0 }).has('near')).toBe(false);
   });
 
-  test('zoomed far out, only the kept frames are live; hidden frames never are', () => {
-    expect([...pickLive(grid, { x: 0, y: 0, zoom: 0.05 }, viewport, { keep: ['f3'] })]).toEqual(['f3']);
+  test('zoomed far out, frames are still live, six at most', () => {
+    expect(pickLive(grid, { x: 0, y: 0, zoom: 0.05 }, viewport).size).toBe(6);
+  });
+
+  test('hidden frames never are', () => {
     const hidden = [frame('h', 0, 0, { hidden: true })];
     expect(pickLive(hidden, camera, viewport).size).toBe(0);
   });

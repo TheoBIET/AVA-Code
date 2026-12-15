@@ -2,7 +2,7 @@
 // `src-tauri/resources/frame-agent.js`). It answers the canvas's hovers, selections, anchor tracking and captures,
 // and draws the hover and selection boxes in a layer of its own. It runs inside any app: it never throws into the
 // page and never changes the page's DOM beyond its own layer, and it does nothing outside an AVA frame.
-import { getFontEmbedCSS, toCanvas } from 'html-to-image';
+import { getFontEmbedCSS, toSvg } from 'html-to-image';
 
 import {
   frameIdFromName,
@@ -13,9 +13,12 @@ import {
   type FrameMessage,
   type FrameRect,
 } from '../lib/design/protocol';
-import { cannotCapture, captureScale, copiedStyles } from './capture';
+import { cannotCapture, captureScale, copiedStyles, usedStyles } from './capture';
+import { drawUntilStable, fingerprint } from './draw';
 import { elementFacts, fiberOf } from './facts';
 import { bands, labelPosition, labelText, outline, type Sides } from './overlay';
+import { countRequests, untilQuiet } from './quiet';
+import { BLANK, withProxiedReads } from './resources';
 import { candidates, isAllowed, parseParents, replyTarget } from './trust';
 import { clip, errorText, onlyChanges, throttle, withTimeout } from './util';
 
@@ -36,7 +39,18 @@ const ACCENT = '#5a5fe4';
 /** The proxy's "The dev server isn't answering" page carries this tag. */
 const DOWN = 'meta[name="ava-frame-state"][content="down"]';
 const WAIT_MS = 5_000;
+/** A page this old has shown itself: its captures only wait for a change under way. */
+const SETTLED_AGE_MS = 10_000;
+const YOUNG = { quietMs: 500, maxMs: 6_000 };
+const SETTLED = { quietMs: 150, maxMs: 1_000 };
 const CAPTURE_MS = 15_000;
+/** The options of the capture's own requests, which tell them from the page's (`withProxiedReads`). */
+const OWN_READ: RequestInit = {
+  credentials: 'same-origin',
+  // As an image of the page asks: a server that picks the format (Next's) would answer a JPEG, with no transparency.
+  headers: { Accept: 'image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5' },
+};
+const DRAW_MS = 3_000;
 const ANCHORS_MS = 100;
 const MAX_PNG = 25_000_000;
 const MAX_SELECTED = 50;
@@ -112,6 +126,98 @@ function pageBackground(): string {
   return '#ffffff';
 }
 
+/** The computed properties a capture of `scope` copies (`copiedStyles`, `usedStyles`). */
+function stylesOf(scope: Element): string[] {
+  // Bare elements to compare with, out of reach of the page's style sheets and drawing nothing.
+  const host = document.createElement('ava-frame-bare');
+  css(host, { all: 'initial', display: 'none' }, true);
+  const root = host.attachShadow({ mode: 'closed' });
+  const known = new Map<string, CSSStyleDeclaration>();
+  const bare = (namespace: string | null, name: string) => {
+    const key = `${namespace} ${name}`;
+    let style = known.get(key);
+    if (!style) {
+      const el = document.createElementNS(namespace, name);
+      root.appendChild(el);
+      style = getComputedStyle(el);
+      known.set(key, style);
+    }
+    return style;
+  };
+  document.documentElement.appendChild(host);
+  try {
+    const pairs: [CSSStyleDeclaration, CSSStyleDeclaration][] = [];
+    for (const el of [scope, ...Array.from(scope.querySelectorAll('*'))]) {
+      if (el === host) continue;
+      pairs.push([getComputedStyle(el), bare(el.namespaceURI, el.localName)]);
+      for (const pseudo of ['::before', '::after']) {
+        const style = getComputedStyle(el, pseudo);
+        if (style.content && style.content !== 'none' && style.content !== 'normal') {
+          pairs.push([style, bare('http://www.w3.org/1999/xhtml', 'span')]);
+        }
+      }
+    }
+    return usedStyles(copiedStyles(getComputedStyle(document.documentElement)), pairs);
+  } finally {
+    host.remove();
+  }
+}
+
+/** The picture of `svg` (`toSvg`) at `ratio`, over `background` when there is one. */
+async function picture(svg: string, ratio: number, background: string | undefined): Promise<HTMLCanvasElement> {
+  const image = new Image();
+  await new Promise<void>((resolve, reject) => {
+    image.addEventListener('load', () => resolve(), { once: true });
+    image.addEventListener('error', () => reject(new Error('The page is too heavy to draw.')), { once: true });
+    image.src = svg;
+  });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(image.width * ratio));
+  canvas.height = Math.max(1, Math.round(image.height * ratio));
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) throw new Error('The page could not be drawn.');
+  const { width, height } = canvas;
+  const once = () => {
+    context.clearRect(0, 0, width, height);
+    if (background) {
+      context.fillStyle = background;
+      context.fillRect(0, 0, width, height);
+    }
+    context.drawImage(image, 0, 0, width, height);
+    return fingerprint(context.getImageData(0, 0, width, height).data);
+  };
+  // Nothing inside to wait for: once is enough.
+  if (!/data%3Aimage|data:image/i.test(svg.slice(5))) once();
+  else {
+    const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    await drawUntilStable({ draw: once, now: () => performance.now(), wait }, DRAW_MS);
+  }
+  return canvas;
+}
+
+/** Waits for the page to be done showing itself: its requests answered and its DOM at rest (`untilQuiet`). */
+async function rest(pending: () => number): Promise<void> {
+  let changedAt = -Infinity;
+  const changes = new MutationObserver(() => {
+    changedAt = performance.now();
+  });
+  changes.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  try {
+    await untilQuiet(
+      {
+        loaded: () => document.readyState === 'complete',
+        pending,
+        changedAt: () => changedAt,
+        now: () => performance.now(),
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      },
+      performance.now() > SETTLED_AGE_MS ? SETTLED : YOUNG,
+    );
+  } finally {
+    changes.disconnect();
+  }
+}
+
 /** Fonts and the images still loading in `scope`, at most `WAIT_MS`. */
 async function settle(scope: Element, viewportOnly: boolean): Promise<void> {
   const pending = Array.from(document.images).filter((img) => {
@@ -143,6 +249,7 @@ function start(): void {
   if (!frameId) return;
   Object.defineProperty(window, '__avaFrameAgent', { value: true });
   const parent = window.parent;
+  const pending = countRequests(window);
 
   let zoom = 1;
   let mode: 'select' | 'interact' | 'comment' = 'select';
@@ -433,7 +540,7 @@ function start(): void {
   const fontEmbed = (): Promise<string | undefined> => {
     const key = `${document.styleSheets.length}:${document.fonts.size}`;
     if (!fontCss || fontCss.key !== key) {
-      const css = getFontEmbedCSS(document.documentElement).catch(() => {
+      const css = getFontEmbedCSS(document.documentElement, { fetchRequestInit: OWN_READ }).catch(() => {
         fontCss = null;
         return undefined;
       });
@@ -447,12 +554,13 @@ function start(): void {
     const fail = (reason: string) => post({ type: 'captureFailed', requestId, reason: clip(reason, 300) });
     try {
       if (document.querySelector(DOWN)) return fail("The dev server isn't answering.");
+      await rest(pending);
       const host = layer?.host;
       const filter = (node: HTMLElement) => node !== host;
       let node: HTMLElement;
       let width: number;
       let height: number;
-      let options: Parameters<typeof toCanvas>[1];
+      let options: Parameters<typeof toSvg>[1];
       if (message.target.kind === 'element') {
         const el = query(message.target.path);
         if (!(el instanceof HTMLElement) && !(el instanceof SVGElement)) {
@@ -487,13 +595,19 @@ function start(): void {
           style: { marginTop: `${-scrollY}px`, marginLeft: `${-scrollX}px` },
         };
       }
-      options.pixelRatio = captureScale(width, height, message.ratio);
-      // Only read where the computed style has no `cssText` (WebKit): see copiedStyles.
-      options.includeStyleProperties = copiedStyles(getComputedStyle(document.documentElement));
-      const render = async () => {
-        options.fontEmbedCSS = await fontEmbed();
-        return toCanvas(node, options);
-      };
+      const ratio = captureScale(width, height, message.ratio);
+      // Only read where the computed style has no `cssText` (WebKit).
+      options.includeStyleProperties = stylesOf(node);
+      // An image is known by its whole address (`/_next/image?url=…`), and one that cannot be read is left blank.
+      options.includeQueryParams = true;
+      options.imagePlaceholder = BLANK;
+      options.onImageErrorHandler = () => {};
+      options.fetchRequestInit = OWN_READ;
+      const render = () =>
+        withProxiedReads(window, location.href, OWN_READ, async () => {
+          options.fontEmbedCSS = await fontEmbed();
+          return picture(await toSvg(node, options), ratio, options.backgroundColor);
+        });
       const canvas = await withTimeout(render(), CAPTURE_MS, 'The page took more than 15 s to capture.');
       const url = canvas.toDataURL('image/png');
       const png = url.slice(url.indexOf(',') + 1);
