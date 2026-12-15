@@ -422,6 +422,7 @@ export function App() {
           tab={projectTab}
           onTab={(tab) => shownProject && openProject(shownProject.id, tab)}
           onViews={(layout) => shownProject && void actions.setProjectTabs(shownProject.id, layout)}
+          onAddons={(addons) => shownProject && void actions.setProjectAddons(shownProject.id, addons)}
           agents={agents}
           onNewSession={() => {
             if (!selected) {

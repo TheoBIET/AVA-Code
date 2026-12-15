@@ -6,6 +6,7 @@ import {
   GearIcon,
   MagnifyingGlassIcon,
   PlusIcon,
+  PuzzlePieceIcon,
   SidebarSimpleIcon,
   SlidersHorizontalIcon,
   UserIcon,
@@ -41,12 +42,12 @@ import { Logo } from './Logo';
 import { type MenuItem, useOverlay } from './Overlay';
 import { projectColor } from './ProjectBanner';
 import { ProjectLogo } from './ProjectLogo';
-import { PROJECT_TABS, type ProjectTab, useProjectViews } from './projectTabs';
+import { isProjectAddon, PROJECT_ADDONS, PROJECT_TABS, type ProjectTab, useProjectAddons } from './projectTabs';
 import { SidebarSectionHeader, useSidebarLayout } from './SessionGrid';
 import { setSidebarFolded, sidebarSlotRef, sidebarViewsRef, useSidebarFolded } from './SidebarSlot';
 import { IconButton } from './ui';
 import { QuotaRings } from './UsageRings';
-import { type Arrange, type ArrangeItem, DropLine, useSlotDrag, ViewsPopover } from './ViewsArrange';
+import { AddonsGallery, type Arrange, type ArrangeItem, DropLine, useSlotDrag, ViewsPopover } from './ViewsArrange';
 
 type Props = {
   /** Projects whose logo is loading. */
@@ -78,6 +79,8 @@ type Props = {
   onTab: (tab: ProjectTab) => void;
   /** Saves how the project's views are arranged; null goes back to the default. */
   onViews: (layout: ViewLayout | null) => void;
+  /** Saves the project's add-ons, the whole list. */
+  onAddons: (addons: string[]) => void;
   agents: Agents;
   onNewSession: () => void;
   onSearch: () => void;
@@ -133,11 +136,11 @@ export function Sidebar(props: Props) {
   const mcpWaits = unconnected(integrationServers).length > 0;
 
   // A project's views as its user arranged them; Home lists its own through the views place (`SidebarSlot`).
-  const slots = useProjectViews(project);
+  const { slots, added, chosen } = useProjectAddons(project);
   const tabOf = (id: ProjectTab) => PROJECT_TABS.find((t) => t.id === id);
   const items: Arrange['items'] = slots.flatMap((slot) => {
     const tab = tabOf(slot.id);
-    return tab?.icon ? [{ ...slot, label: tab.label, icon: tab.icon }] : [];
+    return tab?.icon ? [{ ...slot, label: tab.label, icon: tab.icon, addon: isProjectAddon(slot.id) }] : [];
   });
   const nav: NavEntry[] = project
     ? slots
@@ -160,12 +163,43 @@ export function Sidebar(props: Props) {
           ];
         })
     : [];
+  // A project from before add-ons keeps the ones it listed; its first change of the views makes them its choice, so
+  // a view no longer turns up on its own (Railway once linked).
+  const choose = (next: ProjectTab[]) => props.onAddons(next);
+  const keepAddons = () => !chosen && choose(added);
+  const linked: Partial<Record<ProjectTab, boolean>> = {
+    railway: Boolean(project?.railwayProjectId),
+    cloudflare: Boolean(project?.cloudflareZoneId),
+  };
   const arrange: Arrange = {
     items,
     locked: 'overview',
     custom: Boolean(project?.tabLayout),
-    onChange: (next) => props.onViews(layoutOf(next)),
-    onReset: () => props.onViews(null),
+    onChange: (next) => {
+      keepAddons();
+      props.onViews(layoutOf(next));
+    },
+    onReset: () => {
+      keepAddons();
+      props.onViews(null);
+    },
+    addons: {
+      catalog: PROJECT_TABS.flatMap((tab) => {
+        const description = PROJECT_ADDONS[tab.id];
+        if (!description || !tab.icon) return [];
+        const hint = linked[tab.id] ? 'Linked' : undefined;
+        return [{ id: tab.id, label: tab.label, icon: tab.icon, description, added: added.includes(tab.id), hint }];
+      }),
+      onAdd: (id) => {
+        if (!isProjectAddon(id)) return;
+        choose([...added.filter((a) => a !== id), id]);
+        props.onTab(id);
+      },
+      onRemove: (id) => {
+        choose(added.filter((a) => a !== id));
+        if (onPage && props.tab === id) props.onTab('overview');
+      },
+    },
   };
 
   const avatar = props.account?.avatarUrl ? (
@@ -627,9 +661,9 @@ const HIDDEN_OPEN_KEY = 'ava.views.hiddenOpen';
 /**
  * A list of views: 30 px rows on glass, their shortcut on hover, or a grid of icons, four to a row, their names in the
  * tooltip; folded into the rail, icons with a tooltip. The arrow keys move between them, Home and End to the ends.
- * With `arrange` it has a header (grid or list, a + to add one, a menu with Customize views…), the user drags a view
- * to its place, or right-clicks it (Hide, Move up or down, Customize views…), and the hidden views wait under it in a
- * folded section, each shown again in one click.
+ * With `arrange` it has a header (grid or list, a + that opens the add-ons' gallery, a menu with Customize views…),
+ * the user drags a view to its place, or right-clicks it (Hide, or Remove add-on; Move up or down; Customize views…),
+ * and the hidden views wait under it in a folded section, each shown again in one click.
  */
 export function SidebarNav({
   entries,
@@ -648,11 +682,19 @@ export function SidebarNav({
   const { openMenu, openMenuAt } = useOverlay();
   const nav = useRef<HTMLElement>(null);
   const [customizing, setCustomizing] = useState<DOMRect | null>(null);
+  const [gallery, setGallery] = useState<DOMRect | null>(null);
   const [hiddenOpen, setHiddenOpen] = useState(() => localStorage.getItem(HIDDEN_OPEN_KEY) === 'open');
   const items = arrange?.items ?? [];
   const hidden = items.filter((i) => !i.shown);
   const drag = useSlotDrag(items, (next) => arrange?.onChange(next), grid ? 'x' : 'y');
   const customize = () => nav.current && setCustomizing(nav.current.getBoundingClientRect());
+  // The + opens the add-ons' gallery; a list of views without add-ons gets Customize views.
+  const addons = arrange?.addons;
+  const openGallery = () => {
+    if (!nav.current) return;
+    if (addons) setGallery(nav.current.getBoundingClientRect());
+    else customize();
+  };
   const show = (id: string) => arrange?.onChange(items.map((i) => (i.id === id ? { ...i, shown: true } : i)));
   const toggleHidden = () => {
     localStorage.setItem(HIDDEN_OPEN_KEY, hiddenOpen ? 'closed' : 'open');
@@ -662,12 +704,15 @@ export function SidebarNav({
     if (!arrange) return [];
     const shown = items.filter((i) => i.shown);
     const at = shown.findIndex((i) => i.id === id);
+    const addon = items.find((i) => i.id === id)?.addon && addons;
     return [
-      {
-        label: 'Hide',
-        disabled: id === arrange.locked,
-        onSelect: () => arrange.onChange(items.map((i) => (i.id === id ? { ...i, shown: false } : i))),
-      },
+      addon
+        ? { label: 'Remove add-on', onSelect: () => addon.onRemove(id) }
+        : {
+            label: 'Hide',
+            disabled: id === arrange.locked,
+            onSelect: () => arrange.onChange(items.map((i) => (i.id === id ? { ...i, shown: false } : i))),
+          },
       {
         label: grid ? 'Move left' : 'Move up',
         disabled: at <= 0,
@@ -680,6 +725,7 @@ export function SidebarNav({
       },
       'separator',
       { label: 'Customize views…', onSelect: customize },
+      ...(addons ? [{ label: 'Add-ons…', onSelect: openGallery }] : []),
     ];
   }
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
@@ -712,6 +758,7 @@ export function SidebarNav({
               const box = e.currentTarget.getBoundingClientRect();
               openMenuAt(box.left, box.bottom + 4, [
                 { label: 'Customize views…', icon: SlidersHorizontalIcon, onSelect: customize },
+                ...(addons ? [{ label: 'Add-ons…', icon: PuzzlePieceIcon, onSelect: openGallery }] : []),
                 {
                   label: hiddenOpen ? 'Fold the hidden views' : 'Show the hidden views',
                   icon: EyeIcon,
@@ -725,8 +772,7 @@ export function SidebarNav({
           >
             <DotsThreeIcon className="size-3.5!" />
           </IconButton>
-          {/* For now the + opens Customize views; the add-ons gallery comes after. */}
-          <IconButton label="Add a view" size="sm" onClick={customize}>
+          <IconButton label={addons ? 'Add-ons' : 'Add a view'} size="sm" onClick={openGallery}>
             <PlusIcon className="size-3.5!" />
           </IconButton>
         </SidebarSectionHeader>
@@ -794,6 +840,7 @@ export function SidebarNav({
       {arrange && customizing && (
         <ViewsPopover arrange={arrange} anchor={customizing} onClose={() => setCustomizing(null)} />
       )}
+      {addons && gallery && <AddonsGallery addons={addons} anchor={gallery} onClose={() => setGallery(null)} />}
     </nav>
   );
 }
