@@ -20,6 +20,16 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.19 (2026-12-16)
+
+### Improved
+
+- **Every usage limit at a glance**: the quota ring at the foot of the sidebar now shows each limit window of the
+  agent's account as its own ring, the shortest on the outside: Claude's 5-hour and weekly limits, Codex's, and
+  Cursor's three. Each ring turns amber from 80% and coral from 90%. Hover for every window's use and reset; the limits
+  panel lists them shortest first. The folded sidebar shows the same rings.
+- **Home's sidebar**: no more New project button on Home; the + next to Projects adds one.
+
 ## 0.7.0-exp.16 (2026-12-15)
 
 ### Fixed
