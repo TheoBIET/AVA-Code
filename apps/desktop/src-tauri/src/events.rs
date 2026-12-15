@@ -446,12 +446,14 @@ fn hook_command() -> String {
         "curl -s -m 2 -o /dev/null -X POST -H 'Content-Type: application/json' \
          -H \"Authorization: Bearer ${{{project}:-}}\" -H \"X-AVA-Member: ${{AVA_MEMBER_ID:-}}\" \
          -H \"{header}: ${{{token}:-}}\" -H \"{terminal}: ${{{tag}:-}}\" \
-         --data-binary @- http://127.0.0.1:{port}/events || true",
+         --data-binary @- http://{host}:{port}/events || true",
         project = crate::board::PROJECT_VARIABLE,
         header = crate::board::TOKEN_HEADER,
         token = crate::board::TOKEN_VARIABLE,
         terminal = crate::board::TERMINAL_HEADER,
         tag = crate::board::TERMINAL_VARIABLE,
+        // Windows: the address agents in WSL reach AVA at.
+        host = crate::board::wsl_host::host(),
         port = crate::board::PORT
     )
 }
@@ -485,12 +487,14 @@ pub(crate) fn codex_notify_then(own: Option<&[String]>) -> String {
         "curl -s -m 2 -o /dev/null -X POST -H 'Content-Type: application/json' \
          -H \"Authorization: Bearer ${{{project}:-}}\" -H \"X-AVA-Member: ${{AVA_MEMBER_ID:-}}\" \
          -H \"{header}: ${{{token}:-}}\" -H \"{terminal}: ${{{tag}:-}}\" \
-         --data-binary \"$1\" http://127.0.0.1:{port}/events || true",
+         --data-binary \"$1\" http://{host}:{port}/events || true",
         project = crate::board::PROJECT_VARIABLE,
         header = crate::board::TOKEN_HEADER,
         token = crate::board::TOKEN_VARIABLE,
         terminal = crate::board::TERMINAL_HEADER,
         tag = crate::board::TERMINAL_VARIABLE,
+        // Windows: the address agents in WSL reach AVA at.
+        host = crate::board::wsl_host::host(),
         port = crate::board::PORT
     );
     if let Some(own) = own.filter(|words| !words.is_empty()) {

@@ -242,8 +242,10 @@ pub(crate) fn canvas_color(app: &tauri::AppHandle) -> Option<tauri::window::Colo
 }
 
 pub fn run() {
-    // Windows: the default WSL distro's home and shell, before any thread starts.
-    wsl::setup();
+    let context = tauri::generate_context!();
+    // Windows: the WSL distro's home and shell (settings.json's `wsl.distro`, else WSL's default), before any thread
+    // starts.
+    wsl::setup(&context.config().identifier);
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.menu(menu);
@@ -355,6 +357,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             logging::log_ui_error,
             wsl::wsl_status,
+            wsl::wsl_distros,
             bots::list_bots,
             bots::can_draw_bot_avatar,
             bots::draw_bot_avatar,
@@ -774,7 +777,7 @@ pub fn run() {
             profile::geocode,
             website::link_icon,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Ava")
         .run(|app, event| {
             // ⌘Q or Quit from the Dock with unsaved files (an exit AVA asks for itself has a code and goes through).

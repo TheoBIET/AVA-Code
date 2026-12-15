@@ -1790,6 +1790,8 @@ export type MacosPermissionStatus = 'granted' | 'notGranted' | 'unknown';
 export type MacosPermission = { id: MacosPermissionId; status: MacosPermissionStatus };
 /** Windows: the WSL distro AVA runs its tools in, and whether agents there reach AVA on 127.0.0.1. */
 export type WslStatus = { active: boolean; distro: string | null; home: string | null; mirrored: boolean };
+/** Windows: the distros installed in WSL, and WSL's default one. */
+export type WslDistros = { names: string[]; default: string | null };
 export type CliUpdate = { kind: AgentKind; name: string; current: string; latest: string };
 /** `cpu` in percent of one core, `memory` in bytes. */
 export type Load = { cpu: number; memory: number };
@@ -2701,6 +2703,8 @@ export type Backend = CloudflareBackend & {
   macosPermissions: () => Promise<MacosPermission[]>;
   /** Windows: the WSL distro AVA runs its tools in. */
   wslStatus: () => Promise<WslStatus>;
+  /** Windows: the installed WSL distros, for settings.json's `wsl.distro`; none elsewhere. */
+  wslDistros: () => Promise<WslDistros>;
   /** Opens the System Settings privacy pane for this permission. */
   openMacosPermission: (id: MacosPermissionId) => Promise<void>;
   cliUpdates: () => Promise<CliUpdate[]>;
@@ -3191,6 +3195,7 @@ const tauriBackend: Backend = {
   setKeepAwake: (mode) => invoke('set_keep_awake', { mode }),
   macosPermissions: () => invoke('macos_permissions'),
   wslStatus: () => invoke('wsl_status'),
+  wslDistros: () => invoke('wsl_distros'),
   openMacosPermission: (id) => invoke('open_macos_permission', { id }),
   cliUpdates: () => invoke('cli_updates'),
   cliUpdate: (kind) => invoke('cli_update', { kind }),

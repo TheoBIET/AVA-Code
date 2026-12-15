@@ -163,6 +163,13 @@ fn default_map() -> Map<String, Value> {
     }
 }
 
+/// The settings file before Tauri runs, which knows its app data dir only once built: there, on Windows, the roaming
+/// AppData folder and the app's identifier.
+#[cfg(windows)]
+pub(crate) fn path_before_launch(identifier: &str) -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join(identifier).join("settings.json"))
+}
+
 /// Every setting the file has; none when it is missing or does not parse.
 pub(crate) fn values(path: &PathBuf) -> Map<String, Value> {
     read(path).ok().flatten().unwrap_or_default()

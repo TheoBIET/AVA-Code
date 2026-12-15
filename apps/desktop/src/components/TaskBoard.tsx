@@ -1288,9 +1288,7 @@ function Column({
       }
       className={`flex shrink-0 flex-col gap-2 ${
         // A scrolling column clips what overflows it: 4px on each side keep a focused card's outline whole.
-        ownScroll
-          ? '-mx-1 min-h-0 w-[228px] [scrollbar-width:thin] overflow-y-auto overscroll-contain px-1 pb-6'
-          : 'w-[220px]'
+        ownScroll ? '-mx-1 min-h-0 w-[228px] overflow-y-auto overscroll-contain px-1 pb-6' : 'w-[220px]'
       }`}
     >
       <h2

@@ -2,6 +2,10 @@
 //! lock file in `~/.claude/ide/`, so `claude` run in AVA's terminals sees the open file and the selected lines, and can
 //! open files in AVA. The protocol is the one claudecode.nvim documents. Codex and other MCP clients get the same
 //! editor tools over plain MCP on the boards' port (`/ide`, `mcp_answer`).
+//!
+//! On Windows, `claude` runs in WSL and finds the lock file in the distro's home (AVA's `HOME`). In WSL's NAT mode it
+//! cannot reach Windows on 127.0.0.1: the server listens on the Windows side of WSL's network too (`wsl_host`), and
+//! AVA's terminals tell Claude Code that address in `CLAUDE_CODE_IDE_HOST_OVERRIDE`, which it uses for its IDE's host.
 
 use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
@@ -57,11 +61,16 @@ impl Ide {
         };
         ide.write_lock();
         let server = ide.clone();
+        let (wsl_server, wsl_app) = (ide.clone(), app.clone());
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let (server, app) = (server.clone(), app.clone());
                 std::thread::spawn(move || server.serve(stream, &app));
             }
+        });
+        crate::board::wsl_host::listen(port, move |stream| {
+            let (server, app) = (wsl_server.clone(), wsl_app.clone());
+            std::thread::spawn(move || server.serve(stream, &app));
         });
         Some(ide)
     }
@@ -100,11 +109,17 @@ impl Ide {
     }
 
     /// The environment that makes `claude` connect to AVA.
-    pub fn env(&self) -> [(&'static str, String); 2] {
-        [
+    pub fn env(&self) -> Vec<(&'static str, String)> {
+        let mut env = vec![
             ("CLAUDE_CODE_SSE_PORT", self.port.to_string()),
             ("ENABLE_IDE_INTEGRATION", "true".to_owned()),
-        ]
+        ];
+        // WSL in NAT mode: where Windows is, as Claude Code's IDE host (it would try 127.0.0.1, the distro's VM).
+        let host = crate::board::wsl_host::host();
+        if host != crate::board::wsl_host::LOOPBACK {
+            env.push(("CLAUDE_CODE_IDE_HOST_OVERRIDE", host.to_owned()));
+        }
+        env
     }
 
     fn serve(&self, stream: TcpStream, app: &AppHandle) {

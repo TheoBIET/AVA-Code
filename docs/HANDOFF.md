@@ -4,17 +4,20 @@
 
 ### Latest (December 2026)
 
+- Windows follow-ups (0.7.0-exp.14): distro setting `wsl.distro`, NAT networking (`board/wsl_host.rs`), `windows-wsl` CI workflow with tests against a real distro. `cargo test` on Windows needs the Common Controls manifest (workflow passes it; proper fix in `build.rs`).
 - Windows (2026-12-15, 0.7.0-exp.13, never run on a real Windows machine yet): an NSIS installer from the release
   workflow (`build-windows`, added to latest.json as `windows-x86_64`; a failed Windows build does not hold the release
   back). AVA runs on Windows and its tools in WSL, after Orca: every module spawns with `crate::wsl::Command`
   (`std::process::Command` on macOS and Linux; on Windows it runs the program through `wsl.exe --cd <dir> --exec env
   K=V ...` with the login shell's PATH, Windows paths turned Linux, `*.exe` staying native). At launch `wsl::setup`
-  reads the default distro and sets `HOME` to its home's share path (`\\wsl.localhost\<distro>\home\<user>`) and
+  reads the distro (settings.json `wsl.distro`, read from `%APPDATA%\<identifier>` before Tauri runs; WSL's default
+  when empty or gone; Settings → General → WSL → Run in lists them, `wsl_distros`; a change takes effect at the next
+  launch; a project on another distro's share still runs in that one) and sets `HOME` to its home's share path (`\\wsl.localhost\<distro>\home\<user>`) and
   `SHELL`, so `~/.claude`, sessions and program lookup work as is. Terminals run `wsl.exe` in ConPTY. Folder picker:
   `rfd`. Agents in WSL reach `127.0.0.1:9130` (boards, IDE) only with mirrored networking (Settings → General → WSL
   says). Cross-check locally: `brew install llvm`, `cargo install cargo-xwin`, then
   `PATH=/opt/homebrew/opt/llvm/bin:$PATH cargo xwin clippy -p ava --all-targets --target x86_64-pc-windows-msvc`.
-  Not done: choosing a distro, Windows-native projects (`C:\`), code signing.
+  Not done: Windows-native projects (`C:\`), code signing.
 - Design v2, phase 2: the inbox asks (2026-12-13; branch `task/design-asks`, built, not yet tried in the real app).
   Agents ask the user through `ask_user` (kind `questionnaire` or `review`), `ask_answer` and `ask_cancel` on the boards'
   server (`asks/{model,wait,mcp,deliver,mod}.rs`). The ask waits (600 s by default, 3600 at most); AVA writes one-hour
