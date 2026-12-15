@@ -506,6 +506,13 @@ export function OrgChartCanvas({
                 selected={selected === node.id}
                 target={linking !== null && linking !== node.id}
                 onMenu={(e) => overlay.openMenu(e, nodeMenu(node))}
+                onKeyDown={(e) => {
+                  if (overlay.menuKey(e, () => nodeMenu(node))) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelect(node.id);
+                  }
+                }}
               />
             );
           })}
@@ -549,6 +556,7 @@ function NodeCard({
   selected,
   target,
   onMenu,
+  onKeyDown,
 }: {
   node: ChartNode;
   at: Point;
@@ -557,17 +565,20 @@ function NodeCard({
   /** A line is being drawn from another node: this one may take it. */
   target: boolean;
   onMenu: (event: ReactMouseEvent) => void;
+  /** Enter or Space opens its detail, the menu key its menu: the chart is reachable without a pointer. */
+  onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
 }) {
   const off = node.kind === 'member' && !node.member.enabled;
   return (
     <div
       data-node={node.id}
       role="button"
-      tabIndex={-1}
+      tabIndex={0}
       aria-pressed={selected}
       aria-label={node.name}
       onContextMenu={onMenu}
-      className={`group absolute flex cursor-grab items-center gap-2.5 rounded-plate bg-panel px-3 transition-shadow duration-[120ms] active:cursor-grabbing ${
+      onKeyDown={onKeyDown}
+      className={`group absolute flex cursor-grab items-center gap-2.5 rounded-plate bg-panel px-3 transition-shadow duration-[120ms] outline-none focus-visible:ring-2 focus-visible:ring-accent active:cursor-grabbing ${
         target ? 'hover:shadow-[inset_0_0_0_1.5px_var(--color-accent)]' : ''
       }`}
       style={{
@@ -592,7 +603,8 @@ function NodeCard({
         data-handle={node.id}
         aria-label={`Draw a line from ${node.name} to one of its reports`}
         title="Drag to someone who reports to this one"
-        className="absolute -bottom-3 left-1/2 grid size-6 -translate-x-1/2 cursor-crosshair place-items-center opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100 focus-visible:opacity-100 [&:hover>span]:border-accent [&:hover>span]:bg-accent"
+        tabIndex={-1}
+        className="absolute -bottom-3 left-1/2 grid size-6 -translate-x-1/2 cursor-crosshair place-items-center opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100 [&:hover>span]:border-accent [&:hover>span]:bg-accent"
       >
         <span className="pointer-events-none size-3 rounded-full border border-border-strong bg-panel" />
       </button>
