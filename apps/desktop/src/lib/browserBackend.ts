@@ -29,6 +29,7 @@ import {
   type KeepAwakeStatus,
   type MacosPermission,
   type WslStatus,
+  type WslDistros,
   type Port,
   type Backend,
   type GitHubAccount,
@@ -3094,6 +3095,7 @@ const sampleBackend: Backend = {
   },
   // Halden's Mac: agents and dictation work; Full Disk Access still off (Safari bookmarks stay locked).
   wslStatus: async (): Promise<WslStatus> => ({ active: false, distro: null, home: null, mirrored: false }),
+  wslDistros: async (): Promise<WslDistros> => ({ names: ['Ubuntu-24.04', 'Debian'], default: 'Ubuntu-24.04' }),
   macosPermissions: async (): Promise<MacosPermission[]> => [
     { id: 'accessibility', status: 'granted' },
     { id: 'screenRecording', status: 'granted' },

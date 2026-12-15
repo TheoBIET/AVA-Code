@@ -42,6 +42,7 @@ import {
   type BranchBuild,
   type KeepAwakeStatus,
   type MacosPermission,
+  type WslDistros,
   type WslStatus,
   type MacosPermissionId,
   type MacosPermissionStatus,
@@ -847,10 +848,16 @@ function mirroredLabel(status: WslStatus | null): string {
   return status?.mirrored ? 'On' : 'Off';
 }
 
+/** settings.json's distro AVA runs its tools in; empty or missing: WSL's default one. Read at launch. */
+const WSL_DISTRO_KEY = 'wsl.distro';
+
 /** Windows: AVA runs projects, terminals, git and agents in WSL; this says in which distro, and what is missing. */
 function WslSettings() {
   const [status, setStatus] = useState<WslStatus | null>(null);
+  const [distros, setDistros] = useState<WslDistros | null>(null);
   const [loading, setLoading] = useState(true);
+  const value = useUserSettingValue(WSL_DISTRO_KEY);
+  const chosen = typeof value === 'string' ? value.trim() : '';
   const refresh = () => {
     setLoading(true);
     void api.wslStatus().then(
@@ -860,7 +867,12 @@ function WslSettings() {
       },
       () => setLoading(false),
     );
+    void api.wslDistros().then(setDistros, () => setDistros(null));
   };
+  // The distro this launch runs in differs from the one chosen since: it switches at the next launch (to WSL's default
+  // when the chosen one is not installed).
+  const wanted = (chosen && distros?.names.includes(chosen) ? chosen : null) ?? distros?.default;
+  const pending = Boolean(status?.distro && wanted && wanted !== status.distro);
   useEffect(refresh, []);
   return (
     <Section
@@ -885,6 +897,31 @@ function WslSettings() {
           <span className={`text-[13px] ${status?.distro ? 'text-success' : 'text-warning'}`}>
             {status === null && loading ? '…' : (status?.distro ?? 'Missing')}
           </span>
+        </Row>
+        <Row
+          label="Run in"
+          detail={
+            pending
+              ? `Restart AVA to switch to ${wanted}.`
+              : 'The distro for projects, terminals, git and agents. Takes effect when AVA restarts.'
+          }
+        >
+          <FieldSelect
+            aria-label="WSL distro"
+            value={chosen}
+            disabled={!distros?.names.length}
+            onChange={(e) => save(WSL_DISTRO_KEY, e.target.value || null)}
+          >
+            <option value="">{distros?.default ? `WSL's default (${distros.default})` : "WSL's default"}</option>
+            {distros?.names.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+            {chosen && distros && !distros.names.includes(chosen) && (
+              <option value={chosen}>{chosen} (not installed)</option>
+            )}
+          </FieldSelect>
         </Row>
         <Row
           label="Mirrored networking"
