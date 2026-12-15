@@ -16,6 +16,7 @@ describe('windowMinutes', () => {
     expect(windowMinutes('90 minutes')).toBe(90);
     expect(windowMinutes('Seven day oauth apps')).toBe(10080);
     expect(windowMinutes('Cursor Models')).toBeNull();
+    expect(windowMinutes('0 minutes')).toBeNull();
   });
 });
 

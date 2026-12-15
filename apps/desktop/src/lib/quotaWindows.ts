@@ -12,7 +12,9 @@ export function windowMinutes(label: string): number | null {
   let unit = 1;
   if (match[2] === 'hour') unit = 60;
   if (match[2] === 'day') unit = 1440;
-  return Number(match[1]) * unit;
+  // Codex writes "0 minutes" when it does not say how long the window lasts.
+  const minutes = Number(match[1]) * unit;
+  return minutes > 0 ? minutes : null;
 }
 
 /**

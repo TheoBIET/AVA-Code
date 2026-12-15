@@ -81,7 +81,7 @@ function placeOf(index: number, count: number): string {
   if (count < 2) return '';
   if (index === 0) return ' (outer ring)';
   if (index === count - 1) return ' (inner ring)';
-  return count === 3 ? ' (middle ring)' : '';
+  return count === 3 ? ' (middle ring)' : ` (ring ${index + 1} from the outside)`;
 }
 
 /**
