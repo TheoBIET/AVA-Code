@@ -280,6 +280,7 @@ pub async fn session_aside(
                 max_turns: Some(12),
                 max_budget_usd: None,
                 fallback: false,
+                resume_on_reset: false,
             },
             folder: Some(PathBuf::from(&path)),
             branch: Some(context.branch.clone()),

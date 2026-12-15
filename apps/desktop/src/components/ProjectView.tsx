@@ -51,6 +51,7 @@ import { notify } from '@/lib/notify';
 import { reportActivity } from '@/lib/presence';
 import { useProjectRequest } from '@/lib/projectRequest';
 import {
+  type CutOff,
   cutOff,
   DEFAULT_RESUME_PROMPT,
   onQueued,
@@ -566,15 +567,49 @@ export function ProjectView({
 
   // Agents cut off by AVA's last stop, resumed here when asked.
   const resumeTemplate = useSettingValue(RESUME_PROMPT_KEY);
+  const tabsRef = useRef(editorState.tabs);
+  tabsRef.current = editorState.tabs;
   useEffect(() => {
+    /**
+     * Its usage limit reset and its terminal or chat is gone: the conversation goes on in a new tab of its
+     * session, without leaving the view on screen. With no conversation to resume, a new one is told what was done, as a handover is.
+     */
+    const resumeLimited = async (a: CutOff, limit: NonNullable<CutOff['limit']>, conversation: string | null) => {
+      const prompt = conversation ? limit.prompt : await api.limitHandover(project.id, a.cwd, null, a.agent);
+      if (a.ui === 'chat') {
+        // A tab still there keeps its ended agent: the conversation goes on in another.
+        const shown = tabsRef.current.some((t) => t.path === `chat:${a.chatId}`);
+        editorState.openChat(a.title, a.agent, a.workspace, conversation, {
+          chatId: shown ? undefined : a.chatId,
+          resume: conversation !== null,
+          prompt,
+        });
+        return;
+      }
+      const launch = resumeArgs(a.agent, a.agent === 'claude' ? claudeMode : codexMode, prompt, conversation);
+      editorState.openTerminal(
+        launch.args,
+        a.title,
+        a.dir,
+        a.agent,
+        a.workspace,
+        launch.conversation,
+        limit.member,
+        limit.account,
+      );
+    };
     const resumeQueued = () => {
       const { crashed, stopped, updated } = cutOff();
       for (const a of takeQueued(project.id)) {
         const template =
           typeof resumeTemplate === 'string' && resumeTemplate.trim() ? resumeTemplate : DEFAULT_RESUME_PROMPT;
-        const prompt = resumePrompt(template, a, project.name, null, crashed, stopped, updated);
+        const prompt = a.limit?.prompt ?? resumePrompt(template, a, project.name, null, crashed, stopped, updated);
         const mode = a.agent === 'claude' ? claudeMode : codexMode;
         const open = (conversation: string | null) => {
+          if (a.limit) {
+            void resumeLimited(a, a.limit, conversation).catch(logFailure('Couldn’t resume after the usage limit'));
+            return;
+          }
           if (a.ui === 'chat') {
             // The chat comes back with its transcript, and the agent is told what happened as a first message.
             editorState.openChat(a.title, a.agent, a.workspace, conversation, {

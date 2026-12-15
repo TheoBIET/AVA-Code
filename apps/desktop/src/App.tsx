@@ -37,6 +37,7 @@ import { toggleDictation } from './lib/dictation';
 import { useInboxAlerts } from './lib/inbox';
 import { OPEN_PROJECT_INTEGRATIONS } from './lib/integrations';
 import { dismissLaunch, useRememberLaunch } from './lib/launch';
+import { followReopens } from './lib/limitResume';
 import { MEMBER_RUN_EVENT, type MemberRun, queueRun } from './lib/memberRuns';
 import { reportActivity, usePresence } from './lib/presence';
 import { requestProject } from './lib/projectRequest';
@@ -276,6 +277,8 @@ export function App() {
     });
     return () => void stop.then((unlisten) => unlisten());
   }, []);
+  // An agent whose usage limit reset and whose terminal or chat is gone: its project's view opens it again.
+  useEffect(() => followReopens((id) => setOpened((list) => (list.includes(id) ? list : [...list, id]))), []);
   // The design server's terminal (`design-server-run`): its project's view opens it, mounted if it was not open yet.
   useEffect(
     () =>

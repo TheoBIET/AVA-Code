@@ -259,6 +259,7 @@ export function SessionSettings() {
       <RunSettings />
       <DelegationSettings />
       <WatchdogSettings />
+      <LimitSettings />
       <ResumeSettings />
     </>
   );
@@ -444,6 +445,30 @@ function PermissionHeading({ kind }: { kind: 'claude' | 'codex' }) {
       <AgentMark kind={kind} className="size-4" />
       {AGENT_NAMES[kind]}
     </span>
+  );
+}
+
+/** Agents stopped by a usage limit: whether each resumes by itself when it resets (limit_resume.rs). */
+function LimitSettings() {
+  const automatic = useSettingValue('limits.resumeAutomatically') === true;
+  return (
+    <Section
+      title="Usage limits"
+      detail="An agent that hits its limit can go on with another account, or resume when the limit resets: you choose on its session, its task or in the inbox."
+    >
+      <Card>
+        <Row
+          label="Resume automatically when a limit resets"
+          detail="Every stopped agent and background run goes on by itself, in the same conversation, and spends the new window. Cancel one where it says when it resumes."
+        >
+          <Toggle
+            label="Resume automatically when a limit resets"
+            on={automatic}
+            onChange={(on) => save('limits.resumeAutomatically', on ? true : null)}
+          />
+        </Row>
+      </Card>
+    </Section>
   );
 }
 

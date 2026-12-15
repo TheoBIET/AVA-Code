@@ -11,6 +11,7 @@ import {
 } from '@getnothing/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useLimitHits } from '@/lib/activity';
 import { GOAL_CHANGED, noteInput, registerAgentInput } from '@/lib/agentInput';
 import { AGENT_NAMES, type AgentKind, api, type ChatEvent, type Project, type ProjectSessions } from '@/lib/api';
 import { useBranchStatus } from '@/lib/branchStatus';
@@ -52,6 +53,7 @@ import {
   useMachineName,
 } from './chat/ComposerParts';
 import { LaunchWaiting } from './LaunchWaiting';
+import { LimitBanner } from './LimitHandover';
 import { plainText } from './MarkdownEditor';
 import { PoppedOutNotice } from './PoppedOut';
 import { useSessionsWithAgent } from './room/useRoomAgents';
@@ -193,6 +195,8 @@ export function ChatPane({
   const [panelOpened, setPanelOpened] = useState(panel);
   if (panel && !panelOpened) setPanelOpened(true);
   const [picks, setPicks] = useState(() => savedPicks(chatId));
+  const limits = useLimitHits();
+  const limit = workspace && !home ? limits.get(workspace) : undefined;
   const files = useAttachments();
   const quotes = useQuotes(chatId);
   // The process id, as state too: the side panel reads its processes.
@@ -660,67 +664,74 @@ export function ChatPane({
           </>
         }
         composer={
-          <ChatComposer
-            projectId={projectId}
-            agentName={AGENT_NAMES[agent]}
-            commands={chat.commands}
-            draft={draft}
-            onDraft={setDraft}
-            onSubmit={submit}
-            onStop={stop}
-            running={running}
-            stopped={stopped}
-            files={files}
-            quotes={{ list: quotes, remove: (quote) => removeQuote(chatId, quote) }}
-            usage={chat.usage}
-            controls={
-              <ModePicker modes={permissionModes(agent)} value={shownMode} onChange={(m) => pick({ mode: m })} />
-            }
-            model={
-              <ModelPicker
-                models={chat.models}
-                model={model}
-                fallback={chat.model}
-                effort={effort}
-                onModel={(value) => pick({ model: value })}
-                onEffort={(value) => pick({ effort: value })}
-              />
-            }
-            footer={
-              <>
-                {machine && (
-                  <FooterItem icon={LaptopIcon} className="hidden shrink-0 @[560px]/composer:flex">
-                    {machine}
-                  </FooterItem>
-                )}
-                {home && (
-                  <FooterItem icon={FolderIcon} title={workspace ?? 'Your home folder'}>
-                    {folder || 'Home folder'}
-                  </FooterItem>
-                )}
-                {!home && folder && (
-                  <FooterItem
-                    icon={FolderIcon}
-                    title={`${workspace ?? project?.path ?? ''}: show in the explorer`}
-                    onClick={() => runCommand('showFiles')}
-                  >
-                    {folder}
-                    <span className="text-faint"> · {session ? session.name : 'Project folder'}</span>
-                  </FooterItem>
-                )}
-                {!home && branch && (
-                  <FooterItem
-                    icon={GitBranchIcon}
-                    mono
-                    title={`Branch ${branch}: open source control`}
-                    onClick={() => runCommand('showChanges')}
-                  >
-                    {branch}
-                  </FooterItem>
-                )}
-              </>
-            }
-          />
+          <>
+            {limit && (
+              <div className="mb-2 overflow-hidden rounded-plate shadow-[inset_0_0_0_1px_var(--color-border)]">
+                <LimitBanner hit={limit} projectId={projectId} />
+              </div>
+            )}
+            <ChatComposer
+              projectId={projectId}
+              agentName={AGENT_NAMES[agent]}
+              commands={chat.commands}
+              draft={draft}
+              onDraft={setDraft}
+              onSubmit={submit}
+              onStop={stop}
+              running={running}
+              stopped={stopped}
+              files={files}
+              quotes={{ list: quotes, remove: (quote) => removeQuote(chatId, quote) }}
+              usage={chat.usage}
+              controls={
+                <ModePicker modes={permissionModes(agent)} value={shownMode} onChange={(m) => pick({ mode: m })} />
+              }
+              model={
+                <ModelPicker
+                  models={chat.models}
+                  model={model}
+                  fallback={chat.model}
+                  effort={effort}
+                  onModel={(value) => pick({ model: value })}
+                  onEffort={(value) => pick({ effort: value })}
+                />
+              }
+              footer={
+                <>
+                  {machine && (
+                    <FooterItem icon={LaptopIcon} className="hidden shrink-0 @[560px]/composer:flex">
+                      {machine}
+                    </FooterItem>
+                  )}
+                  {home && (
+                    <FooterItem icon={FolderIcon} title={workspace ?? 'Your home folder'}>
+                      {folder || 'Home folder'}
+                    </FooterItem>
+                  )}
+                  {!home && folder && (
+                    <FooterItem
+                      icon={FolderIcon}
+                      title={`${workspace ?? project?.path ?? ''}: show in the explorer`}
+                      onClick={() => runCommand('showFiles')}
+                    >
+                      {folder}
+                      <span className="text-faint"> · {session ? session.name : 'Project folder'}</span>
+                    </FooterItem>
+                  )}
+                  {!home && branch && (
+                    <FooterItem
+                      icon={GitBranchIcon}
+                      mono
+                      title={`Branch ${branch}: open source control`}
+                      onClick={() => runCommand('showChanges')}
+                    >
+                      {branch}
+                    </FooterItem>
+                  )}
+                </>
+              }
+            />
+          </>
         }
       />
       {panelOpened && (

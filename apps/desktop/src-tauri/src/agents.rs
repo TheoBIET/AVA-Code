@@ -910,6 +910,16 @@ pub fn fallback_candidates(
         .collect()
 }
 
+/// The usage-limit windows of the account `id`, as it last reported them.
+pub fn account_quota(store: &Store, usage: &UsageState, id: &str) -> Option<quota::Quota> {
+    let account = find_account(store, id).ok()?;
+    match account.kind {
+        AgentKind::Claude => quota::claude(&store.dir(), account.is_default, &account.home),
+        AgentKind::Codex => usage.codex_quota(&account.home),
+        _ => None,
+    }
+}
+
 /// Claude Code's config folders: the default one (and `CLAUDE_CONFIG_DIR` when AVA was started with one), then each
 /// added account's. Where its transcripts and its auto-memory are.
 pub fn claude_config_dirs(store: &Store) -> Vec<PathBuf> {

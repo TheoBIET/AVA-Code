@@ -176,6 +176,9 @@ pub struct RunSpec {
     /// On a usage limit, go on at once with another account or agent (limits.rs) instead of failing.
     #[serde(default)]
     pub fallback: bool,
+    /// On a usage limit nothing takes over from, start again in the same folder when it resets (limit_resume.rs).
+    #[serde(default)]
+    pub resume_on_reset: bool,
 }
 
 /// A run and how it went.
@@ -847,17 +850,21 @@ fn carry_out(app: &AppHandle, id: &str, spec: &RunSpec) {
                 None
             };
             let Some(next) = next else {
-                // Nobody to go on with: the inbox offers to continue by hand.
+                // Nobody to go on with: it starts again once the limit resets, when that was chosen, or the inbox
+                // offers to continue by hand.
                 if let Some(dir) = &cwd {
-                    crate::limits::record(
-                        app,
-                        run.project_id.clone(),
-                        dir.to_string_lossy().into_owned(),
-                        spec.agent,
-                        None,
-                        Some(account),
+                    let hit = crate::limits::Hit {
+                        project_id: run.project_id.clone(),
+                        cwd: dir.to_string_lossy().into_owned(),
+                        runtime: spec.agent,
+                        member: None,
+                        account: Some(account),
                         message,
-                    );
+                    };
+                    match again(&store, &run, &spec) {
+                        Some(seat) => crate::limits::record_stop(app, hit, seat, spec.resume_on_reset),
+                        None => crate::limits::record(app, hit),
+                    }
                 }
                 last = Some(outcome);
                 break;
@@ -930,6 +937,29 @@ fn carry_out(app: &AppHandle, id: &str, spec: &RunSpec) {
         );
         crate::delegations::run_finished(app, &run);
     }
+}
+
+/// How a run stopped by a usage limit starts again when it resets. Not a side question, nor a delegation's run: its
+/// lead was told it failed, and decides.
+fn again(store: &Store, run: &Run, spec: &RunSpec) -> Option<crate::limit_resume::Seat> {
+    // As recorded: its branch is known since its folder is, and what it is for may be written after it started.
+    let recorded = store.read(|d| d.runs.iter().find(|r| r.id == run.id).cloned())?;
+    if recorded.aside.is_some() || run.delegation_id.is_some() {
+        return None;
+    }
+    let mut spec = spec.clone();
+    spec.prompt = if run.prompt.contains(crate::limits::RETRY_NOTE_MARK) {
+        run.prompt.clone()
+    } else {
+        crate::limits::retry_prompt(&run.prompt, spec.agent.name())
+    };
+    Some(crate::limit_resume::Seat::Run {
+        spec: Box::new(spec),
+        title: run.title.clone(),
+        automation: run.automation_id.clone(),
+        task: run.task_id.clone(),
+        branch: recorded.branch,
+    })
 }
 
 /// The usage limit a failed try ended on, as the agent said it: in its error, its last message or its stderr.

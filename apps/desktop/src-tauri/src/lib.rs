@@ -1,4 +1,6 @@
 //! Ava desktop backend: Tauri commands the React frontend calls.
+// The starter settings are one long `json!` (user_settings.rs).
+#![recursion_limit = "256"]
 
 mod agents;
 mod ai;
@@ -47,6 +49,8 @@ mod inline_edit;
 mod integrations;
 mod isolation;
 mod launch;
+mod limit_reset;
+mod limit_resume;
 mod limits;
 mod lint;
 mod logging;
@@ -341,6 +345,7 @@ pub fn run() {
             runs::recover(&app.state::<store::Store>());
             delegations::recover(&app.state::<store::Store>());
             automations::start(app.handle().clone());
+            limit_resume::start(app.handle().clone());
             // The checks of the pull requests agents work on.
             ci::start(app.handle().clone());
             // Finding Claude Code reads the login shell's PATH: off the main thread.
@@ -684,6 +689,10 @@ pub fn run() {
             memory_import::import_claude_memories,
             limits::limit_fallbacks,
             limits::limit_handover,
+            limit_resume::limit_stops,
+            limit_resume::limit_resume,
+            limit_resume::limit_resume_cancel,
+            limit_resume::limit_take_reopens,
             memory::read_note,
             memory::write_note,
             memory::vault_notes,

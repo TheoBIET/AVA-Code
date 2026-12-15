@@ -599,6 +599,7 @@ pub(crate) fn consolidation(agent: AgentKind, created_at: u64) -> Automation {
             max_turns: None,
             max_budget_usd: None,
             fallback: false,
+            resume_on_reset: false,
         },
         created_at,
         last_fired: None,
@@ -716,6 +717,7 @@ impl AutomationInput {
                 max_turns: None,
                 max_budget_usd: None,
                 fallback: false,
+                resume_on_reset: false,
             },
             precheck: template.precheck.clone(),
         }

@@ -4,6 +4,37 @@
 
 ### Latest (December 2026)
 
+- Resume when a usage limit resets (2026-12-15). `limit_reset.rs` reads the reset from the agent's message (pure, jiff
+  for the named time zone): Claude's "resets 3pm (Europe/Paris)", "resets Dec 18, 9am", "resets Thu 9am", Codex's "try
+  again at 3:45 PM", "try again at Dec 18th, 2026 3:45 PM", "try again in 2 hours 3 minutes", headless Claude's
+  `…|<epoch>`; a clock time already past (by more than 10 min) is tomorrow's; a zone cut by the terminal's width falls
+  back on the Mac's. With no time in the message, the account's quota windows (`agents::account_quota`, quota.rs or
+  Codex's logs) say it: the window named (weekly, 5-hour/session), else the last full one, else one ≥ 90 %.
+  `limit_resume.rs` keeps every stop it can resume in `ava.json` (`limit_stops`): its seat (a terminal by its
+  `AVA_TERMINAL_ID` tag and conversation, a chat by its id and conversation, a headless run by its spec), and
+  Offered → Waiting → Sent. The user picks "Resume when it resets" on the terminal's or chat's banner, the session's
+  menu (sidebar), the inbox item's Continue menu or the card's Continue menu; then "Resumes at 15:00" with Cancel shows in
+  the same places (`lib/limitResume.ts`, `withStops` in `lib/limitState.ts`). `limits.resumeAutomatically` (off by
+  default, Settings › Sessions › Usage limits) waits for every stop. One thread reads the wall clock every 10 s while
+  something waits (no long timer: sleep and restarts are fine); 2 min after the reset it claims the stop in the store
+  (never twice), checks the quota still is not full (else waits for that reset), and sends one line: pasted into the
+  same PTY (Escape first for Claude, to close its limit menu; `Terminals::prompt`) or `chat_send` in the same chat. A
+  terminal or chat gone (AVA restarted) → `limit-reopen` → the page takes `limit_take_reopens` and opens the
+  conversation again through the resume path of `lib/resume.ts` (`--resume <id>` / `codex resume <id>`, the same chat
+  id), as the member and on the account it ran on; no conversation known → a handover prompt in a new one. Never sent
+  when the user typed in it since the choice (the PTY's last input, the chat's last message), its hooks reported work
+  (anything but idle/waiting), its folder had a prompt or start while its seat was gone, or the reset was missed by a
+  day. The same limit said again after the prompt (scanner reset so it is seen) keeps the choice, up to 3 tries; a
+  later reset (weekly behind 5-hour) is a new wait; the same words redrawn after the reset (scrollback) are ignored. A
+  handover (Continue on…) cancels it. Goals do not re-prompt a turn that just ended on a limit. Headless runs and
+  automations: `RunSpec.resumeOnReset` ("Resume when the limit resets" in the automation dialog), used when no fallback
+  took over: the run starts again in the same folder with the retry note; any later run there (or of the automation)
+  replaces it. Chats now detect limits too (a turn's error, or a one-line limit message before the turn ends); a Codex
+  chat's message records a `prompt` event (it has no hooks). The terminal scanner joins a message wrapped over the next
+  two lines when the time is on them. Tested: parsing (time zones, DST, past times, dates, durations), the decisions
+  with a fake clock (sent once, not when typed/worked/replaced, waits again, redraws, restart, every agent of a
+  folder), persistence. Not tried in the real app against a real limit (no quota burnt): the paste into Claude Code's
+  limit menu (Escape then paste) and Codex's prompt are the parts most worth a look.
 - Windows follow-ups (0.7.0-exp.14): distro setting `wsl.distro`, NAT networking (`board/wsl_host.rs`), `windows-wsl` CI workflow with tests against a real distro. `cargo test` on Windows needs the Common Controls manifest (workflow passes it; proper fix in `build.rs`).
 - Windows (2026-12-15, 0.7.0-exp.13, never run on a real Windows machine yet): an NSIS installer from the release
   workflow (`build-windows`, added to latest.json as `windows-x86_64`; a failed Windows build does not hold the release

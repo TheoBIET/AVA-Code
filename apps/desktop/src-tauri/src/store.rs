@@ -72,6 +72,9 @@ pub struct Data {
     /// an ask a newer AVA wrote in a shape this one cannot read is left out, never a reason not to load.
     #[serde(default, deserialize_with = "crate::asks::model::lenient")]
     pub asks: Vec<crate::asks::model::Ask>,
+    /// The agents stopped by a usage limit, and the ones that resume when it resets (`limit_resume.rs`): this Mac's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limit_stops: Vec<crate::limit_resume::LimitStop>,
     /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
     /// never drops them.
     #[serde(flatten)]
