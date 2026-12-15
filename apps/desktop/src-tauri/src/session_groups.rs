@@ -22,6 +22,9 @@ use crate::store::{Project, Store};
 
 type Result<T> = std::result::Result<T, String>;
 
+/// The project's MCP servers, as Claude Code reads them from its folder.
+const MCP_FILE: &str = ".mcp.json";
+
 /// A multi-repo session: what AVA remembers of it beyond its members' worktrees.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -230,6 +233,15 @@ fn default_base(root: &Path) -> String {
     }
 }
 
+/// Whether `rev` names a commit in the repository at `root`.
+fn resolves(root: &Path, rev: &str) -> bool {
+    git(
+        root,
+        &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")],
+    )
+    .is_ok()
+}
+
 /// A worktree of `root` at `target` on `branch`: the branch checked out when the repository has it already (a group
 /// that grows after a push), else made off `base`.
 fn add_worktree(root: &Path, target: &Path, branch: &str, base: Option<&str>) -> Result<String> {
@@ -314,6 +326,12 @@ pub(crate) fn make(
         .map(|(path, b)| (b, path))
         .ok_or("No free branch name for this session.")?;
     std::fs::create_dir_all(&path).map_err(|e| format!("Could not create {}: {e}", path.display()))?;
+    // The agent starts at the group's folder, where Claude Code reads `.mcp.json`: the project folder's servers, as an
+    // agent there has them.
+    if let Some(file) = project_path.map(|p| p.join(MCP_FILE)).filter(|f| f.is_file()) {
+        use crate::logging::LogErr;
+        std::fs::copy(&file, path.join(MCP_FILE)).log_err(format!("could not copy {MCP_FILE} to the session"));
+    }
     let mut members: Vec<Session> = Vec::new();
     for (pick, folder) in picks.iter().zip(&folders) {
         let target = path.join(folder);
@@ -616,7 +634,9 @@ pub(crate) fn start(
         .filter_map(|id| roots.iter().find(|r| r.service_id.as_deref() == Some(id)))
         .map(|root| Pick {
             root,
-            base: base.clone(),
+            // A lead at the project's folder gives its own branch, which the other repositories may not have: they
+            // start from their default one.
+            base: base.clone().filter(|b| resolves(&root.path, b)),
         })
         .collect();
     let id = Uuid::new_v4().to_string();
@@ -694,11 +714,11 @@ pub(crate) async fn remove(
 ) -> Result<()> {
     let (roots, _) = sessions::roots_of(store, project_id)?;
     let (group, members) = group_of(store, project_id, path)?;
-    let app = app.clone();
+    let handle = app.clone();
     let removal = crate::github::blocking(move || {
-        crate::design::forget_folder(&app, Path::new(&group.path));
+        crate::design::forget_folder(&handle, Path::new(&group.path));
         for member in &members {
-            crate::design::forget_folder(&app, Path::new(&member.path));
+            crate::design::forget_folder(&handle, Path::new(&member.path));
         }
         Ok(remove_members(&roots, Path::new(&group.path), &members, delete_branch))
     })
@@ -716,6 +736,7 @@ pub(crate) async fn remove(
         }
         Ok(())
     })?;
+    changed(app, store, project_id);
     if failed.is_empty() {
         Ok(())
     } else {
@@ -733,6 +754,7 @@ pub(crate) async fn remove(
 /// Adds a repository of the project to a running multi-repo session: a worktree on its branch, in its folder.
 #[tauri::command]
 pub async fn add_session_repo(
+    app: tauri::AppHandle,
     store: State<'_, Store>,
     project_id: String,
     path: String,
@@ -762,6 +784,7 @@ pub async fn add_session_repo(
     })?;
     // Every member's `.env.ava` names the others' ports: the new one's too.
     reisolate(&store, &project_id, &group_id);
+    changed(&app, &store, &project_id);
     Ok(())
 }
 
@@ -791,10 +814,25 @@ pub async fn remove_session_repo(
         return Err("A session keeps one repository at least: remove the session instead.".into());
     }
     let target = gone.path.clone();
+    let folder = group.path.clone();
+    let handle = app.clone();
     crate::github::blocking(move || {
-        crate::design::forget_folder(&app, Path::new(&target));
-        let root = sessions::owner_of(&roots, &target).map(|(root, _)| root)?;
-        remove_worktree(&root, &target, delete_branch)
+        crate::design::forget_folder(&handle, Path::new(&target));
+        match sessions::owner_of(&roots, &target).map(|(root, _)| root) {
+            Ok(root) => remove_worktree(&root, &target, delete_branch)?,
+            // Not a worktree anymore: only its folder may be left.
+            Err(_) if !Path::new(&target).exists() => {}
+            Err(e) => return Err(e),
+        }
+        // `libs/core` gone leaves `libs` empty: it goes too.
+        let mut dir = Path::new(&target).parent();
+        while let Some(d) = dir.filter(|d| *d != Path::new(&folder) && d.starts_with(&folder)) {
+            if std::fs::remove_dir(d).is_err() {
+                break;
+            }
+            dir = d.parent();
+        }
+        Ok(())
     })
     .await?;
     store.write(|d| {
@@ -809,7 +847,16 @@ pub async fn remove_session_repo(
         Ok(())
     })?;
     reisolate(&store, &project_id, &group.id);
+    changed(&app, &store, &project_id);
     Ok(())
+}
+
+/// Tells the UI the project changed: Source control's repository switcher lists the group's members from it.
+fn changed(app: &tauri::AppHandle, store: &Store, project_id: &str) {
+    use tauri::Emitter;
+    if let Some(project) = store.read(|d| d.projects.iter().find(|p| p.id == project_id).cloned()) {
+        let _ = app.emit("project-changed", &project);
+    }
 }
 
 /// Writes every member's `.env.ava` again, after the group grew or shrank.
@@ -919,6 +966,7 @@ pub(crate) mod tests {
     fn makes_a_group_of_worktrees_in_one_folder() {
         let sample = Sample::new();
         let work = sample.work();
+        std::fs::write(work.join(MCP_FILE), r#"{"mcpServers":{}}"#).unwrap();
         let made = make(
             &sample.parent(),
             Some(work.as_path()),
@@ -940,8 +988,9 @@ pub(crate) mod tests {
             assert_eq!(m.base, "main");
             assert_eq!(m.group_id.as_deref(), Some("g"));
         }
-        // The folder is no repository.
+        // The folder is no repository, and its agent gets the project's MCP servers.
         assert!(!made.path.join(".git").exists());
+        assert!(made.path.join(MCP_FILE).is_file());
         // The name is taken in one repository: both move on to -2.
         run(&sample.roots[2].path, &["branch", "other-work"]);
         let again = make(
@@ -953,6 +1002,9 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(again.branch, "other-work-2");
+        // A lead's branch is a child's base only where it is.
+        assert!(resolves(&sample.roots[0].path, "shared-auth"));
+        assert!(!resolves(&sample.roots[2].path, "shared-auth"));
     }
 
     #[test]

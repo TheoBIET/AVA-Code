@@ -484,13 +484,15 @@ fn services_for(
             return Vec::new();
         };
         let lead = base.and_then(|b| p.session_groups.iter().find(|g| g.branch == b));
+        // A lead in a session of one repository: its child works in that repository, as before.
+        let in_session = base.is_some_and(|b| p.sessions.iter().any(|s| s.group_id.is_none() && s.branch == b));
         match lead {
             Some(group) => crate::session_groups::members_of(p, &group.id)
                 .iter()
                 .filter_map(|m| m.service_id.clone())
                 .collect(),
-            // A lead in a session of one repository: its child works in that repository, as before.
-            None if base.is_some() => Vec::new(),
+            None if in_session => Vec::new(),
+            // No lead session (a lead at the project's folder, a run, an automation): the task's services.
             None => task_id
                 .and_then(|id| p.tasks.iter().find(|t| t.id == id))
                 .map(|t| t.service_ids.clone())

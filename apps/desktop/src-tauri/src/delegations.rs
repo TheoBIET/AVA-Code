@@ -812,11 +812,24 @@ pub(crate) fn child_prompt(d: &Delegation, task_key: Option<&str>) -> String {
 /// The child's prompt for a fix round: the reviewer's findings.
 pub(crate) fn fix_prompt(d: &Delegation) -> String {
     let review = d.reviews.last();
+    let short = |c: &str| c.get(..12).unwrap_or(c).to_owned();
+    // A multi-repo session: each repository's changes, in its own folder.
+    let diff = if d.base_commits.is_empty() {
+        format!(
+            "git diff {}",
+            d.base_commit.as_deref().map_or_else(|| "HEAD".to_owned(), short)
+        )
+    } else {
+        d.base_commits
+            .iter()
+            .map(|m| format!("git diff {} in `{}`", short(&m.commit), m.folder))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     format!(
-        "You worked on this in this worktree already; your changes are here (git diff {}).\n\n## The task\n\n{}\n\n## \
+        "You worked on this in this worktree already; your changes are here ({diff}).\n\n## The task\n\n{}\n\n## \
          Your brief\n\n{}\n\n## What the reviewer ({}) asks\n\n{}\n\nFix what it found, within OWNS, run DONE MEANS, \
          commit, and end with a short summary of what you changed.",
-        d.base_commit.as_deref().map_or("HEAD", |c| c.get(..12).unwrap_or(c)),
         d.prompt.trim(),
         brief_lines(d),
         review.map_or("another agent", |r| r.agent.name()),
@@ -2462,6 +2475,7 @@ mod tests {
         let diff = diffs(&d);
         assert!(diff.contains("# libs/core") && diff.contains("# api") && diff.contains("auth.ts"));
         assert!(child_prompt(&d, None).contains("multi-repo session"));
+        assert!(fix_prompt(&d).contains("in `libs/core`"), "{}", fix_prompt(&d));
     }
 
     #[test]
