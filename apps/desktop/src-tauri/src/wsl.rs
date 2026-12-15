@@ -203,9 +203,10 @@ pub fn wsl_args(
     env: &[(OsString, Option<OsString>)],
 ) -> Vec<OsString> {
     let mut out: Vec<OsString> = Vec::new();
-    // The distro of the directory when it is a share's path, the default one otherwise.
+    // AVA's distro (the chosen one), whose login PATH and home the rest assumes; the directory's when WSL did not
+    // answer. A project on another distro's share then runs in AVA's distro, at the same Linux path.
     let dir_distro = dir.and_then(|d| d.to_str()).and_then(parse_unc).map(|(d, _)| d);
-    if let Some(distro) = dir_distro.as_deref().or(distro) {
+    if let Some(distro) = distro.or(dir_distro.as_deref()) {
         out.push("-d".into());
         out.push(distro.into());
     }
@@ -239,6 +240,28 @@ pub fn wsl_args(
     }
     out.push(translate(program));
     out.extend(args.iter().map(|a| translate(a)));
+    out
+}
+
+/// A Windows program's arguments with AVA's distro given to each `wsl.exe` among them that names none, so a WSL shell
+/// opened through Windows Terminal or `cmd /c start` runs in the chosen distro rather than WSL's default one.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn with_distro(args: &[OsString], distro: &str) -> Vec<OsString> {
+    let is_wsl = |arg: &OsString| {
+        let lower = arg.to_string_lossy().to_ascii_lowercase();
+        lower == "wsl.exe" || lower.ends_with("\\wsl.exe")
+    };
+    let mut out = Vec::with_capacity(args.len() + 2);
+    for (i, arg) in args.iter().enumerate() {
+        out.push(arg.clone());
+        let named = args
+            .get(i + 1)
+            .is_some_and(|next| next == "-d" || next == "--distribution");
+        if is_wsl(arg) && !named {
+            out.push("-d".into());
+            out.push(distro.into());
+        }
+    }
     out
 }
 
@@ -314,13 +337,17 @@ fn distro_names(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The default distro in `wsl.exe -l -v`'s table, the row marked `*`.
+/// The default distro in `wsl.exe -l -v`'s table, the row marked `*`: what precedes its last two columns (state and
+/// version), as a name may hold a space.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn default_in_table(text: &str) -> Option<String> {
-    text.lines()
-        .find_map(|line| line.trim_start().strip_prefix('*'))
-        .and_then(|row| row.split_whitespace().next())
-        .map(str::to_owned)
+    fn without_last(row: &str) -> Option<&str> {
+        let row = row.trim_end();
+        row.rfind(char::is_whitespace).map(|i| row[..i].trim_end())
+    }
+    let row = text.lines().find_map(|line| line.trim_start().strip_prefix('*'))?;
+    let name = without_last(without_last(row)?)?.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// What the page shows about WSL: whether AVA found a distro, and which.
@@ -631,7 +658,17 @@ mod windows {
         fn build(&mut self) -> std::process::Command {
             let mut command = if super::is_native(&self.program) {
                 let mut command = std::process::Command::new(&self.program);
-                command.args(&self.args);
+                // `wsl.exe` itself, or Windows Terminal starting it: in AVA's distro.
+                match distro() {
+                    Some(distro) => {
+                        let mut argv = vec![self.program.clone()];
+                        argv.extend(self.args.iter().cloned());
+                        command.args(&super::with_distro(&argv, &distro.name)[1..]);
+                    }
+                    None => {
+                        command.args(&self.args);
+                    }
+                }
                 if let Some(dir) = &self.dir {
                     command.current_dir(dir);
                 }
@@ -739,7 +776,7 @@ mod tests {
             args,
             [
                 "-d",
-                "Arch",
+                "Ubuntu",
                 "--cd",
                 "/home/me",
                 "--exec",
@@ -754,6 +791,51 @@ mod tests {
                 "/home/me/p",
                 "status",
             ]
+        );
+    }
+
+    #[test]
+    fn the_chosen_distro_wins_over_a_project_on_another_one() {
+        let args = |distro| {
+            wsl_args(
+                distro,
+                OsStr::new("git"),
+                &[],
+                Some(Path::new(r"\\wsl.localhost\Ubuntu\home\me\p")),
+                &[],
+            )
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            args(Some("Debian")),
+            ["-d", "Debian", "--cd", "/home/me/p", "--exec", "git"]
+        );
+        // WSL did not answer: the share's distro.
+        assert_eq!(args(None), ["-d", "Ubuntu", "--cd", "/home/me/p", "--exec", "git"]);
+    }
+
+    #[test]
+    fn a_wsl_shell_opened_through_windows_gets_the_distro() {
+        let strings = |args: Vec<OsString>| {
+            args.iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        let terminal: Vec<OsString> = ["wt.exe", "wsl.exe", "--cd", "/home/me"].map(Into::into).into();
+        assert_eq!(
+            strings(with_distro(&terminal, "Debian")),
+            ["wt.exe", "wsl.exe", "-d", "Debian", "--cd", "/home/me"]
+        );
+        let named: Vec<OsString> = ["wsl.exe", "-d", "Arch"].map(Into::into).into();
+        assert_eq!(strings(with_distro(&named, "Debian")), ["wsl.exe", "-d", "Arch"]);
+        let start: Vec<OsString> = ["/c", "start", "", r"C:\Windows\System32\WSL.EXE"]
+            .map(Into::into)
+            .into();
+        assert_eq!(
+            strings(with_distro(&start, "Debian")),
+            ["/c", "start", "", r"C:\Windows\System32\WSL.EXE", "-d", "Debian"]
         );
     }
 
@@ -796,6 +878,12 @@ mod tests {
             Some("Ubuntu-24.04")
         );
         assert_eq!(default_in_table("  NAME  STATE  VERSION\r\n"), None);
+        // A name with a space keeps it.
+        assert_eq!(
+            default_in_table("  NAME         STATE      VERSION\r\n* My Ubuntu    Stopped    2\r\n").as_deref(),
+            Some("My Ubuntu")
+        );
+        assert_eq!(default_in_table("* Ubuntu\r\n"), None);
     }
 
     #[test]
