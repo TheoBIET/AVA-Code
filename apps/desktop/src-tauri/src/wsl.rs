@@ -573,6 +573,10 @@ mod windows {
     }
 }
 
+/// Against a real distro: Windows only.
+#[cfg(all(test, windows))]
+mod windows_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
