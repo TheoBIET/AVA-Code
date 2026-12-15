@@ -1,14 +1,17 @@
 import type { CheckState, CiCheck, PullCi, Task, TaskStatus } from './api';
+import { parsePullUrl, pullLabel } from './pulls';
 
 /*
  * The CI loop's pure logic, apart from its store (`ci.ts`) so the tests run it without Tauri: which pull request a task
  * or a session has, the checks in order and in words, and when a task is ready to merge.
  */
 
-/** `https://github.com/owner/repo/pull/12` whatever the link's tail (`/files`, `#…`), or null for another link. */
+/**
+ * `https://github.com/owner/repo/pull/12`, or a GitLab merge request's `https://host/group/project/-/merge_requests/12`,
+ * whatever the link's tail (`/files`, `#…`), as `ci.rs` keeps it; null for another link.
+ */
 export function canonicalPull(url: string | null | undefined): string | null {
-  const match = url ? /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/.exec(url.trim()) : null;
-  return match ? `https://github.com/${match[1]}/${match[2]}/pull/${match[3]}` : null;
+  return url ? (parsePullUrl(url)?.url ?? null) : null;
 }
 
 /** The task's pull request as the CI loop last read it. */
@@ -87,7 +90,8 @@ export function checksSummary(checks: readonly CiCheck[]): string {
 
 /** The pull request's state in a line: its tooltip on a card or a session. */
 export function pullTitle(pull: PullCi): string {
-  if (pull.pullState === 'merged') return `#${pull.number} merged`;
-  if (pull.pullState === 'closed') return `#${pull.number} closed`;
-  return `#${pull.number}: ${CHECK_WORDS[pull.state].toLowerCase()} (${checksSummary(pull.checks)})`;
+  const label = pullLabel(pull);
+  if (pull.pullState === 'merged') return `${label} merged`;
+  if (pull.pullState === 'closed') return `${label} closed`;
+  return `${label}: ${CHECK_WORDS[pull.state].toLowerCase()} (${checksSummary(pull.checks)})`;
 }

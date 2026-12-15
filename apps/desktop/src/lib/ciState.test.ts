@@ -48,6 +48,9 @@ describe('the CI loop in the UI', () => {
     expect(pullOfBranch(pulls, 'other', 'partial-refunds')).toBeNull();
     expect(pullOfBranch(pulls, 'store', null)).toBeNull();
     expect(canonicalPull('https://github.com/a/b/pull/3#discussion_r1')).toBe('https://github.com/a/b/pull/3');
+    expect(canonicalPull('https://gitlab.com/halden/x/-/merge_requests/2/pipelines')).toBe(
+      'https://gitlab.com/halden/x/-/merge_requests/2',
+    );
   });
 
   it('says ready to merge only for green checks waiting on a review or a merge', () => {

@@ -1061,8 +1061,9 @@ export type PullCi = {
   fixes: { sha: string; at: number; auto: boolean }[];
 };
 
-/** A pull request in AVA (`pulls.rs`): its header, its reviews, and what merging it does. */
+/** A pull request in AVA (`pulls.rs`), or a GitLab merge request (`gitlab_mr.rs`): its header, its reviews, and what merging it does. */
 export type PullView = {
+  provider: 'github' | 'gitlab';
   url: string;
   owner: string;
   repo: string;
@@ -1083,11 +1084,16 @@ export type PullView = {
   mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN' | string;
   mergeState: string;
   inMergeQueue: boolean;
-  /** Its base merges through a merge queue: merging adds it to the queue. */
+  /**
+   * Its base merges through a merge queue: merging adds it to the queue. On GitLab: a merge train, or a pipeline still
+   * running (merging then sets it to merge once the pipeline passes).
+   */
   mergeQueue: boolean;
+  /** GitLab: the queue is the project's merge train. */
+  mergeTrain: boolean;
   mergeMethods: ('squash' | 'merge' | 'rebase')[];
   viewer: string;
-  /** The signed-in account opened it: GitHub refuses its author's review. */
+  /** The signed-in account opened it: GitHub refuses its author's review (GitLab leaves it to the project). */
   mine: boolean;
   reviews: { author: string; state: string; submittedAt: string | null }[];
   requested: string[];
@@ -2639,7 +2645,7 @@ export type Backend = CloudflareBackend & {
   ciRefresh: (url: string | null) => Promise<void>;
   /** Fix it: the prompt with the failing step's log, and the session on the branch. */
   ciFixPlan: (url: string) => Promise<CiFixPlan>;
-  /** A GitHub pull request, read now. */
+  /** A GitHub pull request or a GitLab merge request, read now. */
   pullView: (url: string) => Promise<PullView>;
   /** Approves it or requests changes (a comment needed then); the pull request read again. */
   pullReview: (url: string, verdict: 'approve' | 'requestChanges', body: string) => Promise<PullView>;

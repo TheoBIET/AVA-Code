@@ -91,6 +91,7 @@ import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { applyTextEdits } from './lspProtocol';
 import { queueRun } from './memberRuns';
 import { newBlock } from './profile';
+import { pullLabel } from './pulls';
 import { SAMPLE_DRAWN_AVATAR } from './sampleAvatar';
 import { SAMPLE_ZONES, sampleCloudflare, sampleZoneFor } from './sampleCloudflare';
 import {
@@ -322,7 +323,7 @@ const pulls: PullCi[] = samplePulls();
 const pullViews = new Map<string, PullView>();
 function pullView(url: string): PullView {
   const known = samplePullView(url);
-  if (!known) throw new Error('This is not a GitHub pull request link.');
+  if (!known) throw new Error('This is not a GitHub pull request or GitLab merge request link.');
   const pull = pullViews.get(known.url) ?? known;
   pullViews.set(known.url, pull);
   return pull;
@@ -335,7 +336,7 @@ function sampleFixPrompt(pull: PullCi): string {
   const key = task?.number && project?.key ? `${project.key}-${task.number}` : null;
   const failing = pull.checks.filter((c) => c.state === 'failing');
   return [
-    `CI failed on ${pull.url} (#${pull.number} “${pull.title}”, branch \`${pull.branch}\`, commit ${pull.headSha.slice(0, 7)}).`,
+    `CI failed on ${pull.url} (${pullLabel(pull)} “${pull.title}”, branch \`${pull.branch}\`, commit ${pull.headSha.slice(0, 7)}).`,
     '',
     'Failing checks:',
     ...failing.map((c) => `- ${c.workflow ? `${c.workflow} / ` : ''}${c.name}: ${c.url ?? ''}`),
@@ -2684,7 +2685,9 @@ const sampleBackend: Backend = {
   pullView: async (url) => structuredClone(pullView(url)),
   pullReview: async (url, verdict, body) => {
     const pull = pullView(url);
-    if (pull.mine) throw new Error('This is your pull request: GitHub does not let its author review it.');
+    if (pull.mine && pull.provider === 'github') {
+      throw new Error('This is your pull request: GitHub does not let its author review it.');
+    }
     if (verdict === 'requestChanges' && !body.trim()) throw new Error('Say what to change: GitHub needs a comment.');
     await new Promise((r) => setTimeout(r, 400));
     pull.reviews = [
@@ -2698,6 +2701,15 @@ const sampleBackend: Backend = {
     pull.reviewDecision = verdict === 'approve' ? 'APPROVED' : 'CHANGES_REQUESTED';
     pull.requested = pull.requested.filter((r) => r !== pull.viewer);
     if (verdict === 'approve') pull.mergeState = 'CLEAN';
+    // The email worker's project asks for two approvals: the user's is the second.
+    if (
+      pull.provider === 'gitlab' &&
+      verdict === 'approve' &&
+      pull.reviews.filter((r) => r.state === 'APPROVED').length < 2
+    ) {
+      pull.reviewDecision = 'REVIEW_REQUIRED';
+      pull.mergeState = 'BLOCKED';
+    }
     return structuredClone(pull);
   },
   pullMerge: async (url) => {
@@ -2722,7 +2734,7 @@ const sampleBackend: Backend = {
     if (!pull) throw new Error('This pull request is not watched.');
     pull.fixes.push({ sha: pull.headSha, at: Date.now(), auto: false });
     const run = demoRun(
-      { projectId: pull.projectId, taskId: pull.taskId, automationId: null, title: `Fix CI on #${pull.number}` },
+      { projectId: pull.projectId, taskId: pull.taskId, automationId: null, title: `Fix CI on ${pullLabel(pull)}` },
       { ...defaultSpec(false), agent: 'codex', place: 'session', access: 'full', prompt },
     );
     return { ...run, cwd: `${SESSIONS}/halden-store/${pull.branch}`, branch: pull.branch };

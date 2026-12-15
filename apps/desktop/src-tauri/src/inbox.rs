@@ -483,13 +483,22 @@ fn limits(ctx: &Context) -> Vec<Item> {
         .collect()
 }
 
-/// `#12` from a pull request's URL.
-fn pull_number(url: &str) -> Option<&str> {
-    let (_, rest) = url
-        .split_once("/pull/")
-        .or_else(|| url.split_once("/merge_requests/"))?;
+/// `pull request #12` from a pull request's URL, `merge request !12` from a GitLab merge request's.
+fn pull_number(url: &str) -> Option<String> {
+    let (noun, rest) = match url.split_once("/pull/") {
+        Some((_, rest)) => ("pull request #", rest),
+        None => ("merge request !", url.split_once("/merge_requests/")?.1),
+    };
     let number = rest.split(['/', '?', '#']).next()?;
-    (!number.is_empty() && number.chars().all(|c| c.is_ascii_digit())).then_some(number)
+    (!number.is_empty() && number.chars().all(|c| c.is_ascii_digit())).then(|| format!("{noun}{number}"))
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 /// The agent an activity's actor names (`agent/claude`), as an item shows it.
@@ -518,7 +527,7 @@ fn reviews(ctx: &Context) -> Vec<Item> {
                 let at = entry.map_or(task.created_at, |a| a.at);
                 let runtime = entry.and_then(|a| actor_runtime(&a.actor));
                 let summary = match pr.and_then(pull_number) {
-                    Some(n) => format!("Pull request #{n} is ready for review"),
+                    Some(n) => format!("{} is ready for review", capitalized(&n)),
                     None if pr.is_some() => "Its pull request is ready for review".to_owned(),
                     None => "Ready for review".to_owned(),
                 };
@@ -547,7 +556,7 @@ fn reviews(ctx: &Context) -> Vec<Item> {
                 continue;
             }
             let summary = match pr.and_then(pull_number) {
-                Some(n) => format!("Opened pull request #{n}"),
+                Some(n) => format!("Opened {n}"),
                 None => "Opened a pull request".to_owned(),
             };
             let mut found = item(
@@ -690,7 +699,7 @@ fn ci_failures(ctx: &Context) -> Vec<Item> {
                 project,
                 task,
                 at,
-                format!("CI failed on #{}{names}", pull.number),
+                format!("CI failed on {}{names}", crate::ci::reference(&pull.url, pull.number)),
             );
             out.who = who(
                 ctx.data,

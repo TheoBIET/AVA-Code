@@ -17,7 +17,7 @@ import { COMMANDS, commandShortcut, runCommand, shortcutLabel, VIEW_SLOTS } from
 import { baseName } from '@/lib/format';
 import type { IconComponent } from '@/lib/icons';
 import { openAbsolute } from '@/lib/lsp';
-import { findPullUrl, projectOfPull, type PullRef } from '@/lib/pulls';
+import { findPullUrl, projectOfPull, pullLabel, pullNoun, type PullRef } from '@/lib/pulls';
 import { recentFiles } from '@/lib/recent';
 import {
   type FileSymbol,
@@ -304,7 +304,7 @@ export function CommandPalette({
       const open: Item = {
         key: 'pull',
         group: 'commands',
-        label: `Open pull request #${pull.number}`,
+        label: `Open ${pullNoun(pull.url)} ${pullLabel(pull)}`,
         hint: `${pull.owner}/${pull.repo}${owner ? ` · ${owner.name}` : ''}`,
         icon: <TileIcon icon={GitPullRequestIcon} accent />,
         run: () => onOpenPull(pull, owner?.id ?? null),
