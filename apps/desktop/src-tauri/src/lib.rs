@@ -2,9 +2,6 @@
 // The starter settings are one long `json!` (user_settings.rs).
 #![recursion_limit = "256"]
 
-// `user_settings::defaults` lists more keys than `json!` expands within the default limit.
-#![recursion_limit = "256"]
-
 mod agents;
 mod ai;
 mod annotate;
