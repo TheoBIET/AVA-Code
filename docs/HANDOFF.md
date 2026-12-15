@@ -11,7 +11,7 @@
   K=V ...` with the login shell's PATH, Windows paths turned Linux, `*.exe` staying native). At launch `wsl::setup`
   reads the distro (settings.json `wsl.distro`, read from `%APPDATA%\<identifier>` before Tauri runs; WSL's default
   when empty or gone; Settings → General → WSL → Run in lists them, `wsl_distros`; a change takes effect at the next
-  launch) and sets `HOME` to its home's share path (`\\wsl.localhost\<distro>\home\<user>`) and
+  launch; a project on another distro's share still runs in that one) and sets `HOME` to its home's share path (`\\wsl.localhost\<distro>\home\<user>`) and
   `SHELL`, so `~/.claude`, sessions and program lookup work as is. Terminals run `wsl.exe` in ConPTY. Folder picker:
   `rfd`. Agents in WSL reach `127.0.0.1:9130` (boards, IDE) only with mirrored networking (Settings → General → WSL
   says). Cross-check locally: `brew install llvm`, `cargo install cargo-xwin`, then

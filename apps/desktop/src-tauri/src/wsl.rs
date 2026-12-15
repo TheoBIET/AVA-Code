@@ -203,10 +203,10 @@ pub fn wsl_args(
     env: &[(OsString, Option<OsString>)],
 ) -> Vec<OsString> {
     let mut out: Vec<OsString> = Vec::new();
-    // AVA's distro (the chosen one), whose login PATH and home the rest assumes; the directory's when WSL did not
-    // answer. A project on another distro's share then runs in AVA's distro, at the same Linux path.
+    // The distro of the directory when it is a share's path, so a project stays in the distro it lives in; AVA's one
+    // (the chosen one, else WSL's default) otherwise.
     let dir_distro = dir.and_then(|d| d.to_str()).and_then(parse_unc).map(|(d, _)| d);
-    if let Some(distro) = distro.or(dir_distro.as_deref()) {
+    if let Some(distro) = dir_distro.as_deref().or(distro) {
         out.push("-d".into());
         out.push(distro.into());
     }
@@ -337,17 +337,22 @@ fn distro_names(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The default distro in `wsl.exe -l -v`'s table, the row marked `*`: what precedes its last two columns (state and
-/// version), as a name may hold a space.
+/// The default distro in `wsl.exe -l -v`'s table, the row marked `*`: the longest of the installed `names` it starts
+/// with, as a name may hold a space and the state column is translated (and may hold one too).
 #[cfg_attr(not(windows), allow(dead_code))]
-fn default_in_table(text: &str) -> Option<String> {
-    fn without_last(row: &str) -> Option<&str> {
-        let row = row.trim_end();
-        row.rfind(char::is_whitespace).map(|i| row[..i].trim_end())
-    }
-    let row = text.lines().find_map(|line| line.trim_start().strip_prefix('*'))?;
-    let name = without_last(without_last(row)?)?.trim();
-    (!name.is_empty()).then(|| name.to_owned())
+fn default_in_table(text: &str, names: &[String]) -> Option<String> {
+    let row = text
+        .lines()
+        .find_map(|line| line.trim_start().strip_prefix('*'))?
+        .trim();
+    names
+        .iter()
+        .filter(|name| {
+            row.strip_prefix(name.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+        })
+        .max_by_key(|name| name.len())
+        .cloned()
 }
 
 /// What the page shows about WSL: whether AVA found a distro, and which.
@@ -524,12 +529,11 @@ mod windows {
                 .success()
                 .then(|| super::decode_wsl_output(&output.stdout))
         };
-        super::WslDistros {
-            names: list(&["-l", "-q"])
-                .map(|text| super::distro_names(&text))
-                .unwrap_or_default(),
-            default: list(&["-l", "-v"]).and_then(|text| super::default_in_table(&text)),
-        }
+        let names = list(&["-l", "-q"])
+            .map(|text| super::distro_names(&text))
+            .unwrap_or_default();
+        let default = list(&["-l", "-v"]).and_then(|text| super::default_in_table(&text, &names));
+        super::WslDistros { names, default }
     }
 
     pub fn setup(identifier: &str) {
@@ -776,7 +780,7 @@ mod tests {
             args,
             [
                 "-d",
-                "Ubuntu",
+                "Arch",
                 "--cd",
                 "/home/me",
                 "--exec",
@@ -795,7 +799,7 @@ mod tests {
     }
 
     #[test]
-    fn the_chosen_distro_wins_over_a_project_on_another_one() {
+    fn a_project_runs_in_the_distro_it_lives_in() {
         let args = |distro| {
             wsl_args(
                 distro,
@@ -808,12 +812,20 @@ mod tests {
             .map(|a| a.to_string_lossy().into_owned())
             .collect::<Vec<_>>()
         };
+        // AVA switched to Debian: a project on Ubuntu's share still runs in Ubuntu.
         assert_eq!(
             args(Some("Debian")),
-            ["-d", "Debian", "--cd", "/home/me/p", "--exec", "git"]
+            ["-d", "Ubuntu", "--cd", "/home/me/p", "--exec", "git"]
         );
-        // WSL did not answer: the share's distro.
         assert_eq!(args(None), ["-d", "Ubuntu", "--cd", "/home/me/p", "--exec", "git"]);
+        // A folder that is no share's: AVA's distro.
+        assert_eq!(
+            wsl_args(Some("Debian"), OsStr::new("git"), &[], Some(Path::new("/tmp")), &[])
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+            ["-d", "Debian", "--cd", "/tmp", "--exec", "git"]
+        );
     }
 
     #[test]
@@ -872,18 +884,25 @@ mod tests {
         );
         assert!(distro_names(&decode_wsl_output(&[])).is_empty());
 
+        let names = |list: &[&str]| list.iter().map(|&n| n.to_owned()).collect::<Vec<_>>();
+        let installed = names(&["docker-desktop", "Ubuntu", "Ubuntu-24.04"]);
         let table = "  NAME              STATE           VERSION\r\n  docker-desktop    Stopped         2\r\n* Ubuntu-24.04      Running         2\r\n";
         assert_eq!(
-            default_in_table(&decode_wsl_output(&utf16le(table, true))).as_deref(),
+            default_in_table(&decode_wsl_output(&utf16le(table, true)), &installed).as_deref(),
             Some("Ubuntu-24.04")
         );
-        assert_eq!(default_in_table("  NAME  STATE  VERSION\r\n"), None);
-        // A name with a space keeps it.
+        assert_eq!(default_in_table("  NAME  STATE  VERSION\r\n", &installed), None);
+        // A name with a space keeps it, and a translated state with spaces stays out of it.
         assert_eq!(
-            default_in_table("  NAME         STATE      VERSION\r\n* My Ubuntu    Stopped    2\r\n").as_deref(),
+            default_in_table(
+                "  NOM          ÉTAT              VERSION\r\n* My Ubuntu    En cours d'exécution    2\r\n",
+                &names(&["My Ubuntu"])
+            )
+            .as_deref(),
             Some("My Ubuntu")
         );
-        assert_eq!(default_in_table("* Ubuntu\r\n"), None);
+        // A row whose distro `-l -q` did not list.
+        assert_eq!(default_in_table("* Arch    Stopped    2\r\n", &installed), None);
     }
 
     #[test]

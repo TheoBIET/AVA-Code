@@ -903,7 +903,7 @@ function WslSettings() {
           detail={
             pending
               ? `Restart AVA to switch to ${wanted}.`
-              : 'The distro for projects, terminals, git and agents. Takes effect when AVA restarts.'
+              : 'The distro for terminals and agents; a project runs in the distro it lives in. Takes effect when AVA restarts.'
           }
         >
           <FieldSelect
