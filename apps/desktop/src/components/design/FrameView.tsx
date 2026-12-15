@@ -9,12 +9,14 @@ import { type AgentSetup, base64ToBytes, captureFrame, greetOnReady } from '@/li
 import type { FrameStatus } from '@/lib/design/frameStatus';
 import { FRAME_SANDBOX } from '@/lib/design/frameUrl';
 import { type Camera, rectToScreen } from '@/lib/design/geometry';
+import { type Areas, reserved, screenAreas } from '@/lib/design/installed';
 import { putMedia, useMediaUrl } from '@/lib/design/media';
 import { TaskQueue } from '@/lib/design/mounts';
 import { type FrameMessage, frameName } from '@/lib/design/protocol';
 import type { Frame, ServerStatus } from '@/lib/design/types';
 
 import { Button } from '../ui';
+import { AppScreen } from './AppScreen';
 import { measureText, titleFit } from './chrome';
 import { RenameField } from './RenameField';
 import { shoot } from './shots';
@@ -185,6 +187,9 @@ export const FrameView = memo(function FrameView(props: Props) {
     if (statusRef.current.kind === 'live') bridge.send({ type: 'track', anchors });
   }, [anchors, bridge]);
 
+  // An installed app's page says whether it goes under the status bar and the home indicator.
+  const [fit, setFit] = useState<{ cover: boolean; translucent: boolean } | null>(null);
+
   // Escape inside the page is meant for the canvas; what it says of its elements goes up.
   const onEscape = useRef(props.onEscape);
   onEscape.current = props.onEscape;
@@ -194,6 +199,7 @@ export const FrameView = memo(function FrameView(props: Props) {
     () =>
       bridge.on((message) => {
         if (message.type === 'key') onEscape.current();
+        else if (message.type === 'fit') setFit({ cover: message.cover, translucent: message.translucent });
         else if (
           message.type === 'ready' ||
           message.type === 'hovered' ||
@@ -235,6 +241,7 @@ export const FrameView = memo(function FrameView(props: Props) {
         thumb={thumb ?? null}
         shield={!props.interact}
         locked={props.locked}
+        fit={fit}
       />
       {overlay &&
         camera &&
@@ -261,6 +268,7 @@ const FrameBody = memo(function FrameBody({
   thumb,
   shield,
   locked,
+  fit,
 }: {
   frame: Frame;
   src: string | null;
@@ -268,7 +276,11 @@ const FrameBody = memo(function FrameBody({
   thumb: string | null;
   shield: boolean;
   locked: boolean;
+  fit: { cover: boolean; translucent: boolean } | null;
 }) {
+  const installed = frame.installed === true;
+  const areas: Areas = installed ? screenAreas(frame.width, frame.height) : { top: 0, bottom: 0 };
+  const kept = installed && src ? reserved(areas, fit) : { top: 0, bottom: 0 };
   return (
     <div
       data-frame-id={frame.id}
@@ -286,18 +298,21 @@ const FrameBody = memo(function FrameBody({
     >
       {src ? (
         <iframe
+          // The name is read as a page starts: shown another way, it starts again.
+          key={installed ? 'app' : 'browser'}
           ref={iframe}
-          name={frameName(frame.id)}
+          name={frameName(frame.id, installed)}
           src={src}
           title={frame.name}
           sandbox={FRAME_SANDBOX}
           allow="clipboard-read; clipboard-write"
           className="block border-0"
-          style={{ width: frame.width, height: frame.height }}
+          style={{ width: frame.width, height: frame.height - kept.top - kept.bottom, marginTop: kept.top }}
         />
       ) : (
         <Capture frame={frame} thumb={thumb} />
       )}
+      {installed && <AppScreen areas={areas} kept={kept} width={frame.width} />}
       {/* In move mode the shield takes the pointer: a press selects the frame (unless it is locked), a click an element
           of its page, a drag moves the frame. */}
       {shield && (

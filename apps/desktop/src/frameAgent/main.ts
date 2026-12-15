@@ -4,8 +4,10 @@
 // page and never changes the page's DOM beyond its own layer, and it does nothing outside an AVA frame.
 import { getFontEmbedCSS, toSvg } from 'html-to-image';
 
+import { screenAreas } from '../lib/design/installed';
 import {
   frameIdFromName,
+  installedFromName,
   parseCanvasMessage,
   PROTOCOL,
   type CanvasMessage,
@@ -16,6 +18,7 @@ import {
 import { cannotCapture, captureScale, copiedStyles, usedStyles } from './capture';
 import { drawUntilStable, fingerprint } from './draw';
 import { cssPath, elementFacts, fiberOf } from './facts';
+import { install } from './installed';
 import { bands, labelPosition, labelText, outline, type Sides } from './overlay';
 import { countRequests, untilQuiet } from './quiet';
 import { BLANK, withProxiedReads } from './resources';
@@ -284,6 +287,11 @@ function start(): void {
       }
     }
   };
+
+  if (installedFromName(window.name)) {
+    const said = onlyChanges((fit: { cover: boolean; translucent: boolean }) => post({ type: 'fit', ...fit }));
+    install(screenAreas(innerWidth, innerHeight), said.send);
+  }
 
   const describe = (el: Element): ElementFacts | null => {
     try {

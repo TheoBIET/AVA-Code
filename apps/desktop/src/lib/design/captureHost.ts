@@ -14,6 +14,8 @@ export type OffscreenSpec = {
   url: string;
   width: number;
   height: number;
+  /** Shown as an installed app. */
+  installed: boolean;
 };
 
 /** An offscreen frame being loaded: its bridge once its page says it is ready, and taking it away. */
@@ -95,7 +97,8 @@ export async function serveCapture(
     const src = frameSrc(server, root, frame.url);
     const origin = frameOrigin(server);
     if (!src || !origin) return { error: NOT_RUNNING };
-    const offscreen = deps.mount({ frameId, src, origin, url: frame.url, width: frame.width, height: frame.height });
+    const { url, width, height, installed = false } = frame;
+    const offscreen = deps.mount({ frameId, src, origin, url, width, height, installed });
     try {
       const bridge = await within(offscreen.ready, readyMs, didntLoad(readyMs));
       return await takeAgain(bridge);

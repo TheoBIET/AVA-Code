@@ -27,8 +27,9 @@ Skip it for a one-line copy or colour fix: make it, then prove it (step 8).
    first.
 3. **Place them.** `design_section_add` once per surface, then `design_frame_add` per variant with `url` (the
    variant page's path), `section`, `variant` (A, B, C) and `name`. The default is a Desktop 1440×900 frame with its Phone 390×844 twin: keep it, so
-   every variant shows at both sizes. `design_frames` shows what is on the canvas; `design_frame_update` and
-   `design_frame_remove` change it. Never write `.ava/design/canvas.json` by hand.
+   every variant shows at both sizes. For an app people install on their phone (a PWA), `design_frame_update` with
+   `twin: "app"` adds it as it opens from the home screen. `design_frames` shows what is on the canvas;
+   `design_frame_update` and `design_frame_remove` change it. Never write `.ava/design/canvas.json` by hand.
 4. **Check.** `design_capture` every frame you add or change, and look at it. Fix overflow, crowding, contrast and
    broken layouts before you say it is ready.
 5. **Ask for a review.** `ask_user` with `kind: "review"`, `review.sections` = the sections that are ready (ids or

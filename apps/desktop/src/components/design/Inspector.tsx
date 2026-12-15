@@ -346,11 +346,28 @@ function FramePanel(props: InspectorProps & { frame: Frame }) {
             <NumberField label="Height" value={frame.height} onCommit={(h) => resize(frame.width, h)} />
           </label>
         </div>
+        <Field label="Shown as">
+          <Select
+            aria-label="Shown as"
+            value={frame.installed ? 'app' : 'browser'}
+            className="min-w-0 flex-1"
+            onChange={(e) => {
+              const installed = e.target.value === 'app';
+              edit(installed ? `Show ${frame.name} as an app` : `Show ${frame.name} in a browser`, () => [
+                { op: 'updateFrame', id: frame.id, set: { installed } },
+              ]);
+            }}
+          >
+            <option value="browser">Browser</option>
+            <option value="app">Installed app (PWA)</option>
+          </Select>
+        </Field>
       </Block>
       <Block title="Twins">
         {frame.twinOf ? (
           <p className="text-[12px] text-muted">
-            Shows the page of <span className="font-medium text-foreground">{main.name}</span> at another size.
+            Shows the page of <span className="font-medium text-foreground">{main.name}</span>{' '}
+            {frame.installed ? 'as an installed app.' : 'at another size.'}
           </p>
         ) : (
           <>
@@ -376,7 +393,7 @@ function FramePanel(props: InspectorProps & { frame: Frame }) {
             </ul>
             <div className="flex flex-wrap gap-1">
               {(['phone', 'tablet', 'desktop'] as const)
-                .filter((id) => presetOf(main) !== id && !twins.some((t) => presetOf(t) === id))
+                .filter((id) => presetOf(main) !== id && !twins.some((t) => !t.installed && presetOf(t) === id))
                 .map((id) => (
                   <Button
                     key={id}
@@ -388,6 +405,16 @@ function FramePanel(props: InspectorProps & { frame: Frame }) {
                     {PRESETS[id].name}
                   </Button>
                 ))}
+              {!main.installed && !twins.some((t) => t.installed) && (
+                <Button
+                  variant="ghost"
+                  className="h-6 px-1.5 text-[12px]"
+                  onClick={() => edit('Add an app twin', (p) => addTwinChanges(p, main.id, 'phone', newId, true))}
+                >
+                  <PlusIcon />
+                  App (PWA)
+                </Button>
+              )}
             </div>
           </>
         )}

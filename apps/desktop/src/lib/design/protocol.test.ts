@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { frameIdFromName, frameName, parseCanvasMessage, parseFrameMessage } from './protocol';
+import { frameIdFromName, frameName, installedFromName, parseCanvasMessage, parseFrameMessage } from './protocol';
 
 const base = { protocol: 'ava-frame/1', frameId: 'f1' };
 const facts = {
@@ -118,6 +118,9 @@ describe('parseCanvasMessage', () => {
 describe('frame names', () => {
   it('carry the frame id', () => {
     expect(frameIdFromName(frameName('f1'))).toBe('f1');
+    expect(frameIdFromName(frameName('f1', true))).toBe('f1');
+    expect(installedFromName(frameName('f1', true))).toBe(true);
+    expect(installedFromName(frameName('f1'))).toBe(false);
     expect(frameIdFromName('stripe-iframe')).toBeNull();
     expect(frameIdFromName('ava-frame:')).toBeNull();
   });

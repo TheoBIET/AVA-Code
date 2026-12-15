@@ -64,7 +64,8 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   the dev server in a terminal tab; a local proxy that frames it and injects the frame agent; captures through the
   UI; the `design_*` MCP tools on `127.0.0.1:9130/mcp`), the frame agent that runs inside each framed page
   (`src/frameAgent`, built to `resources/frame-agent.js`), its UI in `lib/design/*` and `components/design/*`, and the
-  agent skill `skills/ava-design` (3 variants per surface as real pages, picks, comments, before/after proofs),
+  agent skill `skills/ava-design` (3 variants per surface as real pages, picks, comments, before/after proofs); a frame marked `installed` shows its
+  page as a PWA (`frameAgent/installed.ts`: display mode and safe areas; the phone's bars drawn by `AppScreen`),
   `delegations.rs`: `delegate_task`, `list_delegations`, `cancel_delegation` on the boards' server: a child agent
   (any provider, or a member) in a session of its own with a brief (OWNS, MUST NOT TOUCH, DONE MEANS, RETURNS TO)
   that AVA checks with git and by running DONE MEANS, a review by the other model family, caps in `team.*`,

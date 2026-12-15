@@ -54,6 +54,8 @@ pub struct FramePatch {
     #[serde(default, deserialize_with = "double", skip_serializing_if = "Option::is_none")]
     pub variant: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locked: Option<bool>,
@@ -306,6 +308,7 @@ fn apply(c: &mut Canvas, change: &Change) -> Result<(), String> {
                 let now = f.section.clone();
                 c.picks.retain(|s, picked| picked != id || now.as_ref() == Some(s));
             }
+            set(&mut f.installed, &p.installed);
             set(&mut f.hidden, &p.hidden);
             set(&mut f.locked, &p.locked);
             let is_main = f.twin_of.is_none();

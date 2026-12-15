@@ -73,6 +73,8 @@ export type FrameMessage = { protocol: typeof PROTOCOL; frameId: string } & (
   | { type: 'scroll'; x: number; y: number }
   | { type: 'anchors'; rects: Record<string, FrameRect | null> }
   | { type: 'navigated'; url: string }
+  /** Of an installed app: how its page fills the screen (its metas). */
+  | { type: 'fit'; cover: boolean; translucent: boolean }
   | { type: 'error'; message: string }
   | { type: 'captured'; requestId: string; png: string; width: number; height: number }
   | { type: 'captureFailed'; requestId: string; reason: string }
@@ -256,6 +258,10 @@ function parseFrame(e: { protocol: typeof PROTOCOL; frameId: string; m: Obj }): 
       const rects = readRects(m.rects);
       return rects ? { protocol, frameId, type: 'anchors', rects } : null;
     }
+    case 'fit':
+      return isBool(m.cover) && isBool(m.translucent)
+        ? { protocol, frameId, type: 'fit', cover: m.cover, translucent: m.translucent }
+        : null;
     case 'navigated':
       return isStr(m.url) ? { protocol, frameId, type: 'navigated', url: m.url } : null;
     case 'error':
@@ -346,13 +352,20 @@ export function parseCanvasMessage(data: unknown): CanvasMessage | null {
   }
 }
 
-/** The name an iframe carries so a frame agent knows which frame it is in. */
-export function frameName(frameId: string): string {
-  return FRAME_NAME_PREFIX + frameId;
+/** Ends the name of a frame shown as an installed app. */
+const INSTALLED = '|installed';
+
+/** The name an iframe carries so a frame agent knows which frame it is in, and how it is shown. */
+export function frameName(frameId: string, installed = false): string {
+  return FRAME_NAME_PREFIX + frameId + (installed ? INSTALLED : '');
+}
+
+export function installedFromName(name: string): boolean {
+  return name.startsWith(FRAME_NAME_PREFIX) && name.endsWith(INSTALLED);
 }
 
 export function frameIdFromName(name: string): string | null {
   if (!name.startsWith(FRAME_NAME_PREFIX)) return null;
-  const id = name.slice(FRAME_NAME_PREFIX.length);
+  const id = name.slice(FRAME_NAME_PREFIX.length, installedFromName(name) ? -INSTALLED.length : undefined);
   return id === '' ? null : id;
 }

@@ -823,6 +823,7 @@ fn frame_update(canvas: &Canvas, id: &str, a: &Args) -> Result<Vec<Change>> {
         x: a.num("x"),
         y: a.num("y"),
         variant: a.variant()?,
+        installed: a.flag("installed"),
         ..Default::default()
     };
     if let Some(p) = a.given("preset").and_then(preset) {
@@ -890,12 +891,25 @@ fn frame_update(canvas: &Canvas, id: &str, a: &Args) -> Result<Vec<Change>> {
     if changes.is_empty() {
         // Asked for what it already is: nothing to do, and no empty batch in the history.
         let keys = [
-            "name", "url", "x", "y", "width", "height", "preset", "variant", "section", "twin",
+            "name",
+            "url",
+            "x",
+            "y",
+            "width",
+            "height",
+            "preset",
+            "variant",
+            "section",
+            "twin",
+            "installed",
         ];
         if keys.iter().any(|k| a.has(k)) {
             return Ok(changes);
         }
-        return Err("Nothing to change: give name, url, x, y, width, height, preset, variant, section or twin.".into());
+        return Err(
+            "Nothing to change: give name, url, x, y, width, height, preset, variant, section, twin or installed."
+                .into(),
+        );
     }
     let after = apply_batch(canvas, &changes)?;
     let section = after.find_frame(id).and_then(|(_, f)| f.section.clone());
@@ -905,16 +919,53 @@ fn frame_update(canvas: &Canvas, id: &str, a: &Args) -> Result<Vec<Change>> {
     Ok(changes)
 }
 
+/// What a new twin of `main` would cover, and all that is right of it in the same section, moved right by its width.
+fn room_for(page: &Page, main: &Frame, twin: &Frame) -> Vec<Change> {
+    let other = |f: &&Frame| f.section == main.section && f.id != main.id && f.twin_of.as_ref() != Some(&main.id);
+    let frames: Vec<&Frame> = page.frames.iter().filter(other).collect();
+    let images: Vec<_> = page.images.iter().filter(|i| i.section == main.section).collect();
+    let covers = |x: f64, y: f64, w: f64, h: f64| {
+        x < twin.x + twin.width && twin.x < x + w && y < twin.y + twin.height && twin.y < y + h
+    };
+    if !frames.iter().any(|f| covers(f.x, f.y, f.width, f.height))
+        && !images.iter().any(|i| covers(i.x, i.y, i.width, i.height))
+    {
+        return Vec::new();
+    }
+    let by = twin.width + GAP;
+    let right = twin.x - GAP;
+    let frames = frames.iter().filter(|f| f.x >= right).map(|f| Change::UpdateFrame {
+        id: f.id.clone(),
+        set: FramePatch {
+            x: Some(f.x + by),
+            ..Default::default()
+        },
+    });
+    let images = images.iter().filter(|i| i.x >= right).map(|i| Change::UpdateImage {
+        id: i.id.clone(),
+        set: ImagePatch {
+            x: Some(i.x + by),
+            ..Default::default()
+        },
+    });
+    frames.chain(images).collect()
+}
+
 /// The main frame's twin set to `twin`: `none` removes its twins, a preset switches the twin to that size (or adds one,
 /// right of the main, in its section with its variant).
 fn twin_changes(canvas: &Canvas, main_id: &str, twin: &str) -> Result<Vec<Change>> {
     let (page, main) = frame_in(canvas, main_id)?;
-    let twins = canvas.twins_of(main_id);
+    let all = canvas.twins_of(main_id);
     let remove = |f: &&Frame| Change::RemoveFrame { id: f.id.clone() };
     if twin == "none" {
-        return Ok(twins.iter().map(remove).collect());
+        return Ok(all.iter().map(remove).collect());
     }
-    let size = preset(twin).ok_or_else(|| format!("`twin` is one of phone, tablet, desktop, none; not {twin:?}."))?;
+    // The page as an installed app stands beside the browser's twin: neither takes the other's place.
+    let installed = twin == "app";
+    let size = preset(if installed { "phone" } else { twin })
+        .ok_or_else(|| format!("`twin` is one of phone, tablet, desktop, app, none; not {twin:?}."))?;
+    let right = all.iter().map(|t| t.x + t.width).fold(main.x + main.width, f64::max);
+    let twins: Vec<_> = all.into_iter().filter(|t| t.installed == installed).collect();
     let Some((first, rest)) = twins.split_first() else {
         let top = page
             .frames
@@ -925,9 +976,9 @@ fn twin_changes(canvas: &Canvas, main_id: &str, twin: &str) -> Result<Vec<Change
             .unwrap_or(0);
         let frame = Frame {
             id: Fresh::of(canvas).id(),
-            name: format!("{} · {}", main.name, size.name),
+            name: format!("{} · {}", main.name, if installed { "App" } else { size.name }),
             url: main.url.clone(),
-            x: main.x + main.width + GAP,
+            x: right + GAP,
             y: main.y,
             width: size.width,
             height: size.height,
@@ -935,13 +986,22 @@ fn twin_changes(canvas: &Canvas, main_id: &str, twin: &str) -> Result<Vec<Change
             section: main.section.clone(),
             variant: main.variant.clone(),
             twin_of: Some(main.id.clone()),
+            installed,
             ..Default::default()
         };
-        return Ok(vec![Change::AddFrame {
-            page: page.id.clone(),
-            frame,
-        }]);
+        let mut changes = room_for(page, main, &frame);
+        changes.insert(
+            0,
+            Change::AddFrame {
+                page: page.id.clone(),
+                frame,
+            },
+        );
+        return Ok(changes);
     };
+    if installed {
+        return Ok(Vec::new());
+    }
     let mut set = FramePatch::default();
     if (first.width, first.height) != (size.width, size.height) {
         set.width = Some(size.width);
@@ -1087,7 +1147,7 @@ fn frame_json(canvas: &Canvas, f: &Frame) -> Value {
         .count();
     json!({
         "id": f.id, "name": f.name, "url": f.url, "width": f.width, "height": f.height, "x": f.x, "y": f.y,
-        "variant": f.variant, "twinOf": f.twin_of, "section": f.section, "openComments": open,
+        "variant": f.variant, "twinOf": f.twin_of, "installed": f.installed, "section": f.section, "openComments": open,
     })
 }
 
@@ -1490,10 +1550,12 @@ pub fn tools() -> Vec<Value> {
         json!({
             "name": "design_frame_update",
             "description": "Changes a frame, in one batch: name, url, place (x, y), size (width, height or preset), \
-                variant (\"\" clears it), section (an id puts it there, after the frames in it; \"\" takes it out) \
-                and twin (phone, tablet or desktop adds or switches its twin, none removes it). Moving a main frame \
+                variant (\"\" clears it), section (an id puts it there, after the frames in it; \"\" takes it out), \
+                twin (phone, tablet or desktop adds or switches its twin, app adds the page as an installed app beside \
+                it, none removes them) and installed (the page \
+                as a PWA opened from the home screen). Moving a main frame \
                 moves its twins by as much, and its url, variant and section go to them; a twin only takes a name, a \
-                place and a size.",
+                place, a size and installed.",
             "inputSchema": schema(json!({
                 "id": frame_id,
                 "name": string("Its new name."),
@@ -1505,9 +1567,14 @@ pub fn tools() -> Vec<Value> {
                 "preset": presets,
                 "variant": string("Its variant label (A, B, C); \"\" makes it a plain frame again."),
                 "section": string("A section's id to move it into; \"\" takes it out of its section."),
+                "installed": {
+                    "type": "boolean",
+                    "description": "true shows the page as an installed app (display-mode: standalone, the phone's \
+                        safe areas, status bar and home indicator); false as in a browser.",
+                },
                 "twin": {
                     "type": "string",
-                    "enum": twin["enum"],
+                    "enum": ["phone", "tablet", "desktop", "app", "none"],
                     "description": "phone, tablet or desktop adds its twin at that size, or switches the one it has; \
                         none removes it.",
                 },
@@ -1962,6 +2029,26 @@ pub(crate) mod tests {
         assert_eq!((twins[0].width, twins[0].height), (390.0, 844.0));
         assert!(twins[0].x >= main_frame.x + main_frame.width);
         assert_eq!(twins[0].url, main_frame.url);
+
+        // The installed app stands beside the phone, which can still be switched.
+        run("design_frame_update", &json!({ "id": ids[0], "twin": "app" }), &c).unwrap();
+        run("design_frame_update", &json!({ "id": ids[0], "twin": "tablet" }), &c).unwrap();
+        run("design_frame_update", &json!({ "id": ids[0], "twin": "phone" }), &c).unwrap();
+        let canvas = on_disk(&main);
+        let twins = canvas.twins_of(&ids[0]);
+        assert_eq!(twins.iter().map(|t| t.installed).collect::<Vec<_>>(), [false, true]);
+        assert!(twins[1].x >= twins[0].x + twins[0].width);
+        // What stands in the next twin's place leaves it.
+        run("design_frame_remove", &json!({ "ids": [twins[1].id] }), &c).unwrap();
+        let (x, y) = (twins[0].x + twins[0].width + GAP, twins[0].y);
+        let next = ids_of(&run("design_frame_add", &json!({ "url": "/next", "x": x, "y": y }), &c).unwrap());
+        run("design_frame_update", &json!({ "id": ids[0], "twin": "app" }), &c).unwrap();
+        assert_eq!(frame_of(&main, &next[0]).x, x + 390.0 + GAP);
+        run("design_frame_remove", &json!({ "ids": [next[0]] }), &c).unwrap();
+        let app = on_disk(&main).twins_of(&ids[0])[1].id.clone();
+        run("design_frame_update", &json!({ "id": app, "installed": false }), &c).unwrap();
+        assert!(!on_disk(&main).find_frame(&app).unwrap().1.installed);
+        run("design_frame_remove", &json!({ "ids": [app] }), &c).unwrap();
 
         // Removing a main removes its twin.
         let out = run("design_frame_remove", &json!({ "ids": [ids[0]] }), &c).unwrap();
