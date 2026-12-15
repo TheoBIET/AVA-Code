@@ -60,6 +60,7 @@ mod mcp_share;
 mod memory;
 mod memory_graph;
 mod memory_import;
+mod org_chart;
 mod popout;
 mod prechecks;
 mod pricing;
@@ -365,6 +366,7 @@ pub fn run() {
             bots::add_member,
             bots::save_member,
             bots::delete_member,
+            org_chart::save_team_chart,
             bots::project_messages,
             bots::send_message,
             bots::read_messages,

@@ -1132,6 +1132,24 @@ fn lead_name(data: &Data, caller: &Caller, project: &crate::store::Project) -> S
         .map_or_else(|| "An agent".into(), |k| k.name().to_owned())
 }
 
+/// A word when the caller hands work to a member that is not one of its reports on the team's chart, while it has
+/// some: a hint, never a refusal.
+fn not_a_report(d: &Data, caller: &Caller, delegation: &Delegation) -> Option<String> {
+    let member = delegation.member_id.as_deref()?;
+    let p = d.projects.iter().find(|p| p.id == delegation.project_id)?;
+    let me = crate::org_chart::caller_node(caller);
+    let reports = p.team.chart.reports_of(&me);
+    if reports.is_empty() || reports.contains(&member) {
+        return None;
+    }
+    let names: Vec<String> = reports.iter().map(|r| crate::org_chart::node_name(d, p, r)).collect();
+    Some(format!(
+        " Note: on the team's chart, {} does not report to you; your reports are {}.",
+        crate::org_chart::node_name(d, p, member),
+        names.join(", ")
+    ))
+}
+
 /// `delegate_task`.
 fn delegate(app: &AppHandle, caller: &Caller, args: &Value) -> Result<String> {
     let store = app.state::<Store>();
@@ -1319,6 +1337,9 @@ fn delegate(app: &AppHandle, caller: &Caller, args: &Value) -> Result<String> {
         },
         delegation.base.as_deref().unwrap_or("the project's branch"),
     );
+    if let Some(note) = store.read(|d| not_a_report(d, caller, &delegation)) {
+        out.push_str(&note);
+    }
     if let Some(reason) = &delegation.reason {
         out.push_str(&format!(" Not started: {reason} It is in the user's inbox."));
     } else {
@@ -1841,7 +1862,8 @@ pub fn tools() -> Vec<Value> {
             "description": "Starts a child agent on a bounded piece of code, now, in a session of its own (a git \
                 worktree on a new branch off yours, or `base`), and returns at once with its delegation id. The child \
                 runs headless (or in a terminal in AVA, `mode: interactive`) on `agent`: `claude`, `claude:opus`, \
-                `codex`, `codex:gpt-5.5`, or a team member's name. Every delegation carries a brief: OWNS (`owns`, \
+                `codex`, `codex:gpt-5.5`, or a team member's name: your reports on the team's org chart first (whoami \
+                `reports`, list_team `yourReport`). Every delegation carries a brief: OWNS (`owns`, \
                 the paths and globs it may change, from the repository's root: `src/checkout/**`, `src/lib/api.ts`), \
                 MUST NOT TOUCH (`must_not_touch`), DONE MEANS (`done_means`, a shell command that must exit 0 in its \
                 worktree, such as `pnpm test checkout`) and RETURNS TO (`returns_to`: lead, orchestrator, you, a \
@@ -1857,7 +1879,7 @@ pub fn tools() -> Vec<Value> {
                     "project": project,
                     "prompt": { "type": "string", "description": "Markdown: what the child must do and why, with what it needs to know. It starts with nothing else." },
                     "title": { "type": "string", "description": "A few words; the prompt's first line when left out." },
-                    "agent": { "type": "string", "description": "claude, claude:<model>, codex, codex:<model>, or a team member's name; your own agent when left out." },
+                    "agent": { "type": "string", "description": "claude, claude:<model>, codex, codex:<model>, or a team member's name (your reports first); your own agent when left out." },
                     "owns": paths("OWNS: the paths and globs the child may change."),
                     "must_not_touch": paths("MUST NOT TOUCH: paths and globs it must leave alone, even inside OWNS."),
                     "done_means": { "type": "string", "description": "DONE MEANS: a shell command, run in the child's worktree, that must exit 0." },
