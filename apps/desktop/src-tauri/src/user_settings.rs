@@ -36,6 +36,7 @@ fn defaults() -> Value {
         "editor.rulers": [],
         "editor.renderWhitespace": "none",
         "editor.guides.indentation": true,
+        "diffEditor.renderSideBySide": true,
         "files.trimTrailingWhitespace": false,
         "files.insertFinalNewline": false,
         "explorer.autoReveal": true,

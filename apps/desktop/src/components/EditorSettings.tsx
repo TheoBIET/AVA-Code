@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { api } from '@/lib/api';
 import { INLINE_BLAME_KEY, useInlineBlame, useSettingValue } from '@/lib/appearance';
+import { SIDE_BY_SIDE_KEY } from '@/lib/diffLayout';
 import { DEFAULT_OPTIONS, WORD_WRAP_KEY, useEditorOptions } from '@/lib/editorOptions';
 import { MACHINE, isMac } from '@/lib/platform';
 
@@ -109,6 +110,7 @@ export function EditorSettings() {
   const imports = useSettingValue('js/ts.updateImportsOnFileMove.enabled');
   const gutter = useSettingValue('scm.diffDecorations') !== 'none';
   const blame = useInlineBlame();
+  const sideBySide = useSettingValue(SIDE_BY_SIDE_KEY) !== false;
   const [editor, setEditor] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     void api.preferredEditor().then(setEditor, () => setEditor(null));
@@ -298,6 +300,12 @@ export function EditorSettings() {
             detail="Who last changed the line under the cursor, and when, at the end of the line."
             on={blame}
             onChange={(on) => save(INLINE_BLAME_KEY, on)}
+          />
+          <ToggleRow
+            label="Diffs side by side"
+            detail="The old text on the left, the new one on the right. Inline when the pane is too narrow."
+            on={sideBySide}
+            onChange={(on) => save(SIDE_BY_SIDE_KEY, on ? null : false)}
           />
         </Card>
       </Section>

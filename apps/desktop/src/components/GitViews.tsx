@@ -1,4 +1,4 @@
-import { getChunks, getOriginalDoc } from '@codemirror/merge';
+import { getChunks } from '@codemirror/merge';
 import type { EditorView } from '@codemirror/view';
 import { CheckIcon, GitDiffIcon, GitMergeIcon, MinusIcon, PlusIcon } from '@getnothing/icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -7,6 +7,7 @@ import { type LineChange, type MergeSides, api } from '@/lib/api';
 import { useCommand } from '@/lib/commands';
 import { parseConflicts, resolveAll } from '@/lib/conflicts';
 import { conflictsOf, inMergeEditor, resolveAt } from '@/lib/conflictView';
+import { originalOf } from '@/lib/diffLayout';
 import { useEditorOptions } from '@/lib/editorOptions';
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName } from '@/lib/format';
@@ -17,6 +18,7 @@ import { focusedEditor } from '@/lib/symbols';
 import type { EditorTab } from '@/lib/useEditor';
 
 import { CodeEditor } from './CodeEditor';
+import { DiffLayoutButtons, DiffPane, useDiffLayout } from './DiffPane';
 import { useOverlay } from './Overlay';
 import { SkeletonCode } from './Skeleton';
 import { Button } from './ui';
@@ -36,7 +38,7 @@ function useGitVersion(projectId: string): [number, () => void] {
 /** The selected lines of a diff's view, as changes from its original text: what "Stage selected lines" sends. */
 export function selectionChanges(view: EditorView): LineChange[] {
   const chunks = getChunks(view.state)?.chunks ?? [];
-  const original = getOriginalDoc(view.state);
+  const original = originalOf(view);
   const doc = view.state.doc;
   const changes = chunks.map((chunk) => chunkLines(chunk, original, doc));
   const ranges = view.state.selection.ranges.map((range) => {
@@ -71,7 +73,7 @@ export function ChangesBody({
   const file = tab.file ?? '';
   const commit = tab.commit ?? null;
   const staged = Boolean(tab.staged);
-  const [sides, setSides] = useState<{ original: string; staged: string | null; read: number } | null>(null);
+  const [sides, setSides] = useState<{ original: string; staged: string | null } | null>(null);
   const [version, reread] = useGitVersion(projectId);
   useEffect(() => {
     let live = true;
@@ -83,16 +85,15 @@ export function ChangesBody({
     void read.then(
       ([original, other]) => {
         if (!live) return;
-        setSides((s) =>
-          s?.original === original && s.staged === other ? s : { original, staged: other, read: Date.now() },
-        );
+        setSides((s) => (s?.original === original && s.staged === other ? s : { original, staged: other }));
       },
-      () => live && setSides({ original: '', staged: staged || commit ? '' : null, read: Date.now() }),
+      () => live && setSides({ original: '', staged: staged || commit ? '' : null }),
     );
     return () => {
       live = false;
     };
   }, [projectId, file, staged, commit, tab.from, version]);
+  const layout = useDiffLayout();
   const view = useRef<EditorView | null>(null);
   const [hasSelection, setHasSelection] = useState(false);
 
@@ -149,29 +150,26 @@ export function ChangesBody({
           <Button variant="ghost" onClick={onOpenFile}>
             Open the file
           </Button>
+          <DiffLayoutButtons layout={layout} />
         </div>
       </div>
       {sides === null || modified === null ? (
         <SkeletonCode label={`Opening the changes to ${baseName(file)}`} />
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <CodeEditor
-            key={sides.read}
-            path={file}
-            text={modified}
-            original={sides.original}
-            readOnly={staged || commit !== null}
-            controls={controls}
-            onChunk={(target, change) => void apply([change], target)}
-            reveal={null}
-            onChange={staged || commit ? () => {} : onEdit}
-            onCursor={() => {}}
-            onReady={(v) => {
-              view.current = v;
-            }}
-            onSelect={(v) => setHasSelection(v.state.selection.ranges.some((r) => !r.empty))}
-          />
-        </div>
+        <DiffPane
+          layout={layout}
+          path={file}
+          text={modified}
+          original={sides.original}
+          readOnly={staged || commit !== null}
+          controls={controls}
+          onChunk={(target, change) => void apply([change], target)}
+          onChange={staged || commit ? () => {} : onEdit}
+          onReady={(v) => {
+            view.current = v;
+          }}
+          onSelect={(v) => setHasSelection(v.state.selection.ranges.some((r) => !r.empty))}
+        />
       )}
     </>
   );

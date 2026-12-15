@@ -2,6 +2,7 @@ import { getChunks, getOriginalDoc, goToNextChunk, goToPreviousChunk } from '@co
 import { Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import {
+  ArrowsLeftRightIcon,
   ChatsIcon,
   CircleNotchIcon,
   CodeIcon,
@@ -75,6 +76,7 @@ import { parseConflicts, resolveAll } from '@/lib/conflicts';
 import { goToConflict } from '@/lib/conflictView';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
 import { DICTATION_EVENT } from '@/lib/dictation';
+import { SIDE_BY_SIDE_KEY } from '@/lib/diffLayout';
 import { editorPath } from '@/lib/editorCommands';
 import { WORD_WRAP_KEY, editorConfigOf, indentationOf, useEditorConfig, useEditorOptions } from '@/lib/editorOptions';
 import { watchFolder } from '@/lib/folderWatch';
@@ -130,6 +132,7 @@ import {
   type EditorGroup,
   type EditorTab,
   FILE_DRAG,
+  editsFile,
   isFile,
   isFilePath,
   MAX_GROUPS,
@@ -143,6 +146,8 @@ import { AvaPet } from './ava/AvaPet';
 import { type AgentTarget, BrowserPane } from './BrowserPane';
 import { ChatPane, chatProcess, stopChat } from './ChatPane';
 import { CodeEditor } from './CodeEditor';
+import { CompareBody } from './CompareBody';
+import { ComparePicker } from './ComparePicker';
 import { DebugConsole } from './DebugConsole';
 import { DockerDashboard } from './DockerMonitor';
 import { FileIcon } from './FileExplorer';
@@ -373,7 +378,8 @@ export function CodeView({
     // Closing a diff rejects it: Claude Code stops waiting.
     if (path.startsWith('diff:')) ideDiff(path.slice(5), null);
     // A working tree diff edits its file: the same question as closing the file.
-    const file = path.startsWith('changes:') || path.startsWith('merge:') ? path.slice(path.indexOf(':') + 1) : path;
+    const tab = tabs.find((t) => t.path === path);
+    const file = (tab && editsFile(tab)) ?? path;
     // A file another group, or another tab, still shows loses nothing.
     const elsewhere =
       editor.groups.some((g, i) => i !== (at ?? editor.focus) && g.paths.includes(path)) ||
@@ -428,6 +434,10 @@ export function CodeView({
     editor.open(to.path, { pin: true, line: to.line });
   }
   const markdown = fileActive && isMarkdown(active);
+  const sideBySide = useSettingValue(SIDE_BY_SIDE_KEY) !== false;
+  const compared = tabs.find((t) => t.path === active && t.kind === 'compare')?.file;
+  // "Compare the open file with…": the file waiting for the other one.
+  const [comparing, setComparing] = useState<string | null>(null);
 
   useCommand(
     [
@@ -458,6 +468,8 @@ export function CodeView({
       'acceptAllCurrent',
       'acceptAllIncoming',
       'openMergeEditor',
+      'toggleDiffSideBySide',
+      'compareFileWith',
       'nextChange',
       'previousChange',
       'stageSelectedRanges',
@@ -479,6 +491,14 @@ export function CodeView({
       }
       if (id === 'toggleInlineBlame') {
         void setSetting(INLINE_BLAME_KEY, !inlineBlameOn());
+        return;
+      }
+      if (id === 'toggleDiffSideBySide') {
+        void setSetting(SIDE_BY_SIDE_KEY, !sideBySide);
+        return;
+      }
+      if (id === 'compareFileWith') {
+        if (active && fileActive) setComparing(active);
         return;
       }
       if (id === 'openMergeEditor' && active && fileActive) {
@@ -573,6 +593,7 @@ export function CodeView({
       if (id === 'save' && active && fileActive) void saveAndReload(active);
       if (id === 'save' && active?.startsWith('changes:')) void saveAndReload(active.slice(8));
       if (id === 'save' && active?.startsWith('merge:')) void saveAndReload(active.slice(6));
+      if (id === 'save' && compared) void saveAndReload(compared);
       if (id === 'closeEditor' && active) void close(active);
       if (id === 'nextEditor') editor.cycle(1);
       if (id === 'previousEditor') editor.cycle(-1);
@@ -1319,6 +1340,17 @@ export function CodeView({
                   onOpenFile={() => editor.open(shown.file ?? '', { pin: true })}
                 />
               )}
+              {shown?.kind === 'compare' && (
+                <CompareBody
+                  key={shown.path}
+                  projectId={project.id}
+                  tab={shown}
+                  left={buffers.get(shown.against ?? '')}
+                  right={buffers.get(shown.file ?? '')}
+                  onEdit={(text) => editor.edit(shown.file ?? '', text)}
+                  onOpenFile={(path) => editor.open(path, { pin: true })}
+                />
+              )}
               {shown?.kind === 'outside' && <OutsideBody key={shown.path} tab={shown} />}
               {shown?.kind === 'diff' && (
                 <DiffBody
@@ -1477,6 +1509,15 @@ export function CodeView({
           );
         })}
       </div>
+
+      {comparing && (
+        <ComparePicker
+          project={project}
+          file={comparing}
+          onPick={(other) => editor.openCompare(comparing, other)}
+          onClose={() => setComparing(null)}
+        />
+      )}
 
       {/* The file's state joins the window's quiet status line, as in the editors people know. */}
       {visible && active && buffer?.text !== null && buffer && (
@@ -2256,7 +2297,7 @@ function tabLabel(tab: EditorTab): string {
   if (tab.kind === 'simulator') return 'Simulator';
   if (tab.kind === 'terminal' || tab.kind === 'chat') return tab.title || (tab.kind === 'chat' ? 'Chat' : 'Terminal');
   if (tab.kind === 'browser') return tab.title || tab.url || 'New tab';
-  if (tab.kind === 'diff' || tab.kind === 'merge' || (tab.kind === 'changes' && tab.commit)) {
+  if (tab.kind === 'diff' || tab.kind === 'merge' || tab.kind === 'compare' || (tab.kind === 'changes' && tab.commit)) {
     return tab.title || baseName(tab.file ?? tab.path);
   }
   return baseName(tab.path);
@@ -2265,6 +2306,7 @@ function tabLabel(tab: EditorTab): string {
 function tabTitle(tab: EditorTab): string {
   if (tab.kind === 'browser') return `${tab.title ?? ''}\n${tab.url ?? ''}`.trim();
   if (tab.kind === 'terminal') return tab.command?.join(' ') ?? tab.title ?? 'Terminal';
+  if (tab.kind === 'compare') return `${tab.against ?? ''} ↔ ${tab.file ?? ''}`;
   if (tab.kind === 'outside') return `${tab.file ?? ''}\nOutside the project’s folder, read only`;
   return tab.path;
 }
@@ -2281,6 +2323,7 @@ function TabIcon({ tab, botOf }: { tab: EditorTab; botOf: (memberId: string | nu
   if (tab.kind === 'browser') return <GlobeIcon className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'diff') return <GitDiffIcon className="size-4 shrink-0 text-accent" />;
   if (tab.kind === 'changes') return <GitDiffIcon className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'compare') return <ArrowsLeftRightIcon className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'merge') return <GitMergeIcon className="size-4 shrink-0 text-muted" />;
   return <FileIcon name={baseName(tab.path)} className="size-4" />;
 }

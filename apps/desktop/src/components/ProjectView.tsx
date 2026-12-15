@@ -689,6 +689,7 @@ export function ProjectView({
       'toggleSessions',
       'togglePanel',
       'newPanelTerminal',
+      'showProblems',
       'showTests',
       'testRunAll',
       'testRerunFailed',
@@ -710,6 +711,10 @@ export function ProjectView({
     (id) => {
       if (id.startsWith('debug.') || id === 'showDebug') {
         runDebugCommand(id);
+        return;
+      }
+      if (id === 'showProblems') {
+        showExplorer('problems', false);
         return;
       }
       if (id === 'showTests') {
@@ -1099,6 +1104,10 @@ export function ProjectView({
                   }}
                   onOpenMerge={(path) => {
                     editorState.openMerge(path);
+                    onTab('code');
+                  }}
+                  onCompare={(left, right) => {
+                    editorState.openCompare(left, right);
                     onTab('code');
                   }}
                 />

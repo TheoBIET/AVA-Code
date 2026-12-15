@@ -11,7 +11,18 @@ import { keyLabel } from './platform';
 export type EditorTab = {
   path: string;
   preview: boolean;
-  kind?: 'file' | 'terminal' | 'chat' | 'browser' | 'docker' | 'simulator' | 'diff' | 'changes' | 'outside' | 'merge';
+  kind?:
+    | 'file'
+    | 'terminal'
+    | 'chat'
+    | 'browser'
+    | 'docker'
+    | 'simulator'
+    | 'diff'
+    | 'changes'
+    | 'outside'
+    | 'merge'
+    | 'compare';
   title?: string;
   /** A browser tab's address. */
   url?: string;
@@ -40,6 +51,8 @@ export type EditorTab = {
   /** A diff Claude Code opened: the file (relative, or absolute outside the project) and its proposed text. */
   file?: string;
   proposed?: string;
+  /** Two files compared (`compare`): the left one; `file` is the right one, edited in place. */
+  against?: string;
   /** A file outside the project's folder (`outside`, `file` its absolute path): the chat whose agent opened it. */
   chat?: string;
   /** A git diff (`changes`): the staged changes against HEAD, else the working tree's against the index. */
@@ -72,11 +85,14 @@ export const isFilePath = (path: string) =>
   !path.startsWith('staged:') &&
   !path.startsWith('commit:') &&
   !path.startsWith('merge:') &&
+  !path.startsWith('compare:') &&
   !path.startsWith('outside:');
 
-/** The file a working tree diff or the merge editor edits: its text is that file's buffer. */
-const editsFile = (tab: EditorTab) =>
-  (tab.kind === 'changes' && !tab.staged && !tab.commit) || tab.kind === 'merge' ? (tab.file ?? null) : null;
+/** The file a working tree diff, the merge editor or a comparison edits: its text is that file's buffer. */
+export const editsFile = (tab: EditorTab) =>
+  (tab.kind === 'changes' && !tab.staged && !tab.commit) || tab.kind === 'merge' || tab.kind === 'compare'
+    ? (tab.file ?? null)
+    : null;
 
 export type Buffer = {
   /** What the editor holds. */
@@ -524,6 +540,23 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     [openSpecial],
   );
 
+  /** Two files against each other, the right one editable. */
+  const openCompare = useCallback(
+    (left: string, right: string) => {
+      const name = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+      openSpecial({
+        path: `compare:${left}:${right}`,
+        preview: false,
+        kind: 'compare',
+        title: `${name(left)} ↔ ${name(right)}`,
+        file: right,
+        against: left,
+        session: sessionRef.current,
+      });
+    },
+    [openSpecial],
+  );
+
   /** A file outside the project's folder that a chat's agent opened, read only; shown again if already open. */
   const openOutside = useCallback((file: string, chat: string) => {
     const path = `outside:${file}`;
@@ -891,6 +924,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     openChanges,
     openCommit,
     openMerge,
+    openCompare,
     openOutside,
     describe,
     pin,

@@ -135,6 +135,7 @@ import {
   sampleShowAt,
   sampleStage,
 } from './sampleGit';
+import { sampleProblems } from './sampleProblems';
 import {
   sampleRailway,
   sampleRailwayCanvas,
@@ -1665,6 +1666,10 @@ const sampleBackend: Backend = {
         },
       ],
     };
+  },
+  lintProject: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    return sampleProblems();
   },
   settingsFile: async () => sampleSettings(),
   iconBackgrounds: async () => sampleBackgrounds,

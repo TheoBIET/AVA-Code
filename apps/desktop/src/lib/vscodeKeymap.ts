@@ -84,6 +84,8 @@ export const VSCODE_COMMANDS: Record<string, CommandId> = {
   'git.push': 'gitPush',
   'git.fetch': 'gitFetch',
   'git.openChange': 'openChanges',
+  'toggle.diff.renderSideBySide': 'toggleDiffSideBySide',
+  'workbench.files.action.compareFileWith': 'compareFileWith',
   // Testing.
   'testing.runAll': 'testRunAll',
   'testing.reRunFailTests': 'testRerunFailed',
@@ -132,8 +134,8 @@ export const VSCODE_COMMANDS: Record<string, CommandId> = {
   'editor.action.marker.nextInFiles': 'editor.nextProblem',
   'editor.action.marker.prev': 'editor.previousProblem',
   'editor.action.marker.prevInFiles': 'editor.previousProblem',
-  'workbench.actions.view.problems': 'editor.showProblems',
-  'workbench.action.problems.focus': 'editor.showProblems',
+  'workbench.actions.view.problems': 'showProblems',
+  'workbench.action.problems.focus': 'showProblems',
   // AI: Ctrl+K in AVA, ⌘K in Cursor, inline chat in VS Code.
   'inlineChat.start': 'editor.inlineEdit',
   'aipopup.action.modal.generate': 'editor.inlineEdit',

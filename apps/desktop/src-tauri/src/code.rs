@@ -232,27 +232,27 @@ pub async fn write_file(
 #[tauri::command]
 pub async fn list_files(store: State<'_, Store>, project_id: String) -> Result<Vec<String>> {
     let root = root(&store, &project_id)?;
-    crate::github::blocking(move || {
-        let output = git(&root)
-            .args(["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
-            .output();
-        if let Some(output) = output.ok().filter(|o| o.status.success()) {
-            let mut files: Vec<String> = String::from_utf8_lossy(&output.stdout)
-                .split('\0')
-                .filter(|p| !p.is_empty())
-                .take(MAX_FILES)
-                .map(str::to_owned)
-                .collect();
-            files.sort();
-            files.dedup();
-            return Ok(files);
-        }
-        let mut files = Vec::new();
-        walk(&root, &root, &mut files);
-        files.sort();
-        Ok(files)
-    })
-    .await
+    crate::github::blocking(move || Ok(project_files(&root))).await
+}
+
+pub(crate) fn project_files(root: &Path) -> Vec<String> {
+    let output = git(root)
+        .args(["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
+        .output();
+    let mut files = Vec::new();
+    if let Some(output) = output.ok().filter(|o| o.status.success()) {
+        files = String::from_utf8_lossy(&output.stdout)
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .take(MAX_FILES)
+            .map(str::to_owned)
+            .collect();
+    } else {
+        walk(root, root, &mut files);
+    }
+    files.sort();
+    files.dedup();
+    files
 }
 
 #[derive(Debug, Deserialize)]

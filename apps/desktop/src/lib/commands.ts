@@ -124,6 +124,9 @@ export type CommandId =
   | 'dictate'
   | 'splitRight'
   | 'splitDown'
+  | 'showProblems'
+  | 'toggleDiffSideBySide'
+  | 'compareFileWith'
   | 'showTests'
   | 'testRunAll'
   | 'testRerunFailed'
@@ -489,7 +492,7 @@ const EDITOR_COMMANDS: Command[] = [
   editing('editor.signatureHelp', 'Trigger parameter hints', ['mod+shift+space']),
   editing('editor.nextProblem', 'Go to next problem', ['f8']),
   editing('editor.previousProblem', 'Go to previous problem', ['shift+f8']),
-  editing('editor.showProblems', 'Show problems', ['mod+shift+m']),
+  editing('editor.showProblems', "List the file's problems", []),
   editing('editor.inlineEdit', 'Edit with AI (inline)', ['ctrl+k']),
   editing('editor.cursorWordLeft', 'Move cursor one word left', [isMac ? 'alt+left' : 'ctrl+left'], true),
   editing('editor.cursorWordRight', 'Move cursor one word right', [isMac ? 'alt+right' : 'ctrl+right'], true),
@@ -616,6 +619,8 @@ export const COMMANDS: Command[] = [
   { id: 'reopenClosedEditor', label: 'Reopen closed tab', group: 'Editor', keys: ['mod+shift+t'] },
   { id: 'navigateBack', label: 'Go back', group: 'Editor', keys: ['ctrl+-'] },
   { id: 'openChanges', label: "Show the file's changes", group: 'Editor', keys: [] },
+  { id: 'toggleDiffSideBySide', label: 'Diffs: inline or side by side', group: 'Editor', keys: [] },
+  { id: 'compareFileWith', label: 'Compare the open file with…', group: 'Editor', keys: [] },
   { id: 'navigateForward', label: 'Go forward', group: 'Editor', keys: ['ctrl+shift+-'] },
   { id: 'goToSymbol', label: 'Go to a symbol in the file…', group: 'Editor', keys: ['mod+shift+o'] },
   { id: 'goToWorkspaceSymbol', label: 'Go to a symbol in the workspace…', group: 'Editor', keys: ['mod+t'] },
@@ -633,6 +638,7 @@ export const COMMANDS: Command[] = [
   { id: 'zoomOut', label: 'Zoom out', group: 'Appearance', keys: ['mod+-'] },
   { id: 'zoomReset', label: 'Reset zoom', group: 'Appearance', keys: ['mod+0'] },
   { id: 'dictate', label: 'Start or stop dictation', group: 'General', keys: ['mod+shift+d'] },
+  { id: 'showProblems', label: "Show the project's problems", group: 'Files', keys: ['mod+shift+m'] },
   { id: 'showTests', label: 'Show tests', group: 'Testing', keys: [] },
   { id: 'testRunAll', label: 'Run all tests', group: 'Testing', keys: ['mod+; a'] },
   { id: 'testRerunFailed', label: 'Re-run failed tests', group: 'Testing', keys: ['mod+; e'] },

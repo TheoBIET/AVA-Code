@@ -54,7 +54,7 @@ import { useOverlay } from './Overlay';
  */
 const syntax = (name: string, fallback: string) => `var(--ava-syntax-${name}, var(--ava-syntax-${fallback}))`;
 
-const highlight = HighlightStyle.define([
+export const highlight = HighlightStyle.define([
   {
     tag: [t.keyword, t.controlKeyword, t.moduleKeyword],
     color: 'var(--ava-syntax-keyword)',
@@ -95,7 +95,7 @@ const highlight = HighlightStyle.define([
   { tag: t.invalid, color: 'var(--ava-danger)' },
 ]);
 
-const chrome = EditorView.theme({
+export const chrome = EditorView.theme({
   '&': { height: '100%', backgroundColor: 'var(--ava-panel)', color: 'var(--ava-fg)' },
   '.cm-scroller': {
     fontFamily: 'var(--font-mono)',
@@ -230,7 +230,7 @@ const chrome = EditorView.theme({
 });
 
 /** The language of a file, from its name: loaded on demand. */
-async function languageOf(path: string) {
+export async function languageOf(path: string) {
   const name = path.split('/').pop() ?? path;
   const description = LanguageDescription.matchFilename(languages, name);
   return description ? description.load() : null;
