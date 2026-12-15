@@ -118,7 +118,9 @@ import { sampleDebug } from './sampleDebug';
 import { sampleDelegations } from './sampleDelegations';
 import {
   SAMPLE_EDITOR_KEYBINDINGS,
+  SAMPLE_IMPORTED_SNIPPETS,
   SAMPLE_INSTALLED_THEMES,
+  SAMPLE_SNIPPETS,
   SAMPLE_TEST_FILES,
   sampleImportedTheme,
   sampleTestRun,
@@ -1571,10 +1573,15 @@ const sampleBackend: Backend = {
   readFile: async (_projectId, path) => {
     await delay();
     if (/\.(png|jpe?g|ico|svg)$/.test(path)) {
-      return { text: null, size: 2048, binary: true, tooLarge: false, encoding: null, eol: null };
+      return { text: null, size: 2048, binary: true, tooLarge: false, encoding: null, eol: null, stamp: '' };
     }
     const text = sampleText.get(path) ?? sampleSource(path);
-    return { text, size: text.length, binary: false, tooLarge: false, encoding: 'utf-8', eol: 'lf' };
+    return { text, size: text.length, binary: false, tooLarge: false, encoding: 'utf-8', eol: 'lf', stamp: text };
+  },
+  // A sample's stamp is its text.
+  rereadFile: async (projectId, path, known) => {
+    const file = await browserBackend.readFile(projectId, path);
+    return known !== null && file.stamp === known ? null : file;
   },
   formatFile: async (_projectId, _path, text) => {
     await delay();
@@ -1582,12 +1589,13 @@ const sampleBackend: Backend = {
   },
   writeFile: async (_projectId, path, text) => {
     sampleText.set(path, text);
+    return text;
   },
   listFiles: async () => sampleFiles.filter((f) => !f.startsWith('node_modules/') && !f.includes('/.next/')),
   chatFile: async (_chatId, path) => {
     await delay();
     const text = sampleSource(path);
-    return { text, size: text.length, binary: false, tooLarge: false, encoding: 'utf-8', eol: 'lf' };
+    return { text, size: text.length, binary: false, tooLarge: false, encoding: 'utf-8', eol: 'lf', stamp: text };
   },
   chatConfigure: async () => {},
   chatStageFile: async (file) => `/var/folders/ava-drops/${file.name}`,
@@ -1700,6 +1708,14 @@ const sampleBackend: Backend = {
   editorKeybindings: async () => {
     await delay();
     return SAMPLE_EDITOR_KEYBINDINGS;
+  },
+  snippets: async () => ({ snippets: [...sampleSnippets], errors: [] }),
+  openSnippets: async () => {},
+  importSnippets: async () => {
+    await delay();
+    const missing = SAMPLE_IMPORTED_SNIPPETS.filter((s) => !sampleSnippets.includes(s));
+    sampleSnippets = [...sampleSnippets, ...missing];
+    return missing.length > 0 ? 2 : 0;
   },
   customThemes: async () => [...sampleThemes],
   installedThemes: async () => {
@@ -4007,6 +4023,7 @@ function sampleAudits(skill: string): Audit[] {
 
 const sampleText = new Map<string, string>([...Object.entries(sampleTexts), ...Object.entries(SAMPLE_TEST_FILES)]);
 
+let sampleSnippets = SAMPLE_SNIPPETS;
 let sampleKeybindings = {
   path: '/Users/jules/Library/Application Support/com.ava.desktop/keybindings.json',
   entries: [] as unknown[],

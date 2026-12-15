@@ -171,7 +171,7 @@ export function ProjectView({
   useEffect(() => {
     if (autoSave !== 'afterDelay' || unsaved().length === 0) return;
     const delay = typeof autoSaveDelay === 'number' && autoSaveDelay >= 100 ? autoSaveDelay : 1000;
-    const timer = window.setTimeout(() => void saveAll(), delay);
+    const timer = window.setTimeout(() => void saveAll(true), delay);
     return () => window.clearTimeout(timer);
   }, [autoSave, autoSaveDelay, editorBuffers, unsaved, saveAll]);
   useEffect(() => {

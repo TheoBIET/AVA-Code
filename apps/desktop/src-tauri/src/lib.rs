@@ -80,6 +80,7 @@ mod scripts;
 mod sessions;
 mod simulator;
 mod skills;
+mod snippets;
 mod status;
 mod store;
 mod stt;
@@ -404,6 +405,9 @@ pub fn run() {
             ci::ci_fix_sent,
             ci::ci_fix_run,
             lint::lint_file,
+            snippets::snippets,
+            snippets::open_snippets,
+            snippets::import_snippets,
             file_ops::create_entry,
             file_ops::rename_entry,
             file_ops::duplicate_entry,

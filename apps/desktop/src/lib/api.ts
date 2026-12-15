@@ -1558,6 +1558,18 @@ export type FileContent = {
   tooLarge: boolean;
   encoding: Encoding | null;
   eol: Eol | null;
+  /** Says whether the file moved since (`rereadFile`). */
+  stamp: string;
+};
+
+/** A snippet of the user's or the project's (`snippets.rs`), in VS Code's syntax. */
+export type Snippet = {
+  name: string;
+  prefixes: string[];
+  body: string;
+  description: string | null;
+  /** VS Code's language ids; empty for every language. */
+  languages: string[];
 };
 
 export type SearchOptions = {
@@ -2424,6 +2436,8 @@ export type Backend = CloudflareBackend & {
   addMcp: (projectId: string, key: string, config: unknown) => Promise<void>;
   removeMcp: (projectId: string, key: string) => Promise<void>;
   readFile: (projectId: string, path: string) => Promise<FileContent>;
+  /** The file again; null when it is still the one with the stamp `known`. */
+  rereadFile: (projectId: string, path: string, known: string | null) => Promise<FileContent | null>;
   /** An image of the project's folder, as a `data:` URL. */
   readImage: (projectId: string, path: string) => Promise<string>;
   /** The text formatted by the project's own formatter (oxfmt, Biome, Prettier, rustfmt, Ruff, gofmt). */
@@ -2477,7 +2491,8 @@ export type Backend = CloudflareBackend & {
   scmBranches: (projectId: string) => Promise<ScmBranch[]>;
   scmCheckout: (projectId: string, name: string, create: boolean) => Promise<void>;
   /** Saves with the file's own encoding and line endings, or the ones given. */
-  writeFile: (projectId: string, path: string, text: string, encoding?: Encoding, eol?: Eol) => Promise<void>;
+  /** Saves a file; its new stamp. */
+  writeFile: (projectId: string, path: string, text: string, encoding?: Encoding, eol?: Eol) => Promise<string>;
   /** Every file git would show, relative to the folder: quick open. */
   listFiles: (projectId: string) => Promise<string[]>;
   /** The processes of a chat's agent (`id` from `chatOpen`), parents before children. */
@@ -2529,6 +2544,11 @@ export type Backend = CloudflareBackend & {
   saveKeybindings: (entries: unknown[]) => Promise<KeybindingsFile>;
   /** VS Code's, Cursor's and Windsurf's keybindings.json, those found. */
   editorKeybindings: () => Promise<EditorKeybindings[]>;
+  /** The user's snippets and the project's; `errors` are the files that could not be read, and why. */
+  snippets: (projectId: string | null) => Promise<{ snippets: Snippet[]; errors: string[] }>;
+  openSnippets: () => Promise<void>;
+  /** Copies the snippet files of VS Code, Cursor and Windsurf that AVA has not; how many. */
+  importSnippets: () => Promise<number>;
   customThemes: () => Promise<VsCodeTheme[]>;
   installedThemes: () => Promise<InstalledTheme[]>;
   importTheme: (file: string, label: string | null, uiTheme: string | null) => Promise<VsCodeTheme>;
@@ -3016,6 +3036,7 @@ const tauriBackend: Backend = {
   addMcp: (projectId, key, config) => invoke('add_mcp', { projectId, key, config }),
   removeMcp: (projectId, key) => invoke('remove_mcp', { projectId, key }),
   readFile: (projectId, path) => invoke('read_file', { projectId, path }),
+  rereadFile: (projectId, path, known) => invoke('read_file', { projectId, path, known }),
   readImage: (projectId, path) => invoke('read_image', { projectId, path }),
   formatFile: (projectId, path, text) => invoke('format_file', { projectId, path, text }),
   lspStart: (projectId, path) => invoke('lsp_start', { projectId, path }),
@@ -3080,6 +3101,9 @@ const tauriBackend: Backend = {
   openKeybindingsFile: () => invoke('open_keybindings_file'),
   saveKeybindings: (entries) => invoke('save_keybindings', { entries }),
   editorKeybindings: () => invoke('editor_keybindings'),
+  snippets: (projectId) => invoke('snippets', { projectId }),
+  openSnippets: () => invoke('open_snippets'),
+  importSnippets: () => invoke('import_snippets'),
   customThemes: () => invoke('custom_themes'),
   installedThemes: () => invoke('installed_themes'),
   importTheme: (file, label, uiTheme) => invoke('import_theme', { file, label, uiTheme }),

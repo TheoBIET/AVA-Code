@@ -31,6 +31,8 @@ export type EditorOptions = {
   cursorStyle: 'line' | 'block';
   /** The completion popup as you type (the language's words, the language server's). */
   suggest: boolean;
+  /** Emmet's abbreviations among the completions (`lib/emmet.ts`). */
+  emmet: boolean;
 };
 
 /** What `.editorconfig` says for a file (`editorconfig.rs`). */
@@ -57,6 +59,7 @@ export const DEFAULT_OPTIONS: EditorOptions = {
   cursorBlinking: true,
   cursorStyle: 'line',
   suggest: true,
+  emmet: true,
 };
 
 const flag = (value: unknown, fallback: boolean) => (typeof value === 'boolean' ? value : fallback);
@@ -79,6 +82,7 @@ export function useEditorOptions(): EditorOptions {
     cursorBlinking: useSettingValue('editor.cursorBlinking') !== 'solid',
     cursorStyle: useSettingValue('editor.cursorStyle') === 'block' ? 'block' : 'line',
     suggest: flag(useSettingValue('editor.quickSuggestions'), true),
+    emmet: flag(useSettingValue('emmet.enabled'), true),
   };
 }
 

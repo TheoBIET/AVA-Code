@@ -6,6 +6,7 @@ import { DEFAULT_OPTIONS, WORD_WRAP_KEY, useEditorOptions } from '@/lib/editorOp
 import { MACHINE, isMac } from '@/lib/platform';
 
 import { Card, FieldSelect, NumberSetting, Row, Section, Stepper, Toggle, ToggleRow, save } from './SettingsParts';
+import { SnippetSettings } from './SnippetSettings';
 import { type TabOption, Tabs } from './Tabs';
 import { Input } from './ui';
 
@@ -241,8 +242,16 @@ export function EditorSettings() {
             on={options.suggest}
             onChange={(on) => flag('editor.quickSuggestions', on, true)}
           />
+          <ToggleRow
+            label="Emmet abbreviations"
+            detail="ul>li*3 or m10, then Tab: in HTML, CSS, SCSS, Less, JSX, Vue, Svelte and PHP."
+            on={options.emmet}
+            onChange={(on) => flag('emmet.enabled', on, true)}
+          />
         </Card>
       </Section>
+
+      <SnippetSettings />
 
       <Section title="File explorer">
         <Card>
