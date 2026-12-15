@@ -141,52 +141,301 @@ pub(crate) fn main_root(store: &Store, project_id: &str) -> Result<PathBuf> {
     }
 }
 
-/// Finds the clones of the project's services: the project's folder itself, the folders right below it, and one level
-/// deeper inside those that are not repositories. A clone gone from disk is forgotten. `true` when anything changed.
+/// How deep below a project's folder its clones are looked for (`products/shop/web/api` is 4), and how many folders
+/// are read and clones kept at most: a folder of a whole company's repositories stays quick to open.
+const DEPTH: usize = 4;
+const MAX_FOLDERS: usize = 5000;
+const MAX_CLONES: usize = 300;
+
+/// Folders no clone of the project lives in: dependencies and build output (hidden folders are skipped as well).
+const SKIPPED: [&str; 12] = [
+    "node_modules",
+    "bower_components",
+    "vendor",
+    "target",
+    "dist",
+    "build",
+    "out",
+    "Pods",
+    "DerivedData",
+    "__pycache__",
+    "venv",
+    "coverage",
+];
+
+/// A clone found below a project's folder.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    pub path: PathBuf,
+    pub remotes: Vec<String>,
+    /// Its name in the folder's `.code-workspace`, when the file names it.
+    pub name: Option<String>,
+}
+
+/// A clone of its own: `.git` is a folder. A `.git` file is a worktree's or a submodule's, which belong to another.
+fn is_clone(dir: &Path) -> bool {
+    dir.join(".git").is_dir()
+}
+
+fn found(path: PathBuf, name: Option<String>) -> Found {
+    Found {
+        remotes: crate::folders::remotes_of(&path),
+        path,
+        name,
+    }
+}
+
+/// The clones below `base`, at any layout up to [`DEPTH`] folders down, sorted by path, then those its
+/// `.code-workspace` lists elsewhere; `base` alone when it is a repository itself. A clone is not looked into.
+pub fn find_clones(base: &Path) -> Vec<Found> {
+    if is_repo(base) {
+        return vec![found(base.to_path_buf(), None)];
+    }
+    let mut out: Vec<Found> = Vec::new();
+    let mut queue = std::collections::VecDeque::from([(base.to_path_buf(), 0usize)]);
+    let mut read = 0;
+    while let Some((dir, depth)) = queue.pop_front() {
+        read += 1;
+        if read > MAX_FOLDERS || out.len() >= MAX_CLONES {
+            break;
+        }
+        for sub in crate::folders::subfolders(&dir) {
+            if SKIPPED.contains(&name_of(&sub).as_str()) {
+                continue;
+            }
+            if is_clone(&sub) {
+                out.push(found(sub, None));
+            } else if !sub.join(".git").exists() && depth + 1 < DEPTH {
+                queue.push_back((sub, depth + 1));
+            }
+        }
+    }
+    out.truncate(MAX_CLONES);
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    for (path, name) in workspace_folders(base) {
+        if let Some(f) = out.iter_mut().find(|f| f.path == path) {
+            f.name = name;
+        } else if path != base && is_clone(&path) && out.len() < MAX_CLONES {
+            out.push(found(path, name));
+        }
+    }
+    out
+}
+
+/// The folders the `.code-workspace` files right in `base` list, made absolute, with the names they give them.
+fn workspace_folders(base: &Path) -> Vec<(PathBuf, Option<String>)> {
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "code-workspace"))
+        .collect();
+    files.sort();
+    let mut out = Vec::new();
+    for file in files {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&crate::user_settings::strip_jsonc(&text)) else {
+            continue;
+        };
+        let folders = value
+            .get("folders")
+            .and_then(|f| f.as_array())
+            .cloned()
+            .unwrap_or_default();
+        for folder in folders {
+            let Some(path) = folder.get("path").and_then(|p| p.as_str()) else {
+                continue;
+            };
+            let name = folder
+                .get("name")
+                .and_then(|n| n.as_str())
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned);
+            out.push((normalize(&base.join(path)), name));
+        }
+    }
+    out
+}
+
+/// `a/./b/../c` reads `a/c`, without touching the disk (the folder may be gone).
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// `products/shop/web` for a clone below the project's folder; `None` for the folder itself or one outside it.
+fn place_of(base: &Path, dir: &Path) -> Option<String> {
+    let rel = dir.strip_prefix(base).ok()?.to_string_lossy().replace('\\', "/");
+    (!rel.is_empty()).then_some(rel)
+}
+
+/// A place that stays inside the project's folder: relative, plain folder names only.
+fn safe_place(place: &str) -> Option<&Path> {
+    let path = Path::new(place);
+    (!place.is_empty() && path.components().all(|c| matches!(c, std::path::Component::Normal(_)))).then_some(path)
+}
+
+/// Two URLs of the same remote, give or take a trailing `/` or `.git`.
+fn same_remote(a: &str, b: &str) -> bool {
+    let trim = |u: &str| u.trim().trim_end_matches('/').trim_end_matches(".git").to_owned();
+    trim(a) == trim(b)
+}
+
+/// The URL the clone fetches from: its `origin`, else its first remote.
+pub fn fetch_url(dir: &Path) -> Option<String> {
+    let config = std::fs::read_to_string(dir.join(".git/config")).ok()?;
+    crate::folders::origin_url(&config).or_else(|| crate::folders::remote_urls(&config).into_iter().next())
+}
+
+/// Finds the clones of the project's services below its folder (see [`find_clones`]): at their place first, else by
+/// their remote. A clone gone from disk is forgotten; a clone below a parent folder gets its place. `true` when
+/// anything changed.
 pub fn locate(project: &mut Project) -> bool {
     let Some(base) = project.path.as_deref().map(PathBuf::from).filter(|p| p.is_dir()) else {
         return false;
     };
-    let mut candidates: Vec<(PathBuf, Vec<String>)> = Vec::new();
-    let mut add = |dir: PathBuf| {
-        if is_repo(&dir) {
-            let remotes = crate::folders::remotes_of(&dir);
-            candidates.push((dir, remotes));
-        }
-    };
-    add(base.clone());
-    if !is_repo(&base) {
-        for dir in crate::folders::subfolders(&base) {
-            if is_repo(&dir) {
-                add(dir);
-            } else {
-                crate::folders::subfolders(&dir).into_iter().for_each(&mut add);
-            }
-        }
-    }
+    let candidates = find_clones(&base);
     let mut changed = false;
     // Clones below a folder that is not a repository: it is the parent of the project's repositories.
-    if !is_repo(&base) && candidates.iter().any(|(dir, _)| dir != &base) && !project.parent_folder {
+    if !is_repo(&base) && candidates.iter().any(|c| c.path != base) && !project.parent_folder {
         project.parent_folder = true;
         changed = true;
     }
+    let parent = !is_repo(&base);
     for service in project.services.iter_mut().filter(|s| s.parent_id.is_none()) {
         if service.folder.as_deref().is_some_and(|f| !Path::new(f).is_dir()) {
             service.folder = None;
             changed = true;
         }
-        let (None, Some(repo)) = (&service.folder, &service.repo) else {
-            continue;
-        };
-        let found = candidates
-            .iter()
-            .find(|(_, remotes)| remotes.iter().any(|r| crate::folders::same_repo(r, repo)));
-        if let Some((dir, _)) = found {
-            service.folder = Some(dir.to_string_lossy().into_owned());
+        if service.folder.is_none() {
+            let fits = |c: &Found| {
+                let by_repo = service
+                    .repo
+                    .as_ref()
+                    .is_some_and(|repo| c.remotes.iter().any(|r| crate::folders::same_repo(r, repo)));
+                let by_remote = service
+                    .remote
+                    .as_deref()
+                    .is_some_and(|remote| c.remotes.iter().any(|r| same_remote(r, remote)));
+                (by_repo, by_remote)
+            };
+            let at_place = service.place.as_deref().and_then(safe_place).and_then(|place| {
+                let dir = base.join(place);
+                candidates.iter().find(|c| {
+                    let (by_repo, by_remote) = fits(c);
+                    c.path == dir && (by_repo || by_remote || (service.repo.is_none() && service.remote.is_none()))
+                })
+            });
+            let found = at_place.or_else(|| {
+                candidates.iter().find(|c| {
+                    let (by_repo, by_remote) = fits(c);
+                    by_repo || by_remote
+                })
+            });
+            if let Some(c) = found {
+                service.folder = Some(c.path.to_string_lossy().into_owned());
+                changed = true;
+            }
+        }
+        if parent
+            && let Some(place) = service.folder.as_deref().and_then(|f| place_of(&base, Path::new(f)))
+            && service.place.as_deref() != Some(place.as_str())
+        {
+            service.place = Some(place);
             changed = true;
         }
     }
     changed
+}
+
+/// Makes a service of every clone below the project's folder that no service has yet, from its remote on any host (a
+/// clone without a remote, or with a remote AVA does not read, is a service too), at its place. The project's folder
+/// becomes the parent of its repositories when there is any. The names of the services added.
+pub fn adopt_clones(project: &mut Project) -> Vec<String> {
+    let Some(base) = project
+        .path
+        .as_deref()
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir() && !is_repo(p))
+    else {
+        return Vec::new();
+    };
+    locate(project);
+    let new: Vec<Found> = find_clones(&base)
+        .into_iter()
+        .filter(|clone| {
+            !project
+                .services
+                .iter()
+                .any(|s| s.parent_id.is_none() && s.folder.as_deref().map(Path::new) == Some(clone.path.as_path()))
+        })
+        .collect();
+    let names = clone_names(&base, &new);
+    let mut added = Vec::new();
+    for (clone, name) in new.into_iter().zip(names) {
+        let remote = fetch_url(&clone.path);
+        project.services.push(Service {
+            extra: Default::default(),
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.clone(),
+            repo: remote.as_deref().and_then(|r| crate::repo::parse(r).ok()),
+            created_at: now(),
+            parent_id: None,
+            path: None,
+            manifest: None,
+            workspace: None,
+            inspected_at: None,
+            icon: None,
+            folder: Some(clone.path.to_string_lossy().into_owned()),
+            place: place_of(&base, &clone.path),
+            remote,
+        });
+        added.push(name);
+    }
+    if !added.is_empty() {
+        project.parent_folder = true;
+    }
+    added
+}
+
+/// The services' names for these clones: the `.code-workspace`'s, else the folder's; two clones of the same folder
+/// name (`shop/api`, `billing/api`) take their group's name before it.
+fn clone_names(base: &Path, clones: &[Found]) -> Vec<String> {
+    let plain: Vec<String> = clones.iter().map(|c| name_of(&c.path)).collect();
+    clones
+        .iter()
+        .zip(&plain)
+        .map(|(clone, name)| {
+            if let Some(given) = &clone.name {
+                return given.clone();
+            }
+            let twins = plain.iter().filter(|n| *n == name).count() > 1;
+            let group = clone
+                .path
+                .parent()
+                .filter(|p| *p != base)
+                .map(name_of)
+                .filter(|g| !g.is_empty());
+            match group {
+                Some(group) if twins => format!("{group}/{name}"),
+                _ => name.clone(),
+            }
+        })
+        .collect()
 }
 
 /// Looks again for the services' clones on this Mac.
@@ -257,64 +506,24 @@ pub fn set_repo_focus(store: State<'_, Store>, project_id: String, service_id: O
     })
 }
 
-/// Clones the service's repository into the project's folder (`gh repo clone` for GitHub, `git clone` otherwise), or
-/// takes the folder already there when it is that repository.
+/// Clones the service's repository into the project's folder, at its place when it has one (`products/shop/web`),
+/// else right in it under the repository's name: `gh repo clone` for GitHub, `git clone` of its remote otherwise. Takes
+/// the folder already there when it is that repository.
 #[tauri::command]
 pub async fn clone_service(store: State<'_, Store>, project_id: String, service_id: String) -> Result<Project> {
-    let (base, repo) = store.read(|d| {
+    let (base, service) = store.read(|d| {
         let project = d.projects.iter().find(|p| p.id == project_id);
         let service = project.and_then(|p| p.services.iter().find(|s| s.id == service_id));
-        (
-            project.and_then(|p| p.path.clone()),
-            service.and_then(|s| s.repo.clone()),
-        )
+        (project.and_then(|p| p.path.clone()), service.cloned())
     });
     let base = PathBuf::from(base.ok_or("Choose the project's folder first.")?);
-    let repo = repo.ok_or("This service has no repository to clone.")?;
+    let service = service.ok_or_else(crate::projects::not_found)?;
     if is_repo(&base) {
         return Err("The project's folder is a repository itself: use a parent folder first.".into());
     }
-    let name = repo.path.rsplit('/').next().unwrap_or(&repo.path).to_owned();
-    let target = base.join(&name);
-    let folder = crate::github::blocking(move || {
-        if target.exists() {
-            let same = crate::folders::remotes_of(&target)
-                .iter()
-                .any(|r| crate::folders::same_repo(r, &repo));
-            return if same {
-                Ok(target)
-            } else {
-                Err(format!("{} exists already and is another folder.", target.display()))
-            };
-        }
-        std::fs::create_dir_all(&base).map_err(|e| format!("Could not create {}: {e}", base.display()))?;
-        let gh = (repo.provider == crate::repo::Provider::Github)
-            .then(crate::github::gh_path)
-            .flatten();
-        let mut command = match gh {
-            Some(gh) => {
-                let mut c = Command::new(gh);
-                c.args(["repo", "clone", &repo.path]).arg(&target);
-                c
-            }
-            None => {
-                let git = crate::agents::find_program("git").unwrap_or_else(|| "/usr/bin/git".into());
-                let mut c = Command::new(git);
-                c.args(["clone", "--quiet", &repo.url]).arg(&target);
-                c
-            }
-        };
-        let output = command
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .output()
-            .map_err(|e| format!("Could not run the clone: {e}"))?;
-        if output.status.success() {
-            Ok(target)
-        } else {
-            Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
-        }
-    })
-    .await?;
+    let target = clone_target(&base, &service).ok_or("This service has no repository to clone.")?;
+    let (repo, remote) = (service.repo, service.remote);
+    let folder = crate::github::blocking(move || clone_into(target, repo.as_ref(), remote.as_deref())).await?;
     store.write(|d| {
         let project = find(d, &project_id)?;
         let service = project
@@ -322,9 +531,70 @@ pub async fn clone_service(store: State<'_, Store>, project_id: String, service_
             .iter_mut()
             .find(|s| s.id == service_id)
             .ok_or_else(crate::projects::not_found)?;
+        service.place = place_of(&base, &folder).or(service.place.take());
         service.folder = Some(folder.to_string_lossy().into_owned());
         Ok(project.clone())
     })
+}
+
+/// Clones the repository at `target`, its parent folders made, or takes `target` when it is that repository already.
+fn clone_into(target: PathBuf, repo: Option<&crate::repo::Repo>, remote: Option<&str>) -> Result<PathBuf> {
+    if target.exists() {
+        let same = crate::folders::remotes_of(&target).iter().any(|r| {
+            repo.is_some_and(|repo| crate::folders::same_repo(r, repo))
+                || remote.is_some_and(|remote| same_remote(r, remote))
+        });
+        return if same {
+            Ok(target)
+        } else {
+            Err(format!("{} exists already and is another folder.", target.display()))
+        };
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Could not create {}: {e}", parent.display()))?;
+    }
+    let gh = repo
+        .filter(|r| r.provider == crate::repo::Provider::Github)
+        .and_then(|_| crate::github::gh_path());
+    let mut command = match (gh, repo) {
+        (Some(gh), Some(repo)) => {
+            let mut c = Command::new(gh);
+            c.args(["repo", "clone", &repo.path]).arg(&target);
+            c
+        }
+        _ => {
+            let url = remote.map(str::to_owned).or_else(|| repo.map(|r| r.url.clone()));
+            let url = url.ok_or("This service has no repository to clone.")?;
+            let git = crate::agents::find_program("git").unwrap_or_else(|| "/usr/bin/git".into());
+            let mut c = Command::new(git);
+            c.args(["clone", "--quiet", &url]).arg(&target);
+            c
+        }
+    };
+    let output = command
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|e| format!("Could not run the clone: {e}"))?;
+    if output.status.success() {
+        Ok(target)
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+    }
+}
+
+/// Where a missing clone goes: its place below the project's folder, else a folder named after its repository there.
+/// `None` when it has no repository to clone.
+fn clone_target(base: &Path, service: &crate::store::Service) -> Option<PathBuf> {
+    let url = service
+        .remote
+        .as_deref()
+        .or(service.repo.as_ref().map(|r| r.path.as_str()))?;
+    if let Some(place) = service.place.as_deref().and_then(safe_place) {
+        return Some(base.join(place));
+    }
+    let name = url.trim_end_matches('/').rsplit(['/', ':']).next().unwrap_or(url);
+    let name = name.strip_suffix(".git").unwrap_or(name);
+    (!name.is_empty() && name != "." && name != "..").then(|| base.join(name))
 }
 
 /// What using a parent folder would change: nothing moves on disk.
@@ -532,6 +802,8 @@ pub(crate) mod tests {
             inspected_at: None,
             icon: None,
             folder: None,
+            place: None,
+            remote: None,
         }
     }
 
@@ -598,10 +870,147 @@ pub(crate) mod tests {
         locate(&mut p);
         assert!(!p.parent_folder);
         assert_eq!(p.services[0].folder.as_deref(), p.path.as_deref());
+        assert_eq!(p.services[0].place, None, "a one-repo project has no places");
         let roots = roots(p.path.as_deref(), &p.services);
         assert_eq!(roots.len(), 1);
         assert_eq!(roots[0].service_id.as_deref(), Some("web"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The folder `scripts/sample-workspace.mjs` makes: a dozen clones in groups, with remotes on this Mac.
+    fn sample_workspace() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ava-sample-{}", uuid::Uuid::new_v4()));
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/sample-workspace.mjs");
+        let output = Command::new("node")
+            .arg(&script)
+            .arg(&dir)
+            .output()
+            .expect("node runs scripts/sample-workspace.mjs");
+        assert!(
+            output.status.success(),
+            "sample-workspace.mjs failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        dir
+    }
+
+    fn places(base: &Path, found: &[Found]) -> Vec<String> {
+        found
+            .iter()
+            .map(|f| place_of(base, &f.path).unwrap_or_else(|| f.path.to_string_lossy().into_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn finds_every_clone_of_a_folder_of_many_repositories() {
+        let dir = sample_workspace();
+        let base = dir.join("workspace");
+        let found = find_clones(&base);
+        // Not node_modules, a hidden folder, a clone 5 folders down, nor the web clone's worktree.
+        assert_eq!(
+            places(&base, &found),
+            [
+                "docs/handbook",
+                "libs/auth-sdk",
+                "libs/ui",
+                "platform/infra/k8s/charts",
+                "platform/infra/terraform",
+                "products/billing/api",
+                "products/billing/worker",
+                "products/shop/api",
+                "products/shop/mobile",
+                "products/shop/web",
+                "services/notifications",
+                &dir.join("extras/design-tokens").to_string_lossy(),
+            ]
+        );
+        // Named by the .code-workspace, which lists a clone outside the folder too.
+        assert_eq!(found[9].name.as_deref(), Some("Shop web"));
+        assert_eq!(found[11].name.as_deref(), Some("Design tokens"));
+        // A clone is never looked into, so a repository is its own only clone.
+        let web = base.join("products/shop/web");
+        assert_eq!(find_clones(&web).iter().map(|f| &f.path).collect::<Vec<_>>(), [&web]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_of_many_repositories_makes_a_service_of_each_and_clones_them_back_in_place() {
+        let dir = sample_workspace();
+        let base = dir.join("workspace");
+        let mut p = project(&base, vec![]);
+        let added = adopt_clones(&mut p);
+        assert_eq!(added.len(), 12);
+        assert!(p.parent_folder);
+        assert!(added.contains(&"shop/api".to_owned()) && added.contains(&"billing/api".to_owned()));
+        assert!(added.contains(&"Shop web".to_owned()) && added.contains(&"charts".to_owned()));
+        let by_name = |p: &Project, name: &str| p.services.iter().find(|s| s.name == name).cloned().unwrap();
+        let worker = by_name(&p, "worker");
+        assert_eq!(worker.place.as_deref(), Some("products/billing/worker"));
+        // Its remote is a folder on this Mac: no host AVA reads, cloned from all the same.
+        assert!(worker.repo.is_none());
+        assert!(
+            worker
+                .remote
+                .as_deref()
+                .unwrap()
+                .ends_with("remotes/products/billing/worker.git")
+        );
+        let handbook = by_name(&p, "handbook");
+        assert_eq!((handbook.remote.as_deref(), handbook.repo.as_ref()), (None, None));
+        assert_eq!(clone_target(&base, &handbook), None, "nothing to clone it from");
+        assert_eq!(by_name(&p, "Design tokens").place, None, "outside the folder");
+        assert!(adopt_clones(&mut p).is_empty(), "nothing new the second time");
+        assert_eq!(roots(p.path.as_deref(), &p.services).len(), 12);
+
+        // A clone deleted from disk is forgotten, its place kept, and it is cloned back there, not flat.
+        std::fs::remove_dir_all(base.join("products/billing/worker")).unwrap();
+        assert!(locate(&mut p));
+        let worker = by_name(&p, "worker");
+        assert_eq!(worker.folder, None);
+        let target = clone_target(&base, &worker).unwrap();
+        assert_eq!(target, base.join("products/billing/worker"));
+        let cloned = clone_into(target.clone(), worker.repo.as_ref(), worker.remote.as_deref()).unwrap();
+        assert!(is_clone(&cloned));
+        assert!(locate(&mut p));
+        assert_eq!(
+            by_name(&p, "worker").folder,
+            Some(target.to_string_lossy().into_owned())
+        );
+        // Taken as it is when it is there already; refused when another folder is in its place.
+        assert_eq!(
+            clone_into(target.clone(), None, worker.remote.as_deref()).unwrap(),
+            target
+        );
+        let api = by_name(&p, "billing/api");
+        assert!(clone_into(base.join("products/billing/api"), None, Some("/elsewhere/web.git")).is_err());
+        assert_eq!(api.place.as_deref(), Some("products/billing/api"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn services_added_before_get_the_place_of_their_clone() {
+        let dir = std::env::temp_dir().join(format!("ava-repos-{}", uuid::Uuid::new_v4()));
+        repo_at(&dir.join("products/shop/web"), "halden/shop-web");
+        let mut p = project(
+            &dir,
+            vec![service("web", "halden/shop-web"), service("api", "halden/shop-api")],
+        );
+        assert!(locate(&mut p));
+        assert_eq!(p.services[0].place.as_deref(), Some("products/shop/web"));
+        assert_eq!(
+            clone_target(&dir, &p.services[1]),
+            Some(dir.join("shop-api")),
+            "no place: named after its repository"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_place_never_leaves_the_project_folder() {
+        assert!(safe_place("products/shop/web").is_some());
+        assert!(safe_place("../outside").is_none());
+        assert!(safe_place("/etc").is_none());
+        assert!(safe_place("").is_none());
     }
 
     #[test]

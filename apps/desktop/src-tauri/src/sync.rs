@@ -1960,6 +1960,8 @@ fn add_joined(app: &impl Host, link: &SharedLink, snapshot: &Value) -> Result<(P
                 inspected_at: None,
                 icon: None,
                 folder: None,
+                place: None,
+                remote: None,
             });
         }
         Ok(p.clone())
@@ -3366,6 +3368,8 @@ mod shared_tests {
                     manifest: None,
                     workspace: None,
                     inspected_at: None,
+                    place: None,
+                    remote: None,
                     icon: None,
                     folder: None,
                 });

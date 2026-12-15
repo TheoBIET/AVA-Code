@@ -258,6 +258,14 @@ pub struct Service {
     /// Its repository's clone on this Mac, found under the project's folder or cloned there.
     #[serde(default)]
     pub folder: Option<String>,
+    /// Where its clone sits below the project's folder when that folder is the parent of its repositories,
+    /// `products/shop/web` say: the grouping folders are kept, and a missing clone is cloned back there.
+    #[serde(default)]
+    pub place: Option<String>,
+    /// The URL its clone fetches from, as git has it: any host, or a path on this Mac. What a missing clone is cloned
+    /// from, also when the repository is on no host AVA reads (`repo` is `None` then).
+    #[serde(default)]
+    pub remote: Option<String>,
     /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
     /// never drops them.
     #[serde(flatten)]
