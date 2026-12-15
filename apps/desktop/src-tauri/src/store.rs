@@ -83,6 +83,9 @@ pub struct Data {
 pub struct Settings {
     #[serde(default)]
     pub github: Option<github::Account>,
+    /// GitLab accounts linked through the GitLab CLI, one per host (gitlab.com, self-hosted instances).
+    #[serde(default)]
+    pub gitlab: Vec<crate::gitlab::Account>,
     /// Coding agent accounts added in Ava; the default ones are not stored.
     #[serde(default)]
     pub agent_accounts: Vec<AgentAccount>,
@@ -214,12 +217,17 @@ pub struct TabLayout {
     pub hidden: Vec<String>,
 }
 
-/// A GitHub organization or user account a project follows. Nothing comes in on its own: its repositories are offered.
+/// A GitHub organization or user account, or a GitLab group, a project follows. Nothing comes in on its own: its
+/// repositories are offered.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrgLink {
-    /// `github`, the only one for now.
+    /// `github` or `gitlab`.
     pub provider: String,
+    /// The GitLab instance (`gitlab.com` or a self-hosted one); `None` for GitHub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// The GitHub account's login, or the GitLab group's full path (`acme/platform`).
     pub login: String,
     /// When it was followed, in milliseconds since the Unix epoch: repositories created after are suggested.
     #[serde(default)]

@@ -169,6 +169,7 @@ pub async fn link_repo(store: &Store, project_id: &str) -> Result<Project> {
     if linked {
         return Ok(project);
     }
+    let repo = crate::repo::resolve(repo).await;
     // Read before writing, so the project gets its services in one step; offline, the service still gets added.
     // GitHub through its API; another host from the folder itself.
     let read = if repo.provider == Provider::Github {
