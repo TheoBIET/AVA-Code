@@ -496,7 +496,7 @@ pub struct EditorKeybindings {
 }
 
 /// Where VS Code and Cursor keep the user's keybindings.json, on this system.
-fn editor_keybinding_paths() -> Vec<(&'static str, &'static str, PathBuf)> {
+pub(crate) fn editor_keybinding_paths() -> Vec<(&'static str, &'static str, PathBuf)> {
     let home = crate::agents::home();
     let base = if cfg!(target_os = "macos") {
         home.join("Library/Application Support")

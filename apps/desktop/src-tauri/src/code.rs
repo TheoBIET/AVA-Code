@@ -13,8 +13,11 @@ use crate::store::Store;
 
 type Result<T> = std::result::Result<T, String>;
 
-/// Larger files are not opened.
-const MAX_SIZE: u64 = 4 * 1024 * 1024;
+/// Larger files are not opened. Over 4 MB the editor shows plain text: no colours, language server or ghost text
+/// (`lib/largeFile.ts`).
+const MAX_SIZE: u64 = 50 * 1024 * 1024;
+/// Search leaves out files over twice this.
+const MAX_SEARCHED: u64 = 4 * 1024 * 1024;
 /// Search stops after this many matching lines.
 const MAX_HITS: usize = 2000;
 /// Quick open lists at most this many files.
@@ -183,7 +186,7 @@ pub async fn read_image(store: State<'_, Store>, project_id: String, path: Strin
         let size = fs::metadata(&file)
             .map_err(|e| format!("Could not read {path}: {e}"))?
             .len();
-        if size > 2 * MAX_SIZE {
+        if size > 2 * MAX_SEARCHED {
             return Err(format!("{path} is too large to show."));
         }
         let bytes = fs::read(&file).map_err(|e| format!("Could not read {path}: {e}"))?;
