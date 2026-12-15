@@ -1,7 +1,8 @@
 //! The task boards as an MCP server, for Claude Code, Codex or any MCP client: `http://127.0.0.1:9130/mcp`
 //! (streamable HTTP, plain JSON answers). It reads and writes through the store, as the UI does, and tells the UI so the
 //! board follows. Only this Mac reaches it: it listens on 127.0.0.1, and refuses a request whose Host is not that
-//! address (DNS rebinding) or that comes from a web page (an Origin header).
+//! address (DNS rebinding) or that comes from a web page (an Origin header). On Windows, with WSL in NAT mode, it
+//! listens on the Windows side of WSL's network too, where agents in WSL reach it, with the same checks (`wsl_host`).
 //!
 //! Every request, on every path (`/mcp`, `/ide`, `/events`), carries AVA's local token in the `X-Ava-Token` header, or
 //! is refused (401). The token is made once and kept in `local-token` in the app data dir (the user's alone, 0600); it
@@ -26,6 +27,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::store::{Data, Project, Store};
 use crate::tasks::{self, NewTask, Priority, Size, Status, TaskFields, TaskType};
+
+pub mod wsl_host;
 
 pub const PORT: u16 = 9130;
 
@@ -96,18 +99,28 @@ pub fn start(app: AppHandle) {
     let Ok(listener) = TcpListener::bind(("127.0.0.1", PORT)) else {
         return;
     };
+    let wsl_app = app.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let app = app.clone();
             std::thread::spawn(move || serve(stream, &app));
         }
     });
+    wsl_host::listen(PORT, move |stream| {
+        let app = wsl_app.clone();
+        std::thread::spawn(move || serve(stream, &app));
+    });
 }
 
-/// The address an MCP client is given.
+/// The address an MCP client is given: on Windows, the one agents in WSL reach (`wsl_host`).
 #[tauri::command]
 pub fn board_mcp_url() -> String {
-    format!("http://127.0.0.1:{PORT}/mcp")
+    format!("http://{}:{PORT}/mcp", wsl_host::host())
+}
+
+/// The boards' URL an agent's config must hold, checked on Windows only, where it follows WSL's network.
+fn expected_url() -> Option<String> {
+    crate::wsl::ACTIVE.then(board_mcp_url)
 }
 
 /// The header any other MCP client sends, with the token.
@@ -228,9 +241,10 @@ pub async fn board_mcp_status(
             .iter()
             .all(|part| said.contains(part));
             let config = crate::agents::read_json(&claude_config(&env));
-            headers && !config.is_some_and(|config| claude_needs_update(&config, token()))
+            headers && !config.is_some_and(|config| claude_needs_update(&config, token(), expected_url().as_deref()))
         } else {
-            std::fs::read_to_string(codex_config(&env)).is_ok_and(|config| codex_with_token(&config, token()).is_none())
+            std::fs::read_to_string(codex_config(&env))
+                .is_ok_and(|config| codex_with_token(&config, token(), expected_url().as_deref()).is_none())
         };
         Ok(if current { McpState::Added } else { McpState::Outdated })
     })
@@ -256,12 +270,12 @@ pub fn migrate(store: &Store) {
         let config = std::fs::read_to_string(claude_config(&env))
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok());
-        if config.is_some_and(|config| claude_needs_update(&config, token())) {
+        if config.is_some_and(|config| claude_needs_update(&config, token(), expected_url().as_deref())) {
             let _ = install(AgentKind::Claude, &program, &env);
         }
     }
     for (_, env) in crate::agents::every_launch(store, AgentKind::Codex) {
-        let _ = write_codex_boards(&codex_config(&env), token());
+        let _ = write_codex_boards(&codex_config(&env), token(), expected_url().as_deref());
     }
 }
 
@@ -307,7 +321,7 @@ fn install(agent: crate::agents::AgentKind, program: &Path, env: &[crate::agents
     // either: the token, the wait and the timeout go into config.toml.
     match agent {
         AgentKind::Claude => write_claude_timeout(&claude_config(env)),
-        _ => write_codex_boards(&codex_config(env), token()),
+        _ => write_codex_boards(&codex_config(env), token(), expected_url().as_deref()),
     }
 }
 
@@ -397,30 +411,33 @@ fn write_claude_timeout(path: &Path) -> Result<(), String> {
 }
 
 /// Whether Claude Code's user-scope boards need adding again: the token missing or another one, a header of the asks
-/// missing, or a timeout too short for `ask_user`.
-fn claude_needs_update(config: &Value, token: &str) -> bool {
+/// missing, a timeout too short for `ask_user`, or another URL than `url` when one is given (Windows).
+fn claude_needs_update(config: &Value, token: &str, url: Option<&str>) -> bool {
     config.pointer("/mcpServers/ava-boards").is_some_and(|boards| {
         let header = |name: &str| boards.get("headers").and_then(|h| h.get(name)).and_then(Value::as_str);
         header(TOKEN_HEADER) != Some(token)
             || [TERMINAL_HEADER, ASK_WAIT_HEADER].iter().any(|h| header(h).is_none())
             || claude_with_timeout(config).is_some()
+            || url.is_some_and(|url| boards.get("url").and_then(Value::as_str) != Some(url))
     })
 }
 
-/// Puts the token, the wait and the timeout into an account's Codex config, when it has the boards without them.
-fn write_codex_boards(path: &Path, token: &str) -> Result<(), String> {
-    crate::agents::rewrite_config(path, |config| codex_with_token(config, token))
+/// Puts the token, the wait and the timeout into an account's Codex config, when it has the boards without them, and
+/// the URL when one is given (Windows) and it holds another.
+fn write_codex_boards(path: &Path, token: &str, url: Option<&str>) -> Result<(), String> {
+    crate::agents::rewrite_config(path, |config| codex_with_token(config, token, url))
         .map(|_| ())
         .map_err(|e| format!("Could not update {}: {e}", path.display()))
 }
 
 /// `config.toml` with the token and the asks' wait (`X-Ava-Ask-Wait`) among the boards' `http_headers`, the other
-/// headers kept, and a `tool_timeout_sec` long enough for `ask_user` (an older, shorter one replaced); `None` when it
-/// has all three already, has no `[mcp_servers.ava-boards]` table, or would not read back.
-fn codex_with_token(config: &str, token: &str) -> Option<String> {
+/// headers kept, a `tool_timeout_sec` long enough for `ask_user` (an older, shorter one replaced), and `url` when one
+/// is given; `None` when it has them all already, has no `[mcp_servers.ava-boards]` table, or would not read back.
+fn codex_with_token(config: &str, token: &str, url: Option<&str>) -> Option<String> {
     let wait = CLIENT_WAIT_SECS.to_string();
-    // The boards' headers, and whether their timeout is long enough.
-    let boards_of = |text: &str| -> Option<(Vec<(String, String)>, bool)> {
+    type Headers = Vec<(String, String)>;
+    // The boards' headers, whether their timeout is long enough, and whether their URL is the one wanted.
+    let boards_of = |text: &str| -> Option<(Headers, bool, bool)> {
         let table: toml::Table = text.parse().ok()?;
         let boards = table.get("mcp_servers")?.get("ava-boards")?.as_table()?;
         let headers = boards
@@ -438,15 +455,16 @@ fn codex_with_token(config: &str, token: &str) -> Option<String> {
                 .and_then(|t| u64::try_from(t).ok())
                 .or_else(|| t.as_float().map(|t| t as u64))
         });
-        Some((headers, timeout.is_some_and(|t| t >= CLIENT_TIMEOUT_SECS)))
+        let located = url.is_none_or(|url| boards.get("url").and_then(toml::Value::as_str) == Some(url));
+        Some((headers, timeout.is_some_and(|t| t >= CLIENT_TIMEOUT_SECS), located))
     };
     let has =
         |headers: &[(String, String)], name: &str, value: &str| headers.iter().any(|(k, v)| k == name && v == value);
-    let current = |headers: &[(String, String)], timed: bool| {
-        timed && has(headers, TOKEN_HEADER, token) && has(headers, ASK_WAIT_HEADER, &wait)
+    let current = |headers: &[(String, String)], timed: bool, located: bool| {
+        timed && located && has(headers, TOKEN_HEADER, token) && has(headers, ASK_WAIT_HEADER, &wait)
     };
-    let (mut headers, timed) = boards_of(config)?;
-    if current(&headers, timed) {
+    let (mut headers, timed, located) = boards_of(config)?;
+    if current(&headers, timed, located) {
         return None;
     }
     headers.retain(|(k, _)| k != TOKEN_HEADER && k != ASK_WAIT_HEADER);
@@ -461,6 +479,9 @@ fn codex_with_token(config: &str, token: &str) -> Option<String> {
     let mut wanted = vec![("http_headers", format!("http_headers = {{ {} }}", pairs.join(", ")))];
     if !timed {
         wanted.push(("tool_timeout_sec", format!("tool_timeout_sec = {CLIENT_TIMEOUT_SECS}")));
+    }
+    if let Some(url) = url.filter(|_| !located) {
+        wanted.push(("url", format!("url = {}", quoted(url))));
     }
     let mut lines: Vec<String> = config.lines().map(str::to_owned).collect();
     let start = lines
@@ -490,7 +511,7 @@ fn codex_with_token(config: &str, token: &str) -> Option<String> {
         out.push('\n');
     }
     boards_of(&out)
-        .is_some_and(|(headers, timed)| current(&headers, timed))
+        .is_some_and(|(headers, timed, located)| current(&headers, timed, located))
         .then_some(out)
 }
 
@@ -499,7 +520,7 @@ fn codex_with_token(config: &str, token: &str) -> Option<String> {
 pub fn codex_args(codex_home: Option<&std::path::Path>) -> Vec<String> {
     let mut args = vec![
         "-c".to_owned(),
-        format!("mcp_servers.ava-ide.url=\"http://127.0.0.1:{PORT}/ide\""),
+        format!("mcp_servers.ava-ide.url=\"http://{}:{PORT}/ide\"", wsl_host::host()),
         "-c".to_owned(),
         format!("mcp_servers.ava-ide.env_http_headers={{ \"{TOKEN_HEADER}\" = \"{TOKEN_VARIABLE}\" }}"),
     ];
@@ -600,9 +621,9 @@ fn read_head(reader: &mut impl BufRead) -> Option<Head> {
 /// Why a request is refused, before its body is read: a web page or another Host (403), no token or another one
 /// (401, with a JSON-RPC error that tells the agent what to do), anything but a POST (405).
 fn refusal(head: &Head, token: &str) -> Option<(&'static str, Option<Value>)> {
-    // This Mac only. A page in a browser sends an Origin: refused.
+    // This Mac only (and WSL's side of it, on Windows). A page in a browser sends an Origin: refused.
     let local = [format!("127.0.0.1:{PORT}"), format!("localhost:{PORT}")];
-    if head.origin || !local.contains(&head.host) {
+    if head.origin || !(local.contains(&head.host) || wsl_host::serves(&head.host, PORT)) {
         return Some(("403 Forbidden", None));
     }
     if token.is_empty() || !head.token.as_deref().is_some_and(|given| same(given, token)) {
@@ -1876,6 +1897,13 @@ mod tests {
             "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:9130\r\nx-ava-token: {token}\r\n\r\n"
         ));
         assert_eq!(refusal(&get, token).unwrap().0, "405 Method Not Allowed");
+        // Another Host is refused whatever the token: DNS rebinding, or WSL's address where WSL's network is not NAT.
+        let elsewhere = head(&format!(
+            "POST /mcp HTTP/1.1\r\nHost: 172.26.224.1:9130\r\nX-Ava-Token: {token}\r\n\r\n"
+        ));
+        if wsl_host::host() == wsl_host::LOOPBACK {
+            assert_eq!(refusal(&elsewhere, token).unwrap().0, "403 Forbidden");
+        }
     }
 
     #[test]
@@ -1916,13 +1944,13 @@ mod tests {
             |headers: Value| json!({ "mcpServers": { "ava-boards": { "headers": headers, "timeout": 3_660_000 } } });
         let old =
             json!({ "mcpServers": { "ava-boards": { "headers": { "Authorization": "Bearer ${AVA_PROJECT_ID:-}" } } } });
-        assert!(claude_needs_update(&old, "secret"));
+        assert!(claude_needs_update(&old, "secret", None));
         let other = current(json!({ "X-Ava-Token": "old", "X-Ava-Terminal": "t", "X-Ava-Ask-Wait": "3600" }));
-        assert!(claude_needs_update(&other, "secret"));
+        assert!(claude_needs_update(&other, "secret", None));
         let ok = current(json!({ "X-Ava-Token": "secret", "X-Ava-Terminal": "t", "X-Ava-Ask-Wait": "3600" }));
-        assert!(!claude_needs_update(&ok, "secret"));
+        assert!(!claude_needs_update(&ok, "secret", None));
         assert!(
-            !claude_needs_update(&json!({ "mcpServers": {} }), "secret"),
+            !claude_needs_update(&json!({ "mcpServers": {} }), "secret", None),
             "no boards, nothing to change"
         );
     }
@@ -1967,20 +1995,24 @@ mod tests {
         let entry = |headers: Value, timeout: Value| json!({ "mcpServers": { "ava-boards": { "headers": headers, "timeout": timeout } } });
         let all =
             json!({ "X-Ava-Token": "secret", "X-Ava-Terminal": "${AVA_TERMINAL_ID:-}", "X-Ava-Ask-Wait": "3600" });
-        assert!(!claude_needs_update(&entry(all.clone(), json!(3_660_000)), "secret"));
+        assert!(!claude_needs_update(
+            &entry(all.clone(), json!(3_660_000)),
+            "secret",
+            None
+        ));
         assert!(
-            claude_needs_update(&entry(all.clone(), json!(60_000)), "secret"),
+            claude_needs_update(&entry(all.clone(), json!(60_000)), "secret", None),
             "too short"
         );
         assert!(
-            claude_needs_update(&entry(all.clone(), Value::Null), "secret"),
+            claude_needs_update(&entry(all.clone(), Value::Null), "secret", None),
             "no timeout"
         );
         for missing in ["X-Ava-Terminal", "X-Ava-Ask-Wait", "X-Ava-Token"] {
             let mut headers = all.clone();
             headers.as_object_mut().unwrap().remove(missing);
             assert!(
-                claude_needs_update(&entry(headers, json!(3_660_000)), "secret"),
+                claude_needs_update(&entry(headers, json!(3_660_000)), "secret", None),
                 "{missing}"
             );
         }
@@ -2040,7 +2072,7 @@ mod tests {
     #[test]
     fn codex_config_gets_the_token_and_keeps_the_rest() {
         let config = "model = \"o3\"\n\n[mcp_servers.ava-boards]\nurl = \"http://127.0.0.1:9130/mcp\"\n\n[mcp_servers.other]\ncommand = \"x\"\n";
-        let updated = codex_with_token(config, "secret").unwrap();
+        let updated = codex_with_token(config, "secret", None).unwrap();
         assert!(
             updated.contains(
                 "[mcp_servers.ava-boards]\nhttp_headers = { \"X-Ava-Token\" = \"secret\", \"X-Ava-Ask-Wait\" = \"3600\" }\ntool_timeout_sec = 3660\nurl"
@@ -2048,11 +2080,11 @@ mod tests {
             "{updated}"
         );
         assert!(updated.contains("[mcp_servers.other]\ncommand = \"x\"\n"));
-        assert_eq!(codex_with_token(&updated, "secret"), None, "once is enough");
+        assert_eq!(codex_with_token(&updated, "secret", None), None, "once is enough");
         // Another token is replaced; the user's own headers stay.
         let old =
             "[mcp_servers.ava-boards]\nurl = \"u\"\nhttp_headers = { \"X-Ava-Token\" = \"old\", \"X-Mine\" = \"1\" }\n";
-        let updated = codex_with_token(old, "secret").unwrap();
+        let updated = codex_with_token(old, "secret", None).unwrap();
         assert!(
             updated.contains(
                 "http_headers = { \"X-Mine\" = \"1\", \"X-Ava-Token\" = \"secret\", \"X-Ava-Ask-Wait\" = \"3600\" }"
@@ -2062,7 +2094,7 @@ mod tests {
         assert!(!updated.contains("old"));
         // No boards: nothing to write.
         assert_eq!(
-            codex_with_token("[mcp_servers.other]\ncommand = \"x\"\n", "secret"),
+            codex_with_token("[mcp_servers.other]\ncommand = \"x\"\n", "secret", None),
             None
         );
     }
@@ -2071,7 +2103,7 @@ mod tests {
     fn codex_config_gets_the_wait_header_and_the_tool_timeout() {
         // The token is there already: the wait header and the timeout are still added.
         let config = "[mcp_servers.ava-boards]\nurl = \"u\"\nhttp_headers = { \"X-Ava-Token\" = \"secret\", \"X-Mine\" = \"1\" }\ntool_timeout_sec = 60\n\n[mcp_servers.other]\ncommand = \"x\"\n";
-        let updated = codex_with_token(config, "secret").unwrap();
+        let updated = codex_with_token(config, "secret", None).unwrap();
         assert!(updated.contains("tool_timeout_sec = 3660"), "{updated}");
         assert!(
             !updated.contains("tool_timeout_sec = 60\n"),
@@ -2086,23 +2118,46 @@ mod tests {
             Some(3660)
         );
         assert_eq!(
-            codex_with_token(&updated, "secret"),
+            codex_with_token(&updated, "secret", None),
             None,
             "a second pass changes nothing"
         );
         // Each of the three alone is enough to write.
         let no_wait = "[mcp_servers.ava-boards]\nurl = \"u\"\nhttp_headers = { \"X-Ava-Token\" = \"secret\" }\ntool_timeout_sec = 3660\n";
         assert!(
-            codex_with_token(no_wait, "secret")
+            codex_with_token(no_wait, "secret", None)
                 .unwrap()
                 .contains("\"X-Ava-Ask-Wait\" = \"3600\"")
         );
         let no_timeout = "[mcp_servers.ava-boards]\nurl = \"u\"\nhttp_headers = { \"X-Ava-Token\" = \"secret\", \"X-Ava-Ask-Wait\" = \"3600\" }\n";
         assert!(
-            codex_with_token(no_timeout, "secret")
+            codex_with_token(no_timeout, "secret", None)
                 .unwrap()
                 .contains("tool_timeout_sec = 3660")
         );
+    }
+
+    #[test]
+    fn configs_follow_the_wsl_address_on_windows() {
+        // Claude Code: another URL than the one given means adding the boards again; none given (macOS), no check.
+        let headers = json!({ "X-Ava-Token": "secret", "X-Ava-Terminal": "t", "X-Ava-Ask-Wait": "3600" });
+        let at = |url: &str| json!({ "mcpServers": { "ava-boards": { "url": url, "headers": headers, "timeout": 3_660_000 } } });
+        let wsl = "http://172.26.224.1:9130/mcp";
+        assert!(claude_needs_update(
+            &at("http://127.0.0.1:9130/mcp"),
+            "secret",
+            Some(wsl)
+        ));
+        assert!(!claude_needs_update(&at(wsl), "secret", Some(wsl)));
+        assert!(!claude_needs_update(&at("http://127.0.0.1:9130/mcp"), "secret", None));
+        // Codex: the URL is replaced in place, the rest kept; once is enough.
+        let config = "[mcp_servers.ava-boards]\nurl = \"http://127.0.0.1:9130/mcp\"\nhttp_headers = { \"X-Ava-Token\" = \"secret\", \"X-Ava-Ask-Wait\" = \"3600\" }\ntool_timeout_sec = 3660\n";
+        assert_eq!(codex_with_token(config, "secret", None), None);
+        let updated = codex_with_token(config, "secret", Some(wsl)).unwrap();
+        let table: toml::Table = updated.parse().unwrap();
+        assert_eq!(table["mcp_servers"]["ava-boards"]["url"].as_str(), Some(wsl));
+        assert_eq!(updated.matches("url =").count(), 1, "{updated}");
+        assert_eq!(codex_with_token(&updated, "secret", Some(wsl)), None);
     }
 
     #[test]
@@ -2110,7 +2165,7 @@ mod tests {
         let dir = scratch("codex-config");
         let file = dir.join("config.toml");
         std::fs::write(&file, "model = \"o3\"\n\n[mcp_servers.ava-boards]\nurl = \"u\"\n").unwrap();
-        write_codex_boards(&file, "secret").unwrap();
+        write_codex_boards(&file, "secret", None).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.starts_with("model = \"o3\"\n"), "{text}");
         assert!(
@@ -2124,7 +2179,7 @@ mod tests {
             .collect();
         assert_eq!(names, ["config.toml"], "no temporary file left behind");
         // Missing, or without the boards: nothing is written.
-        write_codex_boards(&dir.join("none.toml"), "secret").unwrap();
+        write_codex_boards(&dir.join("none.toml"), "secret", None).unwrap();
         assert!(!dir.join("none.toml").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
