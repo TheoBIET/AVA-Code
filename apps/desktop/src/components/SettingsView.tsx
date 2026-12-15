@@ -1006,7 +1006,7 @@ function GitHubAccountDetails() {
                 <span className="min-w-0 flex-1 truncate font-medium">{org.name ?? org.login}</span>
                 <span className="text-muted">@{org.login}</span>
                 <IconButton label={`Open ${org.login} on GitHub`} onClick={() => void openUrl(org.url)}>
-                  <ExternalLink className="size-3.5" />
+                  <ArrowSquareOutIcon className="size-3.5" />
                 </IconButton>
               </div>
             ))}

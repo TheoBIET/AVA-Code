@@ -206,15 +206,6 @@ function Tile({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Figure({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-baseline justify-between gap-2">
-      <dt className="text-xs text-muted">{label}</dt>
-      <dd className="font-medium tabular-nums">{value}</dd>
-    </div>
-  );
-}
-
 /** A row of a ranking: a mark, a name, a share bar and the cost. */
 function Ranked({
   mark,
