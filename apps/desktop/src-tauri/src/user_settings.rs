@@ -17,7 +17,7 @@ pub struct SettingsPath(pub PathBuf);
 
 /// The settings a new file starts with, so the file shows what can be set.
 fn defaults() -> Value {
-    json!({
+    let mut defaults = json!({
         "theme": "system",
         "theme.light": "light",
         "theme.dark": "dark",
@@ -59,7 +59,10 @@ fn defaults() -> Value {
         "inbox.notifications": true,
         "inbox.dockBadge": true,
         "zoom": 1
-    })
+    });
+    // Apart: one key more and json! reaches its recursion limit.
+    defaults["emmet.enabled"] = json!(true);
+    defaults
 }
 
 #[derive(Serialize)]

@@ -14,6 +14,7 @@ export const VSCODE_COMMANDS: Record<string, CommandId> = {
   'workbench.action.openGlobalSettings': 'settings',
   'workbench.action.openGlobalKeybindings': 'openKeybindings',
   'workbench.action.openGlobalKeybindingsFile': 'openKeybindings',
+  'workbench.action.openSnippets': 'openSnippets',
   'workbench.action.files.save': 'save',
   'workbench.action.files.saveAll': 'saveAll',
   'workbench.action.files.revert': 'revertFile',

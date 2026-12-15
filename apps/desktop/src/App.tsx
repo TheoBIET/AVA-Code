@@ -2,6 +2,7 @@ import { listen } from '@tauri-apps/api/event';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { useEffect, useState } from 'react';
 
+import { notify } from '@/lib/notify';
 import { FILE_MANAGER } from '@/lib/platform';
 
 import { CommandPalette, type PaletteMode } from './components/CommandPalette';
@@ -319,6 +320,7 @@ export function App() {
       'inbox',
       'settings',
       'openKeybindings',
+      'openSnippets',
       'profile',
       'newProject',
       'joinShared',
@@ -343,7 +345,9 @@ export function App() {
         setSettings(null);
       } else if (id === 'settings') setSettings((s) => (s ? null : 'general'));
       else if (id === 'openKeybindings') void api.openKeybindingsFile();
-      else if (id === 'newProject') setCreating(true);
+      else if (id === 'openSnippets') {
+        void api.openSnippets().catch((e: unknown) => notify.error('Couldn’t open your snippets', e));
+      } else if (id === 'newProject') setCreating(true);
       else if (id === 'joinShared') setJoining('');
       else if (id === 'zoomIn') zoom(1);
       else if (id === 'zoomOut') zoom(-1);

@@ -34,6 +34,8 @@ pub struct FileContent {
     /// How the text is stored, kept when it is saved: `None` for a binary or too large file.
     pub encoding: Option<Encoding>,
     pub eol: Option<Eol>,
+    /// Its size and when it was last written, to ask for it again only if it moved.
+    pub stamp: String,
 }
 
 /// A file's encoding. A file that is not UTF-8 nor UTF-16 reads as ISO-8859-1, which maps every byte to a character
@@ -132,17 +134,39 @@ fn join_eol(text: &str, eol: Eol) -> String {
     }
 }
 
+/// A file's text; `None` when it is still the one the editor has (`known`, its stamp): the open files are read again
+/// each time AVA comes back to the front, and 30 MB are not sent for nothing.
 #[tauri::command]
-pub async fn read_file(store: State<'_, Store>, project_id: String, path: String) -> Result<FileContent> {
+pub async fn read_file(
+    store: State<'_, Store>,
+    project_id: String,
+    path: String,
+    known: Option<String>,
+) -> Result<Option<FileContent>> {
     let file = inside(&root(&store, &project_id)?, &path)?;
-    crate::github::blocking(move || read_content(&file, &path)).await
+    crate::github::blocking(move || {
+        if known.is_some_and(|known| fs::metadata(&file).is_ok_and(|meta| stamp(&meta) == known)) {
+            return Ok(None);
+        }
+        read_content(&file, &path).map(Some)
+    })
+    .await
+}
+
+fn stamp(meta: &fs::Metadata) -> String {
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .unwrap_or_default();
+    format!("{}-{}", modified.as_nanos(), meta.len())
 }
 
 /// A file's text as the editor takes it, or why it has none (binary, too large); `path` names it in errors.
 pub(crate) fn read_content(file: &Path, path: &str) -> Result<FileContent> {
-    let size = fs::metadata(file)
-        .map_err(|e| format!("Could not read {path}: {e}"))?
-        .len();
+    // Before the text: a write in between shows as a change, never as nothing new.
+    let meta = fs::metadata(file).map_err(|e| format!("Could not read {path}: {e}"))?;
+    let (size, stamp) = (meta.len(), stamp(&meta));
     if size > MAX_SIZE {
         return Ok(FileContent {
             text: None,
@@ -151,6 +175,7 @@ pub(crate) fn read_content(file: &Path, path: &str) -> Result<FileContent> {
             too_large: true,
             encoding: None,
             eol: None,
+            stamp,
         });
     }
     let bytes = fs::read(file).map_err(|e| format!("Could not read {path}: {e}"))?;
@@ -164,6 +189,7 @@ pub(crate) fn read_content(file: &Path, path: &str) -> Result<FileContent> {
                 too_large: false,
                 encoding: Some(encoding),
                 eol: Some(eol),
+                stamp,
             }
         }
         None => FileContent {
@@ -173,6 +199,7 @@ pub(crate) fn read_content(file: &Path, path: &str) -> Result<FileContent> {
             too_large: false,
             encoding: None,
             eol: None,
+            stamp,
         },
     })
 }
@@ -199,7 +226,7 @@ pub async fn read_image(store: State<'_, Store>, project_id: String, path: Strin
     .await
 }
 
-/// Saves the file; it must already exist (the explorer creates nothing).
+/// Saves the file, which must already exist (the explorer creates nothing), and returns its new stamp.
 #[tauri::command]
 pub async fn write_file(
     store: State<'_, Store>,
@@ -208,7 +235,7 @@ pub async fn write_file(
     text: String,
     encoding: Option<Encoding>,
     eol: Option<Eol>,
-) -> Result<()> {
+) -> Result<String> {
     let file = inside(&root(&store, &project_id)?, &path)?;
     if !file.is_file() {
         return Err(format!("{path} does not exist anymore."));
@@ -224,7 +251,8 @@ pub async fn write_file(
         &join_eol(&text, eol.unwrap_or(kept_eol)),
         encoding.unwrap_or(kept_encoding),
     )?;
-    fs::write(&file, bytes).map_err(|e| format!("Could not save {path}: {e}"))
+    fs::write(&file, bytes).map_err(|e| format!("Could not save {path}: {e}"))?;
+    Ok(fs::metadata(&file).map(|meta| stamp(&meta)).unwrap_or_default())
 }
 
 /// Every file git would show, tracked or new, relative to the folder; outside a repository, a walk that skips the
@@ -455,6 +483,17 @@ mod tests {
             assert_eq!(decode(&bytes), Some(("héllo ✨\n".to_owned(), encoding)));
         }
         assert_eq!(decode(b"\x00\x01binary"), None);
+    }
+
+    #[test]
+    fn a_file_has_the_same_stamp_until_it_is_written() {
+        let file = std::env::temp_dir().join(format!("ava-code-{}.txt", uuid::Uuid::new_v4()));
+        fs::write(&file, "one").unwrap();
+        let first = read_content(&file, "a").unwrap().stamp;
+        assert_eq!(read_content(&file, "a").unwrap().stamp, first);
+        fs::write(&file, "three").unwrap();
+        assert_ne!(read_content(&file, "a").unwrap().stamp, first);
+        fs::remove_file(&file).unwrap();
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { getChunks, getOriginalDoc, goToNextChunk, goToPreviousChunk } from '@codemirror/merge';
 import { Text } from '@codemirror/state';
-import type { EditorView } from '@codemirror/view';
+import { EditorView } from '@codemirror/view';
 import {
   ChatsIcon,
   CircleNotchIcon,
@@ -76,7 +76,14 @@ import { goToConflict } from '@/lib/conflictView';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
 import { DICTATION_EVENT } from '@/lib/dictation';
 import { editorPath } from '@/lib/editorCommands';
-import { WORD_WRAP_KEY, editorConfigOf, indentationOf, useEditorConfig, useEditorOptions } from '@/lib/editorOptions';
+import {
+  DEFAULT_OPTIONS,
+  WORD_WRAP_KEY,
+  editorConfigOf,
+  indentationOf,
+  useEditorConfig,
+  useEditorOptions,
+} from '@/lib/editorOptions';
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName, formatBytes } from '@/lib/format';
 import type { GhostSource } from '@/lib/ghostText';
@@ -84,6 +91,7 @@ import { goToChange, gutterChanges, showBlameCard } from '@/lib/gitGutter';
 import { COMMIT_AGENT_KEY, quickAgent, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
 import { selectedChanges } from '@/lib/hunks';
 import { languageName } from '@/lib/languages';
+import { MAX_OPENED, firstLines, plainReason } from '@/lib/largeFile';
 import {
   dismissInstall,
   installServer,
@@ -122,6 +130,7 @@ import { noteOpened } from '@/lib/recent';
 import { claudeLaunch, resumeArgs } from '@/lib/resume';
 import { CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, agentArgs } from '@/lib/sessionAgent';
 import { agentName } from '@/lib/shared';
+import { useSnippets } from '@/lib/snippets';
 import { focusedEditor, trackFileView } from '@/lib/symbols';
 import { setEditing } from '@/lib/timeTracking';
 import {
@@ -217,6 +226,7 @@ export function CodeView({
 
   // Claude Code's IDE link: the folder and open files, the selection, and the files it asks to open.
   const root = project.workspace ?? project.path;
+  useSnippets(project.id, project.name, root, visible);
   // A `file:line` ⌘-clicked in a terminal: opened when it is in the project.
   const openFromTerminal = useCallback(
     (path: string, line: number, chat?: string) => {
@@ -262,15 +272,13 @@ export function CodeView({
   }, [visible, root, editor]);
   // A server's edit of other files (a quick fix, organize imports): open tabs change in place, unsaved work kept;
   // the rest on disk.
-  const buffersNow = useRef(buffers);
-  buffersNow.current = buffers;
   useEffect(() => {
     if (!visible || !root) return undefined;
     const relative = (path: string) => (path.startsWith(`${root}/`) ? path.slice(root.length + 1) : null);
     setEditTarget({
       text: (path) => {
         const rel = relative(path);
-        return rel === null ? null : (buffersNow.current.get(rel)?.text ?? null);
+        return rel === null ? null : editor.textOf(rel);
       },
       setText: (path, text) => {
         const rel = relative(path);
@@ -313,8 +321,8 @@ export function CodeView({
 
   /** The file's text formatted by the project's formatter, put in the editor; null when it could not. */
   async function format(path: string): Promise<string | null> {
-    const text = buffers.get(path)?.text;
-    if (text === null || text === undefined) return null;
+    const text = editor.textOf(path);
+    if (text === null) return null;
     setFormatError(null);
     try {
       const formatted = await api.formatFile(project.id, path, text);
@@ -328,9 +336,9 @@ export function CodeView({
 
   /** The text to save: formatted, trailing spaces trimmed, a final newline, as settings.json asks. */
   async function prepared(path: string): Promise<string | undefined> {
-    let text = buffers.get(path)?.text;
-    if (text === null || text === undefined) return undefined;
-    if (formatOnSave) text = (await format(path)) ?? text;
+    let text = editor.textOf(path);
+    if (text === null) return undefined;
+    if (formatOnSave && !plainReason(text)) text = (await format(path)) ?? text;
     // .editorconfig over settings.json, as its extension does in VS Code.
     const config = await editorConfigOf(project.id, path);
     const trimTrailing = config?.trimTrailingWhitespace ?? trimSetting;
@@ -529,8 +537,8 @@ export function CodeView({
         return;
       }
       if ((id === 'acceptAllCurrent' || id === 'acceptAllIncoming') && active && fileActive) {
-        const text = buffers.get(active)?.text;
-        if (text != null) editor.edit(active, resolveAll(text, id === 'acceptAllCurrent' ? 'current' : 'incoming'));
+        const text = editor.textOf(active);
+        if (text !== null) editor.edit(active, resolveAll(text, id === 'acceptAllCurrent' ? 'current' : 'incoming'));
         return;
       }
       if (id === 'quickFix' || id === 'organizeImports' || id === 'fixAll') {
@@ -1012,13 +1020,18 @@ export function CodeView({
   const buffer = active ? buffers.get(active) : undefined;
   // The open file's merge conflicts, counted in the status bar.
   const bufferText = buffer?.text ?? null;
-  const conflictCount = useMemo(() => (bufferText ? parseConflicts(bufferText).length : 0), [bufferText]);
+  const heavy = useMemo(() => plainReason(bufferText) !== null, [bufferText]);
+  const conflictCount = useMemo(
+    () => (bufferText && !heavy ? parseConflicts(bufferText).length : 0),
+    [bufferText, heavy],
+  );
+  const measured = useMemo(() => measure(bufferText), [bufferText]);
   const saved = buffer?.saved;
   const [lint, setLint] = useState<{ path: string; result: LintResult; running: boolean } | null>(null);
 
   // The linters run on the file as saved: when it opens and after each save. Fast ones first, then the types.
   useEffect(() => {
-    if (!active || saved === null || saved === undefined || !project.path) return;
+    if (!active || saved === null || saved === undefined || !project.path || heavy) return;
     // An object, so the check after each await reads its value then.
     const run = { cancelled: false };
     const live = () => !run.cancelled;
@@ -1037,7 +1050,7 @@ export function CodeView({
     return () => {
       run.cancelled = true;
     };
-  }, [active, saved, project.id, project.path]);
+  }, [active, saved, project.id, project.path, heavy]);
 
   // The time card says which files and languages the time went to.
   useEffect(() => {
@@ -1104,11 +1117,11 @@ export function CodeView({
       line: fileActive ? (cursor?.line ?? 1) : null,
       column: fileActive ? (cursor?.column ?? 1) : null,
       editing: fileActive && dirty(buffers.get(active)),
-      ...measure(fileActive ? buffers.get(active)?.text : undefined),
+      ...(fileActive ? measured : measure(null)),
       terminal: activeTab.kind === 'terminal' ? { agent: activeTab.agent ? agentLabel(activeTab.agent) : null } : null,
       browser: activeTab.kind === 'browser',
     });
-  }, [visible, activeTab, fileActive, active, cursor, buffers]);
+  }, [visible, activeTab, fileActive, active, cursor, buffers, measured]);
   useEffect(() => () => reportActivity({ file: null, terminal: null, browser: false }), []);
 
   // The groups in one grid: a row for each group's tabs, a row for what it shows. Terminals and pages are children of
@@ -1362,6 +1375,8 @@ export function CodeView({
                   diagnostics={lint?.path === file ? lint.result.diagnostics : undefined}
                   complete={ghostSource(ai, project.id, file)}
                   onChange={(text) => editor.edit(file, text)}
+                  onTyping={(read) => editor.editLater(file, read)}
+                  onSettle={editor.settle}
                   onCursor={(line, column) => focused && setCursor({ line, column })}
                   onSelect={(view) => reportSelection(view, file)}
                   onOpenFile={(path) => editor.open(path, { pin: true })}
@@ -1922,6 +1937,8 @@ function FileBody({
   diagnostics,
   complete,
   onChange,
+  onTyping,
+  onSettle,
   onCursor,
   onSelect,
   onOpenFile,
@@ -1950,13 +1967,23 @@ function FileBody({
   diagnostics: LintResult['diagnostics'] | undefined;
   complete: GhostSource | undefined;
   onChange: (text: string) => void;
+  /** A large file's edit: its text, when it is wanted; and the moment to take it (the editor lost the focus, or goes). */
+  onTyping: (read: () => string) => void;
+  onSettle: (path: string) => void;
   onCursor: (line: number, column: number) => void;
   onSelect: (view: EditorView) => void;
   onOpenFile: (path: string) => void;
   onInlineEdit: (view: EditorView) => void;
 }) {
-  const gitGutterOn = useSettingValue('scm.diffDecorations') !== 'none';
-  const blameOn = useInlineBlame();
+  // Decided when the file opens: a file growing past the limit keeps its colours, and its undo history.
+  const opened = useRef<{ path: string; plain: string | null } | null>(null);
+  if (opened.current?.path !== path) opened.current = null;
+  if (!opened.current && buffer && buffer.text !== null) opened.current = { path, plain: plainReason(buffer.text) };
+  const plain = opened.current?.plain ?? null;
+  const gitGutterOn = useSettingValue('scm.diffDecorations') !== 'none' && plain === null;
+  const blameOn = useInlineBlame() && plain === null;
+  useEffect(() => () => onSettle(path), [path, onSettle]);
+  const onLeave = useMemo(() => [EditorView.domEventHandlers({ blur: () => onSettle(path) })], [path, onSettle]);
   // The staged text, read again when git's state moves (staging, a commit) or the window comes back.
   const [base, setBase] = useState<string | null>(null);
   const [baseRead, setBaseRead] = useState(0);
@@ -2000,7 +2027,7 @@ function FileBody({
   const savedText = buffer?.saved ?? null;
   const indentLabel = useMemo(() => {
     if (savedText === null) return null;
-    const indent = indentationOf(options, editorConfig, Text.of(savedText.split('\n')));
+    const indent = indentationOf(options, editorConfig, Text.of(firstLines(savedText, 2000)));
     return indent.tabs ? `Tab size: ${indent.size || options.tabSize}` : `Spaces: ${indent.size}`;
   }, [savedText, options, editorConfig]);
   useEffect(() => {
@@ -2008,6 +2035,8 @@ function FileBody({
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- onIndent is a new function each render
   }, [indentLabel]);
   const parts = path.split('/');
+  // A large Markdown file is not rendered.
+  const shownMode = plain ? 'code' : mode;
   // The file's language server, for the notice offering to install a missing one.
   const [server, setServer] = useState<LspSession | null>(null);
   const onServer = useCallback(
@@ -2040,7 +2069,15 @@ function FileBody({
             <span className={i === parts.length - 1 ? 'font-medium text-muted' : ''}>{part}</span>
           </span>
         ))}
-        {isMarkdown(path) && (
+        {plain && (
+          <span
+            className="ml-auto shrink-0 font-sans"
+            title="Colours, the language server, AI suggestions, git marks and linters are off, so it stays quick to edit."
+          >
+            {plain} · plain text
+          </span>
+        )}
+        {isMarkdown(path) && !plain && (
           <Tabs
             label="Markdown view"
             value={mode}
@@ -2072,7 +2109,7 @@ function FileBody({
           <p className="max-w-sm">
             {buffer.binary
               ? `${baseName(path)} is a binary file: open it with its own app from the explorer’s menu.`
-              : `${baseName(path)} is too large to open here (over ${formatBytes(4 * 1024 * 1024)}).`}
+              : `${baseName(path)} is too large to open here (over ${formatBytes(MAX_OPENED)}).`}
           </p>
         </div>
       )}
@@ -2089,21 +2126,26 @@ function FileBody({
               onAnswer={(contents) => onAnswerProposal(proposal, contents)}
             />
           )}
-          <div className={`min-h-0 min-w-0 flex-1 flex-col ${mode === 'preview' || reviewing ? 'hidden' : 'flex'}`}>
+          <div
+            className={`min-h-0 min-w-0 flex-1 flex-col ${shownMode === 'preview' || reviewing ? 'hidden' : 'flex'}`}
+          >
             <CodeEditor
               key={path}
               path={path}
               text={buffer.text}
+              plain={plain !== null}
               reveal={focused ? reveal : null}
-              diagnostics={diagnostics}
+              diagnostics={plain ? undefined : diagnostics}
               onChange={onChange}
+              onTyping={onTyping}
               onCursor={onCursor}
               onSelect={onSelect}
               complete={complete}
               onInlineEdit={onInlineEdit}
-              lsp={projectId}
+              lsp={plain ? undefined : projectId}
               onLsp={onServer}
-              options={options}
+              options={plain ? { ...options, indentGuides: false } : options}
+              extensions={onLeave}
               editorConfig={editorConfig}
               git={git}
               onReady={(view) => {
@@ -2112,8 +2154,10 @@ function FileBody({
               }}
             />
           </div>
-          {mode !== 'code' && !reviewing && (
-            <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${mode === 'split' ? 'border-l border-border' : ''}`}>
+          {shownMode !== 'code' && !reviewing && (
+            <div
+              className={`flex min-h-0 min-w-0 flex-1 flex-col ${shownMode === 'split' ? 'border-l border-border' : ''}`}
+            >
               <MarkdownPreview projectId={projectId} text={buffer.text} path={path} onOpenFile={onOpenFile} />
             </div>
           )}
@@ -2236,7 +2280,8 @@ function measure(text: string | null | undefined): { lines: number | null; size:
   if (text === undefined || text === null) return { lines: null, size: null };
   let lines = 1;
   for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) lines += 1;
-  return { lines, size: new TextEncoder().encode(text).length };
+  // Counting the bytes of a large file means writing it all again: its characters are close enough.
+  return { lines, size: text.length > 4_000_000 ? text.length : new TextEncoder().encode(text).length };
 }
 
 const EMPTY: LintResult = { linters: [], diagnostics: [] };
@@ -2570,6 +2615,7 @@ function OutsideBody({ tab }: { tab: EditorTab }) {
       live = false;
     };
   }, [tab.chat, file]);
+  const plain = useMemo(() => plainReason(content?.text), [content]);
   let body: ReactNode;
   if (error) body = <p className="px-4 py-3 text-danger">{error}</p>;
   else if (content === null) body = <SkeletonCode label={`Opening ${baseName(file)}`} />;
@@ -2579,14 +2625,23 @@ function OutsideBody({ tab }: { tab: EditorTab }) {
         <p className="max-w-sm">
           {content.binary
             ? `${baseName(file)} is a binary file.`
-            : `${baseName(file)} is too large to open here (over ${formatBytes(4 * 1024 * 1024)}).`}
+            : `${baseName(file)} is too large to open here (over ${formatBytes(MAX_OPENED)}).`}
         </p>
       </div>
     );
   else
     body = (
       <div className="flex min-h-0 flex-1 flex-col">
-        <CodeEditor path={file} text={content.text} readOnly reveal={null} onChange={() => {}} onCursor={() => {}} />
+        <CodeEditor
+          path={file}
+          text={content.text}
+          plain={plain !== null}
+          readOnly
+          reveal={null}
+          onChange={() => {}}
+          onCursor={() => {}}
+          {...(plain ? { options: { ...DEFAULT_OPTIONS, indentGuides: false } } : {})}
+        />
       </div>
     );
   return (
@@ -2597,7 +2652,9 @@ function OutsideBody({ tab }: { tab: EditorTab }) {
         <span className="min-w-0 truncate font-mono text-[12px]" dir="rtl" title={file}>
           <bdi>{file}</bdi>
         </span>
-        <span className="ml-auto shrink-0 text-muted">Outside the project’s folder · read only</span>
+        <span className="ml-auto shrink-0 text-muted">
+          {plain && `${plain} · plain text · `}Outside the project’s folder · read only
+        </span>
       </div>
       {body}
     </>

@@ -4,6 +4,28 @@
 
 ### Latest (December 2026)
 
+- Code tab: snippets, Emmet, large files (2026-12-15, branch `task/editor-write`; tried in the browser preview only).
+  Snippets: `snippets.rs` reads VS Code's format (user's `snippets/` beside settings.json, the project's
+  `.vscode/*.code-snippets`); `lib/snippetSyntax.ts` expands VS Code's syntax (tab stops, defaults, choices start on
+  their first value, nested placeholders flattened into the outer one, variables with transforms, escapes) and
+  `templateOf` hands it to CodeMirror's `snippet()` with braces and new lines marked (`unmarked` puts them back as the
+  change is made, `lib/snippetApply.ts`). `lib/snippets.ts` is the completion source (by language id, also inside a
+  Vue/HTML file's `<script>`/`<style>`), read again on focus and when a `.code-snippets` file changes; read errors are a
+  toast and a line in Settings › Editor › Snippets (open file, import from VS Code/Cursor/Windsurf, says how many
+  files). `$TM_SELECTED_TEXT` works by typing the prefix over a selection (`overtyped`). Palette: "Edit snippets".
+  Emmet: `lib/emmet.ts` (package loaded lazily, its own 72 KB chunk), `lib/codeContext.ts` finds markup/declaration
+  context from the text (no parser for Svelte, and half-typed abbreviations confuse parsers); in JSX only among
+  children or first in `return (`; a lone tag or a CSS property prefix is offered in a last section, after real
+  completions. Tab takes a snippet/Emmet item ahead of ghost text (`lib/editorCompletions.ts`); `emmet.enabled`.
+  Large files (`lib/largeFile.ts`): over 4 MB or a line over 50 000 characters, the file opens plain (no language,
+  LSP, ghost text, git gutter, blame, linters, indent guides, Markdown preview, conflicts count) and the path row says
+  so. Its text leaves CodeMirror only after 1 s without typing (`editLater`/`settle`, also on blur, save, format,
+  closing); `read_file` takes the stamp the editor has and sends nothing when the file did not move (focus no longer
+  re-sends 30 MB); unsaved text kept in localStorage is capped at 1 M characters for all files together.
+  Measured in WebKit on a production build (30 MB file, load average ~100): per-key median 84 ms → 16-22 ms, max
+  138-229 → 44-55 ms; window focus stall 40-60 ms → none. Not measured: the Tauri IPC itself, a 50 MB file.
+  Not tried: snippets/Emmet with a real language server's list, `$CLIPBOARD` permission prompt in WKWebView.
+
 - Windows follow-ups (0.7.0-exp.14): distro setting `wsl.distro`, NAT networking (`board/wsl_host.rs`), `windows-wsl` CI workflow with tests against a real distro. `cargo test` on Windows needs the Common Controls manifest (workflow passes it; proper fix in `build.rs`).
 - Windows (2026-12-15, 0.7.0-exp.13, never run on a real Windows machine yet): an NSIS installer from the release
   workflow (`build-windows`, added to latest.json as `windows-x86_64`; a failed Windows build does not hold the release
