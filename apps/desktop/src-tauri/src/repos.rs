@@ -289,16 +289,38 @@ fn safe_place(place: &str) -> Option<&Path> {
     (!place.is_empty() && path.components().all(|c| matches!(c, std::path::Component::Normal(_)))).then_some(path)
 }
 
-/// Two URLs of the same remote, give or take a trailing `/` or `.git`.
+/// Two URLs of the same remote, give or take a trailing `/`, `.git` or the credentials of an `https` one.
 fn same_remote(a: &str, b: &str) -> bool {
-    let trim = |u: &str| u.trim().trim_end_matches('/').trim_end_matches(".git").to_owned();
+    let trim = |u: &str| {
+        without_credentials(u.trim())
+            .trim_end_matches('/')
+            .trim_end_matches(".git")
+            .to_owned()
+    };
     trim(a) == trim(b)
 }
 
-/// The URL the clone fetches from: its `origin`, else its first remote.
+/// An `http(s)` URL without the user and token some clones carry (`https://oauth2:<token>@gitlab.com/...`): `ava.json`
+/// holds no token, and git asks its credential helper when it clones. Other URLs as they are (`git@host:...` names
+/// no secret).
+fn without_credentials(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://").filter(|(s, _)| matches!(*s, "http" | "https")) else {
+        return url.to_owned();
+    };
+    let (authority, path) = rest.split_once('/').map_or((rest, None), |(a, p)| (a, Some(p)));
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    match path {
+        Some(path) => format!("{scheme}://{host}/{path}"),
+        None => format!("{scheme}://{host}"),
+    }
+}
+
+/// The URL the clone fetches from: its `origin`, else its first remote, without credentials.
 pub fn fetch_url(dir: &Path) -> Option<String> {
     let config = std::fs::read_to_string(dir.join(".git/config")).ok()?;
-    crate::folders::origin_url(&config).or_else(|| crate::folders::remote_urls(&config).into_iter().next())
+    let url =
+        crate::folders::origin_url(&config).or_else(|| crate::folders::remote_urls(&config).into_iter().next())?;
+    Some(without_credentials(&url))
 }
 
 /// Finds the clones of the project's services below its folder (see [`find_clones`]): at their place first, else by
@@ -567,7 +589,8 @@ fn clone_into(target: PathBuf, repo: Option<&crate::repo::Repo>, remote: Option<
             let url = url.ok_or("This service has no repository to clone.")?;
             let git = crate::agents::find_program("git").unwrap_or_else(|| "/usr/bin/git".into());
             let mut c = Command::new(git);
-            c.args(["clone", "--quiet", &url]).arg(&target);
+            // `--`: a URL is never taken for an option.
+            c.args(["clone", "--quiet", "--", &url]).arg(&target);
             c
         }
     };
@@ -1003,6 +1026,31 @@ pub(crate) mod tests {
             "no place: named after its repository"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn remotes_are_kept_without_credentials() {
+        assert_eq!(
+            without_credentials("https://oauth2:glpat-secret@gitlab.com/acme/api.git"),
+            "https://gitlab.com/acme/api.git"
+        );
+        assert_eq!(
+            without_credentials("https://ghp_secret@github.com"),
+            "https://github.com"
+        );
+        assert_eq!(
+            without_credentials("git@github.com:acme/web.git"),
+            "git@github.com:acme/web.git"
+        );
+        assert_eq!(
+            without_credentials("ssh://git@git.acme.lan:2222/a.git"),
+            "ssh://git@git.acme.lan:2222/a.git"
+        );
+        assert_eq!(without_credentials("/srv/git/api.git"), "/srv/git/api.git");
+        assert!(same_remote(
+            "https://oauth2:glpat-secret@gitlab.com/acme/api.git",
+            "https://gitlab.com/acme/api"
+        ));
     }
 
     #[test]

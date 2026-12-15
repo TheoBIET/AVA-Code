@@ -42,7 +42,9 @@ pub fn parse(input: &str) -> Result<Repo, String> {
             .strip_prefix("https://")
             .or_else(|| input.strip_prefix("http://"))
             .unwrap_or(input);
-        rest.split_once('/').ok_or_else(|| invalid(input))?
+        let (host, rest) = rest.split_once('/').ok_or_else(|| invalid(input))?;
+        // `https://oauth2:<token>@gitlab.com/...`: the credentials are no part of the repository, and never kept.
+        (host.rsplit_once('@').map_or(host, |(_, h)| h), rest)
     };
     let host = host.strip_prefix("www.").unwrap_or(host);
     if host.is_empty() || (!host.contains('.') && host != "localhost") {
@@ -100,6 +102,11 @@ mod tests {
         let repo = parse("ssh://git@git.acme.lan:2222/platform/billing/api.git").unwrap();
         assert_eq!(repo.host, "git.acme.lan");
         assert_eq!(repo.path, "platform/billing/api");
+        let repo = parse("https://oauth2:glpat-secret@gitlab.com/acme/api.git").unwrap();
+        assert_eq!(
+            (repo.host.as_str(), repo.url.as_str()),
+            ("gitlab.com", "https://gitlab.com/acme/api")
+        );
         // A clone of a repository on this Mac is no hosted repository.
         assert!(parse("/srv/git/api.git").is_err());
         assert!(parse("file:///srv/git/api.git").is_err());
