@@ -240,6 +240,7 @@ dependencies = [
  "oxc_ast_visit",
  "oxc_parser",
  "oxc_span",
+ "oxc_syntax",
  "portable-pty",
  "rayon",
  "reqwest",
