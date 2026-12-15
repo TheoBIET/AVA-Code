@@ -4150,6 +4150,31 @@ function sampleSource(path: string): string {
 /** `host/path`: a repository off github.com (a GitLab project in the demo). */
 const isHostedKey = (key: string) => (key.split('/')[0] ?? '').includes('.');
 
+/** What a demo GitLab project is made with, its README's second line and how to run it, by name. */
+const GITLAB_STACKS: Record<string, { topics: string[]; languages: [string, number][]; about: string; run: string }> = {
+  'email-worker': {
+    topics: ['worker', 'email', 'go'],
+    languages: [
+      ['Go', 7152],
+      ['Dockerfile', 2400],
+      ['Shell', 448],
+    ],
+    about: 'Reads the order events from the queue and renders the templates with MJML.',
+    run: 'make run\nmake test',
+  },
+  infra: {
+    topics: ['terraform', 'kubernetes', 'infrastructure'],
+    languages: [
+      ['HCL', 18420],
+      ['Shell', 2210],
+      ['Makefile', 640],
+    ],
+    about:
+      'Every environment of the platform: the clusters, their databases and the DNS, planned on each merge request.',
+    run: 'make plan ENV=staging\nmake apply ENV=staging',
+  },
+};
+
 /** A demo GitLab project's overview: the store's numbers, GitLab's links, no watchers nor Pages. */
 function gitLabOverview(key: string): RepoOverview {
   const [host = 'gitlab.com', ...rest] = key.split('/');
@@ -4160,31 +4185,28 @@ function gitLabOverview(key: string): RepoOverview {
   const listed = Object.values(GITLAB_REPOS[host] ?? {})
     .flat()
     .find(([n]) => n === name);
+  const stack = GITLAB_STACKS[name] ?? GITLAB_STACKS['email-worker'];
+  const description = listed?.[1] ?? 'Sends the store’s order and shipping emails';
   return {
     ...base,
     provider: 'gitlab',
     path,
     url,
-    description: listed?.[1] ?? 'Sends the store’s order and shipping emails.',
+    description,
     homepage: null,
     pages: null,
-    topics: ['worker', 'email', 'go'],
+    topics: stack?.topics ?? [],
     stars: 4,
     forks: 1,
     watchers: 0,
     openIssues: 3,
     license: null,
-    private: true,
-    languages: [
-      { name: 'Go', bytes: 7152 },
-      { name: 'Dockerfile', bytes: 2400 },
-      { name: 'Shell', bytes: 448 },
-    ],
+    private: listed?.[2] ?? true,
+    languages: (stack?.languages ?? []).map(([language, bytes]) => ({ name: language, bytes })),
     readmeHtml: `<h1 data-sourcepos="1:1-1:14" dir="auto">${name}</h1>
-<p data-sourcepos="3:1-3:80" dir="auto">${listed?.[1] ?? 'Sends the store’s emails'}. Reads the order events from the queue and renders the templates with MJML.</p>
+<p data-sourcepos="3:1-3:80" dir="auto">${description}. ${stack?.about ?? ''}</p>
 <h2 data-sourcepos="5:1-5:15" dir="auto">Running it</h2>
-<pre class="code highlight"><code>make run
-make test</code></pre>
+<pre class="code highlight"><code>${stack?.run ?? 'make run'}</code></pre>
 <p dir="auto">See <a href="${url}/-/blob/main/CONTRIBUTING.md">CONTRIBUTING</a>.</p>`,
     readmePath: 'README.md',
     releases: [

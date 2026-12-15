@@ -200,7 +200,8 @@ export function ProjectOverview({
   const readmeRepo = readmeOf === shownPath ? repo : otherReadme;
   const readmeOptions = [
     ...(all && org && profile.value ? [{ id: PROFILE, label: org }] : []),
-    ...repoPaths.map((p) => ({ id: p, label: p })),
+    // A GitLab project's key starts with its host: the tab shows its path alone.
+    ...repoPaths.map((p) => ({ id: p, label: p.split('/')[0]?.includes('.') ? p.slice(p.indexOf('/') + 1) : p })),
   ];
   const readme = readmeOf === PROFILE ? profile.value : readmeRepo.overview;
   const readmeWaits = readmeOf === PROFILE && profileWaits;
