@@ -154,6 +154,10 @@ function theme() {
     cursorAccent: cssVar('--ava-panel'),
     // #rrggbb and an alpha.
     selectionBackground: `${cssVar('--ava-accent')}59`,
+    // The scrollbar as the app's own (styles.css): the foreground, faint, stronger under the pointer.
+    scrollbarSliderBackground: `${fg}29`,
+    scrollbarSliderHoverBackground: `${fg}4d`,
+    scrollbarSliderActiveBackground: `${fg}66`,
     black: cssVar('--ava-active'),
     red: cssVar('--ava-danger'),
     green: cssVar('--ava-success'),
