@@ -641,6 +641,14 @@ function Row({
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
             <Icon title={KIND_LABELS[item.kind]} className={`size-3.5 shrink-0 ${KIND_TONE[item.kind]}`} />
             {item.who && item.taskTitle && <span className="shrink-0 text-foreground">{item.who.name}</span>}
+            {item.who?.managers && item.who.managers.length > 0 && (
+              <span
+                className="max-w-[40%] shrink-0 truncate text-faint"
+                title={`On the team’s chart, ${item.who.name} reports to ${item.who.managers.join(', then ')}`}
+              >
+                ↑ {item.who.managers.join(' › ')}
+              </span>
+            )}
             <span className="truncate">{rowSummary(item)}</span>
           </span>
         </span>
