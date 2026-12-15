@@ -16,7 +16,8 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "prepare": "husky",
-    "bump": "node scripts/bump-version.mjs"
+    "bump": "node scripts/bump-version.mjs",
+    "sample:workspace": "node scripts/sample-workspace.mjs"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@^7.0.2",
