@@ -18,6 +18,7 @@ import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 import { FILE_MANAGER } from '@/lib/platform';
 import { requestPopout } from '@/lib/popout';
+import { clonedServices } from '@/lib/repos';
 import { moveTabs } from '@/lib/useEditor';
 
 import { useMcpSharing, mcpLoad } from './McpSharing';
@@ -346,17 +347,28 @@ function NewSessionDialog({
 }) {
   const [name, setName] = useState('');
   const [taskId, setTaskId] = useState('');
-  // A project of several repositories asks which one: the task's service's, else the last used, else the first.
+  // A project of several repositories asks which ones: the task's services, else the last used, else the first. Two or
+  // more make a multi-repo session, a worktree in each on one branch.
   const repos = data.repos ?? [];
   const lastKey = `ava.session.repo.${project.id}`;
-  const [pickedRepo, setRepo] = useState<string | null>(null);
+  const [pickedRepos, setRepos] = useState<string[] | null>(null);
   const taskService = project.tasks.find((t) => t.id === taskId)?.serviceIds ?? [];
-  const repo =
-    repos.find((r) => r.serviceId !== null && r.serviceId === pickedRepo) ??
-    repos.find((r) => r.serviceId !== null && taskService.includes(r.serviceId)) ??
-    repos.find((r) => r.serviceId !== null && r.serviceId === localStorage.getItem(lastKey)) ??
-    repos[0] ??
-    null;
+  const pickable = repos.filter((r): r is typeof r & { serviceId: string } => r.serviceId !== null);
+  const fromTask = pickable.filter((r) => taskService.includes(r.serviceId));
+  const lastUsed = pickable.filter((r) => r.serviceId === localStorage.getItem(lastKey)).slice(0, 1);
+  const byDefault = fromTask.length > 0 ? fromTask : lastUsed;
+  const chosen = pickedRepos ? pickable.filter((r) => pickedRepos.includes(r.serviceId)) : byDefault;
+  const repo = chosen[0] ?? repos[0] ?? null;
+  const several = chosen.length > 1;
+  const toggleRepo = (id: string) =>
+    setRepos(() => {
+      const now = chosen.map((r) => r.serviceId);
+      const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id];
+      // One stays picked at least.
+      return next.length > 0 ? next : now;
+    });
+  // Each repository of a multi-repo session starts from its own branch: its default one until picked.
+  const [repoBases, setRepoBases] = useState<Record<string, string>>({});
   const branches = repo?.branches ?? data.branches;
   const [pickedBase, setBase] = useState<string | null>(null);
   const base =
@@ -375,7 +387,23 @@ function NewSessionDialog({
     setBusy(true);
     const serviceId = repos.length > 1 ? (repo?.serviceId ?? null) : null;
     if (serviceId) localStorage.setItem(lastKey, serviceId);
-    const ok = await onCreate({ name: name.trim(), base: base || null, taskId: taskId || null, agent, serviceId });
+    const ok = await onCreate(
+      several
+        ? {
+            name: name.trim(),
+            base: null,
+            taskId: taskId || null,
+            agent,
+            serviceIds: chosen.map((r) => r.serviceId),
+            bases: Object.fromEntries(
+              chosen.flatMap((r) => {
+                const picked = repoBases[r.serviceId];
+                return picked ? [[r.serviceId, picked] as const] : [];
+              }),
+            ),
+          }
+        : { name: name.trim(), base: base || null, taskId: taskId || null, agent, serviceId },
+    );
     setBusy(false);
     if (ok) onClose();
   }
@@ -414,38 +442,66 @@ function NewSessionDialog({
       </label>
       {repos.length > 1 && (
         <fieldset className="flex flex-col gap-1.5">
-          <legend className="mb-1.5 text-xs text-muted">Repository</legend>
+          <legend className="mb-1.5 text-xs text-muted">{several ? 'Repositories' : 'Repository'}</legend>
           <div className={`grid gap-1.5 ${repos.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
-            {repos.map((r) => (
-              <button
-                key={r.path}
-                type="button"
-                aria-pressed={r === repo}
-                title={r.path}
-                onClick={() => setRepo(r.serviceId)}
-                className={`flex h-8 min-w-0 press items-center justify-center gap-1.5 rounded-control border px-2 text-[13px] transition-colors duration-100 ${
-                  r === repo
-                    ? 'border-accent bg-accent/10 text-foreground'
-                    : 'border-border text-muted hover:bg-hover hover:text-foreground'
-                }`}
-              >
-                <GitBranchIcon className="size-3.5 shrink-0" />
-                <span className="truncate">{r.name}</span>
-              </button>
-            ))}
+            {repos.map((r) => {
+              const on = chosen.some((c) => c.serviceId === r.serviceId);
+              return (
+                <button
+                  key={r.path}
+                  type="button"
+                  aria-pressed={on}
+                  disabled={r.serviceId === null}
+                  title={`${r.path}${on ? '' : ' · pick several for a multi-repo session'}`}
+                  onClick={() => r.serviceId && toggleRepo(r.serviceId)}
+                  className={`flex h-8 min-w-0 press items-center justify-center gap-1.5 rounded-control border px-2 text-[13px] transition-colors duration-100 ${
+                    on
+                      ? 'border-accent bg-accent/10 text-foreground'
+                      : 'border-border text-muted hover:bg-hover hover:text-foreground'
+                  }`}
+                >
+                  <GitBranchIcon className="size-3.5 shrink-0" />
+                  <span className="truncate">{r.name}</span>
+                </button>
+              );
+            })}
           </div>
         </fieldset>
       )}
-      <label className="flex flex-col gap-1.5">
-        <span className="text-xs text-muted">Start from</span>
-        <select value={base} onChange={(e) => setBase(e.target.value)} className={`${field} font-mono`}>
-          {branches.map((b) => (
-            <option key={b} value={b}>
-              {b}
-            </option>
+      {several ? (
+        <fieldset className="flex flex-col gap-1.5">
+          <legend className="mb-1.5 text-xs text-muted">Start from</legend>
+          {chosen.map((r) => (
+            <label key={r.serviceId} className="flex items-center gap-2">
+              <span className="w-28 shrink-0 truncate text-[13px] text-muted">{r.name}</span>
+              <select
+                aria-label={`${r.name} starts from`}
+                value={repoBases[r.serviceId] ?? ''}
+                onChange={(e) => setRepoBases((b) => ({ ...b, [r.serviceId]: e.target.value }))}
+                className={`${field} min-w-0 flex-1 font-mono`}
+              >
+                <option value="">Its default branch</option>
+                {r.branches.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </select>
+            </label>
           ))}
-        </select>
-      </label>
+        </fieldset>
+      ) : (
+        <label className="flex flex-col gap-1.5">
+          <span className="text-xs text-muted">Start from</span>
+          <select value={base} onChange={(e) => setBase(e.target.value)} className={`${field} font-mono`}>
+            {branches.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <fieldset className="flex flex-col gap-1.5">
         <legend className="mb-1.5 text-xs text-muted">Start an agent</legend>
         <div className="grid grid-cols-3 gap-1.5">
@@ -478,13 +534,24 @@ function NewSessionDialog({
       )}
       <p className="flex items-start gap-2 text-xs text-muted">
         <GitBranchIcon className="mt-px size-3.5 shrink-0" />
-        <span>
-          Creates the branch <span className="font-mono text-foreground">{branch}</span> in{' '}
-          <span className="font-mono text-foreground">
-            {shortPath(repo?.root ?? data.root)}/{branch}
+        {several ? (
+          <span>
+            Creates the branch <span className="font-mono text-foreground">{branch}</span> in each repository, side by
+            side in{' '}
+            <span className="font-mono text-foreground">
+              {shortPath(groupRoot(data.root, project))}/{branch}
+            </span>
+            {agent && `, then opens ${agentName(agent)} there in Terminal${task ? ' with the task' : ''}`}.
           </span>
-          {agent && `, then opens ${agentName(agent)} there in Terminal${task ? ' with the task' : ''}`}.
-        </span>
+        ) : (
+          <span>
+            Creates the branch <span className="font-mono text-foreground">{branch}</span> in{' '}
+            <span className="font-mono text-foreground">
+              {shortPath(repo?.root ?? data.root)}/{branch}
+            </span>
+            {agent && `, then opens ${agentName(agent)} there in Terminal${task ? ' with the task' : ''}`}.
+          </span>
+        )}
       </p>
       <div className="flex justify-end gap-2">
         <Button onClick={onClose}>Cancel</Button>
@@ -514,8 +581,59 @@ export function useSessionMenu(
   const installed = useInstalledAgents();
   const { confirm } = useOverlay();
 
+  /** A multi-repo session grows by a repository of the project (a worktree on its branch), or drops one. */
+  function repoItems(session: Session): MenuItem[] {
+    const members = session.members;
+    if (!members || session.missing) return [];
+    const inside = new Set(members.map((m) => m.serviceId));
+    const add = clonedServices(project)
+      .filter((s) => !inside.has(s.id))
+      .map((s) => ({
+        label: `Add ${s.name}`,
+        onSelect: () =>
+          void run(`Couldn’t add ${s.name}`, () => api.addSessionRepo(project.id, session.path, s.id, null)),
+      }));
+    const drop =
+      members.length > 1
+        ? members.map((m) => ({
+            label: `Remove ${m.name}…`,
+            danger: true,
+            onSelect: () => void dropRepo(session, m),
+          }))
+        : [];
+    return [...add, ...(add.length && drop.length ? ['separator' as const] : []), ...drop, 'separator'];
+  }
+
+  async function dropRepo(session: Session, member: Session) {
+    const lost = member.changes > 0 ? ` Its ${plural(member.changes, 'uncommitted change')} will be lost.` : '';
+    const ok = await confirm({
+      title: `Remove ${member.name} from ${session.name}?`,
+      body: `Its folder in the session is deleted; the branch ${member.branch ?? ''} stays in ${member.name}.${lost}`,
+      confirmLabel: 'Remove repository',
+      danger: true,
+    });
+    if (ok)
+      await run(`Couldn’t remove ${member.name}`, () =>
+        api.removeSessionRepo(project.id, session.path, member.path, false),
+      );
+  }
+
   async function remove(session: Session, deleteBranch: boolean) {
     const lost = session.changes > 0 ? ` Its ${plural(session.changes, 'uncommitted change')} will be lost.` : '';
+    const repos = session.members?.length ?? 0;
+    if (repos > 0) {
+      const ok = await confirm({
+        title: deleteBranch ? `Remove ${session.name} and its branches?` : `Remove ${session.name}?`,
+        body: `The folders of its ${repos} ${repos === 1 ? 'repository' : 'repositories'} are deleted${deleteBranch ? `, with the branch ${session.branch ?? ''} in each` : `; the branch ${session.branch ?? ''} stays in each`}.${lost}`,
+        confirmLabel: deleteBranch ? 'Remove session and branches' : 'Remove session',
+        danger: true,
+      });
+      if (ok)
+        await run('Couldn’t remove the session', () => api.removeSession(project.id, session.path, deleteBranch), [
+          session.path,
+        ]);
+      return;
+    }
     const ok = await confirm({
       title: deleteBranch ? `Remove ${session.name} and its branch?` : `Remove ${session.name}?`,
       body: deleteBranch
@@ -539,6 +657,7 @@ export function useSessionMenu(
       onSelect: () => void run('Couldn’t start the agent', () => api.sessionAgent(project.id, session.path, kind)),
     })),
     'separator',
+    ...repoItems(session),
     ...(session.id !== null && !session.missing
       ? [
           { label: 'Ask aside…', onSelect: () => openSessionPanel(project.id, session.path, 'aside') },
@@ -575,7 +694,13 @@ export function useSessionMenu(
     'separator',
     { label: 'Remove…', danger: true, onSelect: () => void remove(session, false) },
     ...(session.branch
-      ? [{ label: 'Remove with its branch…', danger: true, onSelect: () => void remove(session, true) }]
+      ? [
+          {
+            label: session.members ? 'Remove with its branches…' : 'Remove with its branch…',
+            danger: true,
+            onSelect: () => void remove(session, true),
+          },
+        ]
       : []),
   ];
 
@@ -596,6 +721,12 @@ function useInstalledAgents(): AgentKind[] {
 
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
+}
+
+/** Where a project's multi-repo sessions go, `~/ava/sessions/<project folder>`, from a repository's sessions folder. */
+function groupRoot(root: string, project: Project): string {
+  const sessions = root.replace(/\/[^/]+\/?$/, '');
+  return `${sessions}/${project.path?.split('/').pop() ?? 'project'}`;
 }
 
 /** Mirrors `projects::slug` in the backend. */

@@ -1466,6 +1466,9 @@ function Card({
       <span key="pr" className={`${CHIP} ${prTone}`} title={pull ? pullTitle(pull) : 'Linked pull request'}>
         <GitPullRequestIcon />
         {numberOf(task.pullRequest) ?? 'Pull request'}
+        {(task.pullRequests?.length ?? 0) > 1 && (
+          <span title={task.pullRequests?.join('\n')}>+{(task.pullRequests?.length ?? 1) - 1}</span>
+        )}
         {pull && <CiDot pull={pull} />}
         {failing && <span>CI failing</span>}
         {ready && <span>Ready to merge</span>}

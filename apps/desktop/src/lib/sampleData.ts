@@ -31,6 +31,8 @@ const day = 24 * hour;
 
 export const HOME = '/Users/jules';
 export const SESSIONS = `${HOME}/ava/sessions`;
+/** Tidewater's multi-repo session. */
+const TIDEWATER_GROUP = 'tidewater-offline-bookings';
 
 /** A logo as the website's favicon would give it: a rounded square, a colour and a mark. */
 function logo(color: string, mark: string): string {
@@ -87,6 +89,7 @@ type Extra = Partial<
     | 'version'
     | 'due'
     | 'pullRequest'
+    | 'pullRequests'
     | 'issue'
     | 'description'
     | 'parentId'
@@ -510,7 +513,17 @@ function rawProjects(): Project[] {
           version: '1.0.0',
           due: inDays(9),
         }),
-        task('m-t5', 'Sign in with Apple', 'done', { size: 'M', version: '1.0.0', services: ['m1', 'm2'] }),
+        // Done in a multi-repo session: a pull request in each repository.
+        task('m-t5', 'Sign in with Apple', 'done', {
+          size: 'M',
+          version: '1.0.0',
+          services: ['m1', 'm2'],
+          pullRequest: 'https://github.com/tidewater-surf/tidewater-app/pull/58',
+          pullRequests: [
+            'https://github.com/tidewater-surf/tidewater-app/pull/58',
+            'https://github.com/tidewater-surf/bookings-api/pull/31',
+          ],
+        }),
         task('m-t6', 'Board rental with a deposit', 'backlog', { size: 'L', version: '1.1.0', services: ['m1', 'm2'] }),
         task('m-t7', 'Wetsuit sizes in the booking form', 'draft', { size: 'XS', services: ['m1'] }),
       ],
@@ -519,6 +532,23 @@ function rawProjects(): Project[] {
       path: `${HOME}/dev/tidewater`,
       banner: pattern('waves', 'blue'),
       workspace: null,
+      // Offline bookings touch the app and the API: one multi-repo session, a worktree of each on one branch.
+      sessionGroups: [
+        {
+          id: TIDEWATER_GROUP,
+          name: 'Offline bookings',
+          path: `${SESSIONS}/tidewater/offline-bookings`,
+          branch: 'offline-bookings',
+          createdAt: Date.now() - 3 * hour,
+          taskId: 'm-t1',
+          agent: 'claude',
+          focus: 'm1',
+        },
+      ],
+      sessions: [
+        { path: `${SESSIONS}/tidewater/offline-bookings/tidewater-app`, serviceId: 'm1', groupId: TIDEWATER_GROUP },
+        { path: `${SESSIONS}/tidewater/offline-bookings/bookings-api`, serviceId: 'm2', groupId: TIDEWATER_GROUP },
+      ],
     },
     {
       id: 'sample-atlas',
@@ -757,6 +787,32 @@ function session(
   };
 }
 
+/**
+ * A multi-repo session as the sidebar reads it: one entry, its repositories inside, with the numbers added up (changes
+ * and ahead summed, behind the largest, the newest commit), as `session_groups::aggregate` does.
+ */
+function multiRepo(
+  folder: string,
+  name: string,
+  agent: 'claude' | 'codex' | null,
+  id: string,
+  fields: Partial<Session> & { members: Session[] },
+): Session {
+  const members = fields.members;
+  const newest = [...members].sort((a, b) => (b.lastCommit?.time ?? 0) - (a.lastCommit?.time ?? 0))[0];
+  const own = session(folder, name, agent, { subject: '', ago: 0 });
+  return {
+    ...own,
+    id,
+    base: null,
+    changes: members.reduce((n, m) => n + m.changes, 0),
+    ahead: members.reduce((n, m) => n + m.ahead, 0),
+    behind: Math.max(0, ...members.map((m) => m.behind)),
+    lastCommit: newest?.lastCommit ?? null,
+    ...fields,
+  };
+}
+
 /** The sessions (git worktrees) of each project, by the name of its folder. */
 export const sampleSessions: Record<string, Session[]> = {
   // AVA Code's own sessions, in the dogfood demo: its agents at work on its board's tasks.
@@ -872,23 +928,27 @@ export const sampleSessions: Record<string, Session[]> = {
       ago: 23 * 24 * hour,
     }),
   ],
-  // Tidewater's sessions are worktrees of its two clones, each in the sessions folder of its repository.
+  // Tidewater's offline bookings touch its two clones: one multi-repo session, a worktree of each in one folder.
   tidewater: [
-    session('tidewater-app', 'Offline bookings', 'claude', {
+    multiRepo('tidewater', 'Offline bookings', 'claude', TIDEWATER_GROUP, {
       taskId: 'm-t1',
-      serviceId: 'm1',
-      changes: 7,
-      ahead: 2,
-      subject: 'Queue bookings made offline',
-      ago: 40 * 60_000,
-    }),
-    session('bookings-api', 'Sync endpoint', 'codex', {
-      taskId: 'm-t1',
-      serviceId: 'm2',
-      changes: 2,
-      ahead: 3,
-      subject: 'Accept a batch of offline bookings',
-      ago: 2 * hour,
+      focus: 'm1',
+      members: [
+        session('tidewater/offline-bookings', 'tidewater-app', null, {
+          serviceId: 'm1',
+          changes: 7,
+          ahead: 2,
+          subject: 'Queue bookings made offline',
+          ago: 40 * 60_000,
+        }),
+        session('tidewater/offline-bookings', 'bookings-api', null, {
+          serviceId: 'm2',
+          changes: 2,
+          ahead: 3,
+          subject: 'Accept a batch of offline bookings',
+          ago: 2 * hour,
+        }),
+      ],
     }),
   ],
   atlas: [
@@ -908,7 +968,7 @@ export const sampleAgents: { kind: 'claude' | 'codex'; cwd: string; elapsed: num
   { kind: 'claude', cwd: `${SESSIONS}/halden-store/stripe-elements`, elapsed: 3_811, cpu: 12.3, memory: 1.24e9 },
   { kind: 'claude', cwd: `${SESSIONS}/halden-store/apple-pay`, elapsed: 1_250, cpu: 8.4, memory: 930e6 },
   { kind: 'codex', cwd: `${SESSIONS}/halden-store/partial-refunds`, elapsed: 11_400, cpu: 0.4, memory: 412e6 },
-  { kind: 'claude', cwd: `${SESSIONS}/tidewater-app/offline-bookings`, elapsed: 1_460, cpu: 6.1, memory: 860e6 },
+  { kind: 'claude', cwd: `${SESSIONS}/tidewater/offline-bookings`, elapsed: 1_460, cpu: 6.1, memory: 860e6 },
   { kind: 'claude', cwd: `${SESSIONS}/atlas/search-v2`, elapsed: 430, cpu: 2.2, memory: 540e6 },
 ];
 
@@ -1849,7 +1909,7 @@ export function sampleInbox(): InboxItem[] {
       'Failed before finishing (exit code 1)',
       {
         who: agent('codex'),
-        folder: `${SESSIONS}/bookings-api/sync-endpoint`,
+        folder: `${SESSIONS}/tidewater/offline-bookings`,
       },
     ),
     item('review:t2', 'review', 'sample-checkout', 't2', 2 * 60 * minute, 'Pull request #88 is ready for review', {

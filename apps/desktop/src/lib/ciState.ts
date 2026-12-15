@@ -17,10 +17,21 @@ export function pullOfTask(pulls: readonly PullCi[], task: Pick<Task, 'pullReque
   return url ? (pulls.find((p) => p.url === url) ?? null) : null;
 }
 
-/** The open pull request of a session's branch, else its last one. */
-export function pullOfBranch(pulls: readonly PullCi[], projectId: string, branch: string | null): PullCi | null {
+/**
+ * The open pull request of a session's branch, else its last one. `repo` (`owner/name`) picks a repository's, for a
+ * multi-repo session whose repositories share the branch.
+ */
+export function pullOfBranch(
+  pulls: readonly PullCi[],
+  projectId: string,
+  branch: string | null,
+  repo: string | null = null,
+): PullCi | null {
   if (!branch) return null;
-  const mine = pulls.filter((p) => p.projectId === projectId && p.branch === branch);
+  const prefix = repo ? `https://github.com/${repo.toLowerCase()}/pull/` : null;
+  const mine = pulls.filter(
+    (p) => p.projectId === projectId && p.branch === branch && (!prefix || p.url.toLowerCase().startsWith(prefix)),
+  );
   return mine.find((p) => p.pullState === 'open') ?? mine[0] ?? null;
 }
 

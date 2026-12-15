@@ -149,9 +149,12 @@ export function SessionTile({
   title,
   menu,
   depth = 0,
+  below = null,
 }: {
   /** How deep it nests: a delegation's child sits under its lead (1, or 2 for a child's child). */
   depth?: number;
+  /** Lines under the list row, inside the tile (a multi-repo session's repositories); the grid leaves them out. */
+  below?: ReactNode;
   selected: boolean;
   onSelect: () => void;
   /** Its mark (an agent's mark, a folder), drawn at the look's size. */
@@ -185,7 +188,7 @@ export function SessionTile({
     onKeyDown: (e: React.KeyboardEvent) => menuKey(e, menu),
   };
   if (look === 'list') {
-    return (
+    const row = (
       <button
         {...shared}
         title={title}
@@ -206,6 +209,13 @@ export function SessionTile({
         {extra}
         {said && <span className={`shrink-0 text-[11px] font-medium ${said.tone}`}>{said.word}</span>}
       </button>
+    );
+    if (!below) return row;
+    return (
+      <div className="flex flex-col">
+        {row}
+        <div style={depth > 0 ? { marginLeft: depth * 14 } : undefined}>{below}</div>
+      </div>
     );
   }
   const compact = look === 'rail';

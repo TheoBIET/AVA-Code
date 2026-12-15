@@ -42,6 +42,12 @@ export function staffed<T extends Pick<Task, 'status' | 'assignees'>>(task: T): 
   return task.status === 'inProgress' && !task.assignees?.length ? { ...task, assignees: ['you'] } : task;
 }
 
+/** Every pull request of a task: its list, or the one link of an older file. */
+export function pullsOfTask(task: Pick<Task, 'pullRequest' | 'pullRequests'>): string[] {
+  if (task.pullRequests?.length) return task.pullRequests;
+  return task.pullRequest ? [task.pullRequest] : [];
+}
+
 /** Started and not done: the work under way, from in progress to waiting for merge. */
 /** The fields of a task, to change some and send them all back. */
 export function taskFields(task: Task): TaskFields {

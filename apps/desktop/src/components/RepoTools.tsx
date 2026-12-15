@@ -279,16 +279,19 @@ export function RepoSwitcher({
   actions,
   services,
   all,
+  focus: given,
 }: {
   project: Project;
   actions: ProjectActions;
   /** The services to offer, the clones by default. */
   services?: Project['services'];
   all?: { on: boolean; onChange: (on: boolean) => void };
+  /** The one picked, when not the project's (a multi-repo session's member in focus); `null`, the first. */
+  focus?: string | null;
 }) {
   const options = services ?? clonedServices(project);
   if (options.length < 2) return null;
-  const focus = project.repoFocus ?? focusedService(project)?.id;
+  const focus = given !== undefined ? given : (project.repoFocus ?? focusedService(project)?.id);
   const current = options.find((s) => s.id === focus) ?? options[0];
   return (
     <Tabs
