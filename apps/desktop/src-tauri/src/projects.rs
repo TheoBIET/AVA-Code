@@ -79,6 +79,8 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             parent_folder: false,
             cloudflare_zone_id: None,
             tab_layout: None,
+            // A new project starts with its core views; the rest it adds from the gallery.
+            addons: Some(Vec::new()),
             design_server: None,
         };
         let id = project.id.clone();
@@ -325,6 +327,23 @@ pub fn set_project_logo(
     store.write(|d| {
         let project = find(d, &project_id)?;
         project.logo = logo;
+        Ok(project.clone())
+    })
+}
+
+/// Saves the project's add-ons: the views beyond its core ones that it shows, in no particular order (the layout
+/// orders them). Removing one keeps its data.
+#[tauri::command]
+pub fn set_project_addons(store: State<'_, Store>, project_id: String, addons: Vec<String>) -> Result<Project> {
+    store.write(|d| {
+        let project = find(d, &project_id)?;
+        let mut unique = Vec::new();
+        for id in addons {
+            if !unique.contains(&id) {
+                unique.push(id);
+            }
+        }
+        project.addons = Some(unique);
         Ok(project.clone())
     })
 }

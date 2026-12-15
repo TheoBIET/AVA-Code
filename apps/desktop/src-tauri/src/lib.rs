@@ -446,6 +446,7 @@ pub fn run() {
             projects::set_service_icon,
             projects::set_project_logo,
             projects::set_project_tabs,
+            projects::set_project_addons,
             projects::remove_service,
             tasks::create_task,
             tasks::update_task,

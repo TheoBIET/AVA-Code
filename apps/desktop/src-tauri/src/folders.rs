@@ -515,6 +515,7 @@ mod tests {
             parent_folder: false,
             cloudflare_zone_id: None,
             tab_layout: None,
+            addons: None,
             design_server: None,
         }
     }

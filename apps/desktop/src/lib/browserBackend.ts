@@ -1538,6 +1538,7 @@ const sampleBackend: Backend = {
   setProjectBanner: async (projectId, banner) => save({ ...find(projectId), banner }),
   setProjectLogo: async (projectId, logo) => save({ ...find(projectId), logo }),
   setProjectTabs: async (projectId, layout) => save({ ...find(projectId), tabLayout: layout }),
+  setProjectAddons: async (projectId, addons) => save({ ...find(projectId), addons: [...new Set(addons)] }),
   searchCovers: async (query) => {
     await delay();
     return Array.from({ length: query.trim() ? 12 : 0 }, (_, i) => ({
