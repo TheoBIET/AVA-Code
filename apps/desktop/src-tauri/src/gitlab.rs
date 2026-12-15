@@ -339,14 +339,25 @@ fn token_with(glab: Option<&PathBuf>, config: &[(String, Option<String>)], host:
             &["auth", "token", "--hostname", host],
             &["config", "get", "token", "--host", host],
         ];
-        attempts.into_iter().find_map(|args| {
-            let output = Command::new(glab).args(args).output().ok()?;
-            output
-                .status
-                .success()
-                .then(|| as_token(&String::from_utf8_lossy(&output.stdout)))
-                .flatten()
-        })
+        attempts
+            .into_iter()
+            .find_map(|args| {
+                let output = Command::new(glab).args(args).output().ok()?;
+                output
+                    .status
+                    .success()
+                    .then(|| as_token(&String::from_utf8_lossy(&output.stdout)))
+                    .flatten()
+            })
+            .or_else(|| {
+                // A token kept in the system's keyring: `glab auth status --show-token` prints it (on stderr).
+                let output = Command::new(glab)
+                    .args(["auth", "status", "--hostname", host, "--show-token"])
+                    .output()
+                    .ok()?;
+                status_token(&String::from_utf8_lossy(&output.stderr))
+                    .or_else(|| status_token(&String::from_utf8_lossy(&output.stdout)))
+            })
     });
     from_cli.or_else(|| {
         config
@@ -444,6 +455,16 @@ fn parse_config_hosts(text: &str) -> Vec<(String, Option<String>)> {
         }
     }
     out
+}
+
+/// The token in `glab auth status --show-token`'s report (`✓ Token: glpat-…`); `None` without one.
+fn status_token(report: &str) -> Option<String> {
+    report.lines().find_map(|line| {
+        let (_, rest) = line.split_once("Token:")?;
+        let token = rest.trim();
+        (!token.is_empty() && !token.contains(char::is_whitespace) && !token.chars().all(|c| c == '*'))
+            .then(|| token.to_owned())
+    })
 }
 
 /// A CLI's answer when it is a token: one word. An older glab without `auth token` prints its help instead.
@@ -679,6 +700,11 @@ aliases:
         assert_eq!(as_token("glpat-AbC123\n").as_deref(), Some("glpat-AbC123"));
         assert_eq!(as_token("Manage glab's authentication state.\n\nUSAGE\n"), None);
         assert_eq!(as_token("  \n"), None);
+        // `glab auth status --show-token`, as recorded, and without the flag.
+        let status = "gitlab.acme.dev\n  ✓ Logged in to gitlab.acme.dev as jules (keyring)\n  ✓ Git operations for gitlab.acme.dev configured to use https protocol.\n  ✓ API calls for gitlab.acme.dev are made over https protocol.\n  ✓ REST API Endpoint: https://gitlab.acme.dev/api/v4/\n  ✓ Token: glpat-Xy12\n";
+        assert_eq!(status_token(status).as_deref(), Some("glpat-Xy12"));
+        assert_eq!(status_token("  ✓ Token: **************************\n"), None);
+        assert_eq!(status_token("  x gitlab.acme.dev: not logged in\n"), None);
         let some = vec![("A.org".to_owned(), Some("t".to_owned()))];
         assert_eq!(token_with(None, &some, "a.org").as_deref(), Some("t"));
     }

@@ -338,7 +338,9 @@ pub async fn clone_service(store: State<'_, Store>, project_id: String, service_
             }
             (None, Some(glab)) => {
                 let mut c = Command::new(glab);
-                c.args(["repo", "clone", &repo.url])
+                // By its path on the host, so that glab clones it with the protocol it was set up with (SSH, or
+                // HTTPS through its credential helper); a full URL would go to git as is, without glab's login.
+                c.args(["repo", "clone", &repo.path])
                     .arg(&target)
                     .env("GITLAB_HOST", &repo.host);
                 c

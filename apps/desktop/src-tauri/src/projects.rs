@@ -250,8 +250,22 @@ pub async fn add_services(store: State<'_, Store>, project_id: String, services:
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    // One answer per host: a GitHub Enterprise's (or an unreachable host's) repositories are not asked about one by
+    // one.
+    let mut hosts: std::collections::HashMap<String, repo::Provider> = std::collections::HashMap::new();
     for service in &mut services {
-        service.repo = resolve_repo(service.repo.take()).await;
+        let Some(found) = service.repo.take() else {
+            continue;
+        };
+        let resolved = match hosts.get(&found.host) {
+            Some(&provider) => repo::parse_as(&found.url, Some(provider)).unwrap_or(found),
+            None => {
+                let resolved = repo::resolve(found).await;
+                hosts.insert(resolved.host.clone(), resolved.provider);
+                resolved
+            }
+        };
+        service.repo = Some(resolved);
     }
     store.write(|d| {
         let project = find(d, &project_id)?;
