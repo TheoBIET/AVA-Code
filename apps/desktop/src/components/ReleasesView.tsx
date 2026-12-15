@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { type Project, type Service, type ServiceRelease, type Task, api, errorMessage } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { focusedAmong, githubRepos, isMultiRepo } from '@/lib/repos';
+import { isDone } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { AssigneesProvider } from './Assignees';
@@ -14,7 +15,7 @@ import { PriorityIcon } from './PriorityIcon';
 import { RepoSwitcher, useAllRepos } from './RepoTools';
 import { ServiceIconView } from './ServiceIcon';
 import { Skeleton } from './Skeleton';
-import { StatusIcon, statusColor } from './StatusIcon';
+import { ColumnIcon } from './StatusIcon';
 import { TaskModal } from './TaskModal';
 
 /** `v1.4.0` and `1.4.0` are one version. */
@@ -177,7 +178,7 @@ export function ReleasesView({ project, actions }: { project: Project; actions: 
         >
           {error && <p className="px-2 py-1.5 text-xs text-warning">Could not read GitHub: {error}</p>}
           {versions.map((v) => {
-            const done = v.tasks.filter((t) => t.status === 'done').length;
+            const done = v.tasks.filter((t) => isDone(project, t.status)).length;
             const current = v.key === shown?.key;
             const service = serviceOf(v.serviceId);
             return (
@@ -254,7 +255,7 @@ function ReleaseDetail({
 }) {
   const serviceName = (id: string) => project.services.find((s) => s.id === id)?.name ?? 'Service';
   const several = version.releases.length > 1;
-  const done = version.tasks.filter((t) => t.status === 'done').length;
+  const done = version.tasks.filter((t) => isDone(project, t.status)).length;
   return (
     <article className="flex min-w-0 flex-1 flex-col gap-8 overflow-y-auto px-12 py-9">
       <header className="flex flex-col gap-1">
@@ -316,8 +317,8 @@ function ReleaseDetail({
                   onClick={() => onOpenTask(t.id)}
                   className="flex h-10 w-full items-center gap-2.5 px-3 text-left hover:bg-hover"
                 >
-                  <StatusIcon status={t.status} className={`size-3.5 ${statusColor(t.status)}`} />
-                  <span className={`min-w-0 flex-1 truncate ${t.status === 'done' ? 'text-muted' : ''}`}>
+                  <ColumnIcon project={project} status={t.status} className="size-3.5" />
+                  <span className={`min-w-0 flex-1 truncate ${isDone(project, t.status) ? 'text-muted' : ''}`}>
                     {t.title}
                   </span>
                   {t.priority && <PriorityIcon priority={t.priority} className="text-muted" />}

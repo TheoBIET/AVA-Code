@@ -19,6 +19,7 @@ import {
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
 import { keyLabel } from '@/lib/platform';
+import { isDone } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import {
   BOTS_ARE,
@@ -38,7 +39,7 @@ import { AgentMark, presenceState } from '../AgentMark';
 import { Toggle } from '../AppearanceSettings';
 import { MarkdownEditor } from '../MarkdownEditor';
 import { type MenuItem, useOverlay } from '../Overlay';
-import { StatusIcon } from '../StatusIcon';
+import { ColumnIcon } from '../StatusIcon';
 import { Button, Select } from '../ui';
 import { BotEditor, blankBot } from './BotEditor';
 import { DelegationsEntry, DelegationsPanel } from './DelegationsPanel';
@@ -201,7 +202,7 @@ export function TeamView({
               const state = states[m.id];
               const presence = m.enabled ? (state?.state ?? 'offline') : 'disabled';
               const open = project.tasks.filter(
-                (t) => t.assignees?.includes(m.id) && t.status !== 'done' && !t.archived,
+                (t) => t.assignees?.includes(m.id) && !isDone(project, t.status) && !t.archived,
               );
               return (
                 <li
@@ -329,7 +330,7 @@ function MemberDetail({
   const [taskId, setTaskId] = useState('');
   const runtime = runtimeOf(member, bot);
   const tasks = project.tasks.filter((t) => t.assignees?.includes(member.id) && !t.archived);
-  const startable = project.tasks.filter((t) => t.status !== 'done' && !t.archived && !t.parentId);
+  const startable = project.tasks.filter((t) => !isDone(project, t.status) && !t.archived && !t.parentId);
 
   useEffect(() => {
     let live = true;
@@ -471,7 +472,7 @@ function MemberDetail({
           <ul className="divide-y divide-border rounded-lg border border-border">
             {tasks.map((t) => (
               <li key={t.id} className="flex items-center gap-2 px-3 py-2">
-                <StatusIcon status={t.status} />
+                <ColumnIcon project={project} status={t.status} />
                 <span className="truncate">{t.title}</span>
               </li>
             ))}

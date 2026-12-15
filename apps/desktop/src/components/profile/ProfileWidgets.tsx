@@ -24,7 +24,7 @@ import { useSettingValue } from '@/lib/appearance';
 import { formatCount } from '@/lib/format';
 import type { IconComponent } from '@/lib/icons';
 import { type Achievement, STREAK_MINIMUM, gameOf, hoursLabel } from '@/lib/stats';
-import { STATUSES, isStarted } from '@/lib/tasks';
+import { isStarted, statusLabel } from '@/lib/tasks';
 import { localDay } from '@/lib/timeTracking';
 
 import { MarkdownEditor } from '../MarkdownEditor';
@@ -343,7 +343,7 @@ function startedTasks(projects: Project[]): Started[] {
   return projects
     .flatMap((project) =>
       project.tasks
-        .filter((t) => isStarted(t.status) && !t.archived)
+        .filter((t) => isStarted(project, t.status) && !t.archived)
         .map((task) => ({
           task,
           project,
@@ -352,8 +352,6 @@ function startedTasks(projects: Project[]): Started[] {
     )
     .sort((a, b) => b.at - a.at);
 }
-
-const statusLabel = (task: Task) => STATUSES.find((s) => s.id === task.status)?.label ?? task.status;
 
 export function Now({ block, projects, onOpenProject, editing }: BlockProps) {
   const started = useMemo(() => startedTasks(projects), [projects]);
@@ -393,7 +391,7 @@ export function Now({ block, projects, onOpenProject, editing }: BlockProps) {
               <ProjectLogo project={first.project} className="size-5 shrink-0 bg-active text-[10px]" />
               <span className="truncate">{first.project.name}</span>
               <span className="rounded-full border border-border px-1.5 py-px text-[11px] whitespace-nowrap">
-                {statusLabel(first.task)}
+                {statusLabel(first.project, first.task.status)}
               </span>
               {today >= 60 && <span className="ml-auto shrink-0 tabular-nums">{hoursLabel(today)} today</span>}
             </span>

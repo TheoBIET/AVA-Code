@@ -45,6 +45,7 @@ import { discardEverywhere, quitApp, saveEverywhere, unsavedEverywhere } from '.
 import { useAgents } from './lib/useAgents';
 import { useGitHub } from './lib/useGitHub';
 import { useProjects } from './lib/useProjects';
+import { OPEN_PROJECT_SETTINGS } from './lib/workflow';
 
 /** No projects yet: one empty list, so the inbox does not see a new one each render. */
 const NO_PROJECTS: Project[] = [];
@@ -130,6 +131,13 @@ export function App() {
     const open = () => setSettings('projectIntegrations');
     window.addEventListener(OPEN_PROJECT_INTEGRATIONS, open);
     return () => window.removeEventListener(OPEN_PROJECT_INTEGRATIONS, open);
+  }, []);
+
+  // A board's column menu opens the project's settings, where its columns are edited.
+  useEffect(() => {
+    const open = () => setSettings('project');
+    window.addEventListener(OPEN_PROJECT_SETTINGS, open);
+    return () => window.removeEventListener(OPEN_PROJECT_SETTINGS, open);
   }, []);
 
   // Quitting with unsaved files: save them, drop them, or stay.

@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from 'vitest';
 
-import type { Ask, InboxItem } from './api';
+import type { Ask, InboxItem, WorkflowColumn } from './api';
 import {
   arrivals,
   askIdOf,
@@ -134,10 +134,24 @@ describe('notifications', () => {
 
 describe('Decide on a review', () => {
   it('moves the task forward', () => {
-    expect(nextStatus('inReview', true)).toBe('waitingForMerge');
-    expect(nextStatus('inReview', false)).toBe('done');
-    expect(nextStatus('inProgress', true)).toBe('inReview');
-    expect(nextStatus('done', true)).toBeNull();
+    expect(nextStatus(null, 'inReview', true)).toBe('waitingForMerge');
+    expect(nextStatus(null, 'inReview', false)).toBe('done');
+    expect(nextStatus(null, 'waitingForMerge', true)).toBe('done');
+    expect(nextStatus(null, 'inProgress', true)).toBe('inReview');
+    expect(nextStatus(null, 'inTesting', false)).toBe('inReview');
+    expect(nextStatus(null, 'done', true)).toBeNull();
+    // A board with columns of its own: after its review, the next column; work goes to its first review column.
+    const workflow: WorkflowColumn[] = [
+      { id: 'todo', name: 'Todo', category: 'todo' },
+      { id: 'doing', name: 'Doing', category: 'started' },
+      { id: 'codeReview', name: 'Code review', category: 'review' },
+      { id: 'staging', name: 'Staging', category: 'review' },
+      { id: 'shipped', name: 'Shipped', category: 'done' },
+    ];
+    expect(nextStatus({ workflow }, 'doing', true)).toBe('codeReview');
+    expect(nextStatus({ workflow }, 'codeReview', true)).toBe('staging');
+    expect(nextStatus({ workflow }, 'staging', true)).toBe('shipped');
+    expect(nextStatus({ workflow }, 'codeReview', false)).toBe('shipped');
   });
 });
 

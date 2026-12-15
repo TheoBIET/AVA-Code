@@ -1,5 +1,7 @@
 import {
   ArchiveIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
   ArrowsInLineHorizontalIcon,
   CalendarDotsIcon,
   CaretDownIcon,
@@ -9,6 +11,7 @@ import {
   CircleDashedIcon,
   CubeIcon,
   DotsThreeIcon,
+  EyeSlashIcon,
   FunnelSimpleIcon,
   GaugeIcon,
   GitPullRequestIcon,
@@ -17,6 +20,8 @@ import {
   KeyboardIcon,
   ListBulletsIcon,
   MagnifyingGlassIcon,
+  PaletteIcon,
+  PencilSimpleIcon,
   PlusIcon,
   ProhibitIcon,
   RecordIcon,
@@ -25,6 +30,7 @@ import {
   StackSimpleIcon,
   TShirtIcon,
   TagIcon,
+  TrashIcon,
   UserIcon,
   XIcon,
 } from '@getnothing/icons';
@@ -50,6 +56,7 @@ import {
   type TaskGroupBy,
   type TaskStatus,
   type TaskView,
+  type WorkflowColumn,
   api,
 } from '@/lib/api';
 import { mergeReady, pullOfTask, pullTitle, usePulls } from '@/lib/ci';
@@ -58,18 +65,24 @@ import { optimistic } from '@/lib/optimistic';
 import { SharedContext, claimLabel, readOnlyOf, useClaim, useReadOnly, useShared } from '@/lib/shared';
 import type { TaskAgent } from '@/lib/taskAgents';
 import {
+  CATEGORIES,
   PRIORITIES,
-  STATUSES,
   TASK_TYPES,
+  columnOf as workflowColumn,
+  columnsOf,
   dueLabel,
+  isDone,
   filterCount,
   formatPoints,
   keyOf,
   matches,
+  ownColumn,
   pointsTotal,
   servicesOf,
+  shownColumns,
   shownServices,
   sizeOf,
+  statusLabel,
   taskFields,
   typeOf,
   versionsOf,
@@ -77,6 +90,7 @@ import {
   workProgress,
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
+import { OPEN_PROJECT_SETTINGS, added, saveWorkflow, shifted, withColumn } from '@/lib/workflow';
 import { useBots } from '@/lib/workforce';
 
 import {
@@ -91,7 +105,7 @@ import { CiDot } from './CiStatus';
 import { LoginAvatar } from './LoginAvatar';
 import { type MenuItem, useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
-import { StatusIcon, statusColor } from './StatusIcon';
+import { COLUMN_COLOURS, ColumnIcon } from './StatusIcon';
 import { type TabOption, Tabs } from './Tabs';
 import { tagDot, tagsOf } from './TaskActivity';
 import {
@@ -271,10 +285,15 @@ function Board({
     }
     return {};
   });
+  // The project's columns, the hidden ones left out; a task in a column the board lost shows in the first of its kind.
+  const columns = shownColumns(project);
+  const placeOf = (task: Task) => ownColumn(project, task.status);
+  // The column whose name is being edited in its header.
+  const [renaming, setRenaming] = useState<string | null>(null);
   const folded = new Set<TaskStatus>(
-    STATUSES.filter((s) => foldChoices[s.id] ?? (s.id === 'done' || !boardTasks.some((t) => t.status === s.id))).map(
-      (s) => s.id,
-    ),
+    columns
+      .filter((s) => foldChoices[s.id] ?? (s.category === 'done' || !boardTasks.some((t) => placeOf(t) === s.id)))
+      .map((s) => s.id),
   );
   function fold(status: TaskStatus, on: boolean) {
     setFoldChoices((choices) => {
@@ -287,10 +306,12 @@ function Board({
   const cells = laneList.flatMap((lane) =>
     closedLanes.has(lane.id)
       ? []
-      : STATUSES.filter((s) => !folded.has(s.id)).map((s) => ({
-          lane: lane.id,
-          ids: lane.tasks.filter((t) => t.status === s.id).map((t) => t.id),
-        })),
+      : columns
+          .filter((s) => !folded.has(s.id))
+          .map((s) => ({
+            lane: lane.id,
+            ids: lane.tasks.filter((t) => placeOf(t) === s.id).map((t) => t.id),
+          })),
   );
 
   // New task (the toolbar's button, C, a column's or group's +, ⌘K): the creation dialog, from the status it was
@@ -430,8 +451,8 @@ function Board({
       pick(current.id);
     } else if (key === 's') {
       menu(
-        STATUSES.map((s) => ({
-          label: s.label,
+        columns.map((s) => ({
+          label: s.name,
           checked: targets.every((t) => t.status === s.id),
           onSelect: () => void apply({ status: s.id })(),
         })),
@@ -512,11 +533,16 @@ function Board({
     endDrag();
   }
 
-  const columnOf = (lane: Group, status: (typeof STATUSES)[number]) => (
+  const columnOf = (lane: Group, status: WorkflowColumn) => (
     <Column
       key={status.id}
       folded={folded.has(status.id)}
       onFold={(on) => fold(status.id, on)}
+      renaming={renaming === status.id && lane.id === laneList[0]?.id}
+      onRename={(id) => {
+        if (id) fold(id, false);
+        setRenaming(id);
+      }}
       scrolled={scrolled}
       ownScroll={!laned}
       onNewTask={readOnly ? null : () => addTask({ status: status.id })}
@@ -524,8 +550,8 @@ function Board({
       actions={actions}
       lane={lane.id}
       status={status.id}
-      label={status.label}
-      tasks={lane.tasks.filter((t) => t.status === status.id)}
+      label={status.name}
+      tasks={lane.tasks.filter((t) => placeOf(t) === status.id)}
       openId={openId}
       dragId={dragId}
       drop={drop?.status === status.id && drop.lane === lane.id ? drop : null}
@@ -615,14 +641,14 @@ function Board({
                         </button>
                       </h2>
                       {!closedLanes.has(lane.id) && (
-                        <div className="flex items-start gap-2.5">{STATUSES.map((s) => columnOf(lane, s))}</div>
+                        <div className="flex items-start gap-2.5">{columns.map((s) => columnOf(lane, s))}</div>
                       )}
                     </section>
                   ))}
                 </div>
               ) : (
                 <div className="flex h-full w-max min-w-full gap-2.5 pt-1 pr-4 pl-3">
-                  {STATUSES.map((s) => columnOf(single, s))}
+                  {columns.map((s) => columnOf(single, s))}
                 </div>
               )}
             </div>
@@ -718,8 +744,8 @@ function Toolbar({
       {
         label: 'Status',
         icon: CircleDashedIcon,
-        submenu: STATUSES.map((s) => ({
-          label: s.label,
+        submenu: shownColumns(project).map((s) => ({
+          label: s.name,
           checked: has('statuses', s.id),
           onSelect: () => toggle('statuses', s.id),
         })),
@@ -1103,7 +1129,7 @@ function chipsOf(
     remove: () => toggle(key, value),
   });
   return [
-    ...(filter.statuses ?? []).map((s) => chip('statuses', 'Status', s, STATUSES.find((x) => x.id === s)?.label ?? s)),
+    ...(filter.statuses ?? []).map((s) => chip('statuses', 'Status', s, statusLabel(project, s))),
     ...(filter.types ?? []).map((t) => chip('types', 'Type', t, TASK_TYPES.find((x) => x.id === t)?.label ?? t)),
     ...(filter.priorities ?? []).map((p) =>
       chip('priorities', 'Priority', p, PRIORITIES.find((x) => x.id === p)?.label ?? 'None'),
@@ -1141,6 +1167,9 @@ type ColumnProps = Props & {
   /** Folded to a narrow strip that opens on a click (and still takes a dropped card). */
   folded: boolean;
   onFold: (folded: boolean) => void;
+  /** Its name is being edited in its header. */
+  renaming: boolean;
+  onRename: (id: string | null) => void;
   /** Cards run under the header (the board scrolled, with lanes): it floats on glass. */
   scrolled: boolean;
   /** The column scrolls on its own, under its header (a board without lanes). */
@@ -1168,6 +1197,8 @@ function Column({
   cursor,
   folded,
   onFold,
+  renaming,
+  onRename,
   scrolled,
   ownScroll,
   onNewTask,
@@ -1178,9 +1209,10 @@ function Column({
   // Its own cards run under its header.
   const [underHeader, setUnderHeader] = useState(false);
   const glass = ownScroll ? underHeader : scrolled;
-  const { openMenu } = useOverlay();
+  const { openMenu, confirm } = useOverlay();
   const readOnly = useReadOnly();
   const taskMenu = useTaskMenu({ project, actions, readOnly, onOpen: handlers.onOpen });
+  const column = workflowColumn(project, status);
 
   // The card the pointer is above the middle of comes after the drop point.
   function dragOver(event: DragEvent) {
@@ -1218,6 +1250,7 @@ function Column({
     openMenu(event, [
       ...(readOnly ? [] : [{ label: 'Add a task', icon: PlusIcon, onSelect: () => onNewTask?.() }]),
       { label: 'Fold the column', icon: ArrowsInLineHorizontalIcon, onSelect: () => onFold(true) },
+      ...(readOnly ? [] : columnItems()),
       'separator',
       {
         label: 'WIP limit',
@@ -1232,7 +1265,109 @@ function Column({
           })),
         ],
       },
+      {
+        label: 'Edit columns…',
+        icon: KanbanIcon,
+        onSelect: () => window.dispatchEvent(new Event(OPEN_PROJECT_SETTINGS)),
+      },
     ]);
+  }
+
+  /** What changes the column itself: its name, colour, kind, place; a new one after it; hiding or deleting it. */
+  function columnItems(): MenuItem[] {
+    const save = (columns: WorkflowColumn[] | null, moves: Record<string, string> = {}) =>
+      columns && void saveWorkflow(project, columns, moves);
+    const others = columnsOf(project).filter((c) => c.id !== status);
+    const inIt = project.tasks.filter((t) => t.status === status).length;
+    const tasksWord = `${inIt} task${inIt === 1 ? '' : 's'}`;
+    return [
+      'separator',
+      { label: 'Rename', icon: PencilSimpleIcon, onSelect: () => onRename(status) },
+      {
+        label: 'Colour',
+        icon: PaletteIcon,
+        submenu: [
+          {
+            label: 'Its kind’s',
+            checked: !column.colour,
+            onSelect: () => save(withColumn(project, status, { colour: null })),
+          },
+          ...COLUMN_COLOURS.map((c) => ({
+            label: c.label,
+            mark: <span aria-hidden="true" className={`size-2.5 rounded-full bg-current ${c.className}`} />,
+            checked: column.colour === c.id,
+            onSelect: () => save(withColumn(project, status, { colour: c.id })),
+          })),
+        ],
+      },
+      {
+        label: 'Kind',
+        icon: CircleDashedIcon,
+        hint: CATEGORIES.find((c) => c.id === column.category)?.label,
+        submenu: CATEGORIES.map((c) => ({
+          label: c.label,
+          hint: c.detail,
+          checked: column.category === c.id,
+          onSelect: () => save(withColumn(project, status, { category: c.id })),
+        })),
+      },
+      {
+        label: 'Move left',
+        icon: ArrowLeftIcon,
+        disabled: !shifted(project, status, -1),
+        onSelect: () => save(shifted(project, status, -1)),
+      },
+      {
+        label: 'Move right',
+        icon: ArrowRightIcon,
+        disabled: !shifted(project, status, 1),
+        onSelect: () => save(shifted(project, status, 1)),
+      },
+      {
+        label: 'Add a column after',
+        icon: PlusIcon,
+        onSelect: () => {
+          const { columns, id } = added(project, status);
+          void saveWorkflow(project, columns).then((saved) => saved && onRename(id));
+        },
+      },
+      {
+        label: 'Hide the column',
+        icon: EyeSlashIcon,
+        onSelect: async () => {
+          if (
+            inIt > 0 &&
+            !(await confirm({
+              title: `Hide ${column.name}?`,
+              body: `Its ${tasksWord} stay in it, off the board; the list and filters still show them. Show it again from the project’s settings.`,
+              confirmLabel: 'Hide',
+            }))
+          )
+            return;
+          save(withColumn(project, status, { hidden: true }));
+        },
+      },
+      {
+        label: 'Delete the column',
+        icon: TrashIcon,
+        danger: true,
+        submenu:
+          inIt === 0
+            ? [{ label: `Delete ${column.name}`, danger: true, onSelect: () => save(others) }]
+            : others.map((c) => ({
+                label: `Move its ${tasksWord} to ${c.name}`,
+                onSelect: async () => {
+                  const ok = await confirm({
+                    title: `Delete ${column.name}?`,
+                    body: `Its ${tasksWord} move to ${c.name}.`,
+                    confirmLabel: 'Delete the column',
+                    danger: true,
+                  });
+                  if (ok) save(others, { [status]: c.id });
+                },
+              })),
+      },
+    ];
   }
 
   const count = (
@@ -1264,7 +1399,7 @@ function Column({
           dropping ? 'bg-accent-soft shadow-[inset_0_0_0_1.5px_var(--color-accent)]' : ''
         }`}
       >
-        <StatusIcon status={status} className={`size-4 ${statusColor(status)}`} />
+        <ColumnIcon project={project} status={status} className="size-4" />
         <span className="flex items-center gap-2.5 [writing-mode:vertical-rl]">
           {label}
           <span className="font-normal">{count}</span>
@@ -1299,8 +1434,20 @@ function Column({
           ownScroll ? 'top-0' : 'top-1'
         } ${glass ? 'glass' : ''}`}
       >
-        <StatusIcon status={status} className={`size-4 ${statusColor(status)}`} />
-        <span className="min-w-0 truncate font-semibold">{label}</span>
+        <ColumnIcon project={project} status={status} className="size-4" />
+        {renaming ? (
+          <ColumnNameInput
+            name={label}
+            onDone={(name) => {
+              onRename(null);
+              if (name && name !== label) void saveWorkflow(project, withColumn(project, status, { name }));
+            }}
+          />
+        ) : (
+          <span className="min-w-0 truncate font-semibold" onDoubleClick={() => !readOnly && onRename(status)}>
+            {label}
+          </span>
+        )}
         {count}
         {points !== null && (
           <span className="num shrink-0 whitespace-nowrap text-faint" title="Sizes as points, with the sub-tasks">
@@ -1345,6 +1492,33 @@ function Column({
         {drop && drop.beforeId === null && indicator}
       </ul>
     </section>
+  );
+}
+
+/** A column's name, edited in its header: Enter or leaving saves, Escape cancels. */
+function ColumnNameInput({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {
+  const [value, setValue] = useState(name);
+  const done = useRef(false);
+  const finish = (next: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(next?.trim() || null);
+  };
+  return (
+    <input
+      aria-label="Column name"
+      autoFocus
+      value={value}
+      onChange={(e) => setValue(e.target.value)}
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={() => finish(value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') finish(value);
+        else if (e.key === 'Escape') finish(null);
+        e.stopPropagation();
+      }}
+      className="h-6 min-w-0 flex-1 rounded-chip bg-well px-1.5 font-semibold outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]"
+    />
   );
 }
 
@@ -1414,19 +1588,24 @@ function Card({
   const service = services[0];
   const people = useTaskAssignees(project, task);
   const size = sizeOf(project.tasks, task);
-  const due = dueLabel(task);
-  const waiting = task.status === 'done' ? [] : openBlockers(project.tasks, task);
+  const due = dueLabel(task, project);
+  const waiting = isDone(project, task.status) ? [] : openBlockers(project.tasks, task, project);
   const claim = useClaim(task.id);
   const { fields, agentsOf } = useCardDisplay();
   const show = (field: CardField) => fields.has(field);
-  const progress = workProgress(project.tasks, task, { subTasks: show('subTasks'), checklist: show('checklist') });
+  const progress = workProgress(
+    project.tasks,
+    task,
+    { subTasks: show('subTasks'), checklist: show('checklist') },
+    project,
+  );
   const agents = show('agents') ? agentsOf(task.id) : [];
   const comments = task.comments?.length ?? 0;
   const tags = show('tags') ? (task.tags ?? []) : [];
   const assignees = show('assignees') ? people : [];
   const blocker = waiting[0];
   const pull = pullOfTask(usePulls(), task);
-  const ready = mergeReady(task, pull);
+  const ready = mergeReady(task, pull, project);
   const failing = pull?.pullState === 'open' && pull.state === 'failing';
   let prTone = '';
   if (failing) prTone = 'bg-danger/10! text-danger!';
@@ -1536,7 +1715,7 @@ function Card({
           {assignees.length > 0 && <AvatarStack people={assignees} size={18} />}
         </span>
       )}
-      <span className={`line-clamp-3 leading-[18px] font-medium ${task.status === 'done' ? 'text-muted' : ''}`}>
+      <span className={`line-clamp-3 leading-[18px] font-medium ${isDone(project, task.status) ? 'text-muted' : ''}`}>
         {task.title}
       </span>
       {blocker && (

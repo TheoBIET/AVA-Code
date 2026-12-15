@@ -3,6 +3,7 @@ import { AGENT_NAMES } from '@ava/ui/types.ts';
 import type {
   AutomationTemplate,
   AutomationTrigger,
+  Project,
   Precheck,
   Run,
   RunAccess,
@@ -11,7 +12,7 @@ import type {
   RunStatus,
 } from './api';
 import { formatDuration } from './format';
-import { STATUSES } from './tasks';
+import { statusLabel } from './tasks';
 
 /**
  * Automations and headless runs (automations.rs, runs.rs) in words: their triggers, when they run next, their states.
@@ -44,7 +45,7 @@ export const finished = (status: RunStatus) => status !== 'queued' && status !==
 export const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 /** "Every day at 03:00", "Weekdays at 07:30", "When a task enters In review". */
-export function describeTrigger(trigger: AutomationTrigger): string {
+export function describeTrigger(trigger: AutomationTrigger, project?: Pick<Project, 'workflow'> | null): string {
   switch (trigger.kind) {
     case 'daily':
       return `Every day at ${trigger.at}`;
@@ -58,7 +59,7 @@ export function describeTrigger(trigger: AutomationTrigger): string {
     case 'every':
       return trigger.hours === 1 ? 'Every hour' : `Every ${trigger.hours} hours`;
     case 'taskEnters':
-      return `When a task enters ${STATUSES.find((s) => s.id === trigger.status)?.label ?? trigger.status}`;
+      return `When a task enters ${statusLabel(project, trigger.status)}`;
     case 'pullRequest':
       return 'When a task gets a pull request';
     case 'taskCreated':

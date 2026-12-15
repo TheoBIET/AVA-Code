@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AGENT_NAMES, api, type Bot, type BotInput, type Project, type TeamMessage, logFailure } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
+import { startColumn } from '@/lib/tasks';
 import {
   BOTS_ARE,
   botOf,
@@ -173,7 +174,7 @@ export function WorkforceView({
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(18rem,1fr))] gap-3">
               {active.map(({ project, member, bot, state }) => {
                 const task = project.tasks.find(
-                  (t) => t.assignees?.includes(member.id) && t.status === 'inProgress' && !t.archived,
+                  (t) => t.assignees?.includes(member.id) && t.status === startColumn(project) && !t.archived,
                 );
                 return (
                   <li key={member.id}>

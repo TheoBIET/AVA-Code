@@ -1,18 +1,18 @@
 import { PlusIcon, ProhibitIcon, XIcon } from '@getnothing/icons';
 
-import type { Project, Task } from '@/lib/api';
-import { taskFields } from '@/lib/tasks';
+import type { ColumnCategory, Project, Task } from '@/lib/api';
+import { taskFields, categoryOf, isDone } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { type MenuItem, useOverlay } from './Overlay';
-import { StatusIcon, statusColor } from './StatusIcon';
+import { ColumnIcon } from './StatusIcon';
 import { Button, IconButton } from './ui';
 
 /** The tasks `task` waits on that are not done yet. */
-export function openBlockers(tasks: Task[], task: Task): Task[] {
+export function openBlockers(tasks: Task[], task: Task, project?: Pick<Project, 'workflow'>): Task[] {
   return (task.blockedBy ?? []).flatMap((id) => {
     const t = tasks.find((x) => x.id === id);
-    return t && t.status !== 'done' && !t.archived ? [t] : [];
+    return t && !isDone(project, t.status) && !t.archived ? [t] : [];
   });
 }
 
@@ -33,7 +33,7 @@ function waitsOn(tasks: Task[], task: string, other: string): boolean {
 }
 
 /** Shown first: what is being worked on, then what comes next. */
-const ORDER = ['inProgress', 'inReview', 'todo', 'backlog', 'draft', 'inTesting', 'waitingForMerge', 'done'];
+const ORDER: ColumnCategory[] = ['started', 'review', 'todo', 'backlog', 'done'];
 
 /** A task's dependencies: the tasks it requires (they block it) and the tasks it blocks. */
 export function TaskLinks({
@@ -62,7 +62,7 @@ export function TaskLinks({
   const candidates = (excluded: (t: Task) => boolean) =>
     tasks
       .filter((t) => t.id !== task.id && !t.archived && !excluded(t))
-      .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status))
+      .sort((a, b) => ORDER.indexOf(categoryOf(project, a.status)) - ORDER.indexOf(categoryOf(project, b.status)))
       .slice(0, 40);
 
   const add = (e: React.MouseEvent) =>
@@ -83,7 +83,7 @@ export function TaskLinks({
       },
     ]);
 
-  const waiting = openBlockers(tasks, task).length;
+  const waiting = openBlockers(tasks, task, project).length;
   return (
     <section className="flex flex-col gap-2">
       <h3 className="flex items-center gap-2 text-[13px]">
@@ -100,6 +100,7 @@ export function TaskLinks({
             <Link
               key={`by-${t.id}`}
               kind="Blocked by"
+              project={project}
               task={t}
               readOnly={readOnly}
               onOpen={onOpen}
@@ -115,6 +116,7 @@ export function TaskLinks({
             <Link
               key={`blocks-${t.id}`}
               kind="Blocks"
+              project={project}
               task={t}
               readOnly={readOnly}
               onOpen={onOpen}
@@ -144,12 +146,14 @@ function menuOf(tasks: Task[], onPick: (t: Task) => void): MenuItem[] {
 
 function Link({
   kind,
+  project,
   task,
   readOnly,
   onOpen,
   onRemove,
 }: {
   kind: string;
+  project: Project;
   task: Task;
   readOnly: boolean;
   onOpen: (id: string) => void;
@@ -158,11 +162,11 @@ function Link({
   return (
     <li className="group flex h-10 items-center gap-2.5 px-3">
       <span className="w-20 shrink-0 text-xs text-muted">{kind}</span>
-      <StatusIcon status={task.status} className={`size-3.5 ${statusColor(task.status)}`} />
+      <ColumnIcon project={project} status={task.status} className="size-3.5" />
       <button
         type="button"
         onClick={() => onOpen(task.id)}
-        className={`min-w-0 flex-1 truncate text-left hover:underline ${task.status === 'done' ? 'text-muted line-through' : ''}`}
+        className={`min-w-0 flex-1 truncate text-left hover:underline ${isDone(project, task.status) ? 'text-muted line-through' : ''}`}
       >
         {task.title}
       </button>

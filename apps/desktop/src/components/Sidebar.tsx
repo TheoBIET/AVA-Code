@@ -28,6 +28,7 @@ import { commandShortcut, VIEW_SLOTS } from '@/lib/commands';
 import { useInbox } from '@/lib/inbox';
 import { isMac } from '@/lib/platform';
 import { type RailDrop, dropOnRail, normalizeRail } from '@/lib/rail';
+import { categoryOf } from '@/lib/tasks';
 import type { Agents } from '@/lib/useAgents';
 import { layoutOf, nudgeSlot } from '@/lib/viewLayout';
 
@@ -117,7 +118,10 @@ export function Sidebar(props: Props) {
   // What needs the user across the projects: a count on Home.
   const inbox = useInbox(props.projects);
   const tasksOpen = project
-    ? project.tasks.filter((t) => !t.archived && t.parentId === null && OPEN.has(t.status))
+    ? project.tasks.filter(
+        // Open: todo, started or in review (the backlog is not counted).
+        (t) => !t.archived && t.parentId === null && !['backlog', 'done'].includes(categoryOf(project, t.status)),
+      )
     : [];
   // Skills & MCP has a dot while the project's `.mcp.json` runs a service that is not connected in AVA.
   const [integrationServers] = useIntegrationServers(project);
@@ -590,9 +594,6 @@ function SharedBadge() {
 
 /** Home's colour: the window's light there, iris. */
 const HOME_LIGHT = 'var(--ava-project)';
-
-/** Statuses a task is open in: counted beside Tasks. */
-const OPEN = new Set(['todo', 'inProgress', 'inTesting', 'inReview', 'waitingForMerge']);
 
 export type NavEntry = {
   id: string;

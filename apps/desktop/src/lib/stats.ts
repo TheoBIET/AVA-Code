@@ -1,4 +1,5 @@
 import type { Project, Task } from './api';
+import { isDone } from './tasks';
 import { localDay } from './timeTracking';
 
 /**
@@ -74,10 +75,10 @@ export function weekOverWeek(totals: Map<string, number>): { week: number; previ
 }
 
 /** When each task reached Done, from its activity log (the last time, if it went back and forth). */
-export function doneDates(tasks: Task[]): number[] {
+export function doneDates(tasks: Task[], project?: Pick<Project, 'workflow'>): number[] {
   return tasks.flatMap((task) => {
-    if (task.status !== 'done') return [];
-    const done = (task.activity ?? []).filter((a) => a.action === 'status' && a.to === 'done').at(-1);
+    if (!isDone(project, task.status)) return [];
+    const done = (task.activity ?? []).filter((a) => a.action === 'status' && a.to === task.status).at(-1);
     return done ? [done.at] : [];
   });
 }
@@ -182,7 +183,7 @@ export function hoursLabel(seconds: number): string {
 export function gameOf(projects: Project[]) {
   const totals = dailyTotals(projects);
   const streak = streaks(totals);
-  const done = projects.flatMap((p) => doneDates(p.tasks));
+  const done = projects.flatMap((p) => doneDates(p.tasks, p));
   const allSeconds = [...totals.values()].reduce((a, b) => a + b, 0);
   const week = Array.from({ length: 7 }, (_, i) => dayBefore(6 - i));
   const level = levelOf(Math.floor(allSeconds / 60) + done.length * XP_PER_TASK);

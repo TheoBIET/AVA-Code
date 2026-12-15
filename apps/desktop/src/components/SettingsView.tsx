@@ -105,6 +105,7 @@ import { Tabs } from './Tabs';
 import { TerminalSettings } from './TerminalSettings';
 import { Button, IconButton, Input } from './ui';
 import { UsageStats } from './UsageStats';
+import { WorkflowSettings } from './WorkflowSettings';
 
 export type SettingsSection =
   | 'project'
@@ -1753,6 +1754,7 @@ function ProjectSettingsPage({
         )}
       </Section>
       <RepositorySettings project={project} onRepos={onRepos} />
+      <WorkflowSettings project={project} />
       <Section
         title="Link a Railway project"
         detail="Pick the Railway project this project deploys to. Its Railway tab then shows environments, services, usage and cost."
