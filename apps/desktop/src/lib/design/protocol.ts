@@ -110,6 +110,8 @@ export type CanvasMessage = { protocol: typeof PROTOCOL; frameId: string } & (
 
 export type FrameMessage = { protocol: typeof PROTOCOL; frameId: string } & (
   | { type: 'ready'; url: string; title: string; react: boolean }
+  /** The page draws something, and has come to rest (or takes long to): the canvas's cover can go. */
+  | { type: 'shown' }
   /** Said instead of `ready` by the proxy's "The dev server isn't answering" page. */
   | { type: 'down' }
   | { type: 'hovered'; facts: ElementFacts | null }
@@ -361,6 +363,8 @@ function parseFrame(e: { protocol: typeof PROTOCOL; frameId: string; m: Obj }): 
       const look = m.look === null ? null : readLook(m.look);
       return look === undefined || !isStr(m.path) ? null : { protocol, frameId, type: 'inspected', path: m.path, look };
     }
+    case 'shown':
+      return { protocol, frameId, type: 'shown' };
     case 'kept':
       return isBool(m.took) ? { protocol, frameId, type: 'kept', took: m.took } : null;
     case 'fit':

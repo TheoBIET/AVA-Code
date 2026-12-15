@@ -193,6 +193,7 @@ describe('parsers copy only what they know', () => {
     expect(inspected({ trail: [{ tag: 'h1' }] })).toBeNull();
     expect(inspected({ text: 'x'.repeat(2001) })).toBeNull();
     expect(parseFrameMessage({ ...base, type: 'kept', took: 'yes' })).toBeNull();
+    expect(parseFrameMessage({ ...base, type: 'shown', evil: 1 })).toEqual({ ...base, type: 'shown' });
     expect(parseCanvasMessage({ ...base, type: 'preview', style: { width: '10px' } })).not.toBeNull();
     expect(parseCanvasMessage({ ...base, type: 'preview', style: { width: 10 } })).toBeNull();
     expect(parseCanvasMessage({ ...base, type: 'preview', style: null })).not.toBeNull();

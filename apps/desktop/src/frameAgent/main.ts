@@ -25,6 +25,7 @@ import { atPlace, placeOf, Preview, readSheets, seesThrough, type SheetRule, sti
 import { bands, labelPosition, labelText, outline, type Sides } from './overlay';
 import { countRequests, untilQuiet } from './quiet';
 import { BLANK, withProxiedReads } from './resources';
+import { showsSomething } from './shown';
 import { rootComponent, treeRows } from './tree';
 import { candidates, isAllowed, parseParents, replyTarget } from './trust';
 import { clip, errorText, onlyChanges, throttle, withTimeout } from './util';
@@ -50,6 +51,9 @@ const WAIT_MS = 5_000;
 const SETTLED_AGE_MS = 10_000;
 const YOUNG = { quietMs: 500, maxMs: 6_000 };
 const SETTLED = { quietMs: 150, maxMs: 1_000 };
+/** Once a page draws something: a moment more for what comes with it, so it appears whole. */
+const APPEARED = { quietMs: 200, maxMs: 1_200 };
+const SHOWN_STEP_MS = 100;
 const CAPTURE_MS = 15_000;
 /** The options of the capture's own requests, which tell them from the page's (`withProxiedReads`). */
 const OWN_READ: RequestInit = {
@@ -207,8 +211,22 @@ async function picture(svg: string, ratio: number, background: string | undefine
   return canvas;
 }
 
+/** Whether the page draws anything yet (`showsSomething`). */
+function drawsSomething(): boolean {
+  if (!document.body) return false;
+  return showsSomething<Element>(document.body, {
+    tag: (el) => el.tagName,
+    childrenOf: (el) => Array.from(el.children),
+    ownText: (el) => Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && !!n.nodeValue?.trim()),
+    visible: (el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 1 && r.height > 1 && getComputedStyle(el).visibility !== 'hidden';
+    },
+  });
+}
+
 /** Waits for the page to be done showing itself: its requests answered and its DOM at rest (`untilQuiet`). */
-async function rest(pending: () => number): Promise<void> {
+async function rest(pending: () => number, limits?: { quietMs: number; maxMs: number }): Promise<void> {
   let changedAt = -Infinity;
   const changes = new MutationObserver(() => {
     changedAt = performance.now();
@@ -223,7 +241,7 @@ async function rest(pending: () => number): Promise<void> {
         now: () => performance.now(),
         wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       },
-      performance.now() > SETTLED_AGE_MS ? SETTLED : YOUNG,
+      limits ?? (performance.now() > SETTLED_AGE_MS ? SETTLED : YOUNG),
     );
   } finally {
     changes.disconnect();
@@ -921,6 +939,24 @@ function start(): void {
     if (document.querySelector(DOWN)) return post({ type: 'down' });
     saidReact = hasReact();
     post({ type: 'ready', url: lastUrl, title: clip(document.title, 300), react: saidReact });
+    lookShown();
+  };
+  // Looked for until it is there: an app that draws itself in the browser is an empty page at first.
+  let looking = false;
+  const lookShown = () => {
+    if (looking) return;
+    looking = true;
+    const look = safe(() => {
+      if (!drawsSomething()) {
+        setTimeout(look, SHOWN_STEP_MS);
+        return;
+      }
+      void rest(pending, APPEARED).then(() => {
+        looking = false;
+        post({ type: 'shown' });
+      });
+    });
+    look();
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', safe(hello), { once: true });
   else hello();
