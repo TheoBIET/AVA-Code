@@ -95,6 +95,7 @@ mod user_settings;
 mod watch;
 mod watchdog;
 mod website;
+mod workflow;
 mod workforce;
 mod wsl;
 
@@ -450,6 +451,7 @@ pub fn run() {
             tasks::create_task,
             tasks::update_task,
             tasks::move_task,
+            workflow::set_workflow,
             tasks::delete_task,
             tasks::add_task_comment,
             tasks::delete_task_comment,

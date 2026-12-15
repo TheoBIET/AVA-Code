@@ -119,6 +119,9 @@ pub struct Project {
     pub services: Vec<Service>,
     #[serde(default)]
     pub tasks: Vec<Task>,
+    /// The board's columns, in order (`workflow.rs`); empty for the default eight, and then not written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workflow: Vec<crate::workflow::Column>,
     /// The project's website.
     #[serde(default)]
     pub website: Option<String>,
@@ -561,6 +564,7 @@ mod tests {
                     created_at: 1,
                     services: vec![],
                     tasks: vec![],
+                    workflow: Vec::new(),
                     website: None,
                     icon: None,
                     logo: None,

@@ -30,7 +30,6 @@ use crate::logging::LogErr;
 use crate::projects::now;
 use crate::runs::{self, Access, NewRun, Place, RunSpec};
 use crate::store::{Data, Project, Store};
-use crate::tasks::Status;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -515,14 +514,6 @@ pub(crate) struct Watch {
     pub automated: bool,
 }
 
-/// The statuses of tasks at work, whose pull requests are watched.
-fn at_work(status: Status) -> bool {
-    matches!(
-        status,
-        Status::InProgress | Status::InTesting | Status::InReview | Status::WaitingForMerge
-    )
-}
-
 fn inside_of(path: &str, folder: &str) -> bool {
     path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }
@@ -544,7 +535,11 @@ pub(crate) fn watched(data: &Data, live: &HashSet<String>) -> Vec<Watch> {
                 out.push(watch);
             }
         };
-        for task in project.tasks.iter().filter(|t| !t.archived && at_work(t.status)) {
+        for task in project
+            .tasks
+            .iter()
+            .filter(|t| !t.archived && crate::workflow::at_work(project, &t.status))
+        {
             let Some(url) = task.pull_request.as_deref().and_then(canonical) else {
                 continue;
             };
@@ -564,7 +559,8 @@ pub(crate) fn watched(data: &Data, live: &HashSet<String>) -> Vec<Watch> {
                 .task_id
                 .as_deref()
                 .and_then(|id| project.tasks.iter().find(|t| t.id == id && !t.archived));
-            let is_live = live.iter().any(|f| inside_of(f, &session.path)) || task.is_some_and(|t| at_work(t.status));
+            let is_live = live.iter().any(|f| inside_of(f, &session.path))
+                || task.is_some_and(|t| crate::workflow::at_work(project, &t.status));
             if !is_live || session.branch.is_empty() {
                 continue;
             }

@@ -598,6 +598,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/projects/{id}/members/{login}", put(set_member).delete(remove_member))
         .route("/projects/{id}/tasks/{task}", put(update_task).delete(delete_task))
         .route("/projects/{id}/order", put(set_order))
+        .route("/projects/{id}/workflow", put(set_workflow))
         .route("/projects/{id}/tasks/{task}/claim", post(claim).delete(release))
         .route("/projects/{id}/heartbeat", post(heartbeat))
         .route("/projects/{id}/usage", put(report_usage))
@@ -724,6 +725,7 @@ async fn snapshot(State(s): Shared, headers: HeaderMap, Path(id): Path<String>) 
         "requests": requests,
         "tasks": s.db.tasks(&id).map_err(ApiError::internal)?,
         "order": order,
+        "workflow": s.db.workflow(&id).map_err(ApiError::internal)?,
         "claims": s.db.claims(&id, s.wall()).map_err(ApiError::internal)?,
         "collectsUsage": s.db.collects_usage().map_err(ApiError::internal)?,
     })))
@@ -931,6 +933,52 @@ async fn set_order(State(s): Shared, headers: HeaderMap, Path(id): Path<String>,
     s.writer(&id, &login)?;
     s.db.set_order(&id, &body.order).map_err(ApiError::internal)?;
     s.publish(&id, json!({ "kind": "order", "order": body.order, "by": login }));
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct Workflow {
+    workflow: Vec<Value>,
+}
+
+/// The most columns a board's workflow has.
+const MAX_COLUMNS: usize = 64;
+
+/// What a column means, as AVA's `workflow::Category` writes it.
+const CATEGORIES: [&str; 5] = ["backlog", "todo", "started", "review", "done"];
+
+/// Sets the board's columns (an empty list: the default ones) and tells every member. The latest write wins, as a
+/// whole: the tasks of a column that went are moved by the AVA that removed it, as edits of their own.
+async fn set_workflow(
+    State(s): Shared,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Workflow>,
+) -> ApiResult {
+    let (login, _) = s.login(&headers).await?;
+    s.writer(&id, &login)?;
+    let bad = |message: &str| ApiError::new(StatusCode::BAD_REQUEST, message);
+    if body.workflow.len() > MAX_COLUMNS {
+        return Err(bad("A board has 64 columns at most."));
+    }
+    let text = |column: &Value, key: &str| column[key].as_str().is_some_and(|t| !t.trim().is_empty());
+    for column in &body.workflow {
+        if !text(column, "id") || !text(column, "name") {
+            return Err(bad("A column has an id and a name."));
+        }
+        if !column["category"].as_str().is_some_and(|c| CATEGORIES.contains(&c)) {
+            return Err(bad("A column's category is backlog, todo, started, review or done."));
+        }
+    }
+    let workflow = json!(body.workflow);
+    s.db.set_workflow(&id, &workflow).map_err(ApiError::internal)?;
+    s.audit(
+        &login,
+        "project.workflow",
+        Some(&id),
+        &format!("{} columns", body.workflow.len()),
+    );
+    s.publish(&id, json!({ "kind": "workflow", "workflow": workflow, "by": login }));
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -1208,6 +1256,51 @@ mod tests {
         assert_eq!(status, StatusCode::FORBIDDEN);
         let (status, _) = call(&app, "GET", &format!("/projects/{id}"), "tb", Value::Null).await;
         assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn the_board_carries_its_columns() {
+        let app = app();
+        let id = shared(&app).await;
+        let (_, snapshot) = call(&app, "GET", &format!("/projects/{id}"), "ta", Value::Null).await;
+        assert_eq!(snapshot["workflow"], json!([]), "the default columns: none stored");
+        let columns = json!([
+            { "id": "todo", "name": "Todo", "category": "todo" },
+            { "id": "doing", "name": "Doing", "category": "started", "colour": "warning" },
+            { "id": "done", "name": "Done", "category": "done" },
+        ]);
+        let (status, _) = call(
+            &app,
+            "PUT",
+            &format!("/projects/{id}/workflow"),
+            "ta",
+            json!({ "workflow": columns }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, snapshot) = call(&app, "GET", &format!("/projects/{id}"), "ta", Value::Null).await;
+        assert_eq!(snapshot["workflow"], columns);
+        let bad = json!({ "workflow": [{ "id": "x", "name": "X", "category": "someday" }] });
+        let (status, _) = call(&app, "PUT", &format!("/projects/{id}/workflow"), "ta", bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        // Not a viewer.
+        call(
+            &app,
+            "PUT",
+            &format!("/projects/{id}/members/bob"),
+            "ta",
+            json!({ "role": "viewer" }),
+        )
+        .await;
+        let (status, _) = call(
+            &app,
+            "PUT",
+            &format!("/projects/{id}/workflow"),
+            "tb",
+            json!({ "workflow": [] }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
     async fn page(app: &Router, uri: &str) -> (StatusCode, String) {

@@ -16,6 +16,7 @@ use crate::bots::{self, LEAD, MessageKind, ORCHESTRATOR};
 use crate::events::{self, NewEvent};
 use crate::store::{Data, Project, Store};
 use crate::tasks::{self, Status, TaskFields};
+use crate::workflow;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -407,7 +408,7 @@ fn whoami(app: &AppHandle, store: &Store, caller: &Caller) -> Result<String> {
             let open: Vec<Value> = p
                 .tasks
                 .iter()
-                .filter(|t| t.assignees.contains(&m.id) && t.status != Status::Done && !t.archived)
+                .filter(|t| t.assignees.contains(&m.id) && !workflow::is_done(p, &t.status) && !t.archived)
                 .map(|t| json!({ "id": t.id, "title": t.title, "status": t.status }))
                 .collect();
             out["tasks"] = json!(open);
@@ -470,7 +471,7 @@ fn team_json(d: &Data, p: &Project, states: &std::collections::HashMap<String, e
             let tasks: Vec<Value> = p
                 .tasks
                 .iter()
-                .filter(|t| t.assignees.contains(&m.id) && t.status != Status::Done && !t.archived)
+                .filter(|t| t.assignees.contains(&m.id) && !workflow::is_done(p, &t.status) && !t.archived)
                 .map(|t| json!({ "id": t.id, "title": t.title, "status": t.status }))
                 .collect();
             let sessions: Vec<Value> = p
@@ -738,7 +739,7 @@ fn claim_in(
     if !waiting.is_empty() {
         return Err(format!("This task waits on {} first.", waiting.join(", ")));
     }
-    let status = matches!(task.status, Status::Backlog | Status::Draft | Status::Todo).then_some(Status::InProgress);
+    let status = workflow::waiting(p, &task.status).then(|| workflow::start(p));
     let title = task.title.clone();
     let project_id = p.id.clone();
     let assignees = given_to(p, task, &me);
@@ -947,7 +948,7 @@ fn member_run(
                     .iter()
                     .find(|t| &t.id == task_id)
                     .ok_or("No task has this id.")?;
-                if task.status == Status::Done || task.archived {
+                if workflow::is_done(p, &task.status) || task.archived {
                     return Err("This task is finished.".into());
                 }
                 format!(
@@ -977,7 +978,7 @@ fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Re
     let to = text("to")
         .filter(|t| !t.trim().is_empty())
         .unwrap_or_else(|| LEAD.to_owned());
-    let (message, project_id, status) = write_task(app, store, caller, text("project"), |d, index, actor| {
+    let (message, project_id, finished) = write_task(app, store, caller, text("project"), |d, index, actor| {
         let p = &d.projects[index];
         let task = p.tasks.iter().find(|t| t.id == task_id).ok_or("No task has this id.")?;
         if let Some(me) = caller.member_id()
@@ -986,12 +987,12 @@ fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Re
             return Err("This task is not yours: claim it first (claim_task), or tell its assignee.".into());
         }
         let finish = agents_finish(p);
-        let status = if finish { Status::Done } else { Status::InReview };
+        let status = if finish { workflow::done(p) } else { workflow::review(p) };
         let title = task.title.clone();
         let project_id = p.id.clone();
         let p = &mut d.projects[index];
         tasks::comment(p, &task_id, &summary, actor)?;
-        set_task(p, &task_id, None, Some(status), None, actor)?;
+        set_task(p, &task_id, None, Some(status.clone()), None, actor)?;
         let body = format!("Done: “{title}”.\n\n{}", summary.trim());
         let message = bots::post(
             d,
@@ -1002,7 +1003,7 @@ fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Re
             Some(task_id.clone()),
             &body,
         )?;
-        Ok((message, project_id, status))
+        Ok((message, project_id, finish))
     })?;
     bots::told(app, &message);
     event(
@@ -1013,7 +1014,7 @@ fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Re
         Some(task_id),
         None,
     );
-    Ok(if status == Status::Done {
+    Ok(if finished {
         "Done; the team was told.".into()
     } else {
         "Moved to review: the user checks it. The team was told.".into()
@@ -1158,7 +1159,7 @@ fn request_review(app: &AppHandle, store: &Store, caller: &Caller, args: &Value)
             &mut d.projects[index],
             &task_id,
             None,
-            Some(Status::InReview),
+            Some(Status::IN_REVIEW),
             None,
             actor,
         )?;
@@ -1396,7 +1397,7 @@ mod tests {
         });
         assert!(from_b(&d).is_ok());
         // A disabled member, or a finished task, is not started.
-        d.projects[0].tasks[0].status = Status::Done;
+        d.projects[0].tasks[0].status = Status::DONE;
         assert!(
             start(&d, &orchestrator, Some(&t1), RunAction::Start)
                 .unwrap_err()
@@ -1440,7 +1441,7 @@ mod tests {
         assert_eq!((who.as_str(), title.as_str()), (m1.as_str(), "First"));
         let task = &d.projects[0].tasks[0];
         assert_eq!(task.assignees, std::slice::from_ref(&m1));
-        assert_eq!(task.status, Status::InProgress);
+        assert_eq!(task.status, Status::IN_PROGRESS);
         assert!(
             task.activity
                 .iter()

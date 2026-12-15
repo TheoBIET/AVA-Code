@@ -26,6 +26,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::store::{Data, Project, Store};
 use crate::tasks::{self, NewTask, Priority, Size, Status, TaskFields, TaskType};
+use crate::workflow;
 
 pub const PORT: u16 = 9130;
 
@@ -798,20 +799,15 @@ fn listed(caller: &Caller) -> Vec<Value> {
     all
 }
 
-const STATUSES: [&str; 8] = [
-    "backlog",
-    "draft",
-    "todo",
-    "inProgress",
-    "inTesting",
-    "inReview",
-    "waitingForMerge",
-    "done",
-];
-
 fn tools() -> Vec<Value> {
     let project = json!({ "type": "string", "description": "The project's id or name." });
-    let status = json!({ "type": "string", "enum": STATUSES });
+    let status = json!({
+        "type": "string",
+        "description": "The column, by id or name: list_projects gives each project's `columns`, in order, with what \
+            each means (`category`: backlog, todo, started, review, done). The default board's ids (backlog, draft, \
+            todo, inProgress, inTesting, inReview, waitingForMerge, done) work on every board: on one with columns of \
+            its own, each stands for the first column of its kind.",
+    });
     let priority = json!({
         "type": "string",
         "enum": ["urgent", "high", "medium", "low", "none"],
@@ -1005,8 +1001,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 .map(|p| {
                     let mut counts = serde_json::Map::new();
                     for task in p.tasks.iter().filter(|t| !t.archived) {
-                        let key = serde_json::to_value(task.status).unwrap_or_default();
-                        let key = key.as_str().unwrap_or_default().to_owned();
+                        let key = task.status.to_string();
                         let n = counts.get(&key).and_then(Value::as_u64).unwrap_or(0);
                         counts.insert(key, json!(n + 1));
                     }
@@ -1026,6 +1021,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                         "team": p.team.members.len(),
                         "people": crate::assignees::everyone(d, p),
                         "wipLimits": p.settings.get("board.wipLimits"),
+                        "columns": columns_of(p),
                     })
                 })
                 .collect();
@@ -1081,7 +1077,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 let task = NewTask {
                     title: text("title").unwrap_or_default(),
                     parent_id: text("parent_id"),
-                    status: text("status").map(|s| parse::<Status>(&s)).transpose()?,
+                    status: text("status").map(|s| column(p, &s)).transpose()?,
                     service_id: None,
                     priority: None,
                     version: None,
@@ -1146,9 +1142,9 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 let mut fields = TaskFields::of(task);
                 fields.starter = starter(p, caller);
                 if let Some(status) = text("status") {
-                    fields.status = parse(&status)?;
-                    if fields.status == Status::Done
-                        && task.status != Status::Done
+                    fields.status = column(p, &status)?;
+                    if workflow::is_done(p, &fields.status)
+                        && !workflow::is_done(p, &task.status)
                         && caller.member_id().is_some()
                         && !crate::workforce::agents_finish(p)
                     {
@@ -1199,7 +1195,11 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     .find(|t| t.id == id)
                     .map(|t| t.assignees.clone())
                     .unwrap_or_default();
-                let was = d.projects[index].tasks.iter().find(|t| t.id == id).map(|t| t.status);
+                let was = d.projects[index]
+                    .tasks
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| t.status.clone());
                 if let Some(list) = assignees_of(d, index, args)? {
                     // `assignee` alone, from agents that knew only it, adds one.
                     fields.assignees = Some(if args.get("assignees").is_some() {
@@ -1209,7 +1209,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     });
                 }
                 let p = &mut d.projects[index];
-                let starting = fields.status == Status::InProgress && was != Some(Status::InProgress);
+                let starting = workflow::is_start(p, &fields.status) && was.as_ref() != Some(&fields.status);
                 // A team member that starts a task takes it, unless it said who is on it.
                 if starting
                     && args.get("assignees").is_none()
@@ -1226,7 +1226,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 if let Some(parent) = text("parent_id") {
                     tasks::reparent(p, &id, Some(parent), &actor)?;
                 }
-                let mut note = if was == p.tasks.iter().find(|t| t.id == id).map(|t| t.status) {
+                let mut note = if was.as_ref() == p.tasks.iter().find(|t| t.id == id).map(|t| &t.status) {
                     String::new()
                 } else {
                     wip_note(p, &id)
@@ -1331,16 +1331,38 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
     }
 }
 
+/// The project's columns for agents: id, name, what each means, whether it is hidden, its WIP limit.
+fn columns_of(project: &Project) -> Vec<Value> {
+    workflow::columns(project)
+        .iter()
+        .map(|c| {
+            let mut column = json!({ "id": c.id, "name": c.name, "category": c.category });
+            if c.hidden {
+                column["hidden"] = json!(true);
+            }
+            if let Some(limit) = tasks::wip_limit(project, &Status::new(c.id.clone())) {
+                column["wipLimit"] = json!(limit);
+            }
+            column
+        })
+        .collect()
+}
+
+/// The column a word names on the project's board (`workflow::resolve`), or what the board's columns are.
+fn column(project: &Project, word: &str) -> Result<Status, String> {
+    workflow::checked(project, Status::new(word.trim()), None)
+}
+
 /// What to tell an agent whose task now sits in a column over its WIP limit.
 fn wip_note(project: &Project, id: &str) -> String {
-    let Some(status) = project.tasks.iter().find(|t| t.id == id).map(|t| t.status) else {
+    let Some(status) = project.tasks.iter().find(|t| t.id == id).map(|t| &t.status) else {
         return String::new();
     };
     let count = tasks::in_column(project, status);
     match tasks::wip_limit(project, status) {
         Some(limit) if count > limit as usize => format!(
             " Note: {} has {count} tasks, over its WIP limit of {limit}.",
-            status.label()
+            workflow::name(project, status)
         ),
         _ => String::new(),
     }
@@ -1383,7 +1405,7 @@ pub(crate) fn missing_note(project: &Project, id: &str, type_given: bool, light:
     let Some(task) = project.tasks.iter().find(|t| t.id == id) else {
         return String::new();
     };
-    if task.status == Status::Done || task.archived {
+    if workflow::is_done(project, &task.status) || task.archived {
         return String::new();
     }
     let mut missing = Vec::new();
@@ -1426,12 +1448,12 @@ fn start_claimed(
     store.write(|d| {
         let p = crate::projects::find(d, project_id)?;
         let task = p.tasks.iter().find(|t| t.id == task_id).ok_or("The task is gone.")?;
-        let waiting = matches!(task.status, Status::Backlog | Status::Draft | Status::Todo);
+        let waiting = workflow::waiting(p, &task.status);
         let assigned = task.assignees.iter().any(|a| a == claimer);
         if waiting || !assigned {
             let mut fields = TaskFields::of(task);
             if waiting {
-                fields.status = Status::InProgress;
+                fields.status = workflow::start(p);
             }
             if !assigned {
                 fields.assignees = Some([task.assignees.clone(), vec![claimer.to_owned()]].concat());
@@ -2191,7 +2213,7 @@ mod tests {
                 tasks::create(p, todo, 1, tasks::YOU)?;
                 let review = NewTask {
                     title: "In review".into(),
-                    status: Some(Status::InReview),
+                    status: Some(Status::IN_REVIEW),
                     ..Default::default()
                 };
                 tasks::create(p, review, 2, tasks::YOU)
@@ -2199,13 +2221,13 @@ mod tests {
             .unwrap();
         let ids: Vec<String> = store.read(|d| d.projects[0].tasks.iter().map(|t| t.id.clone()).collect());
         let after = super::start_claimed(&store, &project.id, &ids[0], tasks::YOU, "agent/claude").unwrap();
-        assert_eq!(after.tasks[0].status, Status::InProgress);
+        assert_eq!(after.tasks[0].status, Status::IN_PROGRESS);
         assert_eq!(after.tasks[0].assignees, [tasks::YOU], "the claimer is assigned");
         assert_eq!(after.tasks[0].activity.last().unwrap().actor, "agent/claude");
         let after = super::start_claimed(&store, &project.id, &ids[1], tasks::YOU, "agent/claude").unwrap();
         assert_eq!(
             after.tasks[1].status,
-            Status::InReview,
+            Status::IN_REVIEW,
             "a task further along stays where it is"
         );
     }
@@ -2295,18 +2317,15 @@ mod tests {
         task.assignees = vec![tasks::YOU.into()];
         assert_eq!(missing_note(&p, &id, true, false), "");
         p.tasks[0].size = None;
-        p.tasks[0].status = Status::Done;
+        p.tasks[0].status = Status::DONE;
         assert_eq!(missing_note(&p, &id, true, false), "", "nothing to say of a done task");
     }
 
     #[test]
     fn reads_statuses_and_priorities() {
-        assert_eq!(parse::<Status>("inReview").ok(), Some(Status::InReview));
-        assert!(parse::<Status>("doing").is_err());
         assert_eq!(priority(Some("none".into())).ok(), Some(Some(None)));
         assert_eq!(priority(Some("high".into())).ok(), Some(Some(Some(Priority::High))));
         assert_eq!(priority(None).ok(), Some(None));
-        assert_eq!(STATUSES.len(), 8);
     }
 
     #[test]

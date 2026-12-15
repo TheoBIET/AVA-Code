@@ -88,6 +88,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::store::{Data, Project, Store};
 use crate::tasks::Task;
+use crate::workflow::{self, Column};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -210,6 +211,9 @@ struct Mirror {
     /// The shared project this mirror is for. A mirror of another link (the project shared again) is no base. Older
     /// files have none, and are taken as this project's.
     link: Option<SharedLink>,
+    /// The board's columns as the server last said them (empty: the default ones). `None` until a server that keeps
+    /// workflows answered: an older one is never sent the local workflow.
+    workflow: Option<Vec<Column>>,
 }
 
 /// Fields a merge without a base found changed on both sides: the local values are kept in the store and held back.
@@ -1151,6 +1155,32 @@ fn write_tasks(app: &impl Host, project_id: &str, f: impl FnOnce(&mut Vec<Task>)
     }
 }
 
+/// The board's columns a snapshot or a `workflow` event carries; `None` from a server that keeps none.
+fn workflow_in(value: &Value) -> Option<Vec<Column>> {
+    serde_json::from_value(value.get("workflow")?.clone()).ok()
+}
+
+/// The server's columns, unless the ones here changed since the server last said them (`base`): those are sent with
+/// the next push instead, the latest write winning as a whole. Without a base, the server's win over the default ones.
+fn take_workflow(app: &impl Host, project_id: &str, base: Option<&[Column]>, theirs: &[Column]) {
+    let store = app.store();
+    let project = store.write(|d| {
+        let project = d.projects.iter_mut().find(|p| p.id == project_id).ok_or("gone")?;
+        let unchanged = match base {
+            Some(base) => project.workflow == base,
+            None => project.workflow.is_empty(),
+        };
+        if !unchanged || project.workflow == theirs {
+            return Err("nothing to take".to_owned());
+        }
+        project.workflow = theirs.to_vec();
+        Ok(project.clone())
+    });
+    if let Ok(project) = project {
+        app.emit_json("project-changed", json!(&project));
+    }
+}
+
 fn to_task(value: &Value) -> Option<Task> {
     crate::tasks::from_value(value)
 }
@@ -1243,6 +1273,11 @@ fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
         sort_by_order(&mut merged, &rebase_order(base_order, &local_order, &order));
         *tasks = merged;
     });
+    let their_workflow = workflow_in(snapshot);
+    if let Some(theirs) = &their_workflow {
+        let base = old_mirror.as_ref().and_then(|m| m.workflow.clone());
+        take_workflow(app, id, base.as_deref(), theirs);
+    }
     if let Some(why) = no_base {
         let titles: Vec<&str> = found.iter().map(|(_, c)| c.title.as_str()).collect();
         eprintln!(
@@ -1263,6 +1298,7 @@ fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
         m.tasks = server;
         m.order = order;
         m.link = link;
+        m.workflow = their_workflow;
         m.conflicts.extend(found);
     });
     if let Some(entry) = live().get_mut(id) {
@@ -1341,6 +1377,12 @@ fn apply_event(app: &impl Host, id: &str, event: &Value) {
                 sort_by_order(tasks, &rebase_order(Some(&base), &local, &order));
             });
             commit(app, id, |m| m.order = order);
+        }
+        Some("workflow") => {
+            let Some(theirs) = workflow_in(event) else { return };
+            let base = live().get(id).and_then(|entry| entry.mirror.workflow.clone());
+            take_workflow(app, id, base.as_deref(), &theirs);
+            commit(app, id, |m| m.workflow = Some(theirs));
         }
         Some("claims") => {
             if let Some(entry) = live().get_mut(id) {
@@ -1525,7 +1567,30 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
         refused,
         conflicts,
         link: _,
+        workflow: their_workflow,
     } = base;
+    // The columns first, so the tasks moved out of a removed one land in columns the others already have.
+    if let Some(theirs) = their_workflow {
+        let ours = app.store().read(|d| {
+            d.projects
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.workflow.clone())
+                .unwrap_or_default()
+        });
+        if ours != theirs {
+            let path = format!("/projects/{}/workflow", link.id);
+            match http(
+                reqwest::Method::PUT,
+                &link.server,
+                &path,
+                Some(json!({ "workflow": ours })),
+            ) {
+                Ok(_) => commit(app, id, |m| m.workflow = Some(ours)),
+                Err(e) => return failed(app, id, &e),
+            }
+        }
+    }
     // Refused changes still waiting: those of tasks that did not change since. Conflicts still held: those whose
     // fields were not edited since.
     let mut still_refused = BTreeMap::new();
@@ -2343,7 +2408,7 @@ pub(crate) fn join(app: &impl Host, link: String) -> Result<JoinResult> {
             Some(LocalCopy {
                 project_id: p.id.clone(),
                 name: p.name.clone(),
-                open_tasks: p.tasks.iter().filter(|t| is_open(t)).count(),
+                open_tasks: p.tasks.iter().filter(|t| is_open(p, t)).count(),
             })
         })
     });
@@ -2357,8 +2422,8 @@ pub(crate) fn join(app: &impl Host, link: String) -> Result<JoinResult> {
     })
 }
 
-fn is_open(task: &Task) -> bool {
-    !task.archived && task.status != crate::tasks::Status::Done
+fn is_open(project: &Project, task: &Task) -> bool {
+    !task.archived && !workflow::is_done(project, &task.status)
 }
 
 /// Copies a local project's open tasks to a shared board, with new ids (sub-tasks keep their parent).
@@ -2377,23 +2442,28 @@ fn copy_tasks(app: &impl Host, from: &str, to: &str) -> Result<Project> {
     }
     let store = app.store();
     let project = store.write(|d| {
-        let source: Vec<Task> = d
+        let from = d
             .projects
             .iter()
             .find(|p| p.id == from)
-            .ok_or("The local project is gone.")?
+            .ok_or("The local project is gone.")?;
+        let source: Vec<(Task, workflow::Category)> = from
             .tasks
             .iter()
-            .filter(|t| is_open(t))
-            .cloned()
+            .filter(|t| is_open(from, t))
+            .map(|t| (t.clone(), workflow::category(from, &t.status)))
             .collect();
         let ids: HashMap<String, String> = source
             .iter()
-            .map(|t| (t.id.clone(), uuid::Uuid::new_v4().to_string()))
+            .map(|(t, _)| (t.id.clone(), uuid::Uuid::new_v4().to_string()))
             .collect();
         let target = crate::projects::find(d, to)?;
         check_writable(target)?;
-        for mut task in source {
+        for (mut task, category) in source {
+            // The shared board may have columns of its own: a column it lacks becomes its first of the same kind.
+            if workflow::column(target, &task.status).is_none() {
+                task.status = workflow::first(target, category);
+            }
             task.id = ids[&task.id].clone();
             task.parent_id = task.parent_id.and_then(|p| ids.get(&p).cloned());
             // Services are each member's own: the copy keeps none.
@@ -3032,7 +3102,7 @@ mod shared_tests {
             Some(json!({ "fields": { "status": "done" } })),
         );
         assert!(pump(&host, &rx, || task(&host, &id).unwrap().status
-            == crate::tasks::Status::Done));
+            == crate::tasks::Status::DONE));
         assert!(started.elapsed() < Duration::from_secs(2));
     }
 
@@ -3060,7 +3130,7 @@ mod shared_tests {
             Some(json!({ "fields": { "status": "inProgress" } })),
         );
         assert!(pump(&host, &rx, || task(&host, &id).unwrap().status
-            == crate::tasks::Status::InProgress));
+            == crate::tasks::Status::IN_PROGRESS));
         assert_eq!(
             task(&host, &id).unwrap().title,
             "Cart, with saved items",
@@ -3073,6 +3143,58 @@ mod shared_tests {
         assert_eq!(
             snapshot["tasks"][0]["activity"][0]["actor"], "theo",
             "the server knows who created it"
+        );
+    }
+
+    #[test]
+    fn the_columns_travel_with_the_board() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        let link = share_with_bob(&host, &id);
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        let workflow = |host: &TestHost| {
+            host.store()
+                .read(|d| d.projects.iter().find(|p| p.id == id).unwrap().workflow.clone())
+        };
+        // Theo adds a column here: it goes to the server with the next push.
+        host.store()
+            .write(|d| {
+                let p = crate::projects::find(d, &id)?;
+                let mut columns = workflow::default_columns().to_vec();
+                columns.insert(
+                    7,
+                    Column {
+                        id: String::new(),
+                        name: "Testing in staging".into(),
+                        colour: Some("warning".into()),
+                        category: workflow::Category::Review,
+                        hidden: false,
+                    },
+                );
+                workflow::apply(p, columns, &HashMap::new(), crate::tasks::YOU).map(|_| ())
+            })
+            .unwrap();
+        push(&host, &id, &link);
+        let snapshot = bob(&server, reqwest::Method::GET, &format!("/projects/{}", link.id), None);
+        assert_eq!(snapshot["workflow"][7]["id"], "testingInStaging");
+        // Bob renames it there: the change reaches this board.
+        let mut theirs: Vec<Value> = snapshot["workflow"].as_array().unwrap().clone();
+        theirs[7]["name"] = json!("Staging");
+        bob(
+            &server,
+            reqwest::Method::PUT,
+            &format!("/projects/{}/workflow", link.id),
+            Some(json!({ "workflow": theirs })),
+        );
+        assert!(pump(&host, &rx, || workflow(&host)
+            .get(7)
+            .is_some_and(|c| c.name == "Staging")));
+        // Nothing to send back.
+        assert_eq!(
+            live().get(&id).unwrap().mirror.workflow.as_ref(),
+            Some(&workflow(&host))
         );
     }
 
@@ -3813,7 +3935,7 @@ mod shared_tests {
         assert_eq!(tasks[0].title, "Cart, unsent", "the rename is kept");
         assert_eq!(
             tasks[0].status,
-            crate::tasks::Status::InProgress,
+            crate::tasks::Status::IN_PROGRESS,
             "and bob's change comes"
         );
         assert!(saved(&host, &id));
@@ -3850,7 +3972,7 @@ mod shared_tests {
             Some(json!({ "fields": { "status": "inProgress" } })),
         );
         assert!(pump(&host, &rx, || task(&host, &id).unwrap().status
-            == crate::tasks::Status::InProgress));
+            == crate::tasks::Status::IN_PROGRESS));
         edit(&host, &id, |tasks| tasks[0].title = "Cart, renamed".into());
         push(&host, &id, &link);
         std::fs::write(&path, &before).unwrap();
@@ -3865,7 +3987,7 @@ mod shared_tests {
         assert!(pump(&host, &rx, || synced(&id)));
         let task = task(&host, &id).unwrap();
         assert_eq!(task.title, "Cart, renamed");
-        assert_eq!(task.status, crate::tasks::Status::InProgress);
+        assert_eq!(task.status, crate::tasks::Status::IN_PROGRESS);
         assert!(sends_nothing(&host, &id, &link));
         assert!(saved(&host, &id));
     }

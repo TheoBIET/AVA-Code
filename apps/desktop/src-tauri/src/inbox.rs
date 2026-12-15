@@ -21,7 +21,8 @@ use crate::bots::{LEAD, MessageKind, ORCHESTRATOR, YOU};
 use crate::events::{AgentEvent, Events};
 use crate::sessions::Session;
 use crate::store::{Data, Project, Store};
-use crate::tasks::{Status, Task};
+use crate::tasks::Task;
+use crate::workflow;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -298,7 +299,7 @@ fn task_of<'a>(
     let mut mine = project
         .tasks
         .iter()
-        .filter(|t| !t.archived && t.status == Status::InProgress && t.assignees.iter().any(|a| a == member));
+        .filter(|t| !t.archived && workflow::is_start(project, &t.status) && t.assignees.iter().any(|a| a == member));
     let first = mine.next()?;
     mine.next().is_none().then_some(first)
 }
@@ -413,7 +414,7 @@ fn stopped(ctx: &Context) -> Vec<Item> {
                 .take_while(|x| x.kind != "started")
                 .find_map(|x| x.task_id.as_deref());
             let task = task_of(project, session, claimed.or(e.task_id.as_deref()), member)?;
-            if task.status != Status::InProgress {
+            if !workflow::is_start(project, &task.status) {
                 return None;
             }
             let code = e
@@ -509,12 +510,12 @@ fn reviews(ctx: &Context) -> Vec<Item> {
                 .find(|a| project.team.members.iter().any(|m| &m.id == *a))
                 .map(String::as_str);
             let pr = task.pull_request.as_deref().filter(|u| !u.trim().is_empty());
-            if task.status == Status::InReview {
+            if workflow::is_review(project, &task.status) {
                 let entry = task
                     .activity
                     .iter()
                     .rev()
-                    .find(|a| a.action == "status" && a.to.as_deref() == Some("inReview"));
+                    .find(|a| a.action == "status" && a.to.as_deref() == Some(task.status.as_str()));
                 let at = entry.map_or(task.created_at, |a| a.at);
                 let runtime = entry.and_then(|a| actor_runtime(&a.actor));
                 let summary = match pr.and_then(pull_number) {
@@ -535,7 +536,7 @@ fn reviews(ctx: &Context) -> Vec<Item> {
                 out.push(found);
                 continue;
             }
-            if !matches!(task.status, Status::InProgress | Status::InTesting) {
+            if workflow::category(project, &task.status) != workflow::Category::Started {
                 continue;
             }
             let Some(opened) = task.activity.iter().rev().find(|a| {
