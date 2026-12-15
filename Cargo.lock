@@ -231,6 +231,7 @@ dependencies = [
  "objc2-local-authentication",
  "portable-pty",
  "rayon",
+ "regex",
  "reqwest",
  "rfd",
  "security-framework",

@@ -68,6 +68,10 @@ pub struct Data {
     /// The Code tab's breakpoints, by project id (`dap_config.rs`): this Mac's, not the shared boards'.
     #[serde(default)]
     pub breakpoints: std::collections::BTreeMap<String, Vec<crate::dap_config::Breakpoint>>,
+    /// The exceptions the debugger stops on: the filters turned on, by project id then adapter (`node`, `python`); none
+    /// for an adapter whose defaults were never changed.
+    #[serde(default)]
+    pub exception_breakpoints: std::collections::BTreeMap<String, crate::dap_config::ExceptionFilters>,
     /// The asks agents put to the user (`asks/`), open and settled: this Mac's, not the shared boards'. Read leniently:
     /// an ask a newer AVA wrote in a shape this one cannot read is left out, never a reason not to load.
     #[serde(default, deserialize_with = "crate::asks::model::lenient")]

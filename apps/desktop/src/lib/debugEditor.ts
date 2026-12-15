@@ -24,6 +24,7 @@ import {
   toggleBreakpoint,
   verifiedOf,
 } from './debug';
+import { exceptionLine } from './debugExceptionWidget';
 import { describe, expressionAt } from './debugText';
 import { editorPath } from './editorCommands';
 import { focusedEditor } from './symbols';
@@ -467,6 +468,7 @@ export function debugEditor(projectId: string, path: string): Extension {
     plugin,
     theme,
     debugHover(projectId),
+    exceptionLine(projectId, path),
     gutter({
       class: 'cm-bp-gutter',
       markers: (view) => view.state.field(marks),

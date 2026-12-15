@@ -74,6 +74,7 @@ import { openCodeActions, runSourceAction } from '@/lib/codeActions';
 import { runCommand, commandShortcut, useCommand } from '@/lib/commands';
 import { parseConflicts, resolveAll } from '@/lib/conflicts';
 import { goToConflict } from '@/lib/conflictView';
+import { outsideText, useDebugPart } from '@/lib/debug';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
 import { DICTATION_EVENT } from '@/lib/dictation';
 import { SIDE_BY_SIDE_KEY } from '@/lib/diffLayout';
@@ -2642,15 +2643,20 @@ function DiffBody({
 
 /**
  * A file outside the project's folder that a chat's agent read or wrote, read only under its full path: the backend
- * opens it only if the chat's transcript has it.
+ * opens it only if the chat's transcript has it. Without a chat, a source of the program being debugged (a library's,
+ * Node's own), shown at the frame's line.
  */
 function OutsideBody({ tab }: { tab: EditorTab }) {
   const file = tab.file ?? '';
-  const [content, setContent] = useState<FileContent | null>(null);
+  const [content, setContent] = useState<Pick<FileContent, 'text' | 'binary'> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const frame = useDebugPart((s) => (!tab.chat && s.outside?.file === file ? s.outside : null));
   useEffect(() => {
     let live = true;
-    void api.chatFile(tab.chat ?? '', file).then(
+    const reading: Promise<Pick<FileContent, 'text' | 'binary'>> = tab.chat
+      ? api.chatFile(tab.chat, file)
+      : outsideText(file).then((text) => ({ text, binary: false }));
+    void reading.then(
       (read) => live && setContent(read),
       (e: unknown) => live && setError(errorMessage(e)),
     );
@@ -2680,7 +2686,7 @@ function OutsideBody({ tab }: { tab: EditorTab }) {
           text={content.text}
           plain={plain !== null}
           readOnly
-          reveal={null}
+          reveal={frame}
           onChange={() => {}}
           onCursor={() => {}}
           {...(plain ? { options: { ...DEFAULT_OPTIONS, indentGuides: false } } : {})}

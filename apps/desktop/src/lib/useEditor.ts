@@ -565,8 +565,11 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     [openSpecial],
   );
 
-  /** A file outside the project's folder that a chat's agent opened, read only; shown again if already open. */
-  const openOutside = useCallback((file: string, chat: string) => {
+  /**
+   * A file outside the project's folder that a chat's agent opened, or (no chat) a source of the program being
+   * debugged, read only; shown again if already open.
+   */
+  const openOutside = useCallback((file: string, chat: string | null) => {
     const path = `outside:${file}`;
     setLayout((l) => {
       const at = l.groups.findIndex((g) => g.paths.includes(path));
@@ -575,7 +578,8 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
       const focused = l.groups[l.focus];
       if (!focused) return l;
       const title = file.slice(file.lastIndexOf('/') + 1);
-      const tab: EditorTab = { path, preview: false, kind: 'outside', title, file, chat, session: sessionRef.current };
+      const tab: EditorTab = { path, preview: false, kind: 'outside', title, file, session: sessionRef.current };
+      if (chat) tab.chat = chat;
       return {
         ...l,
         tabs: [...l.tabs.filter((t) => t.path !== path), tab],

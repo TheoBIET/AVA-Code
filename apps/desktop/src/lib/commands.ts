@@ -132,6 +132,7 @@ export type CommandId =
   | 'testRunAll'
   | 'testRerunFailed'
   | 'testRunFile'
+  | 'testDebugAtCursor'
   | 'testRunAtCursor'
   | 'showDebug'
   | 'debug.start'
@@ -646,6 +647,7 @@ export const COMMANDS: Command[] = [
   { id: 'testRerunFailed', label: 'Re-run failed tests', group: 'Testing', keys: ['mod+; e'] },
   { id: 'testRunFile', label: 'Run the tests in this file', group: 'Testing', keys: ['mod+; f'] },
   { id: 'testRunAtCursor', label: 'Run the test at the cursor', group: 'Testing', keys: ['mod+; c'] },
+  { id: 'testDebugAtCursor', label: 'Debug the test at the cursor', group: 'Testing', keys: ['mod+; mod+c'] },
   // F5 starts debugging, or goes on once paused: `inDebugMode` and `debugState` are the debugger's context keys.
   { id: 'showDebug', label: 'Show Run and Debug', group: 'Debug', keys: [] },
   { id: 'debug.start', label: 'Start debugging', group: 'Debug', keys: ['f5'], when: '!inDebugMode' },

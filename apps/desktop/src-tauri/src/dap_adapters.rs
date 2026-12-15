@@ -7,6 +7,7 @@ use crate::wsl::Command;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use serde_json::json;
 use tauri::State;
 use tauri::ipc::Channel;
 
@@ -253,6 +254,28 @@ pub struct AdapterStatus {
     name: &'static str,
     installed: bool,
     plan: Plan,
+    exception_filters: serde_json::Value,
+}
+
+/// What each adapter can stop on, as the versions AVA installs announce it: shown before a session of it runs.
+fn exception_filters(adapter: Adapter) -> serde_json::Value {
+    let filter =
+        |filter: &str, label: &str, default: bool| json!({ "filter": filter, "label": label, "default": default });
+    json!(match adapter {
+        Adapter::Node => vec![
+            filter("all", "Caught Exceptions", false),
+            filter("uncaught", "Uncaught Exceptions", false),
+        ],
+        Adapter::Lldb => vec![
+            filter("cpp_throw", "C++: on throw", true),
+            filter("cpp_catch", "C++: on catch", false),
+        ],
+        Adapter::Python => vec![
+            filter("raised", "Raised Exceptions", false),
+            filter("uncaught", "Uncaught Exceptions", true),
+            filter("userUnhandled", "User Uncaught Exceptions", false),
+        ],
+    })
 }
 
 #[tauri::command]
@@ -268,6 +291,7 @@ pub async fn dap_adapters(store: State<'_, Store>) -> Result<Vec<AdapterStatus>>
                 name: a.name(),
                 installed: launcher(a, &dir, node.clone()).is_some(),
                 plan: plan(a, node.is_some(), python),
+                exception_filters: exception_filters(a),
             })
             .collect())
     })
@@ -345,5 +369,18 @@ mod tests {
         assert_eq!(launcher(Adapter::Lldb, &dir, None).unwrap().transport, Transport::Stdio);
         assert!(plan(Adapter::Python, true, false).blocked.is_some());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Installs every adapter into `AVA_DAP_SERVERS`, for the tests that run the real ones (`dap.rs`).
+    #[test]
+    #[ignore = "downloads the adapters: AVA_DAP_SERVERS"]
+    fn real_install() {
+        let dir = PathBuf::from(std::env::var("AVA_DAP_SERVERS").unwrap());
+        for adapter in ALL {
+            if launcher(adapter, &dir, find_program("node")).is_none() {
+                install(adapter, &dir, &|step| eprintln!("{step}")).unwrap();
+            }
+            assert!(launcher(adapter, &dir, find_program("node")).is_some(), "{adapter:?}");
+        }
     }
 }

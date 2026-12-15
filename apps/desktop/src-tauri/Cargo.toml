@@ -33,6 +33,8 @@ reqwest = { version = "0.13", features = ["json", "blocking"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 rayon = "1"
 memchr = "2"
+# When a debug configuration's background task is ready (its problem matcher's patterns).
+regex = "1"
 base64 = "0.22"
 sha2 = "0.10"
 portable-pty = "0.9"

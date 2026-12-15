@@ -64,6 +64,7 @@ import {
 import { seen, setSound, SOUND_KEY } from '@/lib/sessionActivity';
 import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessionAgent } from '@/lib/sessionAgent';
 import { taskFields } from '@/lib/tasks';
+import { debugTestAtCursor } from '@/lib/testDebug';
 import { runTests, runTestsInEditor, setTestsRoot } from '@/lib/testing';
 import { useTimeTracking } from '@/lib/timeTracking';
 import { reportUnsaved } from '@/lib/unsaved';
@@ -635,14 +636,25 @@ export function ProjectView({
   // Where the program stopped (or the frame picked) opens in the editor.
   const openRef = useRef(openFile);
   openRef.current = openFile;
+  // A library's or Node's own source, outside the project: read only.
+  const openOutsideRef = useRef((_file: string) => {});
+  openOutsideRef.current = (file) => {
+    editorState.openOutside(file, null);
+    onTab('code');
+  };
   useEffect(() => {
     let last = debugState().location;
+    let lastOutside = debugState().outside;
     return subscribeDebug(() => {
       const s = debugState();
+      const mine = s.projectId === project.id;
+      if (s.outside !== lastOutside) {
+        lastOutside = s.outside;
+        if (s.outside && mine) openOutsideRef.current(s.outside.file);
+      }
       if (s.location === last) return;
       last = s.location;
-      if (s.location && s.projectId === project.id)
-        openRef.current(s.location.path, { pin: true, line: s.location.line });
+      if (s.location && mine) openRef.current(s.location.path, { pin: true, line: s.location.line });
     });
   }, [project.id]);
   function showExplorer(view: ExplorerView, focus: boolean) {
@@ -695,6 +707,7 @@ export function ProjectView({
       'testRerunFailed',
       'testRunFile',
       'testRunAtCursor',
+      'testDebugAtCursor',
       'showDebug',
       'debug.start',
       'debug.continue',
@@ -727,6 +740,10 @@ export function ProjectView({
       }
       if (id === 'testRunFile' || id === 'testRunAtCursor') {
         void runTestsInEditor(project.id, id === 'testRunFile' ? 'file' : 'cursor');
+        return;
+      }
+      if (id === 'testDebugAtCursor') {
+        void debugTestAtCursor(project.id);
         return;
       }
       if (id === 'toggleSessions') {

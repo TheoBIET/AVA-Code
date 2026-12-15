@@ -93,6 +93,7 @@ export const VSCODE_COMMANDS: Record<string, CommandId> = {
   'testing.reRunLastRun': 'testRerunFailed',
   'testing.runCurrentFile': 'testRunFile',
   'testing.runAtCursor': 'testRunAtCursor',
+  'testing.debugAtCursor': 'testDebugAtCursor',
   // Debugging.
   'workbench.action.debug.start': 'debug.start',
   'workbench.action.debug.run': 'debug.start',

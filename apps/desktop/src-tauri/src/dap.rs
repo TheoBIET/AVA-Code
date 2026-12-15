@@ -6,7 +6,7 @@
 //! sessions, on a new connection to the same server).
 
 use crate::wsl::Command;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -22,9 +22,10 @@ use tauri::ipc::Channel;
 
 use crate::agents::{find_program, program_path};
 use crate::dap_adapters::{Adapter, Transport, launcher};
+use crate::dap_attach::prepare_attach;
 use crate::dap_config::{
-    Breakpoint, by_file, cargo_args, cargo_program, prepare, python_for, save_breakpoints, source_breakpoint,
-    substitute, task_script,
+    Breakpoint, ExceptionFilters, by_file, cargo_args, cargo_program, exception_filters, prepare, python_for,
+    save_breakpoints, source_breakpoint, substitute,
 };
 use crate::lsp::read_message;
 use crate::lsp_servers::servers_dir;
@@ -188,12 +189,20 @@ pub(crate) struct Session {
     /// Programs started for `runInTerminal`.
     debuggees: Mutex<Vec<Child>>,
     breakpoints: Mutex<Vec<Breakpoint>>,
+    /// The exception filters chosen in the project; None for the adapter's defaults.
+    filters: Mutex<Option<Vec<String>>>,
+    /// The filters the adapter has.
+    announced: Mutex<Vec<Value>>,
+    /// Whether stopping ends the program: not one AVA attached to, unless its configuration says so.
+    terminate: bool,
     initialized: Mutex<Option<mpsc::Sender<()>>>,
     ended: AtomicBool,
     had_children: AtomicBool,
     sink: Sink,
     /// The adapter's last words on stderr, for an error.
     stderr: Arc<Mutex<Vec<String>>>,
+    /// The files its stacks named: the ones outside the project open only if they are here.
+    sources: Mutex<HashSet<String>>,
 }
 
 impl Session {
@@ -202,13 +211,48 @@ impl Session {
         (self.sink)(value);
     }
 
+    /// A request of the UI's, the files its answer names kept.
+    fn ask(&self, command: &str, arguments: Value, timeout: Duration) -> Result<Value> {
+        let body = self.conn.request(command, arguments, timeout)?;
+        if command == "stackTrace" {
+            let frames = body.get("stackFrames").and_then(Value::as_array);
+            lock(&self.sources).extend(
+                frames
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|f| f["source"]["path"].as_str().map(str::to_owned)),
+            );
+        }
+        Ok(body)
+    }
+
+    fn source(&self, source: &Value) -> Result<String> {
+        let reference = source.get("sourceReference").and_then(Value::as_i64).unwrap_or(0);
+        if reference > 0 {
+            let body = self.conn.request(
+                "source",
+                json!({ "source": source, "sourceReference": reference }),
+                Duration::from_secs(10),
+            )?;
+            let text = body.get("content").and_then(Value::as_str);
+            return Ok(text.ok_or("The debugger has no text for it.")?.to_owned());
+        }
+        let path = source.get("path").and_then(Value::as_str).unwrap_or_default();
+        if !lock(&self.sources).contains(path) {
+            return Err(format!("{path} is not in the program's call stack."));
+        }
+        crate::code::read_content(std::path::Path::new(path), path)?
+            .text
+            .ok_or_else(|| format!("{path} is not a text file AVA can show."))
+    }
+
     fn say(&self, text: &str, category: &str) {
         self.emit(json!({ "kind": "event", "event": "output", "body": { "category": category, "output": text } }));
     }
 }
 
 /// Kills a process and the ones it started (it leads its own group).
-fn kill_tree(child: &mut Child) {
+pub(crate) fn kill_tree(child: &mut Child) {
     #[cfg(unix)]
     if let Ok(pid) = i32::try_from(child.id())
         && pid > 0
@@ -281,6 +325,8 @@ pub(crate) struct Opening {
     pub socket: Option<TcpStream>,
     pub process: Option<Child>,
     pub breakpoints: Vec<Breakpoint>,
+    pub filters: Option<Vec<String>>,
+    pub terminate: bool,
     pub sink: Sink,
     pub stderr: Arc<Mutex<Vec<String>>>,
 }
@@ -304,11 +350,15 @@ pub(crate) fn open(
         process: Mutex::new(o.process),
         debuggees: Mutex::new(vec![]),
         breakpoints: Mutex::new(o.breakpoints),
+        filters: Mutex::new(o.filters),
+        announced: Mutex::default(),
+        terminate: o.terminate,
         initialized: Mutex::new(None),
         ended: AtomicBool::new(false),
         had_children: AtomicBool::new(false),
         sink: o.sink,
         stderr: o.stderr,
+        sources: Mutex::default(),
     });
     lock(&debugger.0).insert(session.id.clone(), session.clone());
     if let Some(parent) = session.parent.as_deref().and_then(|p| debugger.get(p)) {
@@ -320,6 +370,7 @@ pub(crate) fn open(
         "name": o.name,
         "root": session.root.to_string_lossy(),
         "adapter": session.adapter.id(),
+        "attached": !session.terminate,
     }));
     let (debugger, reading) = (debugger.clone(), session.clone());
     std::thread::spawn(move || {
@@ -357,6 +408,22 @@ fn on_event(debugger: &Debugger, session: &Arc<Session>, message: Value) {
     }
     session
         .emit(json!({ "kind": "event", "event": event, "body": message.get("body").cloned().unwrap_or(Value::Null) }));
+    // debugpy's own event for a Python process the program started: it waits for a client of its own.
+    if event == "debugpyAttach" {
+        let body = message.get("body").cloned().unwrap_or(json!({}));
+        let port = body["connect"]["port"].as_u64().and_then(|p| u16::try_from(p).ok());
+        if let Some(port) = port {
+            let (debugger, session) = (debugger.clone(), session.clone());
+            std::thread::spawn(move || {
+                let address = SocketAddr::from(([127, 0, 0, 1], port));
+                let arguments = json!({ "request": "attach", "configuration": body });
+                if let Err(e) = start_child(&debugger, &session, address, &arguments) {
+                    session.say(&format!("A child process was not debugged: {e}\n"), "stderr");
+                }
+            });
+        }
+        return;
+    }
     if event == "terminated" {
         let (debugger, session) = (debugger.clone(), session.clone());
         std::thread::spawn(move || end(&debugger, &session, false));
@@ -399,13 +466,14 @@ fn finish(debugger: &Debugger, session: &Arc<Session>) {
         return;
     }
     session.emit(json!({ "kind": "ended" }));
-    // js-debug's parent session only hosts its children: it ends with the last one.
+    // js-debug's parent session only hosts its children: it ends with the last one. debugpy's runs a program.
     if let Some(parent) = session.parent.as_deref().and_then(|p| debugger.get(p))
+        && parent.adapter == Adapter::Node
         && parent.had_children.load(Ordering::SeqCst)
         && debugger.children(&parent.id).is_empty()
     {
         let debugger = debugger.clone();
-        std::thread::spawn(move || end(&debugger, &parent, true));
+        std::thread::spawn(move || end(&debugger, &parent, parent.terminate));
     }
 }
 
@@ -414,7 +482,23 @@ fn reverse(debugger: &Debugger, session: &Arc<Session>, request: &Value) {
     let arguments = request.get("arguments").cloned().unwrap_or(Value::Null);
     let result = match request.get("command").and_then(Value::as_str) {
         Some("runInTerminal") => run_in_terminal(session, &arguments),
-        Some("startDebugging") => start_child(debugger, session, &arguments),
+        // debugpy names where its child process waits (`connect`); js-debug, a new connection to its server.
+        Some("startDebugging") => {
+            let connect = arguments["configuration"]
+                .as_object()
+                .filter(|c| c.contains_key("connect"))
+                .map(crate::dap_attach::debugpy_server)
+                .transpose()
+                .map(Option::flatten);
+            match connect {
+                Ok(Some(address)) => start_child(debugger, session, address, &arguments),
+                Ok(None) => match session.address {
+                    Some(address) => start_child(debugger, session, address, &arguments),
+                    None => Err("AVA starts child sessions only for adapters it reaches over TCP.".into()),
+                },
+                Err(e) => Err(e),
+            }
+        }
         Some(other) => Err(format!("AVA does not support “{other}”.")),
         None => Err("No command.".into()),
     };
@@ -482,11 +566,9 @@ fn run_in_terminal(session: &Arc<Session>, arguments: &Value) -> Result<Value> {
     Ok(json!({ "processId": pid }))
 }
 
-/// `startDebugging`: a child session on a new connection to the parent's server, set up off this thread.
-fn start_child(debugger: &Debugger, parent: &Arc<Session>, arguments: &Value) -> Result<Value> {
-    let address = parent
-        .address
-        .ok_or("AVA starts child sessions only for adapters it reaches over TCP.")?;
+/// `startDebugging`, `debugpyAttach`: a child session on a new connection to the parent's server, set up off this
+/// thread.
+fn start_child(debugger: &Debugger, parent: &Arc<Session>, address: SocketAddr, arguments: &Value) -> Result<Value> {
     let configuration = arguments.get("configuration").cloned().unwrap_or(json!({}));
     let request = arguments
         .get("request")
@@ -514,6 +596,8 @@ fn start_child(debugger: &Debugger, parent: &Arc<Session>, arguments: &Value) ->
             socket,
             process: None,
             breakpoints: lock(&parent.breakpoints).clone(),
+            filters: lock(&parent.filters).clone(),
+            terminate: parent.terminate,
             sink: parent.sink.clone(),
             stderr: parent.stderr.clone(),
         },
@@ -524,7 +608,7 @@ fn start_child(debugger: &Debugger, parent: &Arc<Session>, arguments: &Value) ->
     std::thread::spawn(move || {
         if let Err(e) = handshake(&child, &request, &configuration) {
             child.say(&format!("{e}\n"), "stderr");
-            end(&debugger, &child, true);
+            end(&debugger, &child, child.terminate);
         }
     });
     Ok(json!({}))
@@ -590,6 +674,23 @@ fn send_breakpoints(session: &Session, path: &str, list: &[&Breakpoint]) -> Resu
     Ok(())
 }
 
+/// Tells the adapter which exceptions to stop on, when it has filters for them.
+fn send_exception_filters(session: &Session) -> Result<()> {
+    let announced = lock(&session.announced).clone();
+    if announced.is_empty() {
+        return Ok(());
+    }
+    let filters = exception_filters(&announced, lock(&session.filters).as_deref());
+    session
+        .conn
+        .request(
+            "setExceptionBreakpoints",
+            json!({ "filters": filters }),
+            Duration::from_secs(10),
+        )
+        .map(|_| ())
+}
+
 /// Sets a session up: initialize, launch (or attach), the breakpoints once the adapter is initialized,
 /// configurationDone, then the launch's answer.
 pub(crate) fn handshake(session: &Session, request: &str, config: &Value) -> Result<()> {
@@ -633,16 +734,8 @@ pub(crate) fn handshake(session: &Session, request: &str, config: &Value) -> Res
         }
     }
     if let Some(filters) = capabilities.get("exceptionBreakpointFilters").and_then(Value::as_array) {
-        let defaults: Vec<&Value> = filters
-            .iter()
-            .filter(|f| f.get("default").and_then(Value::as_bool) == Some(true))
-            .filter_map(|f| f.get("filter"))
-            .collect();
-        let _ = session.conn.request(
-            "setExceptionBreakpoints",
-            json!({ "filters": defaults }),
-            Duration::from_secs(10),
-        );
+        filters.clone_into(&mut lock(&session.announced));
+        let _ = send_exception_filters(session);
     }
     if capabilities
         .get("supportsConfigurationDoneRequest")
@@ -736,6 +829,25 @@ fn run_step(command: &mut Command, what: &str, say: &dyn Fn(&str, &str), show_st
     }
 }
 
+/// A line for the Debug console, before its session is there to say it.
+fn output_event(id: &str, text: &str, category: &str) -> Value {
+    json!({
+        "kind": "event", "session": id, "event": "output",
+        "body": { "category": category, "output": text },
+    })
+}
+
+/// A process stopped when it is dropped.
+struct Running(Option<Child>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.0 {
+            kill_tree(child);
+        }
+    }
+}
+
 /// What `dap_start` needs.
 pub(crate) struct Start {
     pub project_id: String,
@@ -743,6 +855,7 @@ pub(crate) struct Start {
     pub config: Value,
     pub file: Option<PathBuf>,
     pub breakpoints: Vec<Breakpoint>,
+    pub filters: ExceptionFilters,
     pub servers: PathBuf,
     pub sink: Sink,
 }
@@ -751,12 +864,7 @@ pub(crate) struct Start {
 pub(crate) fn start(debugger: &Debugger, s: Start) -> Result<String> {
     let id = uuid::Uuid::new_v4().to_string();
     let sink = s.sink.clone();
-    let say = |text: &str, category: &str| {
-        sink(json!({
-            "kind": "event", "session": id, "event": "output",
-            "body": { "category": category, "output": text },
-        }));
-    };
+    let say = |text: &str, category: &str| sink(output_event(&id, text, category));
     let mut config = s.config;
     let kind = config
         .get("type")
@@ -782,23 +890,29 @@ pub(crate) fn start(debugger: &Debugger, s: Start) -> Result<String> {
     )?;
     let name = config.get("name").and_then(Value::as_str).unwrap_or("Debug").to_owned();
     let map = config.as_object_mut().ok_or("A configuration is an object.")?;
-    if let Some(task) = map.get("preLaunchTask").and_then(Value::as_str).map(str::to_owned) {
+    // A task that runs on, stopped with the session (or with a start that fails).
+    let mut background = Running(None);
+    if let Some(label) = map.get("preLaunchTask").and_then(Value::as_str).map(str::to_owned) {
         let scripts = crate::scripts::scripts(&s.root);
-        match task_script(&task, &scripts) {
-            Some(script) => {
-                say(&format!("> {}\n", script.command), "console");
-                run_step(
-                    Command::new("sh")
-                        .arg("-c")
-                        .arg(&script.command)
-                        .current_dir(s.root.join(&script.dir)),
-                    &format!("The preLaunchTask “{task}”"),
-                    &say,
-                    true,
-                )?;
+        let tasks_json = std::fs::read_to_string(s.root.join(".vscode/tasks.json")).ok();
+        match crate::dap_task::find(&label, tasks_json.as_deref(), &scripts) {
+            Some(task) => {
+                say(&format!("> {}\n", task.script.command), "console");
+                if task.background.is_some() {
+                    let (sink, id) = (s.sink.clone(), id.clone());
+                    let say = Arc::new(move |text: &str, category: &str| sink(output_event(&id, text, category)));
+                    background.0 = Some(crate::dap_task::start_background(&task, &label, &s.root, say)?);
+                } else {
+                    run_step(
+                        &mut crate::dap_task::shell(&task.script.command, &s.root.join(&task.script.dir), &s.root),
+                        &format!("The preLaunchTask “{label}”"),
+                        &say,
+                        true,
+                    )?;
+                }
             }
             None => say(
-                &format!("The preLaunchTask “{task}” is not one the Run view knows: AVA skipped it.\n"),
+                &format!("The preLaunchTask “{label}” is not one the Run view knows: AVA skipped it.\n"),
                 "console",
             ),
         }
@@ -811,7 +925,20 @@ pub(crate) fn start(debugger: &Debugger, s: Start) -> Result<String> {
         say(&format!("> cargo {}\n", args.join(" ")), "console");
         let program = find_program("cargo").ok_or("cargo is not on this Mac.")?;
         let messages = run_step(
-            Command::new(program).args(&args).current_dir(&s.root),
+            Command::new(program)
+                .args(&args)
+                .current_dir(match cargo.get("cwd").and_then(Value::as_str) {
+                    Some(cwd) => s.root.join(cwd),
+                    None => s.root.clone(),
+                })
+                .envs(
+                    cargo
+                        .get("env")
+                        .and_then(Value::as_object)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|(key, value)| Some((key, value.as_str()?))),
+                ),
             "cargo",
             &say,
             false,
@@ -829,33 +956,19 @@ pub(crate) fn start(debugger: &Debugger, s: Start) -> Result<String> {
         .and_then(Value::as_str)
         .unwrap_or("launch")
         .to_owned();
+    let attach = request == "attach";
+    if attach {
+        prepare_attach(adapter, map)?;
+    }
+    let terminate = !attach || map.get("terminateDebuggee").and_then(Value::as_bool) == Some(true);
+    // CodeLLDB reads the program's languages (Rust: “on panic”) when it starts, as its extension passes them.
+    let languages = if adapter == Adapter::Lldb {
+        map.remove("sourceLanguages")
+    } else {
+        None
+    };
 
     let stderr = Arc::new(Mutex::new(Vec::new()));
-    let mut command = Command::new(&launcher.program);
-    command
-        .current_dir(&s.root)
-        .env("PATH", program_path())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let port = match launcher.transport {
-        Transport::Tcp => Some(free_port()?),
-        Transport::Stdio => None,
-    };
-    for arg in &launcher.args {
-        command.arg(match port {
-            Some(port) => arg.replace("{port}", &port.to_string()),
-            None => arg.clone(),
-        });
-    }
-    let mut process = command
-        .spawn()
-        .map_err(|e| format!("Could not start {}: {e}", adapter.name()))?;
-    if let Some(err) = process.stderr.take() {
-        keep_tail(err, stderr.clone());
-    }
     let opening = |address, socket, process| Opening {
         id: id.clone(),
         project_id: s.project_id.clone(),
@@ -865,53 +978,102 @@ pub(crate) fn start(debugger: &Debugger, s: Start) -> Result<String> {
         adapter,
         address,
         socket,
-        process: Some(process),
+        process,
         breakpoints: s.breakpoints.clone(),
+        filters: s.filters.get(adapter.id()).cloned(),
+        terminate,
         sink: s.sink.clone(),
         stderr: stderr.clone(),
     };
-    let session = match port {
-        None => {
-            let reader = process.stdout.take().ok_or("No output")?;
-            let writer = process.stdin.take().ok_or("No input")?;
-            open(debugger, opening(None, None, process), reader, Box::new(writer))
+    // A debugpy that listens (`python -m debugpy --listen`) is an adapter already: AVA talks to it, as VS Code does.
+    let server = if attach && adapter == Adapter::Python {
+        crate::dap_attach::debugpy_server(map)?
+    } else {
+        None
+    };
+    let session = if let Some(address) = server {
+        let stream = TcpStream::connect_timeout(&address, Duration::from_secs(5))
+            .map_err(|e| format!("Could not reach debugpy at {address}: {e}"))?;
+        let reader = stream.try_clone().map_err(|e| e.to_string())?;
+        let socket = stream.try_clone().ok();
+        open(debugger, opening(Some(address), socket, None), reader, Box::new(stream))
+    } else {
+        let mut command = Command::new(&launcher.program);
+        command
+            .current_dir(&s.root)
+            .env("PATH", program_path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let port = match launcher.transport {
+            Transport::Tcp => Some(free_port()?),
+            Transport::Stdio => None,
+        };
+        for arg in &launcher.args {
+            command.arg(match port {
+                Some(port) => arg.replace("{port}", &port.to_string()),
+                None => arg.clone(),
+            });
         }
-        Some(port) => {
-            if let Some(out) = process.stdout.take() {
-                keep_tail(out, stderr.clone());
+        if let Some(languages) = &languages {
+            command
+                .arg("--settings")
+                .arg(json!({ "sourceLanguages": languages }).to_string());
+        }
+        let mut process = command
+            .spawn()
+            .map_err(|e| format!("Could not start {}: {e}", adapter.name()))?;
+        if let Some(err) = process.stderr.take() {
+            keep_tail(err, stderr.clone());
+        }
+        match port {
+            None => {
+                let reader = process.stdout.take().ok_or("No output")?;
+                let writer = process.stdin.take().ok_or("No input")?;
+                open(debugger, opening(None, None, Some(process)), reader, Box::new(writer))
             }
-            let address = SocketAddr::from(([127, 0, 0, 1], port));
-            let deadline = Instant::now() + Duration::from_secs(15);
-            let stream = loop {
-                match TcpStream::connect_timeout(&address, Duration::from_millis(500)) {
-                    Ok(stream) => break stream,
-                    Err(_) if Instant::now() < deadline && process.try_wait().ok().flatten().is_none() => {
-                        std::thread::sleep(Duration::from_millis(100));
-                    }
-                    Err(e) => {
-                        kill_tree(&mut process);
-                        let tail = lock(&stderr).join("\n");
-                        return Err(format!("Could not reach {}: {e}. {tail}", adapter.name())
-                            .trim()
-                            .to_owned());
-                    }
+            Some(port) => {
+                if let Some(out) = process.stdout.take() {
+                    keep_tail(out, stderr.clone());
                 }
-            };
-            let reader = stream.try_clone().map_err(|e| e.to_string())?;
-            let socket = stream.try_clone().ok();
-            open(
-                debugger,
-                opening(Some(address), socket, process),
-                reader,
-                Box::new(stream),
-            )
+                let address = SocketAddr::from(([127, 0, 0, 1], port));
+                let deadline = Instant::now() + Duration::from_secs(15);
+                let stream = loop {
+                    match TcpStream::connect_timeout(&address, Duration::from_millis(500)) {
+                        Ok(stream) => break stream,
+                        Err(_) if Instant::now() < deadline && process.try_wait().ok().flatten().is_none() => {
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                        Err(e) => {
+                            kill_tree(&mut process);
+                            let tail = lock(&stderr).join("\n");
+                            return Err(format!("Could not reach {}: {e}. {tail}", adapter.name())
+                                .trim()
+                                .to_owned());
+                        }
+                    }
+                };
+                let reader = stream.try_clone().map_err(|e| e.to_string())?;
+                let socket = stream.try_clone().ok();
+                open(
+                    debugger,
+                    opening(Some(address), socket, Some(process)),
+                    reader,
+                    Box::new(stream),
+                )
+            }
         }
     };
+    if let Some(task) = background.0.take() {
+        lock(&session.debuggees).push(task);
+    }
     if let Err(e) = handshake(&session, &request, &config) {
         // A moment for the adapter's last words.
         std::thread::sleep(Duration::from_millis(100));
         let tail = lock(&stderr).join("\n");
-        end(debugger, &session, true);
+        end(debugger, &session, terminate);
         let detail = if tail.trim().is_empty() {
             String::new()
         } else {
@@ -939,7 +1101,12 @@ pub async fn dap_start(
         Some(f) => Some(crate::files::inside(&root, &f)?),
         None => None,
     };
-    let breakpoints = store.read(|d| d.breakpoints.get(&project_id).cloned().unwrap_or_default());
+    let (breakpoints, filters) = store.read(|d| {
+        (
+            d.breakpoints.get(&project_id).cloned().unwrap_or_default(),
+            d.exception_breakpoints.get(&project_id).cloned().unwrap_or_default(),
+        )
+    });
     let servers = servers_dir(&store.dir());
     let debugger = debugger.inner().clone();
     let sink: Sink = Arc::new(move |value| {
@@ -954,6 +1121,7 @@ pub async fn dap_start(
                 config,
                 file,
                 breakpoints,
+                filters,
                 servers,
                 sink,
             },
@@ -972,16 +1140,24 @@ pub async fn dap_request(
 ) -> Result<Value> {
     let session = debugger.get(&session).ok_or(STOPPED)?;
     let timeout = Duration::from_secs(if command == "evaluate" { 60 } else { 30 });
-    crate::github::blocking(move || session.conn.request(&command, arguments, timeout)).await
+    crate::github::blocking(move || session.ask(&command, arguments, timeout)).await
 }
 
-/// Stops the session's whole family, the program with it.
+/// The text of a frame's source outside the project: what the adapter holds (Node's internals, code made at run time),
+/// or the file, when a stack of the session named it.
+#[tauri::command]
+pub async fn debug_source(debugger: State<'_, Debugger>, session: String, source: Value) -> Result<String> {
+    let session = debugger.get(&session).ok_or(STOPPED)?;
+    crate::github::blocking(move || session.source(&source)).await
+}
+
+/// Stops the session's whole family, the program with it unless AVA only attached to it.
 #[tauri::command]
 pub async fn dap_stop(debugger: State<'_, Debugger>, session: String) -> Result<()> {
     let debugger = debugger.inner().clone();
     crate::github::blocking(move || {
         if let Some(root) = debugger.root_of(&session) {
-            end(&debugger, &root, true);
+            end(&debugger, &root, root.terminate);
         }
         Ok(())
     })
@@ -1017,6 +1193,38 @@ pub async fn debug_set_breakpoints(
     .await?;
     Ok(all)
 }
+
+/// Saves the exceptions an adapter stops on in a project, and tells its sessions.
+#[tauri::command]
+pub async fn debug_set_exception_filters(
+    store: State<'_, Store>,
+    debugger: State<'_, Debugger>,
+    project_id: String,
+    adapter: String,
+    filters: Vec<String>,
+) -> Result<ExceptionFilters> {
+    let saved = store.write(|d| {
+        let project = d.exception_breakpoints.entry(project_id.clone()).or_default();
+        project.insert(adapter.clone(), filters.clone());
+        Ok(project.clone())
+    })?;
+    let sessions = debugger.of_project(&project_id);
+    crate::github::blocking(move || {
+        for session in sessions.iter().filter(|s| s.adapter.id() == adapter) {
+            *lock(&session.filters) = Some(filters.clone());
+            if let Err(e) = send_exception_filters(session) {
+                session.say(&format!("Exception breakpoints: {e}\n"), "stderr");
+            }
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(saved)
+}
+
+#[cfg(test)]
+#[path = "dap_real.rs"]
+mod real;
 
 #[cfg(test)]
 mod tests {
@@ -1080,9 +1288,13 @@ mod tests {
             let ok = |body: Value| json!({ "type": "response", "request_seq": message["seq"], "command": message["command"], "success": true, "body": body });
             if message["type"] == "response" {
                 lock(log).push(format!(
-                    "response {} {}",
+                    "response {} {}{}",
                     message["command"].as_str().unwrap(),
-                    message["body"]
+                    message["body"],
+                    message["message"]
+                        .as_str()
+                        .map(|m| format!(" ({m})"))
+                        .unwrap_or_default()
                 ));
                 continue;
             }
@@ -1160,6 +1372,8 @@ mod tests {
 
     #[test]
     fn round_trip_with_a_fake_adapter() {
+        // The login shell's PATH, read once (seconds on a busy Mac), before the waits below.
+        program_path();
         let log = Arc::new(Mutex::new(vec![]));
         let address = fake_adapter(log.clone());
         let events = Arc::new(Mutex::new(Vec::<Value>::new()));
@@ -1191,6 +1405,8 @@ mod tests {
                 socket: stream.try_clone().ok(),
                 process: None,
                 breakpoints: vec![breakpoint],
+                filters: None,
+                terminate: true,
                 sink,
                 stderr: Arc::default(),
             },
@@ -1299,6 +1515,8 @@ mod tests {
                 socket: stream.try_clone().ok(),
                 process: None,
                 breakpoints: vec![],
+                filters: None,
+                terminate: true,
                 sink: Arc::new(|_| {}),
                 stderr: Arc::default(),
             },
@@ -1307,150 +1525,5 @@ mod tests {
         );
         let error = handshake(&session, "launch", &json!({})).unwrap_err();
         assert_eq!(error, "Cannot find module '/w/nope.js'");
-    }
-
-    /// The real adapters, installed in `AVA_DAP_SERVERS` (a `servers/` folder): `cargo test -- --ignored real_`.
-    fn real_session(
-        config: Value,
-        files: &[(&str, &str)],
-        line: u32,
-        build: Option<(&str, &[&str])>,
-    ) -> (Vec<Value>, Value, Value) {
-        let Ok(servers) = std::env::var("AVA_DAP_SERVERS") else {
-            panic!("AVA_DAP_SERVERS is not set");
-        };
-        let root = std::env::temp_dir().join(format!("ava-dap-real-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let root = root.canonicalize().unwrap();
-        for (name, text) in files {
-            std::fs::write(root.join(name), text).unwrap();
-        }
-        if let Some((program, args)) = build {
-            let ok = Command::new(program)
-                .args(args)
-                .current_dir(&root)
-                .status()
-                .unwrap()
-                .success();
-            assert!(ok, "the build failed");
-        }
-        let events = Arc::new(Mutex::new(Vec::<Value>::new()));
-        let sink: Sink = {
-            let events = events.clone();
-            Arc::new(move |v| {
-                eprintln!("{v}");
-                lock(&events).push(v);
-            })
-        };
-        let debugger = Debugger::default();
-        let path = files[0].0.to_owned();
-        start(
-            &debugger,
-            Start {
-                project_id: "p".into(),
-                root: root.clone(),
-                config,
-                file: Some(root.join(&path)),
-                breakpoints: vec![Breakpoint {
-                    path,
-                    line,
-                    condition: None,
-                    hit_condition: None,
-                    log_message: None,
-                    enabled: true,
-                }],
-                servers: PathBuf::from(servers),
-                sink,
-            },
-        )
-        .unwrap();
-        let wait = |what: &dyn Fn(&Value) -> bool| {
-            let deadline = Instant::now() + Duration::from_secs(60);
-            loop {
-                if let Some(found) = lock(&events).iter().find(|e| what(e)) {
-                    return found.clone();
-                }
-                assert!(Instant::now() < deadline, "not seen");
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        };
-        let stopped = wait(&|e| e["event"] == "stopped");
-        let session = debugger.get(stopped["session"].as_str().unwrap()).unwrap();
-        let ask = |command: &str, args: Value| session.conn.request(command, args, Duration::from_secs(20)).unwrap();
-        let thread = stopped["body"]["threadId"].as_i64().unwrap_or(1);
-        let stack = ask("stackTrace", json!({ "threadId": thread, "levels": 20 }));
-        let top = stack["stackFrames"][0].clone();
-        let scopes = ask("scopes", json!({ "frameId": top["id"] }));
-        let variables = ask(
-            "variables",
-            json!({ "variablesReference": scopes["scopes"][0]["variablesReference"] }),
-        );
-        let evaluated = ask(
-            "evaluate",
-            json!({ "expression": "a * 10", "frameId": top["id"], "context": "repl" }),
-        );
-        ask("continue", json!({ "threadId": thread }));
-        wait(&|e| e["kind"] == "ended" && e["session"] == session.id.as_str());
-        let all = lock(&events).clone();
-        let _ = std::fs::remove_dir_all(root);
-        (all, json!({ "top": top, "variables": variables }), evaluated)
-    }
-
-    #[test]
-    #[ignore = "needs js-debug and node: AVA_DAP_SERVERS"]
-    fn real_js_debug() {
-        let script =
-            "function add(a, b) {\n  const total = a + b;\n  return total;\n}\nconsole.log('sum', add(2, 3));\n";
-        let config = json!({ "type": "node", "request": "launch", "name": "app", "program": "${file}" });
-        let (events, stop, evaluated) = real_session(config, &[("app.js", script)], 3, None);
-        assert!(stop["top"]["name"].as_str().unwrap().ends_with("add"), "{stop}");
-        assert_eq!(stop["top"]["line"], 3);
-        let total = stop["variables"]["variables"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|v| v["name"] == "total")
-            .cloned();
-        assert_eq!(total.unwrap()["value"], "5");
-        assert_eq!(evaluated["result"], "20");
-        assert!(
-            events.iter().any(|e| e["kind"] == "session" && !e["parent"].is_null()),
-            "a child session"
-        );
-        assert!(
-            events
-                .iter()
-                .any(|e| e["body"]["output"].as_str().is_some_and(|o| o.contains("sum 5")))
-        );
-    }
-
-    #[test]
-    #[ignore = "needs CodeLLDB and rustc: AVA_DAP_SERVERS"]
-    fn real_codelldb() {
-        let main = "fn add(a: i32, b: i32) -> i32 {\n    let total = a + b;\n    total\n}\n\nfn main() {\n    println!(\"sum {}\", add(2, 3));\n}\n";
-        let config = json!({ "type": "lldb", "request": "launch", "name": "app", "program": "${workspaceFolder}/app" });
-        let (events, stop, evaluated) = real_session(
-            config,
-            &[("main.rs", main)],
-            3,
-            Some(("rustc", &["-g", "-o", "app", "main.rs"])),
-        );
-        assert!(stop["top"]["name"].as_str().unwrap().contains("add"), "{stop}");
-        // LLDB binds line 3 to the next line with code, the function's end: still in `add`, its arguments readable.
-        let line = stop["top"]["line"].as_u64().unwrap();
-        assert!(line == 3 || line == 4, "{stop}");
-        let a = stop["variables"]["variables"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|v| v["name"] == "a")
-            .cloned();
-        assert_eq!(a.unwrap_or_else(|| panic!("{stop}"))["value"], "2");
-        assert_eq!(evaluated["result"], "20");
-        assert!(
-            events
-                .iter()
-                .any(|e| e["body"]["output"].as_str().is_some_and(|o| o.contains("sum 5")))
-        );
     }
 }
