@@ -124,6 +124,10 @@ export function Sidebar(props: Props) {
   const tasksOpen = project
     ? project.tasks.filter((t) => !t.archived && t.parentId === null && OPEN.has(t.status))
     : [];
+  // The project's Inbox counts what in it needs the user, as Home's counts it across the projects.
+  const projectInbox = project ? inbox.items.filter((i) => i.projectId === project.id).length : 0;
+  const counts: Partial<Record<ProjectTab, number>> = { tasks: tasksOpen.length, inbox: projectInbox };
+  const countOf = (id: ProjectTab) => (counts[id] ? String(counts[id]) : undefined);
   // Skills & MCP has a dot while the project's `.mcp.json` runs a service that is not connected in AVA.
   const [integrationServers] = useIntegrationServers(project);
   const mcpWaits = unconnected(integrationServers).length > 0;
@@ -148,8 +152,8 @@ export function Sidebar(props: Props) {
               label: tab.label,
               icon: tab.icon,
               current: onPage && props.tab === slot.id,
-              count: slot.id === 'tasks' && tasksOpen.length > 0 ? String(tasksOpen.length) : undefined,
-              dot: slot.id === 'skills' && mcpWaits,
+              count: countOf(slot.id),
+              dot: (slot.id === 'skills' && mcpWaits) || (slot.id === 'inbox' && projectInbox > 0),
               shortcut: key ? commandShortcut(key) : undefined,
               onClick: () => props.onTab(slot.id),
             },

@@ -106,6 +106,11 @@ type Props = {
   projects: Project[];
   actions: ProjectActions;
   onOpen: (projectId: string, tab: ProjectTab) => void;
+  /**
+   * A project's own Inbox: `projects` is that project alone, so only its items show, grouped by kind. Answering or
+   * snoozing here does it in Home's Inbox too: it is the same store.
+   */
+  scoped?: boolean;
 };
 
 /**
@@ -115,17 +120,20 @@ type Props = {
 type Target = 'session' | 'member' | 'comment' | 'ask';
 
 /**
- * Home › Inbox: everything that waits on the user across the projects, newest first, grouped by project or by kind.
+ * Home › Inbox: everything that waits on the user across the projects, newest first, grouped by project or by kind;
+ * a project's Inbox view is the same, for that project alone (`scoped`).
  * Three actions per item, after T3 Code's software factory: Decide does the natural thing, Defer snoozes it, Redirect
  * re-briefs the agent. j/k move, d/f/r act, Enter opens.
  */
-export function InboxView({ projects, actions, onOpen }: Props) {
+export function InboxView({ projects, actions, onOpen, scoped = false }: Props) {
   const { items, snoozed, loaded } = useInbox(projects);
   const { bots } = useBots();
   const { openMenuAt } = useOverlay();
-  const [grouping, setGrouping] = useState<Grouping>(() =>
+  const [chosenGrouping, setGrouping] = useState<Grouping>(() =>
     localStorage.getItem(GROUPING_KEY) === 'kind' ? 'kind' : 'project',
   );
+  // One project has one group by project: its own Inbox groups by kind.
+  const grouping: Grouping = scoped ? 'kind' : chosenGrouping;
   const [selected, setSelected] = useState<string | null>(null);
   const [redirecting, setRedirecting] = useState<InboxItem | null>(null);
   const [picking, setPicking] = useState<InboxItem | null>(null);
@@ -430,18 +438,22 @@ export function InboxView({ projects, actions, onOpen }: Props) {
               Needs you {items.length > 0 && <span className="num font-normal text-faint">{items.length}</span>}
             </h1>
             <p className="text-muted">
-              Agents asking, failing checks, work to review, blockers and mentions, across your projects. Newest first.
+              {scoped
+                ? `Agents asking, failing checks, work to review, blockers and mentions, in ${projects[0]?.name ?? 'this project'}. Newest first.`
+                : 'Agents asking, failing checks, work to review, blockers and mentions, across your projects. Newest first.'}
             </p>
           </div>
-          <Tabs
-            label="Group by"
-            value={grouping}
-            onChange={group}
-            options={[
-              { id: 'project', label: 'Project' },
-              { id: 'kind', label: 'Kind' },
-            ]}
-          />
+          {!scoped && (
+            <Tabs
+              label="Group by"
+              value={grouping}
+              onChange={group}
+              options={[
+                { id: 'project', label: 'Project' },
+                { id: 'kind', label: 'Kind' },
+              ]}
+            />
+          )}
         </header>
 
         {loaded && items.length === 0 && (
@@ -472,7 +484,7 @@ export function InboxView({ projects, actions, onOpen }: Props) {
                     item={item}
                     project={projectOf(item)}
                     bot={botOf(item)}
-                    showProject={grouping === 'kind'}
+                    showProject={grouping === 'kind' && !scoped}
                     selected={item.id === selected}
                     onSelect={() => setSelected(item.id)}
                     onOpen={() => open(item)}
@@ -517,7 +529,8 @@ export function InboxView({ projects, actions, onOpen }: Props) {
                     <span className="flex min-w-0 flex-1 flex-col">
                       <Title item={item} />
                       <span className="truncate text-xs text-muted">
-                        {projectOf(item)?.name} · back {item.snoozedUntil ? backLabel(item.snoozedUntil) : 'soon'}
+                        {scoped ? '' : `${projectOf(item)?.name ?? ''} · `}back{' '}
+                        {item.snoozedUntil ? backLabel(item.snoozedUntil) : 'soon'}
                       </span>
                     </span>
                     <Button className="h-6 px-2 text-xs" onClick={() => void wake(item)}>
