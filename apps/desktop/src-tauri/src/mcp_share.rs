@@ -304,11 +304,15 @@ fn port() -> Result<u16> {
             std::thread::spawn(move || serve(stream));
         }
     });
+    // Windows: also where agents in WSL reach AVA (the token in the path guards both).
+    crate::board::wsl_host::listen(port, |stream| {
+        std::thread::spawn(move || serve(stream));
+    });
     Ok(port)
 }
 
 fn url_of(port: u16, token: &str) -> String {
-    format!("http://127.0.0.1:{port}/mcp/{token}")
+    format!("http://{}:{port}/mcp/{token}", crate::board::wsl_host::host())
 }
 
 /// Starts the shared server `name` of the project, unless it runs already: its URL.
