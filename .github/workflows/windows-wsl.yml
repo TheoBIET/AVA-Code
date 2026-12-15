@@ -41,6 +41,22 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # tauri::generate_context! reads the built UI's folder.
       - run: New-Item -ItemType Directory -Force apps/desktop/dist
+      # tauri-build gives the Common Controls v6 manifest to the app's binary only: without it, the test binary
+      # dies at load (STATUS_ENTRYPOINT_NOT_FOUND). The library's tests get it here, through the linker; `--target`
+      # keeps the flags off build scripts, `--lib` off the app's binary, which has the manifest already.
       - name: Test against the distro
         working-directory: apps/desktop/src-tauri
-        run: cargo test -p ava 'wsl::' -- --ignored --test-threads=1
+        run: |
+          $manifest = Join-Path $env:RUNNER_TEMP tests.manifest
+          @'
+          <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+            <dependency>
+              <dependentAssembly>
+                <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+                  processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*" />
+              </dependentAssembly>
+            </dependency>
+          </assembly>
+          '@ | Set-Content -Encoding utf8 $manifest
+          $env:RUSTFLAGS = "-Clink-arg=/MANIFEST:EMBED -Clink-arg=/MANIFESTINPUT:$manifest"
+          cargo test -p ava --lib --target x86_64-pc-windows-msvc 'wsl::' -- --ignored --test-threads=1
