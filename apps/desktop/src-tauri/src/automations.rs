@@ -174,7 +174,7 @@ impl Seen {
     fn of(task: &Task) -> Self {
         Self {
             status: task.status,
-            pull_request: task.pull_request.as_deref().is_some_and(|p| !p.trim().is_empty()),
+            pull_request: task.pulls().iter().any(|p| !p.trim().is_empty()),
         }
     }
 }

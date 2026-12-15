@@ -88,6 +88,24 @@ pub(crate) fn focus(store: &Store, project_id: &str) -> Result<Focus> {
         })
     });
     let (path, workspace, repo_focus, services) = project.ok_or_else(crate::projects::not_found)?;
+    // A multi-repo session: its member in focus, below the group's folder.
+    let member = store.read(|d| {
+        let p = d.projects.iter().find(|p| p.id == project_id)?;
+        let group = p.session_groups.iter().find(|g| Path::new(&g.path) == files)?;
+        let member = crate::session_groups::focus_member(p, group)?;
+        Some((PathBuf::from(&member.path), member.name.clone()))
+    });
+    if let Some((root, name)) = member {
+        let prefix = root
+            .strip_prefix(&files)
+            .map(|rel| format!("{}/", rel.to_string_lossy().replace('\\', "/")))
+            .unwrap_or_default();
+        return Ok(Focus {
+            root,
+            prefix,
+            name: Some(name),
+        });
+    }
     if workspace.is_some_and(|w| Path::new(&w) == files) {
         return Ok(Focus {
             root: files,
@@ -251,6 +269,13 @@ pub fn set_repo_focus(store: State<'_, Store>, project_id: String, service_id: O
             && !project.services.iter().any(|s| &s.id == id)
         {
             return Err("This service is not in the project anymore.".into());
+        }
+        // In a multi-repo session, the member the views follow.
+        if let Some(workspace) = project.workspace.clone()
+            && let Some(group) = project.session_groups.iter_mut().find(|g| g.path == workspace)
+        {
+            group.focus = service_id;
+            return Ok(project.clone());
         }
         project.repo_focus = service_id;
         Ok(project.clone())

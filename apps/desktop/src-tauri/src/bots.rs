@@ -628,6 +628,11 @@ fn take_out(project: &mut Project, member_id: &str) {
             session.member_id = None;
         }
     }
+    for group in &mut project.session_groups {
+        if group.member_id.as_deref() == Some(member_id) {
+            group.member_id = None;
+        }
+    }
 }
 
 /// Checks a recipient against the project: `you`, `lead`, `team`, `member:<id>` or `bot:<id>`. A bare member id, or a

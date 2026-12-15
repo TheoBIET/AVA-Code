@@ -219,17 +219,14 @@ pub(crate) fn inside_of(path: &str, folder: &str) -> bool {
     path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// The project and session an agent's folder belongs to: the session whose worktree holds it, else the project whose
-/// folder does. `project_id` (the agent's own word) wins when given.
-fn place<'a>(
-    data: &'a Data,
-    project_id: Option<&str>,
-    cwd: Option<&str>,
-) -> Option<(&'a Project, Option<&'a Session>)> {
-    let session_of = |p: &'a Project| -> Option<&'a Session> {
+/// The project and session an agent's folder belongs to: the session whose worktree holds it (a multi-repo session's
+/// folder, for an agent there or in one of its repositories), else the project whose folder does. `project_id` (the
+/// agent's own word) wins when given.
+fn place<'a>(data: &'a Data, project_id: Option<&str>, cwd: Option<&str>) -> Option<(&'a Project, Option<Session>)> {
+    let session_of = |p: &'a Project| -> Option<Session> {
         let cwd = cwd?;
-        p.sessions
-            .iter()
+        crate::session_groups::places(p)
+            .into_iter()
             .filter(|s| inside_of(cwd, &s.path))
             .max_by_key(|s| s.path.len())
     };
@@ -363,7 +360,7 @@ fn questions(ctx: &Context) -> Vec<Item> {
         .filter_map(|e| {
             let (project, session) = place(ctx.data, e.project_id.as_deref(), e.cwd.as_deref())?;
             let member = e.member_id.as_deref();
-            let task = task_of(project, session, e.task_id.as_deref(), member);
+            let task = task_of(project, session.as_ref(), e.task_id.as_deref(), member);
             let mut who = who(ctx.data, project, member, e.runtime);
             // A delegation's child asks through its lead: the user sees who asked it.
             if let Some(child) = e
@@ -412,7 +409,7 @@ fn stopped(ctx: &Context) -> Vec<Item> {
                 .filter(|x| x.cwd == e.cwd && x.at <= e.at)
                 .take_while(|x| x.kind != "started")
                 .find_map(|x| x.task_id.as_deref());
-            let task = task_of(project, session, claimed.or(e.task_id.as_deref()), member)?;
+            let task = task_of(project, session.as_ref(), claimed.or(e.task_id.as_deref()), member)?;
             if task.status != Status::InProgress {
                 return None;
             }
@@ -459,7 +456,7 @@ fn limits(ctx: &Context) -> Vec<Item> {
         .filter_map(|e| {
             let (project, session) = place(ctx.data, e.project_id.as_deref(), e.cwd.as_deref())?;
             let member = e.member_id.as_deref();
-            let task = task_of(project, session, e.task_id.as_deref(), member);
+            let task = task_of(project, session.as_ref(), e.task_id.as_deref(), member);
             let who = who(ctx.data, project, member, e.runtime);
             let summary = e
                 .detail
@@ -517,7 +514,10 @@ fn reviews(ctx: &Context) -> Vec<Item> {
                     .find(|a| a.action == "status" && a.to.as_deref() == Some("inReview"));
                 let at = entry.map_or(task.created_at, |a| a.at);
                 let runtime = entry.and_then(|a| actor_runtime(&a.actor));
+                let pulls = task.pulls().len();
                 let summary = match pr.and_then(pull_number) {
+                    // A multi-repo session's task: one per repository.
+                    Some(_) if pulls > 1 => format!("{pulls} pull requests are ready for review"),
                     Some(n) => format!("Pull request #{n} is ready for review"),
                     None if pr.is_some() => "Its pull request is ready for review".to_owned(),
                     None => "Ready for review".to_owned(),
@@ -670,7 +670,14 @@ fn ci_failures(ctx: &Context) -> Vec<Item> {
                 .task_id
                 .as_deref()
                 .and_then(|id| project.tasks.iter().find(|t| t.id == id && !t.archived));
-            let session = project.sessions.iter().find(|s| s.branch == pull.branch);
+            // Its session: in a multi-repo session, the group (its folder, agent and member), by the PR's repository.
+            let repo = crate::ci::pull_parts(&pull.url).map(|(owner, name, _)| format!("{owner}/{name}"));
+            let session = crate::session_groups::on_branch(project, &pull.branch, repo.as_deref()).and_then(|found| {
+                crate::session_groups::places(project)
+                    .into_iter()
+                    .find(|s| s.path == found.folder)
+            });
+            let session = session.as_ref();
             let failing: Vec<&str> = pull
                 .checks
                 .iter()
@@ -754,11 +761,11 @@ fn asks(ctx: &Context) -> Vec<Item> {
         .filter(|a| a.status == AskStatus::Open)
         .filter_map(|a| {
             let project = ctx.data.projects.iter().find(|p| p.id == a.project_id)?;
-            let session = project
-                .sessions
-                .iter()
+            let session = crate::session_groups::places(project)
+                .into_iter()
                 .filter(|s| inside_of(&a.folder, &s.path))
                 .max_by_key(|s| s.path.len());
+            let session = session.as_ref();
             let member = a.member_id.as_deref();
             // The task the agent named wins over its session's.
             let task =

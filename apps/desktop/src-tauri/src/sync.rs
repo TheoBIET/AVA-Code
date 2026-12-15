@@ -650,6 +650,7 @@ fn send_usage(app: &AppHandle) {
                     .cloned()
                     .chain(p.services.iter().filter_map(|s| s.path.clone()))
                     .chain(p.sessions.iter().map(|s| s.path.clone()))
+                    .chain(p.session_groups.iter().map(|g| g.path.clone()))
                     .collect();
                 Some((p.id.clone(), link, folders))
             })
@@ -1749,14 +1750,43 @@ fn project_branches(app: &impl Host, project_id: &str, agents: &[(std::path::Pat
             .find(|p| p.id == project_id)
             .and_then(|p| p.path.clone())
     });
-    let Some(repository) = folder.as_deref().and_then(repository_of) else {
-        return Vec::new();
+    // Agents at a multi-repo session's folder (no repository there) hold its branch.
+    let groups: Vec<(String, String)> = app.store().read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .map(|p| {
+                p.session_groups
+                    .iter()
+                    .map(|g| (g.path.clone(), g.branch.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    let mut branches: Vec<String> = if groups.is_empty() {
+        Vec::new()
+    } else {
+        crate::status::agent_folders()
+            .iter()
+            .filter_map(|cwd| {
+                groups
+                    .iter()
+                    .find(|(path, _)| std::path::Path::new(cwd).starts_with(path))
+                    .map(|(_, branch)| branch.clone())
+            })
+            .collect()
     };
-    let mut branches: Vec<String> = agents
-        .iter()
-        .filter(|(repo, _)| *repo == repository)
-        .map(|(_, branch)| branch.clone())
-        .collect();
+    let Some(repository) = folder.as_deref().and_then(repository_of) else {
+        branches.sort();
+        branches.dedup();
+        return branches;
+    };
+    branches.extend(
+        agents
+            .iter()
+            .filter(|(repo, _)| *repo == repository)
+            .map(|(_, branch)| branch.clone()),
+    );
     branches.sort();
     branches.dedup();
     branches

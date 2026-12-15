@@ -473,8 +473,8 @@ fn team_json(d: &Data, p: &Project, states: &std::collections::HashMap<String, e
                 .filter(|t| t.assignees.contains(&m.id) && t.status != Status::Done && !t.archived)
                 .map(|t| json!({ "id": t.id, "title": t.title, "status": t.status }))
                 .collect();
-            let sessions: Vec<Value> = p
-                .sessions
+            // A multi-repo session counts once, at its folder.
+            let sessions: Vec<Value> = crate::session_groups::places(p)
                 .iter()
                 .filter(|s| s.member_id.as_deref() == Some(m.id.as_str()))
                 .map(|s| json!({ "name": s.name, "branch": s.branch, "path": s.path }))

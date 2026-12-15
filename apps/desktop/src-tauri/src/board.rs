@@ -916,7 +916,8 @@ fn tools() -> Vec<Value> {
                     "title": { "type": "string" },
                     "description": { "type": "string", "description": "Markdown." },
                     "priority": priority,
-                    "pull_request": { "type": "string", "description": "A URL, or empty to remove it." },
+                    "pull_request": { "type": "string", "description": "A pull request's URL, added to the task's (a task done across several repositories has one per repository); empty removes them all." },
+                    "pull_requests": { "type": "array", "items": { "type": "string" }, "description": "Several pull requests' URLs, added to the task's." },
                     "issue": { "type": "string", "description": "A URL, or empty to remove it." },
                     "version": { "type": "string", "description": "The version that ships it, or empty to remove it." },
                     "due": { "type": "string", "description": "When it is due, YYYY-MM-DD, or empty to remove it." },
@@ -1166,8 +1167,23 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 if let Some(priority) = priority(text("priority"))? {
                     fields.priority = priority;
                 }
-                if let Some(url) = text("pull_request") {
-                    fields.pull_request = Some(url);
+                // Pull requests add up: an agent in a multi-repo session opens one per repository. Empty clears them.
+                let mut added: Vec<String> = text("pull_request").into_iter().collect();
+                if let Some(list) = args.get("pull_requests").and_then(Value::as_array) {
+                    added.extend(list.iter().filter_map(Value::as_str).map(str::to_owned));
+                }
+                if !added.is_empty() {
+                    let mut list = task.pulls();
+                    if added.iter().all(|u| u.trim().is_empty()) {
+                        list.clear();
+                    }
+                    for url in added.into_iter().map(|u| u.trim().to_owned()).filter(|u| !u.is_empty()) {
+                        if !list.contains(&url) {
+                            list.push(url);
+                        }
+                    }
+                    fields.pull_request = list.first().cloned();
+                    fields.pull_requests = Some(list);
                 }
                 if let Some(url) = text("issue") {
                     fields.issue = Some(url);
