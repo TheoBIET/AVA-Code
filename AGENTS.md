@@ -30,6 +30,8 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `repo_overview.rs`: a GitHub repository's overview (README, languages, releases, contributors, commits, activity),
   `code.rs`: the Code tab (reading, writing, listing and searching files), `file_ops.rs`: the explorer's changes (new,
   rename, duplicate, paste, Trash), `lint.rs`: problems from the project's own linters (oxlint or ESLint, tsc, Ruff),
+  `lint_project.rs`: the same linters over the whole open folder for the Problems view (each tool where a monorepo
+  installs it, every tsconfig, files from git, a few processes at once, a cap),
   `user_settings.rs`: `settings.json` and `keybindings.json` (VS Code's format; VS Code's, Cursor's and Windsurf's
   read for import), the user's settings as files, and the Mac's fonts, `snippets.rs`: the user's and the project's
   snippets in VS Code's format (offered by `lib/snippets.ts`; Emmet is `lib/emmet.ts`, all UI), `terminal.rs`: terminals

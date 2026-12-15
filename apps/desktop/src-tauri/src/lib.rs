@@ -1,5 +1,8 @@
 //! Ava desktop backend: Tauri commands the React frontend calls.
 
+// `user_settings::defaults` lists more keys than `json!` expands within the default limit.
+#![recursion_limit = "256"]
+
 mod agents;
 mod ai;
 mod annotate;
@@ -49,6 +52,7 @@ mod isolation;
 mod launch;
 mod limits;
 mod lint;
+mod lint_project;
 mod logging;
 mod lsp;
 mod lsp_edits;
@@ -405,6 +409,7 @@ pub fn run() {
             ci::ci_fix_sent,
             ci::ci_fix_run,
             lint::lint_file,
+            lint_project::lint_project,
             snippets::snippets,
             snippets::open_snippets,
             snippets::import_snippets,

@@ -29,6 +29,7 @@ import {
   ScissorsIcon,
   TerminalWindowIcon,
   TrashIcon,
+  WarningIcon,
   XIcon,
 } from '@getnothing/icons';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
@@ -62,11 +63,13 @@ import { FILE_MANAGER, isMac } from '@/lib/platform';
 import { FILE_DRAG, type OpenOptions } from '@/lib/useEditor';
 import type { ProjectActions } from '@/lib/useProjects';
 
+import { compareMenu } from './compareMenu';
 import { DebugPanel } from './DebugPanel';
 import { DockerPanel } from './DockerPanel';
 import { type CommitTarget, SideSection, Timeline, useSectionOpen } from './GitHistory';
 import { Outline } from './Outline';
 import { type MenuItem, useOverlay } from './Overlay';
+import { ProblemsPanel } from './ProblemsPanel';
 import { RunPanel } from './RunPanel';
 import { SearchPanel } from './SearchPanel';
 import { SourceControl } from './SourceControl';
@@ -134,7 +137,7 @@ const MAX_WIDTH = 520;
  * status (a folder the colour of what changed inside it) and ignored files fade. A double click opens a file in the
  * editor found on this Mac; the context menu has the rest. Reloads when AVA comes back to the front.
  */
-export type ExplorerView = 'files' | 'changes' | 'search' | 'run' | 'tests' | 'debug' | 'docker';
+export type ExplorerView = 'files' | 'changes' | 'search' | 'run' | 'tests' | 'debug' | 'problems' | 'docker';
 
 /** Asks the explorer to show a view, and to put the focus in it (the filter or the search field). */
 /** `reveal`: a file to show in the tree, its folders opened; `branches`: the branch picker, in Changes. */
@@ -160,6 +163,7 @@ export function FileExplorer({
   onOpenChanges,
   onOpenCommit,
   onOpenMerge,
+  onCompare,
   activeFile = null,
   openFiles = [],
   side = 'right',
@@ -185,6 +189,8 @@ export function FileExplorer({
   onOpenCommit: (path: string, commit: CommitTarget) => void;
   /** A conflicted file in the merge editor. */
   onOpenMerge: (path: string) => void;
+  /** Two files against each other, in a tab. */
+  onCompare: (left: string, right: string) => void;
 }) {
   const [timelineOpen, toggleTimeline, setTimelineOpen] = useSectionOpen('ava.explorer.timeline', false);
   const [outlineOpen, toggleOutline] = useSectionOpen('ava.explorer.outline', false);
@@ -202,6 +208,11 @@ export function FileExplorer({
   }, []);
   /** What an action on a row applies to: the picked rows when it is one of them, else that row. */
   const targetsOf = (path: string) => (picked.has(path) && picked.size > 1 ? outermost([...picked]) : [path]);
+  /** The rows picked with this one, when they are all files: what "Compare the two files" takes. */
+  const pickedFiles = (path: string) => {
+    const files = picked.has(path) && picked.size > 1 ? [...picked] : [path];
+    return files.every((p) => p === path || entryAt(listings, p)?.dir === false) ? files : [path];
+  };
   // ⌘Z: the explorer's last change, undone.
   const undo = useRef<Undo[]>([]);
   const settingsExclude = useSettingValue('files.exclude');
@@ -212,7 +223,7 @@ export function FileExplorer({
   const openTimer = useRef(-1);
   const [filter, setFilter] = useState<string | null>(null);
   const [editor, setEditor] = useState<string | null>(null);
-  const [width, setWidth] = useState(() => Number(localStorage.getItem('ava.explorer.width')) || 264);
+  const [width, setWidth] = useState(() => Number(localStorage.getItem('ava.explorer.width')) || 300);
   const [view, setView] = useState<ExplorerView>(() => {
     const saved = localStorage.getItem('ava.explorer.view');
     return saved === 'changes' ||
@@ -220,6 +231,7 @@ export function FileExplorer({
       saved === 'run' ||
       saved === 'tests' ||
       saved === 'debug' ||
+      saved === 'problems' ||
       saved === 'docker'
       ? saved
       : 'files';
@@ -709,6 +721,7 @@ export function FileExplorer({
         ? [item('Open in terminal', TerminalWindowIcon, () => onTerminal(null, entry.name, entry.path))]
         : []),
       { label: 'Open in', icon: ArrowSquareOutIcon, submenu: openInItems(entry.path, entry.dir) },
+      ...compareMenu(root, entry, pickedFiles(entry.path), onCompare),
       item(
         isMac ? 'Reveal in Finder' : 'Show in Files',
         FolderOpenIcon,
@@ -893,7 +906,7 @@ export function FileExplorer({
         aria-label="Resize the file explorer"
         onPointerDown={resize}
         onDoubleClick={() => {
-          setWidth(264);
+          setWidth(300);
           localStorage.removeItem('ava.explorer.width');
         }}
         className={`absolute inset-y-0 z-10 w-2 cursor-col-resize hover:bg-accent/30 ${side === 'left' ? '-right-[7px]' : '-left-[7px]'}`}
@@ -911,6 +924,7 @@ export function FileExplorer({
               { id: 'run', label: 'Run', icon: PlayIcon },
               { id: 'tests', label: 'Tests', icon: FlaskIcon },
               { id: 'debug', label: 'Debug', icon: BugIcon },
+              { id: 'problems', label: 'Problems', icon: WarningIcon },
               { id: 'docker', label: 'Docker', icon: DockerIcon },
             ]}
             onChange={show}
@@ -973,6 +987,8 @@ export function FileExplorer({
           onOpenFile={(path, line) => onOpenFile(path, { pin: true, line })}
         />
       )}
+
+      {view === 'problems' && root && <ProblemsPanel project={project} root={root} onOpenFile={onOpenFile} />}
 
       {view === 'search' && root && (
         <SearchPanel project={project} focus={focusSearch} onOpenFile={onOpenFile} openFiles={openFiles} />

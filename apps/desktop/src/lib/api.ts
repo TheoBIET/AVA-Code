@@ -9,6 +9,7 @@ import type { EditorConfig } from './editorOptions';
 import type { CatalogIntegration } from './integrations';
 import type { LspSession } from './lsp';
 import type { FileOperation } from './lspProtocol';
+import type { ProjectProblems } from './projectProblems';
 
 // The agents, presences and task fields the shared components (`@ava/ui`) read, re-exported for the rest of the app.
 export { AGENT_NAMES } from '@ava/ui/types.ts';
@@ -2529,6 +2530,8 @@ export type Backend = CloudflareBackend & {
   importFolder: (projectId: string, dir: string, name: string) => Promise<string>;
   /** Problems in a file from the project's linters; `types` adds the TypeScript compiler (slower). */
   lintFile: (projectId: string, path: string, types: boolean) => Promise<LintResult>;
+  /** The problems of the whole open folder, from its own linters. */
+  lintProject: (projectId: string) => Promise<ProjectProblems>;
   settingsFile: () => Promise<SettingsFile>;
   /** `null` takes the setting out of the file, back to its default. */
   setSetting: (key: string, value: unknown) => Promise<SettingsFile>;
@@ -3090,6 +3093,7 @@ const tauriBackend: Backend = {
       },
     }),
   lintFile: (projectId, path, types) => invoke('lint_file', { projectId, path, types }),
+  lintProject: (projectId) => invoke('lint_project', { projectId }),
   settingsFile: () => invoke('settings_file'),
   setSetting: (key, value) => invoke('set_setting', { key, value }),
   setAppIcon: (png) => invoke('set_app_icon', { png }),

@@ -232,7 +232,7 @@ const SVG = 'http://www.w3.org/2000/svg';
  * A `@getnothing/icons` icon drawn by hand, in AVA's style (bold, `ICON_DEFAULTS`): widgets are plain DOM. Its paths
  * are Phosphor's, on a 256 grid.
  */
-function icon(paths: string[]): SVGSVGElement {
+export function icon(paths: string[]): SVGSVGElement {
   const svg = document.createElementNS(SVG, 'svg');
   svg.setAttribute('viewBox', '0 0 256 256');
   svg.setAttribute('fill', 'currentColor');
@@ -244,7 +244,7 @@ function icon(paths: string[]): SVGSVGElement {
   }
   return svg;
 }
-const ICONS = {
+export const ICONS = {
   up: [
     'M216.49,168.49a12,12,0,0,1-17,0L128,97,56.49,168.49a12,12,0,0,1-17-17l80-80a12,12,0,0,1,17,0l80,80A12,12,0,0,1,216.49,168.49Z',
   ],

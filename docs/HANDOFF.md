@@ -26,6 +26,25 @@
   138-229 → 44-55 ms; window focus stall 40-60 ms → none. Not measured: the Tauri IPC itself, a 50 MB file.
   Not tried: snippets/Emmet with a real language server's list, `$CLIPBOARD` permission prompt in WKWebView.
 
+- Code tab, three VS Code habits (2026-12-15, branch `task/editor-diff`). **Side-by-side diffs**: Git's diffs
+  (working tree, staged, a commit) show in `@codemirror/merge`'s `MergeView` (`SideBySideDiff.tsx`, chosen by
+  `DiffPane.tsx`), side by side by default as in VS Code (`diffEditor.renderSideBySide`, Settings → Editor → Git in the
+  editor, palette "Toggle side-by-side diffs", VS Code's `toggle.diff.renderSideBySide`), inline below 680 px of pane
+  (`lib/diffLayout.ts`). The right side is the working tree's buffer, editable, ⌘S saves; Stage/Revert or Unstage per
+  change stand in the middle gutter; "Stage selected lines" reads the right side; unchanged lines are folded (click a
+  fold, or the header's button to show them all); git moving updates both sides in place (cursor and scroll stay).
+  **Compare two files**: explorer menu "Select for compare" then "Compare with <file>", or "Compare the two files" with
+  exactly two selected (`compareMenu.ts`); palette "Compare the open file with…" (`ComparePicker.tsx`). A `compare:` tab
+  (`CompareBody.tsx`), the right file editable and saved with ⌘S. **Problems**: `lint_project.rs` runs `lint.rs`'s
+  linters over the open folder (oxlint or ESLint per package or at the root, `tsc` per tsconfig following
+  `references`, incremental with a build-info file in the temp dir, Ruff; files from `git ls-files`; 3 processes at
+  once; 1000 problems, errors first, the total said; one run per folder at a time). The Problems view (explorer tab,
+  ⇧⌘M from anywhere, VS Code's `workbench.actions.view.problems`) groups by file, filters by text and severity, goes to
+  the place, re-runs 1.5 s after saves only while shown, and merges language servers' published diagnostics
+  (`lib/lspProblems.ts`; an open TypeScript file's types come from its server, not twice). The editor's own list of the
+  file's problems stays in the palette and behind the status bar's counts. Not tried: Ruff for real (not installed on
+  this Mac), ESLint for real, a repository with several language servers at once, the desktop app (only the browser
+  preview and `lint_project` run from a Rust test).
 - Windows follow-ups (0.7.0-exp.14): distro setting `wsl.distro`, NAT networking (`board/wsl_host.rs`), `windows-wsl` CI workflow with tests against a real distro. `cargo test` on Windows needs the Common Controls manifest (workflow passes it; proper fix in `build.rs`).
 - Windows (2026-12-15, 0.7.0-exp.13, never run on a real Windows machine yet): an NSIS installer from the release
   workflow (`build-windows`, added to latest.json as `windows-x86_64`; a failed Windows build does not hold the release
