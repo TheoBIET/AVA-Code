@@ -714,6 +714,13 @@ async fn snapshot(State(s): Shared, headers: HeaderMap, Path(id): Path<String>) 
     } else {
         Vec::new()
     };
+    let workflow = s.db.workflow(&id).map_err(ApiError::internal)?;
+    let mut tasks = s.db.tasks(&id).map_err(ApiError::internal)?;
+    if !reads_columns(&headers) {
+        for task in &mut tasks {
+            to_default_column(&workflow, task);
+        }
+    }
     Ok(Json(json!({
         "id": info.id,
         "name": info.name,
@@ -723,9 +730,9 @@ async fn snapshot(State(s): Shared, headers: HeaderMap, Path(id): Path<String>) 
         "role": role,
         "members": s.db.members(&id).map_err(ApiError::internal)?,
         "requests": requests,
-        "tasks": s.db.tasks(&id).map_err(ApiError::internal)?,
+        "tasks": tasks,
         "order": order,
-        "workflow": s.db.workflow(&id).map_err(ApiError::internal)?,
+        "workflow": workflow,
         "claims": s.db.claims(&id, s.wall()).map_err(ApiError::internal)?,
         "collectsUsage": s.db.collects_usage().map_err(ApiError::internal)?,
     })))
@@ -741,6 +748,7 @@ async fn events(
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
     let (login, proof) = s.login(&headers).await?;
     s.role(&id, &login)?;
+    let columns = reads_columns(&headers);
     let open = (s.channel(&id).subscribe(), s.closing.subscribe(), s.revoked.subscribe());
     let stream = futures::stream::unfold(Some(open), move |open| {
         let (s, id, login, proof) = (s.clone(), id.clone(), login.clone(), proof.clone());
@@ -769,6 +777,7 @@ async fn events(
             }
             let member = matches!(s.db.role(&id, &login), Ok(Some(_)));
             let event = match data {
+                Some(data) if member && !columns => Event::default().data(for_older_client(&s, &id, data)),
                 Some(data) if member => Event::default().data(data),
                 _ => Event::default().data(json!({ "kind": "access" }).to_string()),
             };
@@ -909,7 +918,12 @@ async fn update_task(
     {
         Some(merged) => {
             s.publish(&id, json!({ "kind": "task", "task": merged, "by": login }));
-            Ok(Json(json!({ "task": merged })))
+            let mut answer = merged;
+            if !reads_columns(&headers) {
+                let workflow = s.db.workflow(&id).map_err(ApiError::internal)?;
+                to_default_column(&workflow, &mut answer);
+            }
+            Ok(Json(json!({ "task": answer })))
         }
         None => Ok(Json(json!({ "deleted": true }))),
     }
@@ -934,6 +948,65 @@ async fn set_order(State(s): Shared, headers: HeaderMap, Path(id): Path<String>,
     s.db.set_order(&id, &body.order).map_err(ApiError::internal)?;
     s.publish(&id, json!({ "kind": "order", "order": body.order, "by": login }));
     Ok(Json(json!({ "ok": true })))
+}
+
+/// Sent by the AVAs that read a board's own columns. An older AVA knows only the eight default ones: a task in another
+/// column would not load there, and its next push would delete it or move it back. It is told the task sits in the
+/// default column of the same kind instead (`to_default_column`), and changes nothing it did not touch.
+const COLUMNS_HEADER: &str = "x-ava-columns";
+
+fn reads_columns(headers: &HeaderMap) -> bool {
+    headers.contains_key(COLUMNS_HEADER)
+}
+
+/// The columns an older AVA knows.
+const DEFAULT_COLUMNS: [&str; 8] = [
+    "backlog",
+    "draft",
+    "todo",
+    "inProgress",
+    "inTesting",
+    "inReview",
+    "waitingForMerge",
+    "done",
+];
+
+/// A task as an older AVA can read it: in a column of the board's own, it sits in the default column of that column's
+/// kind (an unknown one: todo).
+fn to_default_column(workflow: &Value, task: &mut Value) {
+    let Some(status) = task.get("status").and_then(Value::as_str) else {
+        return;
+    };
+    if DEFAULT_COLUMNS.contains(&status) {
+        return;
+    }
+    let category = workflow
+        .as_array()
+        .and_then(|columns| columns.iter().find(|c| c["id"].as_str() == Some(status)))
+        .and_then(|c| c["category"].as_str());
+    let default = match category {
+        Some("backlog") => "backlog",
+        Some("started") => "inProgress",
+        Some("review") => "inReview",
+        Some("done") => "done",
+        _ => "todo",
+    };
+    task["status"] = json!(default);
+}
+
+/// An event as an older AVA can read it: a task's in a default column.
+fn for_older_client(s: &AppState, project: &str, data: String) -> String {
+    let Ok(mut event) = serde_json::from_str::<Value>(&data) else {
+        return data;
+    };
+    if event["kind"] != "task" {
+        return data;
+    }
+    let Ok(workflow) = s.db.workflow(project) else {
+        return data;
+    };
+    to_default_column(&workflow, &mut event["task"]);
+    event.to_string()
 }
 
 #[derive(Deserialize)]
@@ -1301,6 +1374,57 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn older_clients_see_tasks_in_default_columns() {
+        let app = app();
+        let id = shared(&app).await;
+        let columns = json!([
+            { "id": "backlog", "name": "Backlog", "category": "backlog" },
+            { "id": "todo", "name": "Todo", "category": "todo" },
+            { "id": "doing", "name": "Doing", "category": "started" },
+            { "id": "staging", "name": "Testing in staging", "category": "review" },
+            { "id": "done", "name": "Done", "category": "done" },
+        ]);
+        call(
+            &app,
+            "PUT",
+            &format!("/projects/{id}/workflow"),
+            "ta",
+            json!({ "workflow": columns }),
+        )
+        .await;
+        // An older AVA (no header) moves nothing it did not touch: it hears the default column of the same kind.
+        let (_, answer) = call(
+            &app,
+            "PUT",
+            &format!("/projects/{id}/tasks/t1"),
+            "ta",
+            json!({ "fields": { "status": "staging" } }),
+        )
+        .await;
+        assert_eq!(answer["task"]["status"], "inReview");
+        let (_, snapshot) = call(&app, "GET", &format!("/projects/{id}"), "tb", Value::Null).await;
+        assert_eq!(snapshot["tasks"][0]["status"], "inReview");
+        // One that reads columns gets the board's own.
+        let request = Request::builder()
+            .uri(format!("/projects/{id}"))
+            .header("authorization", "Bearer tb")
+            .header(COLUMNS_HEADER, "1")
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let snapshot: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(snapshot["tasks"][0]["status"], "staging");
+        // A column the board no longer has reads as todo; the default ones as they are.
+        let mut task = json!({ "status": "gone" });
+        to_default_column(&columns, &mut task);
+        assert_eq!(task["status"], "todo");
+        let mut task = json!({ "status": "waitingForMerge" });
+        to_default_column(&columns, &mut task);
+        assert_eq!(task["status"], "waitingForMerge");
     }
 
     async fn page(app: &Router, uri: &str) -> (StatusCode, String) {

@@ -230,6 +230,7 @@ pub fn set_workflow(
         .write(|d| {
             let project = find(d, &project_id)?;
             crate::sync::check_writable(project)?;
+            crate::sync::check_columns(project)?;
             let gone = apply(project, columns, &moves.unwrap_or_default(), tasks::YOU)?;
             let project = project.clone();
             for automation in d
@@ -301,6 +302,12 @@ pub(crate) fn apply(
     }
     project.workflow = if columns == *DEFAULT { Vec::new() } else { columns };
     Ok(gone)
+}
+
+/// The columns as `apply` keeps them, the default ones as none: what a shared board's server says is taken this way.
+pub(crate) fn cleaned(columns: Vec<Column>) -> Result<Vec<Column>> {
+    let columns = clean(columns)?;
+    Ok(if columns == *DEFAULT { Vec::new() } else { columns })
 }
 
 fn first_in(columns: &[Column], category: Category) -> &Column {

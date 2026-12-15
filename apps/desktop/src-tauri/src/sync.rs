@@ -542,9 +542,18 @@ impl HttpError {
     }
 }
 
+/// Tells the sync server this AVA reads a board's own columns (`workflow.rs`): it sends the tasks as they are. An older
+/// AVA, without it, hears each task in the default column of the same kind.
+fn columns_header() -> reqwest::header::HeaderMap {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert("x-ava-columns", reqwest::header::HeaderValue::from_static("1"));
+    headers
+}
+
 fn client(timeout: Option<Duration>) -> reqwest::blocking::Client {
     reqwest::blocking::Client::builder()
         .user_agent("AVA-Code")
+        .default_headers(columns_header())
         .connect_timeout(Duration::from_secs(5))
         .timeout(timeout)
         .build()
@@ -581,6 +590,25 @@ fn http(
         Ok(body)
     } else {
         Err(HttpError { status, body })
+    }
+}
+
+/// Refuses to change the columns of a shared board whose sync server keeps none (an older one): its members would
+/// get tasks in columns they lack, and older AVAs among them would drop those tasks.
+pub(crate) fn check_columns(project: &Project) -> Result<()> {
+    if project.shared.is_none() {
+        return Ok(());
+    }
+    let carried = live()
+        .get(&project.id)
+        .is_some_and(|entry| entry.mirror.workflow.is_some());
+    if carried {
+        Ok(())
+    } else {
+        Err(format!(
+            "{}'s sync server can't carry a board's own columns yet: update it to change them.",
+            project.name
+        ))
     }
 }
 
@@ -827,6 +855,7 @@ fn listen<H: Host>(app: H, tx: Sender<Msg>, id: String, link: SharedLink) {
 fn subscribe(url: &str, token: &str) -> Option<reqwest::Response> {
     let client = reqwest::Client::builder()
         .user_agent("AVA-Code")
+        .default_headers(columns_header())
         .connect_timeout(Duration::from_secs(5))
         .tcp_keepalive(Duration::from_secs(30))
         .build()
@@ -1155,9 +1184,14 @@ fn write_tasks(app: &impl Host, project_id: &str, f: impl FnOnce(&mut Vec<Task>)
     }
 }
 
-/// The board's columns a snapshot or a `workflow` event carries; `None` from a server that keeps none.
+/// The board's columns a snapshot or a `workflow` event carries; `None` from a server that keeps none. A list this AVA
+/// would refuse (a kind missing, two columns of one id) is taken as the default columns.
 fn workflow_in(value: &Value) -> Option<Vec<Column>> {
-    serde_json::from_value(value.get("workflow")?.clone()).ok()
+    let columns: Vec<Column> = serde_json::from_value(value.get("workflow")?.clone()).ok()?;
+    if columns.is_empty() {
+        return Some(columns);
+    }
+    Some(workflow::cleaned(columns).unwrap_or_default())
 }
 
 /// The server's columns, unless the ones here changed since the server last said them (`base`): those are sent with
@@ -3152,8 +3186,15 @@ mod shared_tests {
         let host = host(&server);
         let id = project_with_task(&host);
         let link = share_with_bob(&host, &id);
+        let project = |host: &TestHost| {
+            host.store()
+                .read(|d| d.projects.iter().find(|p| p.id == id).unwrap().clone())
+        };
+        // Not synced yet: the server may keep no columns, so none change.
+        assert!(check_columns(&project(&host)).is_err());
         let rx = follow(&host, &id);
         assert!(pump(&host, &rx, || synced(&id)));
+        assert!(check_columns(&project(&host)).is_ok(), "this server keeps them");
         let workflow = |host: &TestHost| {
             host.store()
                 .read(|d| d.projects.iter().find(|p| p.id == id).unwrap().workflow.clone())
