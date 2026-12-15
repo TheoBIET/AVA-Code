@@ -75,6 +75,7 @@ import {
   versionsOf,
   wipLimit,
   workProgress,
+  pullsOfTask,
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import { useBots } from '@/lib/workforce';
@@ -1466,8 +1467,8 @@ function Card({
       <span key="pr" className={`${CHIP} ${prTone}`} title={pull ? pullTitle(pull) : 'Linked pull request'}>
         <GitPullRequestIcon />
         {numberOf(task.pullRequest) ?? 'Pull request'}
-        {(task.pullRequests?.length ?? 0) > 1 && (
-          <span title={task.pullRequests?.join('\n')}>+{(task.pullRequests?.length ?? 1) - 1}</span>
+        {pullsOfTask(task).length > 1 && (
+          <span title={pullsOfTask(task).join('\n')}>+{pullsOfTask(task).length - 1}</span>
         )}
         {pull && <CiDot pull={pull} />}
         {failing && <span>CI failing</span>}

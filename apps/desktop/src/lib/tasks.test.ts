@@ -10,6 +10,7 @@ import {
   formatPoints,
   matches,
   pointsTotal,
+  pullsOfTask,
   shownServices,
   sizeOf,
   staffed,
@@ -255,5 +256,18 @@ describe('workProgress', () => {
       label: '1 of 3 sub-tasks done',
     });
     expect(workProgress(tasks, task({ id: 'lone' }))).toBeNull();
+  });
+});
+
+describe('pullsOfTask', () => {
+  const [a, b, c] = ['https://github.com/h/core/pull/1', 'https://github.com/h/api/pull/2', 'https://x/3'];
+  it('reads an older task’s one link as its list', () => {
+    expect(pullsOfTask({ pullRequest: a })).toEqual([a]);
+    expect(pullsOfTask({ pullRequest: null })).toEqual([]);
+  });
+  it('keeps the one link as the first, as the backend does', () => {
+    expect(pullsOfTask({ pullRequest: a, pullRequests: [a, b] })).toEqual([a, b]);
+    expect(pullsOfTask({ pullRequest: c, pullRequests: [a, b] })).toEqual([c, b]);
+    expect(pullsOfTask({ pullRequest: null, pullRequests: [a, b] })).toEqual([b]);
   });
 });

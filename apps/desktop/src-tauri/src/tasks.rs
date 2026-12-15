@@ -946,13 +946,10 @@ pub(crate) fn total_points(project: &Project, id: &str) -> Option<u32> {
 }
 
 impl Task {
-    /// Every pull request of the task: its list, or the one link of an older file.
+    /// Every pull request of the task: its list, or the one link of an older file. The one link wins as the first,
+    /// as it does when edited: a version of AVA from before the list (a teammate's, on a shared board) changes only it.
     pub(crate) fn pulls(&self) -> Vec<String> {
-        if self.pull_requests.is_empty() {
-            self.pull_request.iter().cloned().collect()
-        } else {
-            self.pull_requests.clone()
-        }
+        pull_list(self.pull_requests.clone(), self.pull_request.as_deref())
     }
 
     /// The size of a task from before sizes: its time estimate, or its story points (an hour each), once. Whatever
@@ -1213,6 +1210,11 @@ mod tests {
         assert_eq!(task.pulls(), list(&[a]));
         task.pull_requests = list(&[a, b]);
         assert_eq!(task.pulls(), list(&[a, b]));
+        // An older version changed the one link only: it is the first.
+        task.pull_request = Some(c.to_owned());
+        assert_eq!(task.pulls(), list(&[c, b]));
+        task.pull_request = None;
+        assert_eq!(task.pulls(), list(&[b]));
     }
 
     #[test]
