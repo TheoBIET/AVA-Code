@@ -4,6 +4,12 @@
 
 ### Latest (December 2026)
 
+- Quota rings (2026-12-16, 0.7.0-exp.19): the sidebar's quota ring (and the folded rail's) draws every limit window of
+  the agent's active account as concentric rings, shortest outside, each with its own heat (amber from 80%, coral from
+  90%); from three windows the tightest window's figure replaces the logo. Shared logic in `lib/quotaWindows.ts`
+  (window length read from its label, a Codex "0 minutes" counting as unknown and keeping Codex's order; sort, tightest,
+  heat, ring geometry; tests in `quotaWindows.test.ts`). The limits panel lists the windows shortest first. No backend
+  change. Not done: tried in dev:web only, not yet with a real weekly-only account.
 - Windows follow-ups (0.7.0-exp.14): distro setting `wsl.distro`, NAT networking (`board/wsl_host.rs`), `windows-wsl` CI workflow with tests against a real distro. `cargo test` on Windows needs the Common Controls manifest (workflow passes it; proper fix in `build.rs`).
 - Windows (2026-12-15, 0.7.0-exp.13, never run on a real Windows machine yet): an NSIS installer from the release
   workflow (`build-windows`, added to latest.json as `windows-x86_64`; a failed Windows build does not hold the release

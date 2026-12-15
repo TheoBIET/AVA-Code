@@ -13,7 +13,7 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `projects.rs`: project and service commands, `repo.rs`: GitHub/GitLab URL parsing, `github.rs`: GitHub account
   through the GitHub CLI, and API, `pulls.rs`: a pull request in AVA (its header, Approve, Request changes, Merge or Add
   to merge queue, through `gh`), `tasks.rs`: kanban tasks, `website.rs`: project website and favicon, `agents.rs`:
-  Claude Code and Codex detection, accounts and launching, `quota.rs`: usage-limit counter, `cursor_usage.rs`: Cursor's limits from its dashboard, `usage.rs` and
+  Claude Code and Codex detection, accounts and launching, `quota.rs`: usage-limit counter (its windows drawn as concentric rings by `lib/quotaWindows.ts`), `cursor_usage.rs`: Cursor's limits from its dashboard, `usage.rs` and
   `pricing.rs`: usage statistics and estimated API cost from the agents' logs, `status.rs`: the status bar (keep awake,
   CLI updates, agent processes, listening ports), `manifest.rs`: reading a service's repository manifests and monorepo
   packages, `folders.rs`: a project's folder on this Mac (detected at launch or picked), `skills.rs`: the project's
