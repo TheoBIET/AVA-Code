@@ -17,6 +17,7 @@ import {
 import type { Editor } from '@tiptap/react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useLimitHits } from '@/lib/activity';
 import { type Bot, type InboxItem, type InboxKind, type Project, api } from '@/lib/api';
 import { askBranch, deliveryNote, dropDraft } from '@/lib/asks';
 import { closeReview, openReview, reviewMoves, reviewWorkspace } from '@/lib/design/reviewAsk';
@@ -43,7 +44,8 @@ import {
   useInbox,
   whoName,
 } from '@/lib/inbox';
-import { fallbacksOf } from '@/lib/limits';
+import { cancelResume } from '@/lib/limitResume';
+import { fallbacksOf, resumesLabel } from '@/lib/limits';
 import { notify } from '@/lib/notify';
 import { elapsedLabel } from '@/lib/taskAgents';
 import { STATUSES } from '@/lib/tasks';
@@ -54,7 +56,7 @@ import { AgentMark, type AgentState } from './AgentMark';
 import { AskCard } from './AskCard';
 import { AvaRig } from './ava/AvaRig';
 import { fixCi } from './CiStatus';
-import { continueItems, continueOn } from './LimitHandover';
+import { continueItems, continueOn, resumeItems } from './LimitHandover';
 import { MarkdownEditor } from './MarkdownEditor';
 import { useOverlay } from './Overlay';
 import { PLATE_ROWS } from './Plates';
@@ -121,6 +123,7 @@ type Target = 'session' | 'member' | 'comment' | 'ask';
  */
 export function InboxView({ projects, actions, onOpen }: Props) {
   const { items, snoozed, loaded } = useInbox(projects);
+  const limits = useLimitHits();
   const { bots } = useBots();
   const { openMenuAt } = useOverlay();
   const [grouping, setGrouping] = useState<Grouping>(() =>
@@ -334,15 +337,14 @@ export function InboxView({ projects, actions, onOpen }: Props) {
     const button = list.current?.querySelector(`[data-item="${CSS.escape(item.id)}"] [data-decide]`);
     const box = button?.getBoundingClientRect();
     const fallbacks = await fallbacksOf(hit).catch(() => []);
-    openMenuAt(
-      box?.left ?? window.innerWidth / 2,
-      (box?.bottom ?? window.innerHeight / 3) + 4,
-      continueItems(
+    openMenuAt(box?.left ?? window.innerWidth / 2, (box?.bottom ?? window.innerHeight / 3) + 4, [
+      ...resumeItems(limits.get(hit.folder) ?? hit),
+      ...continueItems(
         fallbacks,
         (to) =>
           void continueOn(hit, to, item.projectId, item.taskId, () => openSession(item)).then(() => dismiss(item)),
       ),
-    );
+    ]);
   }
 
   function deferMenu(item: InboxItem, x: number, y: number) {
@@ -474,6 +476,7 @@ export function InboxView({ projects, actions, onOpen }: Props) {
                     bot={botOf(item)}
                     showProject={grouping === 'kind'}
                     selected={item.id === selected}
+                    resumesAt={item.kind === 'limitHit' ? (limits.get(item.folder ?? '')?.resumesAt ?? null) : null}
                     onSelect={() => setSelected(item.id)}
                     onOpen={() => open(item)}
                     onDecide={() => void decide(item)}
@@ -598,6 +601,7 @@ function Row({
   bot,
   showProject,
   selected,
+  resumesAt,
   onSelect,
   onOpen,
   onDecide,
@@ -610,6 +614,8 @@ function Row({
   bot: Bot | null;
   showProject: boolean;
   selected: boolean;
+  /** For a usage limit: when the agent goes on by itself. */
+  resumesAt: number | null;
   onSelect: () => void;
   onOpen: () => void;
   onDecide: () => void;
@@ -641,6 +647,22 @@ function Row({
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
             <Icon title={KIND_LABELS[item.kind]} className={`size-3.5 shrink-0 ${KIND_TONE[item.kind]}`} />
             {item.who && item.taskTitle && <span className="shrink-0 text-foreground">{item.who.name}</span>}
+            {resumesAt !== null && (
+              <span className="shrink-0 text-foreground">
+                {resumesLabel(resumesAt)}
+                <button
+                  type="button"
+                  className="ml-1.5 text-muted underline underline-offset-2 hover:text-foreground"
+                  title="Don’t resume when the limit resets"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (item.folder) cancelResume(item.folder);
+                  }}
+                >
+                  Cancel
+                </button>
+              </span>
+            )}
             <span className="truncate">{rowSummary(item)}</span>
           </span>
         </span>

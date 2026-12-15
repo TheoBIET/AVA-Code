@@ -1913,6 +1913,8 @@ export type RunSpec = {
   maxBudgetUsd: number | null;
   /** On a usage limit, go on at once with another account or agent instead of failing. */
   fallback?: boolean;
+  /** On a usage limit nothing takes over from, start again in the same folder when it resets. */
+  resumeOnReset?: boolean;
 };
 
 export type Run = {
@@ -2070,6 +2072,35 @@ export type LimitFallback = {
   label: string;
   /** Its quota's fullest window, when known. */
   usedPercent: number | null;
+};
+
+/** An agent stopped by a usage limit that AVA can resume when it resets (`limit_resume.rs`). */
+export type LimitStop = {
+  id: string;
+  projectId: string | null;
+  folder: string;
+  agent: AgentKind;
+  account: string | null;
+  message: string;
+  at: number;
+  /** When the limit resets, when known. */
+  resetsAt: number | null;
+  /** It resumes then. */
+  waiting: boolean;
+};
+
+/** A conversation due after its limit reset, whose terminal or chat is gone: the page opens it with `prompt`. */
+export type LimitReopen = {
+  projectId: string;
+  folder: string;
+  agent: AgentKind;
+  account: string | null;
+  member: string | null;
+  conversation: string | null;
+  started: string | null;
+  /** It was a chat: its transcript. */
+  chat: string | null;
+  prompt: string;
 };
 
 /** A memory Claude Code kept for one of a project's folders (`memory_import.rs`). */
@@ -2411,6 +2442,13 @@ export type Backend = CloudflareBackend & {
   limitFallbacks: (projectId: string | null, agent: AgentKind, account: string | null) => Promise<LimitFallback[]>;
   /** The prompt for the agent that takes over in `folder`: the task, the changes so far, the last message. */
   limitHandover: (projectId: string, folder: string, taskId: string | null, from: AgentKind) => Promise<string>;
+  /** The agents stopped by a usage limit that AVA can resume when it resets. */
+  limitStops: () => Promise<LimitStop[]>;
+  /** Resumes the agents stopped in `folder` when their limit resets, or no longer. Answers the stops as they are now. */
+  limitResume: (folder: string) => Promise<LimitStop[]>;
+  limitResumeCancel: (folder: string) => Promise<LimitStop[]>;
+  /** The conversations due whose terminal or chat is gone, each given once. */
+  limitTakeReopens: () => Promise<LimitReopen[]>;
   /** The subagents the newest conversation in `folder` launched (Claude Code's or Codex's). */
   sessionSubagents: (folder: string) => Promise<SessionSubagents>;
   /** How many subagents each folder's conversation launched, and how many run: for the sidebar. */
@@ -2422,6 +2460,8 @@ export type Backend = CloudflareBackend & {
   unwatchSubagents: (folder: string) => Promise<void>;
   /** Opens (or brings to the front) the pop-out window `label`, showing `spec` (lib/popout.ts). */
   popoutOpen: (label: string, title: string, spec: unknown) => Promise<void>;
+  /** Changes what the open pop-out window `label` shows, leaving it where it is; nothing once it closed. */
+  popoutUpdate: (label: string, title: string, spec: unknown) => Promise<void>;
   /** What the pop-out window `label` shows; null once it closed. */
   popoutSpec: (label: string) => Promise<unknown>;
   popoutClose: (label: string) => Promise<void>;
@@ -3037,12 +3077,17 @@ const tauriBackend: Backend = {
   importClaudeMemories: (projectId, paths, remove) => invoke('import_claude_memories', { projectId, paths, remove }),
   limitFallbacks: (projectId, agent, account) => invoke('limit_fallbacks', { projectId, agent, account }),
   limitHandover: (projectId, folder, taskId, from) => invoke('limit_handover', { projectId, folder, taskId, from }),
+  limitStops: () => invoke('limit_stops'),
+  limitResume: (folder) => invoke('limit_resume', { folder }),
+  limitResumeCancel: (folder) => invoke('limit_resume_cancel', { folder }),
+  limitTakeReopens: () => invoke('limit_take_reopens'),
   sessionSubagents: (folder) => invoke('session_subagents', { folder }),
   subagentCounts: (folders) => invoke('subagent_counts', { folders }),
   subagentTranscript: (folder, id) => invoke('subagent_transcript', { folder, id }),
   watchSubagents: (folder) => invoke('watch_subagents', { folder }),
   unwatchSubagents: (folder) => invoke('unwatch_subagents', { folder }),
   popoutOpen: (label, title, spec) => invoke('popout_open', { label, title, spec }),
+  popoutUpdate: (label, title, spec) => invoke('popout_update', { label, title, spec }),
   popoutSpec: (label) => invoke('popout_spec', { label }),
   popoutClose: (label) => invoke('popout_close', { label }),
   popoutFocus: (label) => invoke('popout_focus', { label }),

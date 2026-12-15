@@ -53,7 +53,6 @@ import {
   type FileContent,
   type LineChange,
   type Project,
-  type ProjectSessions,
   api,
   errorMessage,
   logFailure,
@@ -68,7 +67,6 @@ import {
 } from '@/lib/appearance';
 import { BRAND_COLORS, DockerIcon } from '@/lib/brandIcons';
 import { browserHomePage } from '@/lib/browserNav';
-import { peek } from '@/lib/cache';
 import { addQuote, fenceLanguage, type Quote, quotedEditor, quoteMention, selectedLines } from '@/lib/chatQuote';
 import { openCodeActions, runSourceAction } from '@/lib/codeActions';
 import { runCommand, commandShortcut, useCommand } from '@/lib/commands';
@@ -117,17 +115,8 @@ import {
   serveFile,
   simulatorOverview,
 } from '@/lib/native';
-import { native } from '@/lib/native';
 import { notify } from '@/lib/notify';
 import { keyLabel, modKey, FILE_MANAGER, MACHINE } from '@/lib/platform';
-import {
-  POPOUT_REQUEST,
-  type PopoutRequest,
-  type PopoutTab,
-  isPopoutRequest,
-  openPopout,
-  popoutLabel,
-} from '@/lib/popout';
 import { reportActivity } from '@/lib/presence';
 import { noteOpened } from '@/lib/recent';
 import { claudeLaunch, resumeArgs } from '@/lib/resume';
@@ -154,7 +143,7 @@ import { setEditTarget } from '@/lib/workspaceEdit';
 import { AgentMark } from './AgentMark';
 import { AvaPet } from './ava/AvaPet';
 import { type AgentTarget, BrowserPane } from './BrowserPane';
-import { ChatPane, chatProcess, stopChat } from './ChatPane';
+import { ChatPane, stopChat } from './ChatPane';
 import { CodeEditor } from './CodeEditor';
 import { CompareBody } from './CompareBody';
 import { ComparePicker } from './ComparePicker';
@@ -171,15 +160,10 @@ import { SkeletonCode } from './Skeleton';
 import { StatusBarSlot } from './statusbar/StatusBar';
 import { SubagentsPanel } from './SubagentsPanel';
 import { type TabOption, Tabs } from './Tabs';
-import {
-  TerminalPane,
-  clearFocusedTerminal,
-  findInFocusedTerminal,
-  stopTerminal,
-  terminalProcess,
-} from './TerminalPane';
+import { TerminalPane, clearFocusedTerminal, findInFocusedTerminal, stopTerminal } from './TerminalPane';
 import { type PanelState, TerminalPanel } from './TerminalPanel';
 import { Button } from './ui';
+import { usePopouts } from './usePopouts';
 
 /**
  * The Code tab, VS Code-like: the files opened from the explorer in tabs (a preview tab in italics gives way to the
@@ -774,73 +758,7 @@ export function CodeView({
       if (told === 0) typeIt();
     });
   }
-  /**
-   * A session's agents (its terminals and chats) or one terminal or chat in a window of their own, attached to the same
-   * processes; their tabs here show where they went. False when there is nothing to show there.
-   */
-  function popOut(request: PopoutRequest): boolean {
-    const live = (tab: EditorTab): PopoutTab | null => {
-      if (tab.kind !== 'terminal' && tab.kind !== 'chat') return null;
-      const process = tab.kind === 'chat' ? chatProcess(tab.path.slice('chat:'.length)) : terminalProcess(tab.path);
-      // In the app a pane attaches to a running process; the preview plays its recording again.
-      if (native && process === null) return null;
-      return {
-        path: tab.path,
-        kind: tab.kind,
-        title: tab.title ?? (tab.kind === 'chat' ? 'Chat' : 'Terminal'),
-        agent: tab.agent ?? null,
-        workspace: tab.workspace ?? project.path ?? null,
-        process,
-        conversation: tab.conversation ?? null,
-        member: tab.member ?? null,
-      };
-    };
-    const sessions = peek<ProjectSessions>(`sessions:${project.id}`)?.sessions ?? [];
-    if (request.tab) {
-      const tab = tabs.find((t) => t.path === request.tab);
-      const shown = tab ? live(tab) : null;
-      if (!tab || !shown) return false;
-      const session = sessions.find((s) => s.path === shown.workspace) ?? null;
-      void openPopout({
-        label: popoutLabel('tab', tab.path),
-        title: shown.title,
-        projectId: project.id,
-        session: session?.path ?? null,
-        branch: session?.branch ?? null,
-        agent: shown.agent,
-        tabs: [shown],
-      });
-      return true;
-    }
-    const folder = request.session ?? root ?? null;
-    if (!folder) return false;
-    const shown = tabs
-      .filter((t) => t.agent && (t.workspace ?? project.path) === folder)
-      .map(live)
-      .filter((t): t is PopoutTab => t !== null);
-    if (!shown.length) return false;
-    const session = sessions.find((s) => s.path === folder) ?? null;
-    void openPopout({
-      label: popoutLabel('session', folder),
-      title: session?.name ?? (folder === project.path ? project.name : baseName(folder)),
-      projectId: project.id,
-      session: session?.path ?? null,
-      branch: session?.branch ?? null,
-      agent: session?.agent ?? shown[0]?.agent ?? null,
-      tabs: shown,
-    });
-    return true;
-  }
-  const popOutRef = useRef(popOut);
-  popOutRef.current = popOut;
-  useEffect(() => {
-    const onRequest = (e: Event) => {
-      if (!(e instanceof CustomEvent) || !isPopoutRequest(e.detail) || e.detail.projectId !== project.id) return;
-      if (popOutRef.current(e.detail)) e.preventDefault();
-    };
-    window.addEventListener(POPOUT_REQUEST, onRequest);
-    return () => window.removeEventListener(POPOUT_REQUEST, onRequest);
-  }, [project.id]);
+  const popOut = usePopouts(project, root ?? null, tabs, editor.describe);
   // ⌘⇧N: the focused agent tab's session in a window, else the current session's agents.
   useCommand('popOutSession', () => {
     const shown = tabs.find((t) => t.path === active);

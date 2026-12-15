@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -804,6 +804,11 @@ struct Picked {
 
 struct Session {
     agent: AgentKind,
+    /// The chat it is in: its transcript's name.
+    chat: String,
+    /// When something was last said in it (milliseconds), by the user or by AVA; 0 when nothing was since it started.
+    said_at: AtomicU64,
+    project: Option<String>,
     cwd: PathBuf,
     resume: Option<String>,
     policy: (&'static str, &'static str),
@@ -1054,6 +1059,15 @@ pub struct Chats {
 }
 
 impl Chats {
+    /// The open chat `chat`, and when something was last said in it since it started.
+    pub(crate) fn by_chat(&self, chat: &str) -> Option<(u32, Option<u64>)> {
+        let open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        open.iter().find(|(_, s)| s.chat == chat).map(|(id, s)| {
+            let said = s.said_at.load(Ordering::Relaxed);
+            (*id, (said > 0).then_some(said))
+        })
+    }
+
     fn get(&self, id: u32) -> Result<Arc<Session>> {
         self.open
             .lock()
@@ -1190,6 +1204,9 @@ pub fn chat_open(
 
     let session = Arc::new(Session {
         agent,
+        chat: chat_id.clone(),
+        said_at: AtomicU64::new(0),
+        project: Some(project_id.clone()).filter(|p| !p.is_empty()),
         cwd: cwd.clone(),
         resume: if resume && agent == AgentKind::Codex {
             conversation.clone()
@@ -1230,6 +1247,12 @@ pub fn chat_open(
         .unwrap_or_else(|e| e.into_inner())
         .insert(id, session.clone());
 
+    // Claude Code's conversation is known before its first line: the id it was given, or the one it resumes.
+    let named = extra
+        .iter()
+        .skip_while(|a| *a != "--resume" && *a != "--session-id")
+        .nth(1)
+        .cloned();
     match agent {
         AgentKind::Claude => {
             let _ = session.write(&json!({
@@ -1237,15 +1260,8 @@ pub fn chat_open(
                 "request_id": "ava-init",
                 "request": {"subtype": "initialize"},
             }));
-            // The conversation is known before its first line: the id it was given, or the one it resumes.
-            let conversation = extra
-                .iter()
-                .skip_while(|a| *a != "--resume" && *a != "--session-id")
-                .nth(1)
-                .cloned()
-                .unwrap_or_default();
             session.emit(ChatEvent::Ready {
-                conversation,
+                conversation: named.clone().unwrap_or_default(),
                 model: None,
             });
             if let Some(text) = notice.filter(|n| !n.is_empty()) {
@@ -1276,7 +1292,7 @@ pub fn chat_open(
     };
 
     let started = crate::events::NewEvent {
-        project_id: Some(project_id).filter(|p| !p.is_empty()),
+        project_id: Some(project_id.clone()).filter(|p| !p.is_empty()),
         cwd: Some(cwd.to_string_lossy().into_owned()),
         runtime: Some(agent),
         kind: "started".into(),
@@ -1284,7 +1300,12 @@ pub fn chat_open(
     };
     crate::events::record(&app, started.clone());
 
+    // What is needed to pick the chat up again after a usage limit (limit_resume.rs); Home's chat is in no project.
+    let limit_account = (!project_id.is_empty())
+        .then(|| crate::agents::account_id_for(&store, agent, account.as_deref(), Some(&project_id)));
     std::thread::spawn(move || {
+        // The limit message the agent said in this turn, if any: it is what stopped it once the turn ends.
+        let mut limit: Option<String> = None;
         for line in BufReader::new(stdout).lines().map_while(std::result::Result::ok) {
             let parsed = if session.agent == AgentKind::Claude {
                 parse_claude(&line)
@@ -1292,7 +1313,30 @@ pub fn chat_open(
                 parse_codex(&line)
             };
             for incoming in parsed {
+                let hit = match &incoming {
+                    Incoming::Event(event) => limit_in(event, &mut limit),
+                    _ => None,
+                };
                 session.handle(incoming);
+                if let (Some(message), Some(account)) = (hit, &limit_account) {
+                    let conversation = match agent {
+                        AgentKind::Codex => session.shared().thread.clone(),
+                        _ => named.clone(),
+                    };
+                    let seat = crate::limit_resume::Seat::Chat {
+                        chat: session.chat.clone(),
+                        conversation,
+                    };
+                    let hit = crate::limits::Hit {
+                        project_id: started.project_id.clone(),
+                        cwd: cwd.to_string_lossy().into_owned(),
+                        runtime: agent,
+                        member: None,
+                        account: Some(account.clone()),
+                        message,
+                    };
+                    crate::limits::record_stop(&app, hit, seat, false);
+                }
             }
         }
         // Stdout is closed: the process is ending. Give it a moment, then make sure.
@@ -1362,9 +1406,33 @@ pub(crate) fn with_files(text: &str, attachments: &[String]) -> String {
     format!("{text}\n\nAttached files:\n{list}").trim_start().to_owned()
 }
 
+/// The usage limit that ended a turn, from the chat's events: its error, or the message (a single line) it ends on,
+/// kept in `said` until the turn does.
+fn limit_in(event: &ChatEvent, said: &mut Option<String>) -> Option<String> {
+    match event {
+        ChatEvent::Message { text } | ChatEvent::Notice { text } => {
+            *said = (text.trim().lines().count() == 1)
+                .then(|| crate::limits::detect(text))
+                .flatten();
+            None
+        }
+        ChatEvent::TurnEnd { error, .. } => {
+            let said = said.take();
+            error.as_deref().and_then(crate::limits::detect).or(said)
+        }
+        _ => None,
+    }
+}
+
 /// The user says something, with files. (The page queues what is said while a turn runs.)
 #[tauri::command]
-pub fn chat_send(chats: State<'_, Chats>, id: u32, text: String, attachments: Option<Vec<String>>) -> Result<()> {
+pub fn chat_send(
+    app: AppHandle,
+    chats: State<'_, Chats>,
+    id: u32,
+    text: String,
+    attachments: Option<Vec<String>>,
+) -> Result<()> {
     use base64::Engine as _;
     let session = chats.get(id)?;
     let attachments = attachments.unwrap_or_default();
@@ -1412,6 +1480,21 @@ pub fn chat_send(chats: State<'_, Chats>, id: u32, text: String, attachments: Op
                 session.request("turn/start", &params, Rpc::TurnStart)?;
             }
         }
+    }
+    session.said_at.store(now_ms(), Ordering::Relaxed);
+    if session.agent == AgentKind::Codex {
+        // Claude Code's hooks say it was prompted; Codex's chat has none, and its folder would stay limited.
+        crate::events::record(
+            &app,
+            crate::events::NewEvent {
+                project_id: session.project.clone(),
+                cwd: Some(session.cwd.to_string_lossy().into_owned()),
+                runtime: Some(session.agent),
+                kind: "prompt".into(),
+                detail: Some(text.lines().next().unwrap_or_default().chars().take(120).collect()),
+                ..Default::default()
+            },
+        );
     }
     session.emit(ChatEvent::User { text, attachments });
     Ok(())

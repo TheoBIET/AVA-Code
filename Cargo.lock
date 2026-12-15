@@ -222,6 +222,7 @@ dependencies = [
  "base64 0.22.1",
  "block2",
  "chrono",
+ "jiff 1.1.0",
  "libc",
  "memchr",
  "notify",

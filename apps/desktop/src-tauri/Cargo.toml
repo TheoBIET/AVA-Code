@@ -31,6 +31,8 @@ uuid = { version = "1", features = ["v4"] }
 reqwest = { version = "0.13", features = ["json", "blocking"] }
 # Agent usage: local days, parallel log scans, fast line filters, Codex JWTs, Claude keychain names.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# When a usage limit resets: the agents say it in a named time zone.
+jiff = "1"
 rayon = "1"
 memchr = "2"
 # When a debug configuration's background task is ready (its problem matcher's patterns).

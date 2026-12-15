@@ -1,6 +1,6 @@
 import { AGENT_NAMES } from '@ava/ui/types.ts';
 
-import type { AgentEvent, AgentKind, LimitFallback } from './api';
+import type { AgentEvent, AgentKind, LimitFallback, LimitStop } from './api';
 
 /*
  * Usage limits hit by the agents, read from their events (limits.rs): pure, for the tests. `limits.ts` has the
@@ -24,6 +24,10 @@ export type LimitHit = {
   resets: string | null;
   at: number;
   taskId: string | null;
+  /** AVA can resume the agent when the limit resets (limit_resume.rs). */
+  resumable: boolean;
+  /** When it will: null while nobody asked it to. */
+  resumesAt: number | null;
 };
 
 /** When the limit lifts, as the message says it (limits.rs `resets`). */
@@ -63,13 +67,60 @@ export function limitHits(events: AgentEvent[], now = Date.now()): Map<string, L
       resets: resetsOf(message),
       at: e.at,
       taskId: e.taskId,
+      resumable: false,
+      resumesAt: null,
     });
   }
   return hits;
 }
 
-/** "Claude Code hit its usage limit · resets 6pm". */
-export function limitLabel(hit: Pick<LimitHit, 'agent' | 'resets'>): string {
+/** A stop and the event of its limit are recorded within this of each other. */
+const TOGETHER = 60_000;
+
+/**
+ * A hit with what AVA can do of it once the limit resets. One that waits stays a hit whatever its folder's events say
+ * (another agent prompted there, a restart that forgot yesterday's), so "Resumes at 15:00" and its Cancel always show.
+ */
+export function withStops(hits: Map<string, LimitHit>, stops: LimitStop[]): Map<string, LimitHit> {
+  const all = new Map(hits);
+  for (const stop of stops) {
+    const hit = hits.get(stop.folder);
+    if (!stop.waiting) {
+      const shown = all.get(stop.folder);
+      if (shown && hit && stop.at >= hit.at - TOGETHER) all.set(stop.folder, { ...shown, resumable: true });
+      continue;
+    }
+    all.set(stop.folder, {
+      folder: stop.folder,
+      projectId: stop.projectId,
+      agent: stop.agent,
+      account: stop.account,
+      message: stop.message,
+      resets: resetsOf(stop.message),
+      at: stop.at,
+      taskId: hit?.taskId ?? null,
+      resumable: true,
+      resumesAt: stop.resetsAt,
+    });
+  }
+  return all;
+}
+
+/** "Resumes at 15:00", "Resumes tomorrow at 02:00", "Resumes Fri 18 Dec at 09:00". */
+export function resumesLabel(at: number, now = Date.now()): string {
+  const date = new Date(at);
+  const time = date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((midnight(date) - midnight(new Date(now))) / 86_400_000);
+  if (days <= 0) return `Resumes at ${time}`;
+  if (days === 1) return `Resumes tomorrow at ${time}`;
+  const day = date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
+  return `Resumes ${day} at ${time}`;
+}
+
+/** "Claude Code hit its usage limit · resets 6pm", or "… · Resumes at 18:00" when it will by itself. */
+export function limitLabel(hit: Pick<LimitHit, 'agent' | 'resets' | 'resumesAt'>): string {
+  if (hit.resumesAt !== null) return `${AGENT_NAMES[hit.agent]} hit its usage limit · ${resumesLabel(hit.resumesAt)}`;
   return `${AGENT_NAMES[hit.agent]} hit its usage limit${hit.resets ? ` · resets ${hit.resets}` : ''}`;
 }
 

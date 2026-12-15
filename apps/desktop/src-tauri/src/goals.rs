@@ -287,6 +287,10 @@ pub fn session_goal_turn(
 }
 
 fn turn(store: &Store, project_id: &str, path: &str, said: Option<&str>) -> Result<Option<GoalStep>> {
+    // The turn ended on a usage limit: the next prompt would only meet it again (limit_resume.rs).
+    if crate::limit_resume::just_stopped(store, path) {
+        return Ok(None);
+    }
     with_session(store, project_id, path, |s| {
         let Some(goal) = s.goal.as_mut().filter(|g| g.status == GoalStatus::Active) else {
             return Ok(None);

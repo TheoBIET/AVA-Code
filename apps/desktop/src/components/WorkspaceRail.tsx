@@ -33,7 +33,7 @@ import { useMemberBot } from '@/lib/workforce';
 import { ActivityBadge } from './ActivityBadge';
 import { AgentMark, type AgentState } from './AgentMark';
 import { CiDot } from './CiStatus';
-import { continueItems, continueOn } from './LimitHandover';
+import { continueItems, continueOn, resumeItems } from './LimitHandover';
 import { type MenuItem, useOverlay } from './Overlay';
 import { ServiceIconView } from './ServiceIcon';
 import { SessionGrid, SessionTile } from './SessionGrid';
@@ -285,6 +285,7 @@ export function WorkspaceRail({
     const hit = limits.get(path);
     if (!hit) return [];
     return [
+      ...resumeItems(hit),
       ...continueItems(fallbacks.get(path) ?? [], (to) => void continueOn(hit, to, project.id, taskId), true),
       'separator',
     ];
@@ -619,7 +620,7 @@ function Item({
   // The list row says the agent's state first; with no agent, what git says of the branch.
   let said: { word: string; tone: string } | null = null;
   if (activity?.kind === 'asking') said = { word: 'Asks you', tone: 'text-danger' };
-  else if (activity?.limit) said = { word: 'Limit hit', tone: 'text-warning' };
+  else if (activity?.limit) said = { word: activity.resumes ?? 'Limit hit', tone: 'text-warning' };
   else if (activity?.kind === 'attention') said = STATUS_WORDS.news;
   else if (drawing) said = { word: `${drawing.author} is drawing`, tone: 'text-accent-text' };
   else if (status !== 'stopped') said = STATUS_WORDS[status];

@@ -57,6 +57,7 @@ fn defaults() -> Value {
         "browser.openTerminalLinks": "builtin",
         "watchdog.enabled": true,
         "runs.useApiKey": false,
+        "limits.resumeAutomatically": false,
         "inbox.notifications": true,
         "inbox.dockBadge": true,
         "zoom": 1

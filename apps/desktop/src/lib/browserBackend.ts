@@ -61,6 +61,7 @@ import {
   type Inbox,
   type InboxItem,
   type LimitFallback,
+  type LimitStop,
   type ProjectMemories,
   type Companion,
   type PendingJoin,
@@ -411,6 +412,34 @@ let claudeMemories: ProjectMemories[] = [
     ],
   },
 ];
+
+/** The next time the clock says `hour` here. */
+function nextHour(hour: number): number {
+  const at = new Date();
+  at.setHours(hour, 0, 0, 0);
+  if (at.getTime() <= Date.now()) at.setDate(at.getDate() + 1);
+  return at.getTime();
+}
+
+/** The agent of the idempotency keys' session, stopped by its limit (`sampleWorkforce.ts`), as limit_resume.rs keeps it. */
+let limitStops: LimitStop[] = [
+  {
+    id: 'sample-stop',
+    projectId: 'sample-checkout',
+    folder: '/Users/jules/ava/sessions/halden-store/idempotency-keys',
+    agent: 'claude',
+    account: 'claude-default',
+    message: 'You’ve hit your limit · resets 6pm (Europe/Paris)',
+    at: Date.now() - 36 * 60_000,
+    resetsAt: nextHour(18),
+    waiting: false,
+  },
+];
+
+function setWaiting(folder: string, waiting: boolean): LimitStop[] {
+  limitStops = limitStops.map((s) => (s.folder === folder ? { ...s, waiting } : s));
+  return limitStops;
+}
 
 /** The accounts to go on with after a usage limit, as limits.rs orders them: the same agent first, the least used. */
 function sampleFallbacks(agent: AgentKind, account: string | null): LimitFallback[] {
@@ -1832,6 +1861,10 @@ const sampleBackend: Backend = {
     const opened = window.open(`${window.location.pathname}?window=popout&id=${encodeURIComponent(label)}`, label);
     opened?.focus();
   },
+  popoutUpdate: async (label, _title, spec) => {
+    localStorage.setItem(`ava.popout.${label}`, JSON.stringify(spec));
+    popoutChannel?.postMessage({ type: 'spec', label });
+  },
   popoutSpec: async (label) => {
     const saved = localStorage.getItem(`ava.popout.${label}`);
     return saved ? (JSON.parse(saved) as unknown) : null;
@@ -1847,7 +1880,8 @@ const sampleBackend: Backend = {
     const project = find(projectId);
     const task = project.tasks.find((t) => t.id === taskId);
     const key = task?.number && project.key ? `${project.key}-${task.number} ` : '';
-    // The agent that takes over starts in the folder: the limit is behind it.
+    // The agent that takes over starts in the folder: the limit is behind it, and the one stopped does not resume.
+    setWaiting(folder, false);
     events.push({
       id: events.length + 1000,
       at: Date.now(),
@@ -1867,6 +1901,16 @@ const sampleBackend: Backend = {
       'Its last message:\n\n> The key is now stored with the intent. Next: a test that replays the same request twice.',
     ].join('\n\n');
   },
+  limitStops: async () => limitStops,
+  limitResume: async (folder) => {
+    await delay(120);
+    return setWaiting(folder, true);
+  },
+  limitResumeCancel: async (folder) => {
+    await delay(120);
+    return setWaiting(folder, false);
+  },
+  limitTakeReopens: async () => [],
   projectMemory: async () => {
     await delay();
     const now = Date.now() / 1000;

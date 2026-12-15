@@ -268,6 +268,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
           'Most agents at once|concurrent limit max',
           'Memory threshold|ram watchdog',
           'CPU threshold|watchdog',
+          'Resume automatically when a limit resets|usage limit quota reset continue',
           'After a crash or restart|resume restart',
           'Resume message|prompt',
         ],
