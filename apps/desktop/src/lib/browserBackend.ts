@@ -109,6 +109,7 @@ import {
   sampleAvaProject,
   sampleCanvas,
   SAMPLE_DESIGN_PROJECT,
+  sampleFolderOfRepos,
   sampleProjects,
   sampleSessions,
   sampleTexts,
@@ -1515,7 +1516,30 @@ const sampleBackend: Backend = {
     projects = [...projects, project];
     return structuredClone(project);
   },
-  openProjectFolder: async () => null,
+  // The picker always "chooses" Halden's folder of repositories: a project of all of them, at their places.
+  openProjectFolder: async () => {
+    await delay(600);
+    const folder = sampleFolderOfRepos();
+    const existing = projects.find((p) => p.path === folder.path);
+    if (existing) return structuredClone(existing);
+    const project = {
+      id: crypto.randomUUID(),
+      name: 'halden',
+      description: '',
+      createdAt: Date.now(),
+      services: folder.services,
+      tasks: [],
+      website: null,
+      icon: null,
+      parentFolder: true,
+      path: folder.path,
+      banner: null,
+      workspace: null,
+      team: joinGlobals({ bots: [], members: [] }, bots),
+    };
+    projects = [...projects, project];
+    return structuredClone(project);
+  },
   syncProjectRepo: async (projectId) => structuredClone(find(projectId)),
   updateProject: async (id, name, description) =>
     save({ ...find(id), name: required(name, 'project name'), description: description.trim() }),
@@ -3491,7 +3515,9 @@ const sampleBackend: Backend = {
     return save({
       ...project,
       services: project.services.map((s) =>
-        s.id === serviceId && s.repo ? { ...s, folder: `${base}/${lastFolder(s.repo.path)}` } : s,
+        s.id === serviceId && (s.repo || s.remote)
+          ? { ...s, folder: `${base}/${s.place ?? lastFolder(s.repo?.path ?? s.remote ?? '').replace(/\.git$/, '')}` }
+          : s,
       ),
     });
   },

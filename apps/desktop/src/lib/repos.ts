@@ -1,8 +1,11 @@
 import type { Project, Service } from './api';
 
-/** The services that are a repository of their own (a monorepo's packages share their parent's). */
+/**
+ * The services that are a repository of their own (a monorepo's packages share their parent's): a hosted one, or a clone
+ * on this Mac whose remote AVA does not read, or that has none.
+ */
 export const repoServices = (project: Project): Service[] =>
-  project.services.filter((s) => s.parentId === null && s.repo !== null);
+  project.services.filter((s) => s.parentId === null && (s.repo !== null || Boolean(s.folder) || Boolean(s.remote)));
 
 /**
  * The repositories on this Mac, as the backend's `repos::roots` lists them: the services' clones, each folder once.
@@ -28,9 +31,11 @@ export function focusedService(project: Project): Service | null {
   );
 }
 
-/** Repository services not cloned yet, in a project whose folder is the parent of its clones. */
+/** Repository services not cloned yet, in a project whose folder is the parent of its clones (back at their place). */
 export const missingClones = (project: Project): Service[] =>
-  project.parentFolder && project.path ? repoServices(project).filter((s) => !s.folder) : [];
+  project.parentFolder && project.path
+    ? repoServices(project).filter((s) => !s.folder && (s.repo !== null || Boolean(s.remote)))
+    : [];
 
 /** The last folder name of a path. */
 export const folderName = (path: string): string => path.replace(/\/+$/, '').split('/').pop() ?? path;

@@ -80,6 +80,39 @@ function service(id: string, name: string, url: string, folder: string | null = 
   };
 }
 
+/**
+ * The folder "Open an existing folder…" picks in `pnpm dev:web`: Halden's repositories cloned in groups, as a company
+ * keeps them, two on its own GitLab (one not cloned yet, to clone back at its place) and one without a remote. Opening it
+ * makes a project of all of them.
+ */
+export function sampleFolderOfRepos(): { path: string; services: Service[] } {
+  const base = `${HOME}/dev/halden`;
+  const clone = (place: string, name: string, remote: string | null, missing = false): Service => {
+    const hosted = remote ? /^git@([^:]+):(.+)\.git$/.exec(remote) : null;
+    const url = hosted?.[1] && hosted[2] ? `https://${hosted[1]}/${hosted[2]}` : null;
+    return {
+      ...service(`folder-${place.replaceAll('/', '-')}`, name, url ?? '', missing ? null : `${base}/${place}`),
+      createdAt: Date.now(),
+      place,
+      remote,
+    };
+  };
+  return {
+    path: base,
+    services: [
+      clone('products/store/web', 'store-web', 'git@github.com:halden/store-web.git'),
+      clone('products/store/payments-api', 'payments-api', 'git@github.com:halden/payments-api.git'),
+      clone('products/tidewater/app', 'tidewater-app', 'git@github.com:tidewater-surf/tidewater-app.git'),
+      clone('products/tidewater/bookings-api', 'bookings-api', 'git@github.com:tidewater-surf/bookings-api.git'),
+      clone('libs/ui', 'ui', 'git@github.com:halden/ui.git'),
+      clone('libs/auth-sdk', 'auth-sdk', 'git@github.com:halden/auth-sdk.git'),
+      clone('platform/infra/terraform', 'terraform', 'git@git.halden.dev:platform/terraform.git'),
+      clone('platform/infra/k8s/charts', 'charts', 'git@git.halden.dev:platform/charts.git', true),
+      clone('docs/handbook', 'handbook', null),
+    ],
+  };
+}
+
 type Extra = Partial<
   Pick<
     Task,

@@ -366,6 +366,10 @@ export type Service = {
   icon: ServiceIcon | null;
   /** Its repository's clone on this Mac, found under the project's folder or cloned there. */
   folder?: string | null;
+  /** Where its clone sits below the project's folder when that folder holds the clones (`products/shop/web`). */
+  place?: string | null;
+  /** The URL its clone fetches from, any host or a path on this Mac; what a missing clone is cloned from. */
+  remote?: string | null;
 };
 
 /**
