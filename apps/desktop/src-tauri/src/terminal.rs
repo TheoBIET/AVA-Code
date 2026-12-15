@@ -687,10 +687,22 @@ pub fn terminal_open(
         // The page is gone (closed, reloaded) and no other took the output: nobody reads this terminal any more.
         let mut abandoned = false;
         let mut scanner = crate::limits::Scanner::default();
+        // Windows: ConPTY holds every output back until the terminal answers the cursor position query it starts with;
+        // AVA answers it, so a terminal no page shows yet (an agent started in the background) still runs.
+        #[cfg(windows)]
+        let mut first = true;
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
+                    #[cfg(windows)]
+                    let n = if std::mem::take(&mut first) {
+                        answer_cursor_query(&mut buf, n, |reply| {
+                            let _ = tauri::Manager::state::<Terminals>(&app).write(id, reply);
+                        })
+                    } else {
+                        n
+                    };
                     if let Some((kind, project, account, member)) = &watch
                         && let Some(message) = scanner.feed(&buf[..n])
                     {
@@ -766,6 +778,19 @@ pub fn terminal_attach(terminals: State<'_, Terminals>, id: u32, output: Channel
     out.channel = output;
     out.lost = None;
     Ok(())
+}
+
+/// ConPTY's cursor position query (`ESC[6n`) taken out of the first output, `answer` sent the reply (row 1, column
+/// 1) instead of the page: the bytes left.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn answer_cursor_query(buf: &mut [u8], n: usize, answer: impl FnOnce(&[u8])) -> usize {
+    const QUERY: &[u8] = b"\x1b[6n";
+    let Some(at) = memchr::memmem::find(&buf[..n], QUERY) else {
+        return n;
+    };
+    buf.copy_within(at + QUERY.len()..n, at);
+    answer(b"\x1b[1;1R");
+    n - QUERY.len()
 }
 
 #[tauri::command]
@@ -1034,6 +1059,17 @@ mod tests {
         chain_own_notify(&mut member, own.as_deref());
         assert_eq!(member, ["-c".to_owned(), chained, "--model".into(), "m".into()]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_cursor_query_is_answered_and_taken_out() {
+        let mut buf = *b"\x1b[6n\x1b[?25lhello";
+        let mut replies = Vec::new();
+        let n = super::answer_cursor_query(&mut buf, 15, |r| replies.extend_from_slice(r));
+        assert_eq!(&buf[..n], b"\x1b[?25lhello");
+        assert_eq!(replies, b"\x1b[1;1R");
+        let mut plain = *b"hello";
+        assert_eq!(super::answer_cursor_query(&mut plain, 5, |_| panic!("no query")), 5);
     }
 
     #[test]
