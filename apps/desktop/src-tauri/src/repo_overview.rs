@@ -638,6 +638,46 @@ mod tests {
     }
 
     #[test]
+    fn names_repositories_by_host() {
+        let dir = std::env::temp_dir().join(format!("ava-repo-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = crate::store::Store::open(dir.join("ava-test.json")).unwrap();
+        let project: crate::store::Project = serde_json::from_value(serde_json::json!({
+            "id": "p1", "name": "Halden", "key": "HAL", "createdAt": 0,
+            "services": [{
+                "id": "s1", "name": "API", "createdAt": 0,
+                "repo": { "provider": "githubEnterprise", "url": "https://github.acme.corp/team/api",
+                          "host": "github.acme.corp", "path": "team/api" }
+            }]
+        }))
+        .unwrap();
+        store
+            .write(|d| {
+                d.projects.push(project);
+                Ok::<_, String>(())
+            })
+            .unwrap();
+        let key = RepoKey::parse("halden/store-web", &store).unwrap();
+        assert_eq!(
+            (key.provider, key.host.as_str(), key.path.as_str()),
+            (Provider::Github, "github.com", "halden/store-web")
+        );
+        let key = RepoKey::parse("gitlab.com/halden/store/email-worker", &store).unwrap();
+        assert_eq!(
+            (key.provider, key.host.as_str(), key.path.as_str()),
+            (Provider::Gitlab, "gitlab.com", "halden/store/email-worker")
+        );
+        // A GitHub Enterprise is known by its saved services.
+        let key = RepoKey::parse("GitHub.Acme.Corp/team/api", &store).unwrap();
+        assert_eq!(
+            (key.provider, key.host.as_str(), key.path.as_str()),
+            (Provider::GithubEnterprise, "github.acme.corp", "team/api")
+        );
+        assert!(RepoKey::parse("nothing", &store).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn reads_repository_summaries() {
         assert!(is_repo_path("tidewater-surf/bookings-api"));
         for bad in ["o/a\") { x", "o/a/b", "/a", "o"] {
