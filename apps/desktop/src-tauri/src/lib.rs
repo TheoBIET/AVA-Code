@@ -731,6 +731,7 @@ pub fn run() {
             set_unsaved,
             watch::watch_folder,
             design::design_capture_done,
+            design::sharpness::design_sharpness,
             design::design_canvas_open,
             design::design_canvas_apply,
             design::design_canvas_undo,

@@ -65,7 +65,7 @@ type Props = {
   mode: 'select' | 'interact' | 'comment';
   /** The comments' elements its agent tracks (`track`), for their pins. */
   anchors: { id: string; path: string }[];
-  /** What its agent says: a page `ready`, and of its elements `hovered`, `selected`, `anchors` and `scroll`. */
+  /** What its agent says: a page `ready`, and of its elements `hovered`, `selected`, `anchors`, `scroll` and `tree`. */
   onMessage: (frameId: string, message: FrameMessage) => void;
   /** The camera, while its title row and notices are near enough to the screen to be drawn; null otherwise. */
   camera: Camera | null;
@@ -199,7 +199,8 @@ export const FrameView = memo(function FrameView(props: Props) {
           message.type === 'hovered' ||
           message.type === 'selected' ||
           message.type === 'anchors' ||
-          message.type === 'scroll'
+          message.type === 'scroll' ||
+          message.type === 'tree'
         ) {
           onMessage.current(frame.id, message);
         }

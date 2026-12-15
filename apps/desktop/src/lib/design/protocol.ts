@@ -32,6 +32,18 @@ export type ElementFacts = {
   attributes: Record<string, string>;
 };
 
+/** An element of the page in the layers: its place (`depth`), and whether it has others in it and shows them. */
+export type TreeRow = {
+  path: string;
+  tag: string;
+  component: string | null;
+  /** What names it when no component does: its text, or what it says it is (`alt`, `aria-label`). */
+  text: string | null;
+  depth: number;
+  parent: boolean;
+  open: boolean;
+};
+
 export type CaptureTarget = { kind: 'frame' } | { kind: 'element'; path: string };
 
 export type CanvasMessage = { protocol: typeof PROTOCOL; frameId: string } & (
@@ -39,6 +51,9 @@ export type CanvasMessage = { protocol: typeof PROTOCOL; frameId: string } & (
   | { type: 'clearHover' }
   | { type: 'select'; x: number; y: number; additive: boolean }
   | { type: 'selectPath'; path: string }
+  | { type: 'hoverPath'; path: string }
+  /** Tell the page's elements (`tree`), those at these paths open, now and as they change; null: stop. */
+  | { type: 'tree'; open: string[] | null }
   | { type: 'clearSelection' }
   | { type: 'zoom'; zoom: number }
   | { type: 'mode'; mode: 'select' | 'interact' | 'comment' }
@@ -51,7 +66,10 @@ export type FrameMessage = { protocol: typeof PROTOCOL; frameId: string } & (
   /** Said instead of `ready` by the proxy's "The dev server isn't answering" page. */
   | { type: 'down' }
   | { type: 'hovered'; facts: ElementFacts | null }
-  | { type: 'selected'; facts: ElementFacts | null; additive: boolean }
+  /** `trail`: the paths of the elements it is in, outermost first. */
+  | { type: 'selected'; facts: ElementFacts | null; additive: boolean; trail: string[] }
+  /** `cut`: there are more than it tells. */
+  | { type: 'tree'; rows: TreeRow[]; cut: boolean }
   | { type: 'scroll'; x: number; y: number }
   | { type: 'anchors'; rects: Record<string, FrameRect | null> }
   | { type: 'navigated'; url: string }
@@ -69,6 +87,9 @@ const MAX_ATTRIBUTES = 64;
 const MAX_ATTRIBUTE_VALUE = 1000;
 const MAX_TEXT = 2000;
 const MAX_PNG = 25_000_000;
+const MAX_TREE = 1000;
+const MAX_TRAIL = 100;
+export const MAX_OPEN = 1000;
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function isObj(value: unknown): value is Obj {
@@ -177,6 +198,21 @@ function readRects(value: unknown): Record<string, FrameRect | null> | undefined
   return out;
 }
 
+function readTree(value: unknown): TreeRow[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_TREE) return undefined;
+  const out: TreeRow[] = [];
+  for (const item of value) {
+    if (!isObj(item)) return undefined;
+    const { path, tag, component, text, depth, parent, open } = item;
+    if (!isStr(path) || !isStr(tag) || !isBool(parent) || !isBool(open)) return undefined;
+    if (component !== null && !isStr(component)) return undefined;
+    if (text !== null && (!isStr(text) || text.length > MAX_TEXT)) return undefined;
+    if (!isNum(depth) || !Number.isInteger(depth) || depth < 0) return undefined;
+    out.push({ path, tag, component, text, depth, parent, open });
+  }
+  return out;
+}
+
 function readTarget(value: unknown): CaptureTarget | undefined {
   if (!isObj(value)) return undefined;
   if (value.kind === 'frame') return { kind: 'frame' };
@@ -205,9 +241,14 @@ function parseFrame(e: { protocol: typeof PROTOCOL; frameId: string; m: Obj }): 
     }
     case 'selected': {
       const facts = readFactsOrNull(m.facts);
-      return facts === undefined || !isBool(m.additive)
+      const trail = readStrings(m.trail, MAX_TRAIL);
+      return facts === undefined || !isBool(m.additive) || !trail
         ? null
-        : { protocol, frameId, type: 'selected', facts, additive: m.additive };
+        : { protocol, frameId, type: 'selected', facts, additive: m.additive, trail };
+    }
+    case 'tree': {
+      const rows = readTree(m.rows);
+      return rows && isBool(m.cut) ? { protocol, frameId, type: 'tree', rows, cut: m.cut } : null;
     }
     case 'scroll':
       return isNum(m.x) && isNum(m.y) ? { protocol, frameId, type: 'scroll', x: m.x, y: m.y } : null;
@@ -258,6 +299,12 @@ function parseCanvas(e: { protocol: typeof PROTOCOL; frameId: string; m: Obj }):
         : null;
     case 'selectPath':
       return isStr(m.path) ? { protocol, frameId, type: 'selectPath', path: m.path } : null;
+    case 'hoverPath':
+      return isStr(m.path) ? { protocol, frameId, type: 'hoverPath', path: m.path } : null;
+    case 'tree': {
+      const open = m.open === null ? null : readStrings(m.open, MAX_OPEN);
+      return open === undefined ? null : { protocol, frameId, type: 'tree', open };
+    }
     case 'zoom':
       return isNum(m.zoom) && m.zoom > 0 ? { protocol, frameId, type: 'zoom', zoom: m.zoom } : null;
     case 'mode':

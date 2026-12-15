@@ -15,6 +15,9 @@ export type FiberLike = {
   type?: unknown;
   elementType?: unknown;
   return?: FiberLike | null;
+  child?: FiberLike | null;
+  sibling?: FiberLike | null;
+  alternate?: FiberLike | null;
   _debugSource?: { fileName: string; lineNumber: number };
   _debugStack?: { stack?: string };
 };
@@ -135,7 +138,8 @@ function cleanPath(path: string): string {
     .replace(/^\.\//, '');
 }
 
-function componentName(type: unknown): string | null {
+/** A component's own name; null for an element, a wrapper of React's or Next's, or one a build shortened. */
+export function componentName(type: unknown): string | null {
   if (!type || typeof type === 'string') return null;
   const t = type as {
     displayName?: string;

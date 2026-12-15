@@ -9,6 +9,7 @@ pub mod media;
 pub mod open;
 pub mod proxy;
 pub mod server;
+pub mod sharpness;
 
 use std::path::{Path, PathBuf};
 

@@ -14,6 +14,7 @@ import {
   stepZoom,
 } from '@/lib/design/canvasView';
 import { EditQueue, type RunEdit } from '@/lib/design/editQueue';
+import { sharpness } from '@/lib/design/elementTree';
 import { frameOrigin, frameSrc, realUrl } from '@/lib/design/frameUrl';
 import {
   type Camera,
@@ -43,6 +44,7 @@ import {
 import { pickLive } from '@/lib/design/liveFrames';
 import { planMounts } from '@/lib/design/mounts';
 import { attachProof, proofLabel } from '@/lib/design/proofs';
+import type { FrameMessage } from '@/lib/design/protocol';
 import { closeReview, fitBelow, openReview, reviewBarPlace, useReviewAsk } from '@/lib/design/reviewAsk';
 import {
   alignChanges,
@@ -97,6 +99,7 @@ import { ShortcutSheet } from './ShortcutSheet';
 import { copyPng } from './shots';
 import { useCanvasCommands } from './useCanvasCommands';
 import { useCanvasInput } from './useCanvasInput';
+import { useElementTree } from './useElementTree';
 import { liveFrame, useLiveFrames } from './useFrameBridge';
 import { useImageImport } from './useImageImport';
 import { useReview } from './useReview';
@@ -302,6 +305,7 @@ export function Canvas({
   // What reads `liveFrame` while rendering (the panel, the menu) follows the frames coming and going live.
   useLiveFrames();
   const { element, clearElement } = review;
+  const tree = useElementTree(root);
   const input = useCanvasInput({ page, camera, selected, select, run, newId });
   const imports = useImageImport({ projectId, root, run, select, newId });
 
@@ -858,8 +862,9 @@ export function Canvas({
     return () => window.clearTimeout(timer);
   }, [camera]);
   const serving = frameSrc(server, root, '/') !== null;
-  // The frames the user works in stay live out of view: the element selected, the comment being written, the thread.
-  const keepKey = [element?.frameId, composer?.frameId, review.comment?.frame]
+  // The frames the user works in stay live out of view: the element selected, the comment being written, the thread,
+  // those whose elements the layers show.
+  const keepKey = [element?.frameId, composer?.frameId, review.comment?.frame, ...tree.kept]
     .filter((id): id is string => id !== undefined)
     .join(',');
   const wanted = useMemo(() => {
@@ -890,6 +895,13 @@ export function Canvas({
       return { mounted, retiring };
     });
   }, [wanted, frames, serving, mounts, root]);
+  // WebKit draws a page's own layers (fixed bars, what scrolls) once and stretches them as the canvas zooms in: past
+  // 100 % they are drawn denser, while pages are on screen.
+  const dense = visible && settled && mounts.mounted.size > 0 ? sharpness(settled.zoom) : 1;
+  useEffect(() => {
+    void api.designSharpness(dense).catch(() => {});
+  }, [dense]);
+  useEffect(() => () => void api.designSharpness(1).catch(() => {}), []);
   const onRetired = useCallback((id: string) => {
     setMounts((m) => {
       if (!m.retiring.has(id)) return m;
@@ -966,6 +978,16 @@ export function Canvas({
     hoverFrame.current = null;
   }, [interact, root]);
   const isLive = useCallback((id: string) => mounts.mounted.has(id) && liveFrame(root, id) !== null, [mounts, root]);
+  const elementFrame = element?.frameId;
+  const elementPath = element?.facts.path;
+  const elementAt = useMemo(
+    () => (elementFrame && elementPath ? { frameId: elementFrame, path: elementPath } : null),
+    [elementFrame, elementPath],
+  );
+  const onFrameMessage = useStable((frameId: string, message: FrameMessage) => {
+    review.onFrameMessage(frameId, message);
+    tree.onFrameMessage(frameId, message);
+  });
   const proofRows = useMemo(() => {
     if (!page) return [];
     const frameIds = new Set(page.frames.map((f) => f.id));
@@ -1087,6 +1109,17 @@ export function Canvas({
     onToggle: useStable(toggleFlag),
     onReorder: useStable(reorder),
     onMenu: useStable(rowMenu),
+    onElementSelect: useStable((frameId: string, path: string) => {
+      const frame = page?.frames.find((f) => f.id === frameId);
+      if (!page || !frame) return;
+      const live = liveFrame(root, frameId);
+      if (!live) return notify.info('The page isn’t live yet', 'Wait for it to load, then click again.');
+      if (isSelectable(page, frame)) select([frameId]);
+      live.send({ type: 'selectPath', path });
+    }),
+    onElementHover: useStable((frameId: string, path: string | null) =>
+      liveFrame(root, frameId)?.send(path === null ? { type: 'clearHover' } : { type: 'hoverPath', path }),
+    ),
   };
   const toolbar = {
     onInteract: useStable(() => interactWith({ type: 'toggle' })),
@@ -1140,6 +1173,12 @@ export function Canvas({
           onToggle={layers.onToggle}
           onReorder={layers.onReorder}
           onMenu={layers.onMenu}
+          trees={tree.trees}
+          element={elementAt}
+          onTree={tree.onFrame}
+          onElementToggle={tree.onElement}
+          onElementSelect={layers.onElementSelect}
+          onElementHover={layers.onElementHover}
           proofs={proofRows}
           onOpenProof={review.setProof}
         />
@@ -1210,7 +1249,7 @@ export function Canvas({
               interact={!shields}
               mode={agentMode}
               anchors={review.anchorsOf(f.id)}
-              onMessage={review.onFrameMessage}
+              onMessage={onFrameMessage}
               camera={intersects(rectToScreen(f, camera), chromeArea) || renaming?.id === f.id ? camera : null}
               zoom={mounts.mounted.has(f.id) ? camera.zoom : 1}
               picked={picks.has(f.id)}

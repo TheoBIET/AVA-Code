@@ -54,8 +54,18 @@ describe('parseFrameMessage', () => {
     expect(parseFrameMessage({ ...base, type: 'hovered', facts: { ...facts, rect: { x: 0 } } })).toBeNull();
     expect(parseFrameMessage({ ...base, type: 'hovered', facts: { ...facts, owners: [1] } })).toBeNull();
     expect(parseFrameMessage({ ...base, type: 'hovered', facts: { ...facts, layout: {} } })).toBeNull();
-    expect(parseFrameMessage({ ...base, type: 'selected', facts, additive: true })).not.toBeNull();
-    expect(parseFrameMessage({ ...base, type: 'selected', facts })).toBeNull();
+    expect(parseFrameMessage({ ...base, type: 'selected', facts, additive: true, trail: ['main'] })).not.toBeNull();
+    expect(parseFrameMessage({ ...base, type: 'selected', facts, trail: [] })).toBeNull();
+    expect(parseFrameMessage({ ...base, type: 'selected', facts, additive: true })).toBeNull();
+    const row = { path: 'main', tag: 'main', component: null, text: null, depth: 0, parent: true, open: false };
+    expect(parseFrameMessage({ ...base, type: 'tree', rows: [{ ...row, extra: 1 }], cut: false })).toEqual({
+      ...base,
+      type: 'tree',
+      rows: [row],
+      cut: false,
+    });
+    expect(parseFrameMessage({ ...base, type: 'tree', rows: [{ ...row, depth: -1 }], cut: false })).toBeNull();
+    expect(parseFrameMessage({ ...base, type: 'tree', rows: [row] })).toBeNull();
     expect(parseFrameMessage({ ...base, type: 'anchors', rects: { a: null, b: facts.rect } })).not.toBeNull();
     expect(parseFrameMessage({ ...base, type: 'anchors', rects: { a: 3 } })).toBeNull();
     expect(parseFrameMessage({ ...base, type: 'navigated', url: '/x' })).not.toBeNull();
@@ -78,6 +88,10 @@ describe('parseCanvasMessage', () => {
     expect(parseCanvasMessage({ ...base, type: 'select', x: 1, y: 2 })).toBeNull();
     expect(parseCanvasMessage({ ...base, type: 'selectPath', path: 'a > b' })).not.toBeNull();
     expect(parseCanvasMessage({ ...base, type: 'clearSelection' })).not.toBeNull();
+    expect(parseCanvasMessage({ ...base, type: 'hoverPath', path: 'a > b' })).not.toBeNull();
+    expect(parseCanvasMessage({ ...base, type: 'tree', open: ['main'] })).not.toBeNull();
+    expect(parseCanvasMessage({ ...base, type: 'tree', open: null })).not.toBeNull();
+    expect(parseCanvasMessage({ ...base, type: 'tree' })).toBeNull();
     expect(parseCanvasMessage({ ...base, type: 'zoom', zoom: 0.5 })).not.toBeNull();
     expect(parseCanvasMessage({ ...base, type: 'zoom', zoom: 0 })).toBeNull();
     expect(parseCanvasMessage({ ...base, type: 'mode', mode: 'comment' })).not.toBeNull();

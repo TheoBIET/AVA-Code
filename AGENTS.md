@@ -59,7 +59,7 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `delegate_task`'s note outside your line; UI `lib/orgChart.ts`, `components/team/OrgChart.tsx`), `launch.rs`: how a member's agent starts (identity,
   memory folders, hooks), `events.rs`: what agents report (Claude Code hooks, Codex notify, MCP calls) and the
   members' states, `workforce.rs`: the team tools of the boards' MCP server (claim, assign, messages, handoffs),
-  `design/{canvas,edit,layout,open,media,server,proxy,capture,mcp}.rs`: the Design view, a canvas of live frames of the
+  `design/{canvas,edit,layout,open,media,server,proxy,capture,sharpness,mcp}.rs`: the Design view, a canvas of live frames of the
   project's own app (`.ava/design/canvas.json`: model, batched changes, layout; opening a session's canvas; media;
   the dev server in a terminal tab; a local proxy that frames it and injects the frame agent; captures through the
   UI; the `design_*` MCP tools on `127.0.0.1:9130/mcp`), the frame agent that runs inside each framed page

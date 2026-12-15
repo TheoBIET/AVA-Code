@@ -2887,6 +2887,8 @@ export type Backend = CloudflareBackend & {
   designServerStart: (projectId: string) => Promise<ServerStatus>;
   designServerStop: (projectId: string) => Promise<ServerStatus>;
   designServerStatus: (projectId: string) => Promise<ServerStatus>;
+  /** Draws this window's pages `times` denser (1: as the screen is), for a canvas zoomed in; macOS only. */
+  designSharpness: (times: number) => Promise<void>;
   /** Answers a screenshot the backend asked for (`ava://design-capture`); `width` and `height` are the node's CSS size. */
   designCaptureDone: (
     requestId: string,
@@ -3383,6 +3385,7 @@ const tauriBackend: Backend = {
   designServerStart: (projectId) => invoke('design_server_start', { projectId }),
   designServerStop: (projectId) => invoke('design_server_stop', { projectId }),
   designServerStatus: (projectId) => invoke('design_server_status', { projectId }),
+  designSharpness: (times) => invoke('design_sharpness', { times }),
   designCaptureDone: (requestId, png, error, width, height) =>
     invoke('design_capture_done', { requestId, png, error, width, height }),
   gitHubAccount: () => invoke('github_account'),

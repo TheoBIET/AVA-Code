@@ -3540,6 +3540,7 @@ const sampleBackend: Backend = {
       automation.action,
     );
   },
+  designSharpness: async () => {},
   designCaptureDone: async () => {},
   designCanvasOpen: async (projectId) => designCanvases.open(designRoot(projectId)),
   designCanvasApply: async (projectId, root, label, changes) =>

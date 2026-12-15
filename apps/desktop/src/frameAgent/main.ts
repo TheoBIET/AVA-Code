@@ -15,10 +15,11 @@ import {
 } from '../lib/design/protocol';
 import { cannotCapture, captureScale, copiedStyles, usedStyles } from './capture';
 import { drawUntilStable, fingerprint } from './draw';
-import { elementFacts, fiberOf } from './facts';
+import { cssPath, elementFacts, fiberOf } from './facts';
 import { bands, labelPosition, labelText, outline, type Sides } from './overlay';
 import { countRequests, untilQuiet } from './quiet';
 import { BLANK, withProxiedReads } from './resources';
+import { rootComponent, treeRows } from './tree';
 import { candidates, isAllowed, parseParents, replyTarget } from './trust';
 import { clip, errorText, onlyChanges, throttle, withTimeout } from './util';
 
@@ -52,6 +53,7 @@ const OWN_READ: RequestInit = {
 };
 const DRAW_MS = 3_000;
 const ANCHORS_MS = 100;
+const TREE_MS = 400;
 const MAX_PNG = 25_000_000;
 const MAX_SELECTED = 50;
 const MAX_REATTACH = 100;
@@ -256,6 +258,7 @@ function start(): void {
   let hovered: Element | null = null;
   let selected: Selection[] = [];
   let anchors: { id: string; path: string }[] = [];
+  let treeOpen: Set<string> | null = null;
   let layer: Layer | null = null;
   let observer: MutationObserver | null = null;
   let reattached = 0;
@@ -496,6 +499,25 @@ function start(): void {
   };
   const anchorsSoon = throttle(safe(sendAnchors), ANCHORS_MS);
 
+  // ---- The tree: the page's elements for the layers panel, told again when they change.
+
+  const treePost = onlyChanges((tree: ReturnType<typeof treeRows>) => post({ type: 'tree', ...tree }));
+  const sendTree = () => {
+    const body = document.querySelector('body');
+    if (!treeOpen || !body) return;
+    treePost.send(
+      treeRows<Element>(body, treeOpen, {
+        // `display: contents` has no box of its own, what is in it has.
+        visible: (el) => el.getClientRects().length > 0 || getComputedStyle(el).display === 'contents',
+        component: (el) => rootComponent(fiberOf(el)) ?? el.getAttribute('data-component'),
+        ownText: (el) => Array.from(el.childNodes).some((n) => n.nodeType === 3 && !!n.nodeValue?.trim()),
+        path: (el) => cssPath(el, unique),
+        childrenOf: (el) => Array.from(el.children),
+      }),
+    );
+  };
+  const treeSoon = throttle(safe(sendTree), TREE_MS);
+
   const changed = () => {
     scheduleDraw();
     if (anchors.length > 0) anchorsSoon();
@@ -516,6 +538,7 @@ function start(): void {
         attach();
         if (records.every(ownRecord)) return;
         changed();
+        if (treeOpen) treeSoon();
       }),
     );
     observer.observe(document.documentElement, {
@@ -527,7 +550,7 @@ function start(): void {
   }
   // The page is watched only while something is shown or tracked.
   const rewatch = () => {
-    if (hovered || selected.length > 0 || anchors.length > 0) watch();
+    if (hovered || selected.length > 0 || anchors.length > 0 || treeOpen) watch();
     else if (observer) {
       observer.disconnect();
       observer = null;
@@ -629,8 +652,27 @@ function start(): void {
       if (!additive) selected = [entry];
       else if (!selected.some((s) => s.el === el)) selected = [...selected, entry].slice(-MAX_SELECTED);
     }
-    post({ type: 'selected', facts, additive });
+    const trail: string[] = [];
+    for (let up = el?.parentElement; up && up !== document.body && trail.length < 100; up = up.parentElement) {
+      trail.unshift(cssPath(up, unique));
+    }
+    post({ type: 'selected', facts, additive, trail });
     draw();
+  };
+
+  // Scrolls an element out of view to the middle of what scrolls it. By hand: `scrollIntoView` may scroll the canvas too.
+  const reveal = (el: Element) => {
+    const out = (box: { top: number; bottom: number }) => {
+      const r = el.getBoundingClientRect();
+      return r.bottom <= box.top || r.top >= box.bottom ? (r.top + r.bottom - box.top - box.bottom) / 2 : 0;
+    };
+    for (let up = el.parentElement; up && up !== document.body; up = up.parentElement) {
+      if (up.scrollHeight <= up.clientHeight || !/auto|scroll/.test(getComputedStyle(up).overflowY)) continue;
+      const by = out(up.getBoundingClientRect());
+      if (by) up.scrollTop += by;
+    }
+    const by = out({ top: 0, bottom: innerHeight });
+    if (by) scrollBy(0, by);
   };
 
   const handle = (message: CanvasMessage) => {
@@ -650,8 +692,20 @@ function start(): void {
       case 'select':
         select(at(message.x, message.y), message.additive);
         return;
-      case 'selectPath':
-        select(query(message.path), false);
+      case 'selectPath': {
+        const el = query(message.path);
+        if (el) reveal(el);
+        select(el, false);
+        return;
+      }
+      case 'hoverPath':
+        hovered = query(message.path);
+        draw();
+        return;
+      case 'tree':
+        treeOpen = message.open && new Set(message.open);
+        treePost.reset();
+        sendTree();
         return;
       case 'clearSelection':
         selected = [];
