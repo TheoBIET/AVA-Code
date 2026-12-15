@@ -6,35 +6,97 @@
 //!
 //! NAT or not: `.wslconfig` saying mirrored settles it (`wsl::wsl_status`). Otherwise the gateway is Windows only if
 //! Windows can listen on it: in mirrored mode (set some other way) or behind any other setup, the distro's gateway is
-//! the network's router, an address Windows does not own. The answer is read once: WSL gives its NAT network a new
-//! subnet only when it restarts (after `wsl --shutdown` while AVA runs, AVA needs a restart too).
+//! the network's router, an address Windows does not own. An answer is kept: WSL gives its NAT network a new subnet only
+//! when it restarts (after `wsl --shutdown` while AVA runs, AVA needs a restart too). WSL not answering (starting, timed
+//! out, no route yet) is no answer: the loopback meanwhile, WSL asked again after [`RETRY`], and the listeners follow.
 //!
 //! The servers listen on that address as well as on `127.0.0.1`, with the same handler, so the same token, Host and
 //! Origin checks; the URLs and the environment AVA gives agents name it.
 
 use std::net::{Ipv4Addr, TcpStream};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 pub const LOOPBACK: &str = "127.0.0.1";
+
+/// How long after WSL did not answer it is asked again.
+const RETRY: Duration = Duration::from_secs(15);
 
 /// The host of the URLs given to agents in WSL: the Windows side of WSL's NAT network, else `127.0.0.1`.
 pub fn host() -> &'static str {
     #[cfg(windows)]
-    return detected();
+    return RESOLVER.host(detect);
     #[cfg(not(windows))]
     LOOPBACK
 }
 
-/// [`host`] on Windows, found once.
+/// [`host`]'s answer on Windows.
 #[cfg(windows)]
-fn detected() -> &'static str {
-    static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    HOST.get_or_init(|| match detect() {
-        Some(gateway) => {
-            eprintln!("ava: WSL: NAT networking, agents reach AVA at {gateway}");
-            gateway.to_string()
+static RESOLVER: Resolver = Resolver::new(RETRY);
+
+/// Whether [`host`] has its answer for good (always off Windows).
+fn settled() -> bool {
+    #[cfg(windows)]
+    return RESOLVER.settled();
+    #[cfg(not(windows))]
+    true
+}
+
+/// What a look at WSL's network found.
+#[cfg_attr(not(windows), allow(dead_code))]
+enum Found {
+    /// The Windows side of WSL's NAT network.
+    Gateway(Ipv4Addr),
+    /// The loopback, for good: mirrored networking, or a gateway Windows does not own.
+    Loopback,
+    /// Nothing: WSL did not answer, asked again later.
+    Unknown,
+}
+
+/// The host, kept once found; while WSL does not answer, the loopback and another look at most every `retry`.
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Resolver {
+    found: OnceLock<String>,
+    failed: Mutex<Option<Instant>>,
+    retry: Duration,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Resolver {
+    const fn new(retry: Duration) -> Self {
+        Self {
+            found: OnceLock::new(),
+            failed: Mutex::new(None),
+            retry,
         }
-        None => LOOPBACK.to_owned(),
-    })
+    }
+
+    fn host(&self, detect: impl FnOnce() -> Found) -> &str {
+        if let Some(host) = self.found.get() {
+            return host;
+        }
+        // One look at a time: the others wait for it and take its answer.
+        let mut failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(host) = self.found.get() {
+            return host;
+        }
+        if failed.is_some_and(|at| at.elapsed() < self.retry) {
+            return LOOPBACK;
+        }
+        let host = match detect() {
+            Found::Gateway(gateway) => gateway.to_string(),
+            Found::Loopback => LOOPBACK.to_owned(),
+            Found::Unknown => {
+                *failed = Some(Instant::now());
+                return LOOPBACK;
+            }
+        };
+        self.found.get_or_init(|| host)
+    }
+
+    fn settled(&self) -> bool {
+        self.found.get().is_some()
+    }
 }
 
 /// Whether a request's `Host` names the WSL address (with `port`): a server accepts it as it does `127.0.0.1`.
@@ -50,10 +112,17 @@ pub fn listen(port: u16, serve: impl Fn(TcpStream) + Send + 'static) {
     }
     // Finding the address runs a program in WSL: off the thread that starts the servers.
     std::thread::spawn(move || {
-        let host = host();
-        if host == LOOPBACK {
-            return;
-        }
+        // Until WSL answers: the loopback listener serves meanwhile.
+        let host = loop {
+            let host = host();
+            if host != LOOPBACK {
+                break host;
+            }
+            if settled() {
+                return;
+            }
+            std::thread::sleep(RETRY);
+        };
         match std::net::TcpListener::bind((host, port)) {
             Ok(listener) => {
                 for stream in listener.incoming().flatten() {
@@ -65,20 +134,27 @@ pub fn listen(port: u16, serve: impl Fn(TcpStream) + Send + 'static) {
     });
 }
 
-/// The distro's default gateway, when Windows owns it (NAT); `None` with mirrored networking, or when WSL is silent.
+/// The distro's default gateway, when Windows owns it (NAT); the loopback with mirrored networking; unknown when WSL
+/// does not answer, or has no default route yet.
 #[cfg(windows)]
-fn detect() -> Option<Ipv4Addr> {
+fn detect() -> Found {
     if crate::wsl::wsl_status().mirrored {
-        return None;
+        return Found::Loopback;
     }
     // `ip` comes with most distros; the kernel's table is there in every one.
     let mut command = crate::wsl::Command::new("sh");
     command.args(["-c", "ip route show default 2>/dev/null || cat /proc/net/route"]);
-    let output = crate::agents::run(&mut command, std::time::Duration::from_secs(10))?;
-    let gateway = gateway(&String::from_utf8_lossy(&output.stdout))?;
+    let Some(gateway) = crate::agents::run(&mut command, Duration::from_secs(10))
+        .and_then(|output| gateway(&String::from_utf8_lossy(&output.stdout)))
+    else {
+        return Found::Unknown;
+    };
     // Windows owns the address only when it is its side of WSL's NAT network.
-    std::net::TcpListener::bind((gateway, 0)).ok()?;
-    Some(gateway)
+    if std::net::TcpListener::bind((gateway, 0)).is_err() {
+        return Found::Loopback;
+    }
+    eprintln!("ava: WSL: NAT networking, agents reach AVA at {gateway}");
+    Found::Gateway(gateway)
 }
 
 /// The default gateway in `ip route show default`'s output (`default via 172.26.224.1 dev eth0 ...`), or in
@@ -134,6 +210,35 @@ mod tests {
         assert!(!names("evil.example:9130", "172.26.224.1", 9130));
         // Loopback stays the servers' own check.
         assert!(!names("127.0.0.1:9130", LOOPBACK, 9130));
+    }
+
+    #[test]
+    fn asks_wsl_again_once_it_answers() {
+        let resolver = Resolver::new(Duration::ZERO);
+        assert_eq!(resolver.host(|| Found::Unknown), LOOPBACK);
+        assert!(!resolver.settled(), "no answer is not kept");
+        assert_eq!(
+            resolver.host(|| Found::Gateway(Ipv4Addr::new(172, 26, 224, 1))),
+            "172.26.224.1"
+        );
+        assert!(resolver.settled());
+        assert_eq!(resolver.host(|| panic!("asked again")), "172.26.224.1");
+    }
+
+    #[test]
+    fn waits_before_asking_wsl_again() {
+        let resolver = Resolver::new(Duration::from_secs(3600));
+        assert_eq!(resolver.host(|| Found::Unknown), LOOPBACK);
+        assert_eq!(resolver.host(|| panic!("asked too soon")), LOOPBACK);
+        assert!(!resolver.settled());
+    }
+
+    #[test]
+    fn keeps_the_loopback_once_settled() {
+        let resolver = Resolver::new(Duration::ZERO);
+        assert_eq!(resolver.host(|| Found::Loopback), LOOPBACK);
+        assert!(resolver.settled());
+        assert_eq!(resolver.host(|| panic!("asked again")), LOOPBACK);
     }
 
     #[test]
