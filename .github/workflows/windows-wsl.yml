@@ -43,4 +43,4 @@ jobs:
       - run: New-Item -ItemType Directory -Force apps/desktop/dist
       - name: Test against the distro
         working-directory: apps/desktop/src-tauri
-        run: cargo test -p ava wsl:: -- --ignored --test-threads=1
+        run: cargo test -p ava 'wsl::' -- --ignored --test-threads=1
