@@ -4,7 +4,7 @@
 //! distro's own programs through [`super::Command`], as the rest of the backend does, and check what arrived in Linux.
 
 use std::ffi::{OsStr, OsString};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::mpsc;
@@ -207,6 +207,7 @@ fn wsl_exe_in_conpty_gives_the_output_back() {
 
     // ConPTY keeps its output open while the master lives: read on a thread, wait for the marker with a deadline.
     let mut reader = pty.master.try_clone_reader().unwrap();
+    let mut writer = pty.master.take_writer().unwrap();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut buf = [0u8; 4096];
@@ -218,7 +219,15 @@ fn wsl_exe_in_conpty_gives_the_output_back() {
     });
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut seen = Vec::new();
+    let mut answered = false;
     while !String::from_utf8_lossy(&seen).contains("ava-conpty-ok") {
+        // portable-pty opens ConPTY with PSEUDOCONSOLE_INHERIT_CURSOR: it asks where the cursor is (`ESC[6n`) and
+        // holds every output back until the terminal answers, as xterm.js does in AVA.
+        if !answered && seen.windows(4).any(|w| w == b"\x1b[6n") {
+            writer.write_all(b"\x1b[1;1R").unwrap();
+            writer.flush().unwrap();
+            answered = true;
+        }
         let left = deadline.saturating_duration_since(Instant::now());
         match rx.recv_timeout(left) {
             Ok(chunk) => seen.extend(chunk),
@@ -241,9 +250,17 @@ fn kill_tree_ends_a_program_running_in_wsl() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    let running = || {
+        Command::new("pgrep")
+            .args(["-f", PATTERN])
+            .stdout(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
     // Wait until it runs in the distro.
     let started = Instant::now();
-    while !Command::new("pgrep").args(["-f", PATTERN]).status().unwrap().success() {
+    while !running() {
         assert!(
             started.elapsed() < Duration::from_secs(30),
             "sleep never started in WSL"
@@ -261,7 +278,7 @@ fn kill_tree_ends_a_program_running_in_wsl() {
         std::thread::sleep(Duration::from_millis(100));
     }
     // …and the program with it in Linux.
-    while Command::new("pgrep").args(["-f", PATTERN]).status().unwrap().success() {
+    while running() {
         if killed.elapsed() > Duration::from_secs(15) {
             let _ = Command::new("pkill").args(["-f", PATTERN]).status();
             panic!("sleep still runs in WSL after kill_tree");
