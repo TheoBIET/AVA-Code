@@ -59,6 +59,8 @@ Two channels, picked in Settings → About → Updates:
   repository's changes, pull request and CI under it, Source control switches between them, and you can add or drop a
   repository later. A task can hold one pull request per repository.
 
+- **Design: change an element by hand**: select an element in a page and the right panel changes its text, size, layout, padding, colours and corners. It shows in the page at once and AVA writes it in your component's own code, in Tailwind classes, without touching the rest of the file. On a phone's frame only phones change. ⌘Z takes it back. AVA tells you when the component is used in several places, and when it can't find the code it leaves the change to an agent.
+
 ### Improved
 
 - **Tidier sidebar grids**: projects and sessions sit five to a row, and views can show four to a row as icons with

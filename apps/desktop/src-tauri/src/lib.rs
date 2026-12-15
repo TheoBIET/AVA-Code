@@ -738,6 +738,8 @@ pub fn run() {
             design::design_canvas_redo,
             design::design_canvas_refresh,
             design::design_canvas_history,
+            design::source::design_source_find,
+            design::source::design_source_write,
             design::design_frame_add,
             design::design_media_save,
             design::design_media_url,

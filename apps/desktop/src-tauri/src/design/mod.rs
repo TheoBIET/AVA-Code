@@ -3,6 +3,7 @@
 pub mod canvas;
 pub mod capture;
 pub mod edit;
+pub mod jsx;
 pub mod layout;
 pub mod mcp;
 pub mod media;
@@ -10,6 +11,7 @@ pub mod open;
 pub mod proxy;
 pub mod server;
 pub mod sharpness;
+pub mod source;
 
 use std::path::{Path, PathBuf};
 

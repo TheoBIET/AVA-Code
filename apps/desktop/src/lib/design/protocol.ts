@@ -44,6 +44,47 @@ export type TreeRow = {
   open: boolean;
 };
 
+/** What changing an element by hand starts from: how it looks, where it is, and the theme of its page. */
+export type ElementLook = {
+  /** Computed values, by CSS property (`LOOK_PROPERTIES`). */
+  style: Record<string, string>;
+  classes: string[];
+  /** The classes that apply at the frame's size. */
+  active: string[];
+  /** The element and those it is in, outwards. */
+  trail: { tag: string; classes: string[] }[];
+  /** Its whole text, when it has only text in it. */
+  text: string | null;
+  theme: {
+    spacing: number | null;
+    text: Record<string, number>;
+    radius: Record<string, number>;
+    colors: Record<string, string>;
+  };
+};
+
+export const LOOK_PROPERTIES = [
+  'display',
+  'flex-direction',
+  'justify-content',
+  'align-items',
+  'column-gap',
+  'row-gap',
+  'grid-template-columns',
+  'padding-top',
+  'padding-right',
+  'padding-bottom',
+  'padding-left',
+  'width',
+  'height',
+  'font-size',
+  'font-weight',
+  'text-align',
+  'color',
+  'background-color',
+  'border-top-left-radius',
+] as const;
+
 export type CaptureTarget = { kind: 'frame' } | { kind: 'element'; path: string };
 
 export type CanvasMessage = { protocol: typeof PROTOCOL; frameId: string } & (
@@ -54,6 +95,12 @@ export type CanvasMessage = { protocol: typeof PROTOCOL; frameId: string } & (
   | { type: 'hoverPath'; path: string }
   /** Tell the page's elements (`tree`), those at these paths open, now and as they change; null: stop. */
   | { type: 'tree'; open: string[] | null }
+  /** Tell how this element looks (`inspected`). */
+  | { type: 'inspect'; path: string }
+  /** Show the inspected element with these styles, not written anywhere; null: as the page has it. */
+  | { type: 'preview'; style: Record<string, string> | null }
+  /** The previewed change is written: let go of the preview once the page shows it by itself (`kept`). */
+  | { type: 'keep'; classes: string[] }
   | { type: 'clearSelection' }
   | { type: 'zoom'; zoom: number }
   | { type: 'mode'; mode: 'select' | 'interact' | 'comment' }
@@ -68,6 +115,9 @@ export type FrameMessage = { protocol: typeof PROTOCOL; frameId: string } & (
   | { type: 'hovered'; facts: ElementFacts | null }
   /** `trail`: the paths of the elements it is in, outermost first. */
   | { type: 'selected'; facts: ElementFacts | null; additive: boolean; trail: string[] }
+  | { type: 'inspected'; path: string; look: ElementLook | null }
+  /** The page has the written change, or (`took` false) it came and something else in the page wins over it. */
+  | { type: 'kept'; took: boolean }
   /** `cut`: there are more than it tells. */
   | { type: 'tree'; rows: TreeRow[]; cut: boolean }
   | { type: 'scroll'; x: number; y: number }
@@ -91,6 +141,7 @@ const MAX_TEXT = 2000;
 const MAX_PNG = 25_000_000;
 const MAX_TREE = 1000;
 const MAX_TRAIL = 100;
+const MAX_THEME = 300;
 export const MAX_OPEN = 1000;
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -200,6 +251,54 @@ function readRects(value: unknown): Record<string, FrameRect | null> | undefined
   return out;
 }
 
+function readNumbers(value: unknown): Record<string, number> | undefined {
+  if (!isObj(value)) return undefined;
+  const entries = Object.entries(value).filter(([key]) => !UNSAFE_KEYS.has(key));
+  if (entries.length > MAX_THEME) return undefined;
+  const out: Record<string, number> = {};
+  for (const [key, n] of entries) {
+    if (!isNum(n)) return undefined;
+    out[key] = n;
+  }
+  return out;
+}
+
+/** CSS values by name, each on one line. */
+function readStyles(value: unknown, max: number): Record<string, string> | undefined {
+  if (!isObj(value)) return undefined;
+  const entries = Object.entries(value).filter(([key]) => !UNSAFE_KEYS.has(key));
+  if (entries.length > max) return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, text] of entries) {
+    if (!isStr(text) || text.length > MAX_ATTRIBUTE_VALUE) return undefined;
+    out[key] = text;
+  }
+  return out;
+}
+
+function readLook(value: unknown): ElementLook | undefined {
+  if (!isObj(value) || !isObj(value.theme) || !Array.isArray(value.trail) || value.trail.length > MAX_TRAIL) {
+    return undefined;
+  }
+  const style = readStyles(value.style, LOOK_PROPERTIES.length);
+  const classes = readStrings(value.classes, 200);
+  const active = readStrings(value.active, 200);
+  const { spacing } = value.theme;
+  const text = readNumbers(value.theme.text);
+  const radius = readNumbers(value.theme.radius);
+  const colors = readStyles(value.theme.colors, MAX_THEME);
+  if (!style || !classes || !active || !text || !radius || !colors) return undefined;
+  if (spacing !== null && !isNum(spacing)) return undefined;
+  if (value.text !== null && (!isStr(value.text) || value.text.length > MAX_TEXT)) return undefined;
+  const trail: ElementLook['trail'] = [];
+  for (const item of value.trail) {
+    const of = isObj(item) ? readStrings(item.classes, 200) : undefined;
+    if (!isObj(item) || !isStr(item.tag) || !of) return undefined;
+    trail.push({ tag: item.tag, classes: of });
+  }
+  return { style, classes, active, trail, text: value.text, theme: { spacing, text, radius, colors } };
+}
+
 function readTree(value: unknown): TreeRow[] | undefined {
   if (!Array.isArray(value) || value.length > MAX_TREE) return undefined;
   const out: TreeRow[] = [];
@@ -258,6 +357,12 @@ function parseFrame(e: { protocol: typeof PROTOCOL; frameId: string; m: Obj }): 
       const rects = readRects(m.rects);
       return rects ? { protocol, frameId, type: 'anchors', rects } : null;
     }
+    case 'inspected': {
+      const look = m.look === null ? null : readLook(m.look);
+      return look === undefined || !isStr(m.path) ? null : { protocol, frameId, type: 'inspected', path: m.path, look };
+    }
+    case 'kept':
+      return isBool(m.took) ? { protocol, frameId, type: 'kept', took: m.took } : null;
     case 'fit':
       return isBool(m.cover) && isBool(m.translucent)
         ? { protocol, frameId, type: 'fit', cover: m.cover, translucent: m.translucent }
@@ -305,6 +410,16 @@ function parseCanvas(e: { protocol: typeof PROTOCOL; frameId: string; m: Obj }):
         : null;
     case 'selectPath':
       return isStr(m.path) ? { protocol, frameId, type: 'selectPath', path: m.path } : null;
+    case 'inspect':
+      return isStr(m.path) ? { protocol, frameId, type: 'inspect', path: m.path } : null;
+    case 'preview': {
+      const style = m.style === null ? null : readStyles(m.style, MAX_ATTRIBUTES);
+      return style === undefined ? null : { protocol, frameId, type: 'preview', style };
+    }
+    case 'keep': {
+      const classes = readStrings(m.classes, 200);
+      return classes ? { protocol, frameId, type: 'keep', classes } : null;
+    }
     case 'hoverPath':
       return isStr(m.path) ? { protocol, frameId, type: 'hoverPath', path: m.path } : null;
     case 'tree': {

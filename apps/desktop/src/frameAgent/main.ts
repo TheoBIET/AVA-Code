@@ -8,17 +8,20 @@ import { screenAreas } from '../lib/design/installed';
 import {
   frameIdFromName,
   installedFromName,
+  LOOK_PROPERTIES,
   parseCanvasMessage,
   PROTOCOL,
   type CanvasMessage,
   type ElementFacts,
+  type ElementLook,
   type FrameMessage,
   type FrameRect,
 } from '../lib/design/protocol';
 import { cannotCapture, captureScale, copiedStyles, usedStyles } from './capture';
 import { drawUntilStable, fingerprint } from './draw';
-import { cssPath, elementFacts, fiberOf } from './facts';
+import { cssPath, elementFacts, fiberOf, textOf } from './facts';
 import { install } from './installed';
+import { atPlace, placeOf, Preview, readSheets, seesThrough, type SheetRule, still } from './looks';
 import { bands, labelPosition, labelText, outline, type Sides } from './overlay';
 import { countRequests, untilQuiet } from './quiet';
 import { BLANK, withProxiedReads } from './resources';
@@ -55,6 +58,10 @@ const OWN_READ: RequestInit = {
   headers: { Accept: 'image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5' },
 };
 const DRAW_MS = 3_000;
+const LOOK_MS = 300;
+/** How long a written change has to show in the page, and its style once its class is there. */
+const KEEP_MS = 15_000;
+const STYLE_MS = 4_000;
 const ANCHORS_MS = 100;
 const TREE_MS = 400;
 const MAX_PNG = 25_000_000;
@@ -322,11 +329,19 @@ function start(): void {
 
   // The element under a point of the frame's viewport; the agent's own layer takes no pointer, and is skipped anyway.
   const at = (x: number, y: number): Element | null => {
+    let over: Element | null = null;
     for (const el of document.elementsFromPoint(x, y)) {
       if (el === layer?.host) continue;
-      return el === document.documentElement ? null : el;
+      // A card's whole-card link, laid over it and showing nothing: what is seen under it is what is meant.
+      if (el !== document.documentElement && seesThrough(el, getComputedStyle(el))) {
+        over ??= el;
+        continue;
+      }
+      return el === document.documentElement || el === document.body
+        ? (over ?? (el === document.body ? el : null))
+        : el;
     }
-    return null;
+    return over;
   };
 
   // ---- The layer: one fixed element in a closed shadow root, styled through the CSSOM so a page's CSP allows it.
@@ -547,6 +562,7 @@ function start(): void {
         if (records.every(ownRecord)) return;
         changed();
         if (treeOpen) treeSoon();
+        if (edited) lookSoon();
       }),
     );
     observer.observe(document.documentElement, {
@@ -683,6 +699,143 @@ function start(): void {
     if (by) scrollBy(0, by);
   };
 
+  // ---- Changing an element by hand: how it looks, a change shown before it is written, and once it is.
+
+  type Edited = { el: Element; place: number[]; path: string; preview: Preview | null; said: string };
+  let edited: Edited | null = null;
+  let keeping = 0;
+
+  /** The inspected element, found again where it was when the page replaced it. */
+  const editedElement = (): Element | null => {
+    if (!edited) return null;
+    if (!edited.el.isConnected) {
+      const el = atPlace(document.documentElement, edited.place) ?? query(edited.path);
+      if (!el || el.tagName !== edited.el.tagName) return null;
+      edited = { ...edited, el, preview: null };
+    }
+    return edited.el;
+  };
+
+  const lookOf = (el: Element): ElementLook => {
+    const sheets = [...Array.from(document.styleSheets), ...document.adoptedStyleSheets].flatMap((s) => {
+      try {
+        return [s.cssRules as ArrayLike<SheetRule>];
+      } catch {
+        return [];
+      }
+    });
+    const classes = Array.from(el.classList).slice(0, 200);
+    const is = (selector: string) => {
+      try {
+        return el.matches(selector);
+      } catch {
+        return false;
+      }
+    };
+    const facts = readSheets(sheets, classes, is, (q) => matchMedia(q).matches);
+    // A value of the theme as the page computes it, read off an element of the agent's own.
+    const probe = document.createElement('div');
+    css(probe, { all: 'initial', position: 'fixed', visibility: 'hidden', height: '0' });
+    document.documentElement.appendChild(probe);
+    const theme: ElementLook['theme'] = { spacing: null, text: {}, radius: {}, colors: {} };
+    try {
+      const computed = getComputedStyle(probe);
+      for (const name of facts.theme) {
+        probe.style.width = `calc(var(--${name}) * 1)`;
+        const size = parseFloat(computed.width);
+        if (!Number.isFinite(size) || size > 10_000) continue;
+        if (name === 'spacing') theme.spacing = size || null;
+        else if (name.startsWith('text-')) theme.text[name.slice(5)] = size;
+        else theme.radius[name.slice(7)] = size;
+      }
+      for (const [name, value] of Object.entries(facts.colors)) {
+        probe.style.color = '';
+        probe.style.color = value;
+        if (probe.style.color) theme.colors[name] = computed.color;
+      }
+    } finally {
+      probe.remove();
+    }
+    const computed = getComputedStyle(el);
+    const trail: ElementLook['trail'] = [];
+    for (let up: Element | null = el; up && up !== document.body && trail.length < 12; up = up.parentElement) {
+      trail.push({ tag: up.tagName.toLowerCase(), classes: Array.from(up.classList).slice(0, 200) });
+    }
+    return {
+      style: Object.fromEntries(LOOK_PROPERTIES.map((name) => [name, computed.getPropertyValue(name)])),
+      classes,
+      active: facts.active,
+      trail,
+      text: el.childElementCount === 0 ? textOf(el, 2000) : null,
+      theme,
+    };
+  };
+
+  // What its code decides of it: when that changes (an undo, an agent, the user's editor), the canvas is told again.
+  const saying = (el: Element) => `${el.getAttribute('class') ?? ''}\n${el.childElementCount ? '' : el.textContent}`;
+  const lookSoon = throttle(
+    safe(() => {
+      const el = editedElement();
+      if (!edited || !el || edited.preview?.shown || saying(el) === edited.said) return;
+      inspect(edited.path);
+    }),
+    LOOK_MS,
+  );
+
+  const inspect = (path: string) => {
+    const el = edited?.path === path ? editedElement() : query(path);
+    if (edited && edited.el !== el) edited.preview?.clear();
+    if (!el) {
+      edited = null;
+      return post({ type: 'inspected', path, look: null });
+    }
+    if (edited?.el !== el) edited = { el, place: placeOf(el), path, preview: null, said: '' };
+    else edited.path = path;
+    edited.said = saying(el);
+    post({ type: 'inspected', path, look: lookOf(el) });
+  };
+
+  const preview = (style: Record<string, string> | null) => {
+    keeping++;
+    const el = editedElement();
+    if (!edited || !(el instanceof HTMLElement || el instanceof SVGElement)) return;
+    if (!style) edited.preview?.clear();
+    else {
+      edited.preview ??= new Preview(el);
+      edited.preview.show(style);
+    }
+    draw();
+  };
+
+  // The dev server compiles the class, then the page takes it: the preview stays until what it shows is the page's own.
+  const keep = async (classes: string[]) => {
+    const turn = ++keeping;
+    const wanted = edited?.preview?.values() ?? {};
+    const until = performance.now() + KEEP_MS;
+    let took = false;
+    let came = 0;
+    while (turn === keeping && performance.now() < until) {
+      const el = editedElement();
+      if (el && classes.every((c) => el.classList.contains(c))) {
+        came ||= performance.now();
+        const shown = edited?.preview;
+        shown?.clear();
+        took = still(el, (now) =>
+          Object.entries(wanted).every(([name, value]) => now.getPropertyValue(name) === value),
+        );
+        // Its class is there but not its style yet, or not at all.
+        if (took || performance.now() - came > STYLE_MS) break;
+        shown?.show(wanted);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    }
+    if (turn !== keeping) return;
+    edited?.preview?.clear();
+    post({ type: 'kept', took });
+    const el = editedElement();
+    if (el) select(el, false);
+  };
+
   const handle = (message: CanvasMessage) => {
     switch (message.type) {
       case 'hover': {
@@ -706,6 +859,13 @@ function start(): void {
         select(el, false);
         return;
       }
+      case 'inspect':
+        return inspect(message.path);
+      case 'preview':
+        return preview(message.style);
+      case 'keep':
+        void keep(message.classes);
+        return;
       case 'hoverPath':
         hovered = query(message.path);
         draw();

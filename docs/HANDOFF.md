@@ -53,6 +53,16 @@
   says). Cross-check locally: `brew install llvm`, `cargo install cargo-xwin`, then
   `PATH=/opt/homebrew/opt/llvm/bin:$PATH cargo xwin clippy -p ava --all-targets --target x86_64-pc-windows-msvc`.
   Not done: Windows-native projects (`C:\`), code signing.
+- Design v2, phase 3: changing an element by hand (2026-12-15, 0.7.0-exp.16; tried on Matepedia's home page through its
+  dev server, not yet in the real app). The panel (`StylePanel`, `useElementEdit`) asks the page how the element looks
+  (`inspect`: computed values, the classes active at this width, the theme's sizes and colours, `frameAgent/looks.ts`),
+  finds its JSX by its classes, component, text and ancestors (`design/{source,jsx}.rs`, oxc; nothing is added to the
+  code), and writes Tailwind classes there (`lib/design/styling.ts` picks the variant: `max-md:` on a phone's frame when
+  the class is said for every size). `keep` then waits for the page to show it by itself, else the panel says something
+  else wins. Writes are steps of the canvas's history. On 44 elements of that page: 39 found in one place, 3 to choose, 2
+  not found. Not done: apps without Tailwind, classes in a `cva`, margins, dragging sizes on the canvas, a text changed
+  in one language only (it is the one shown). oxc stays at 0.110 until the toolchain is past Rust 1.98.
+- Design: a frame shown as an installed app (2026-12-15, 0.7.0-exp.16): `installed` on a frame, see `AGENTS.md`.
 - Design v2, phase 2: the inbox asks (2026-12-13; branch `task/design-asks`, built, not yet tried in the real app).
   Agents ask the user through `ask_user` (kind `questionnaire` or `review`), `ask_answer` and `ask_cancel` on the boards'
   server (`asks/{model,wait,mcp,deliver,mod}.rs`). The ask waits (600 s by default, 3600 at most); AVA writes one-hour

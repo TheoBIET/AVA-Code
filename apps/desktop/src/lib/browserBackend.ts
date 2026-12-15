@@ -3548,6 +3548,11 @@ const sampleBackend: Backend = {
   designCanvasUndo: async (projectId, root) => designCanvases.undo(shownDesignRoot(projectId, root)),
   designCanvasRedo: async (projectId, root) => designCanvases.redo(shownDesignRoot(projectId, root)),
   designCanvasRefresh: async (projectId) => designCanvases.open(designRoot(projectId)),
+  // The demo's pages have no code to write in.
+  designSourceFind: async () => [],
+  designSourceWrite: async () => {
+    throw new Error('The demo’s pages have no code.');
+  },
   designCanvasHistory: async (projectId) => designCanvases.history(designRoot(projectId)),
   designFrameAdd: async (projectId, root, spec) =>
     designCanvases.addFrame(shownDesignRoot(projectId, root), spec).state,

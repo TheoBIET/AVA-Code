@@ -174,6 +174,31 @@ describe('parsers copy only what they know', () => {
     expect(captured('x'.repeat(25_000_001))).toBeNull();
   });
 
+  it('reads how an element looks, only as it should be', () => {
+    const theme = { spacing: 4, text: { sm: 14 }, radius: {}, colors: { surface: 'rgb(0, 0, 0)' } };
+    const look = {
+      style: { 'font-size': '14px' },
+      classes: ['p-4', 'md:p-8'],
+      active: ['p-4'],
+      trail: [{ tag: 'h1', classes: ['p-4'] }],
+      text: null,
+      theme,
+    };
+    const inspected = (patch: object) =>
+      parseFrameMessage({ ...base, type: 'inspected', path: 'h1', look: { ...look, ...patch } });
+    expect(inspected({ evil: 1 })).toEqual({ ...base, type: 'inspected', path: 'h1', look });
+    expect(parseFrameMessage({ ...base, type: 'inspected', path: 'h1', look: null })).not.toBeNull();
+    expect(inspected({ theme: { ...theme, text: { sm: 'x' } } })).toBeNull();
+    expect(inspected({ theme: null })).toBeNull();
+    expect(inspected({ trail: [{ tag: 'h1' }] })).toBeNull();
+    expect(inspected({ text: 'x'.repeat(2001) })).toBeNull();
+    expect(parseFrameMessage({ ...base, type: 'kept', took: 'yes' })).toBeNull();
+    expect(parseCanvasMessage({ ...base, type: 'preview', style: { width: '10px' } })).not.toBeNull();
+    expect(parseCanvasMessage({ ...base, type: 'preview', style: { width: 10 } })).toBeNull();
+    expect(parseCanvasMessage({ ...base, type: 'preview', style: null })).not.toBeNull();
+    expect(parseCanvasMessage({ ...base, type: 'keep', classes: [1] })).toBeNull();
+  });
+
   it('never throws on hostile shapes', () => {
     const hostile = [
       { ...base, type: 'hovered', facts: { layout: null, attributes: [] } },
