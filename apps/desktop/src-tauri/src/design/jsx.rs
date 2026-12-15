@@ -571,7 +571,7 @@ pub struct ClassEdit {
 pub fn with_classes(source: &str, site: &Site, edit: &ClassEdit) -> Result<String> {
     let mut adds: Vec<&str> = edit.add.iter().map(String::as_str).collect();
     let fits = |c: &&str| !c.is_empty() && !c.contains(|c: char| c.is_whitespace() || "\"'`\\{}<>$".contains(c));
-    if !adds.iter().all(|c| fits(&c)) {
+    if !adds.iter().all(fits) {
         return Err("That is not a class.".into());
     }
     let already = site.classes.always();
