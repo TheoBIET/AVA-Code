@@ -1238,6 +1238,10 @@ pub fn chat_open(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // A group of its own, ended whole (`end`): a CLI that is a wrapper (Kilo's node launcher) or that starts helpers
+    // (Cursor's worker server) leaves nothing running when the chat closes.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     crate::terminal::apply_env(
         &mut command,
         launch.env.iter().chain(&crate::isolation::env_for(&store, &cwd)),
@@ -1419,7 +1423,7 @@ pub fn chat_open(
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
             let status = status.or_else(|| {
-                let _ = child.kill();
+                end(&mut child);
                 child.wait().ok()
             });
             status.and_then(|s| s.code())
@@ -1797,10 +1801,25 @@ pub fn chat_close(chats: State<'_, Chats>, id: u32) -> Result<()> {
     if let Some(session) = session {
         session.closed.store(true, Ordering::Relaxed);
         let mut child = session.child.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = child.kill();
+        end(&mut child);
         let _ = child.wait();
     }
     Ok(())
+}
+
+/// Ends a chat's process and every one it started: its process group (made at spawn), or its tree on Windows.
+fn end(child: &mut Child) {
+    #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(child.id())
+        && pid > 0
+    {
+        // SAFETY: `kill` with a negative pid signals the process group the chat's child leads (`process_group(0)` at
+        // spawn); it touches no memory of ours, and a group already gone is an error we ignore.
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
+    }
+    #[cfg(windows)]
+    crate::wsl::kill_tree(child.id());
+    let _ = child.kill();
 }
 
 /// What a chat has said so far, from its transcript: events with the time they happened (`at`), when known. A chat
@@ -2018,6 +2037,33 @@ fn file_tool(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A chat's CLI may be a wrapper around the real program (Kilo's node launcher) or start helpers (Cursor's worker
+    /// server): closing the chat ends them too, not only the process AVA started.
+    #[cfg(unix)]
+    #[test]
+    fn closing_a_chat_ends_what_its_process_started() {
+        use std::io::BufRead as _;
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "sleep 30 & echo $!; wait"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command.spawn().unwrap();
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let helper: i32 = line.trim().parse().unwrap();
+        end(&mut child);
+        let _ = child.wait();
+        let gone = (0..40).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            // SAFETY: signal 0 only asks whether the process exists.
+            let alive = unsafe { libc::kill(helper, 0) } == 0;
+            !alive
+        });
+        assert!(gone, "the helper outlived the chat");
+    }
 
     #[test]
     fn opens_only_the_files_the_agent_touched() {
