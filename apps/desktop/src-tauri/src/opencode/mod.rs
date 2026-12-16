@@ -117,7 +117,11 @@ pub fn prepare(
     }
     // A headless run (`run`, wherever AVA's own flags put it) comes first, its prompt on stdin; the TUI takes a folder
     // as its argument, so its first prompt goes with `--prompt`.
-    if positional.first().is_some_and(|p| p == "run") {
+    let headless = positional.first().is_some_and(|p| p == "run");
+    // A read-only run ([`headless_args`]' `plan` agent): OpenCode's `plan` still runs any shell command, so the shell
+    // and edits are denied outright (a denied tool fails at once, `run` never waits on it).
+    let read_only = headless && out.windows(2).any(|w| w[0] == "--agent" && w[1] == READ_ONLY_AGENT);
+    if headless {
         let mut words = vec!["run".to_owned()];
         words.extend(positional.drain(1..));
         words.append(&mut out);
@@ -126,12 +130,12 @@ pub fn prepare(
         out.push("--prompt".into());
         out.push(positional.join("\n\n"));
     }
-    let config = config_of(data_dir, &prompts, &dirs, extras);
+    let config = config_of(data_dir, &prompts, &dirs, read_only, extras);
     (out, vec![(config_variable(kind).to_owned(), Some(config.to_string()))])
 }
 
 /// The config merged over the user's for one launch.
-fn config_of(data_dir: &Path, prompts: &[String], dirs: &[String], extras: &Extras<'_>) -> Value {
+fn config_of(data_dir: &Path, prompts: &[String], dirs: &[String], read_only: bool, extras: &Extras<'_>) -> Value {
     let mut config = Map::new();
     let mut mcp = Map::new();
     if let Some(Value::Object(servers)) = extras.mcp_json.as_ref().and_then(|j| j.get("mcpServers")) {
@@ -172,12 +176,21 @@ fn config_of(data_dir: &Path, prompts: &[String], dirs: &[String], extras: &Extr
     {
         config.insert("instructions".into(), json!([agent_path(&file)]));
     }
+    let mut permission = Map::new();
     if !dirs.is_empty() {
         let allowed: Map<String, Value> = dirs
             .iter()
             .map(|d| (format!("{}/**", d.trim_end_matches('/')), json!("allow")))
             .collect();
-        config.insert("permission".into(), json!({ "external_directory": allowed }));
+        permission.insert("external_directory".into(), Value::Object(allowed));
+    }
+    if read_only {
+        // Merged after the agent's own rules: they win over `plan`'s "allow everything else".
+        permission.insert("edit".into(), json!("deny"));
+        permission.insert("bash".into(), json!("deny"));
+    }
+    if !permission.is_empty() {
+        config.insert("permission".into(), Value::Object(permission));
     }
     if let Some(plugin) = events_plugin(data_dir) {
         config.insert("plugin".into(), json!([format!("file://{}", agent_path(&plugin))]));
@@ -291,11 +304,15 @@ fn write_if_changed(file: &Path, text: &str) -> Option<()> {
 // ---------------------------------------------------------------------------------------------------------------
 // Headless runs
 
-/// `run --format json`, the prompt on stdin: read-only as the `plan` agent, everything allowed with `--auto`.
+/// The agent a read-only run is given (OpenCode's and Kilo's own, which edits nothing but its plans).
+const READ_ONLY_AGENT: &str = "plan";
+
+/// `run --format json`, the prompt on stdin: read-only as the `plan` agent (no shell either: [`prepare`]), everything
+/// allowed with `--auto`.
 pub fn headless_args(model: Option<&str>, effort: Option<&str>, access: crate::runs::Access) -> Vec<String> {
     let mut out: Vec<String> = ["run", "--format", "json"].map(String::from).to_vec();
     match access {
-        crate::runs::Access::ReadOnly => out.extend(["--agent".into(), "plan".into()]),
+        crate::runs::Access::ReadOnly => out.extend(["--agent".into(), READ_ONLY_AGENT.into()]),
         crate::runs::Access::Edit => {}
         crate::runs::Access::Full => out.push("--auto".into()),
     }
@@ -676,6 +693,22 @@ mod tests {
         let (args, _) = prepare(AgentKind::Opencode, &dir, member, &Extras::default());
         assert_eq!(args, ["run", "--format", "json", "--auto", "--model", "internal/llm-2"]);
         assert!(config(&env, AgentKind::Kilo).get("instructions").is_none());
+        assert!(
+            config(&env, AgentKind::Kilo).get("permission").is_none(),
+            "an edit run may run its shell"
+        );
+        // A read-only run (a side question, a review): `plan`, and neither shell nor edits.
+        let (args, env) = prepare(
+            AgentKind::Opencode,
+            &dir,
+            headless_args(None, None, crate::runs::Access::ReadOnly),
+            &Extras::default(),
+        );
+        assert_eq!(args, ["run", "--format", "json", "--agent", "plan"]);
+        assert_eq!(
+            config(&env, AgentKind::Opencode)["permission"],
+            json!({ "edit": "deny", "bash": "deny" })
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
