@@ -44,7 +44,7 @@ const PLATE =
 /**
  * What runs on its own: a project's automations (a schedule, or its board moving) and their runs, or on Home (`project`
  * null) Home's own (the memory's consolidation) and every project's, with every run. Runs are headless calls of the
- * user's own Claude Code or Codex.
+ * user's own Claude Code, Codex, OpenCode or Kilo.
  */
 export function AutomationsView({ project, projects: all }: { project: Project | null; projects?: Project[] }) {
   const projects = all ?? (project ? [project] : []);
@@ -116,8 +116,8 @@ export function AutomationsView({ project, projects: all }: { project: Project |
               </h2>
               <p className="max-w-[62ch] text-muted">
                 {home
-                  ? 'Home’s own, like the memory’s consolidation, and every project’s. They run on this Mac, headless, on your own Claude Code or Codex subscription.'
-                  : `What runs on its own in ${project.name}: on a schedule, when its board moves or when its code ships. Workflow rules move its tasks without an agent; runs are headless, on your own Claude Code or Codex subscription.`}
+                  ? 'Home’s own, like the memory’s consolidation, and every project’s. They run on this Mac, headless, on your own agent: Claude Code, Codex, OpenCode or Kilo.'
+                  : `What runs on its own in ${project.name}: on a schedule, when its board moves or when its code ships. Workflow rules move its tasks without an agent; runs are headless, on your own Claude Code, Codex, OpenCode or Kilo.`}
               </p>
             </div>
             <Button variant="primary" className="ml-auto" onClick={() => setEditing('new')}>
