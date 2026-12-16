@@ -784,6 +784,8 @@ mod command_loop;
 #[cfg(windows)]
 mod process;
 #[cfg(windows)]
+pub mod pty;
+#[cfg(windows)]
 pub mod server;
 
 #[cfg(test)]
