@@ -4,6 +4,9 @@ import {
   CalendarDotsIcon,
   ChartBarIcon,
   ChartDonutIcon,
+  ChartLineIcon,
+  SpeedometerIcon,
+  TableIcon,
   CubeIcon,
   HashIcon,
   ListChecksIcon,
@@ -90,7 +93,7 @@ import type { IconComponent } from '@/lib/icons';
 import type { GitHubProfile, HomeLayout, Profile, ProfileBlock, ProfileBlockKind } from './api';
 import { MACHINE } from './platform';
 
-export type BlockGroup = 'Project' | 'Home' | 'Widgets' | 'Social' | 'GitHub' | 'Content' | 'AVA';
+export type BlockGroup = 'Project' | 'Monitoring' | 'Home' | 'Widgets' | 'Social' | 'GitHub' | 'Content' | 'AVA';
 
 /** The grids that draw blocks: the user's page, Home, and a project's pages. */
 export type Surface = 'profile' | 'home' | 'project';
@@ -786,9 +789,71 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
       [6, 3],
     ],
   },
+  metricSeries: {
+    label: 'Time series',
+    description: 'The project’s metrics over time, a line a series, from its metrics source (PromQL).',
+    icon: ChartLineIcon,
+    group: 'Monitoring',
+    w: 3,
+    h: 2,
+    only: 'project',
+    sizes: [
+      [2, 1],
+      [3, 1],
+      [2, 2],
+      [3, 2],
+      [4, 2],
+      [6, 2],
+      [6, 3],
+    ],
+  },
+  metricStat: {
+    label: 'Stat',
+    description: 'One number from a query, coloured by its thresholds, with its trend.',
+    icon: PulseIcon,
+    group: 'Monitoring',
+    w: 1,
+    h: 1,
+    only: 'project',
+    sizes: [
+      [1, 1],
+      [2, 1],
+    ],
+  },
+  metricGauge: {
+    label: 'Gauge',
+    description: 'A value on an arc from its min to its max, coloured by its thresholds.',
+    icon: SpeedometerIcon,
+    group: 'Monitoring',
+    w: 1,
+    h: 1,
+    only: 'project',
+    sizes: [
+      [1, 1],
+      [2, 1],
+      [2, 2],
+    ],
+  },
+  metricTable: {
+    label: 'Table',
+    description: 'A query’s series now, a row each with their labels and value.',
+    icon: TableIcon,
+    group: 'Monitoring',
+    w: 3,
+    h: 2,
+    only: 'project',
+    sizes: [
+      [2, 2],
+      [3, 2],
+      [4, 2],
+      [6, 2],
+      [3, 3],
+      [6, 3],
+    ],
+  },
 };
 
-export const GROUPS: BlockGroup[] = ['Project', 'Home', 'Widgets', 'AVA', 'GitHub', 'Content', 'Social'];
+export const GROUPS: BlockGroup[] = ['Project', 'Monitoring', 'Home', 'Widgets', 'AVA', 'GitHub', 'Content', 'Social'];
 
 /** The kinds in the gallery's order. A stack is not there: it is made by dropping a widget onto another. */
 export const BLOCK_KINDS: ProfileBlockKind[] = [
@@ -844,6 +909,10 @@ export const PAGE_KINDS: ProfileBlockKind[] = [
   'taskChart',
   'taskCount',
   'services',
+  'metricSeries',
+  'metricStat',
+  'metricGauge',
+  'metricTable',
   'note',
   'heading',
   'link',
@@ -1142,6 +1211,7 @@ const BARE = new Set<ProfileBlockKind>([
   'inflight',
   'taskList',
   'services',
+  'metricTable',
 ]);
 export const isBare = (kind: ProfileBlockKind) => BARE.has(kind);
 

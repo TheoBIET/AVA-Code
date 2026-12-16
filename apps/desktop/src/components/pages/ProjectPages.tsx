@@ -45,10 +45,13 @@ import { ProjectOverview } from '../ProjectOverview';
 import { Tabs } from '../Tabs';
 import { TaskModal } from '../TaskModal';
 import { Button, IconButton, Input } from '../ui';
+import { GrafanaImportDialog, MonitoringExportDialog } from './GrafanaImport';
+import { MetricBlockSettings } from './MetricSettings';
 import { PageContext } from './PageBlocks';
 import { TaskBlockSettings } from './PageSettings';
 
 const OVERVIEW = 'overview';
+const isMetricKind = (kind: ProfileBlockKind) => kind.startsWith('metric');
 /** The page a project's Overview had open (view state). */
 const openKey = (projectId: string) => `overview.page.${projectId}`;
 
@@ -101,6 +104,7 @@ export function ProjectOverviewTabs(props: ComponentProps<typeof ProjectOverview
   }, []);
   const page = pages.find((p) => p.slug === open) ?? null;
   const current = page ? page.slug : OVERVIEW;
+  const [importing, setImporting] = useState(false);
 
   const create = (template: PageTemplate) =>
     void api.createProjectPage(project.id, '', template.id).then(
@@ -111,10 +115,15 @@ export function ProjectOverviewTabs(props: ComponentProps<typeof ProjectOverview
       (e) => notify.error('Couldn’t add the page', e),
     );
   const addMenu = (e: React.MouseEvent) =>
-    openMenu(
-      e,
-      templates.map((t) => ({ label: t.label, hint: t.about, onSelect: () => create(t) })),
-    );
+    openMenu(e, [
+      ...templates.map((t) => ({ label: t.label, hint: t.about, onSelect: () => create(t) })),
+      'separator' as const,
+      {
+        label: 'Import a Grafana dashboard…',
+        hint: 'Its panels as monitoring blocks, from its JSON.',
+        onSelect: () => setImporting(true),
+      },
+    ]);
 
   return (
     <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${shown ? '' : 'hidden'}`}>
@@ -151,6 +160,17 @@ export function ProjectOverviewTabs(props: ComponentProps<typeof ProjectOverview
             }}
           />
         </AssigneesProvider>
+      )}
+      {importing && (
+        <GrafanaImportDialog
+          project={project}
+          onClose={() => setImporting(false)}
+          onImported={(made) => {
+            setImporting(false);
+            setPages((list) => [...(list ?? []).filter((p) => p.slug !== made.slug), made]);
+            setOpen(made.slug);
+          }}
+        />
       )}
     </div>
   );
@@ -194,6 +214,7 @@ function PageView({
     if (!arranging.current) load(page);
   }, [page, load]);
   const [renaming, setRenaming] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [openTask, setOpenTask] = useState<string | null>(null);
   const layout = doc ?? page;
   const blocks = layout.blocks;
@@ -309,6 +330,10 @@ function PageView({
                             onSelect: editing ? finish : startEditing,
                           },
                         ]),
+                    ...(!page.error &&
+                    blocks.some((b) => isMetricKind(b.kind) || b.items.some((i) => isMetricKind(i.kind)))
+                      ? [{ label: 'Monitoring blocks as YAML…', onSelect: () => setExporting(true) }]
+                      : []),
                     ...(layout.file
                       ? [
                           {
@@ -464,10 +489,18 @@ function PageView({
             onClose={() => setSheet(null)}
             onReset={() => {}}
             extra={(block) => (
-              <TaskBlockSettings project={project} block={block} onUpdate={(patch) => updateBlock(block.id, patch)} />
+              <>
+                <TaskBlockSettings project={project} block={block} onUpdate={(patch) => updateBlock(block.id, patch)} />
+                <MetricBlockSettings
+                  project={project}
+                  block={block}
+                  onUpdate={(patch) => updateBlock(block.id, patch)}
+                />
+              </>
             )}
           />
         )}
+        {exporting && <MonitoringExportDialog project={project} page={page} onClose={() => setExporting(false)} />}
         {task && (
           <TaskModal
             key={task.id}

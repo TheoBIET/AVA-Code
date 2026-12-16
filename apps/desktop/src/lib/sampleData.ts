@@ -302,8 +302,127 @@ export function samplePages(): Record<string, ProjectPage[]> {
           newBlock('services', { id: 'services', w: 6, h: 2 }),
         ],
       },
+      {
+        slug: 'production',
+        title: 'Production',
+        origin: 'user',
+        template: null,
+        columns: 6,
+        created: Date.now() - day,
+        file: null,
+        blocks: sampleMonitoringBlocks(),
+      },
     ],
   };
+}
+
+/** Halden Store's metrics source in the demo: its Prometheus, a token saved. */
+export const SAMPLE_METRICS = {
+  url: 'https://prometheus.halden.example',
+  auth: 'bearer',
+  secretSaved: true,
+} as const;
+
+/**
+ * The Production page's monitoring blocks, as importing Halden's Grafana dashboard made them: the checkout's traffic,
+ * errors, latency and pods, read from its Prometheus (the demo backend draws believable series for them).
+ */
+function sampleMonitoringBlocks() {
+  const ns = 'namespace=~"(checkout|payments)"';
+  const rate = (filter: string) => `sum(rate(http_requests_total{${filter}}[$__rate_interval]))`;
+  const quantile = (q: number) =>
+    `histogram_quantile(${q}, sum by (le) (rate(http_request_duration_seconds_bucket{${ns}}[$__rate_interval])))`;
+  return [
+    newBlock('metricStat', {
+      id: 'rps',
+      w: 1,
+      h: 1,
+      title: 'Requests / s',
+      queries: [{ expr: rate(ns) }],
+      unit: 'reqps',
+      refresh: '30s',
+    }),
+    newBlock('metricStat', {
+      id: 'errors',
+      w: 1,
+      h: 1,
+      title: 'Error rate',
+      queries: [{ expr: `${rate(`${ns}, status=~"5.."`)}\n/\n${rate(ns)}` }],
+      unit: 'percentunit',
+      decimals: 2,
+      reduce: 'mean',
+      thresholds: [{ color: 'green' }, { value: 0.01, color: 'orange' }, { value: 0.05, color: 'red' }],
+      refresh: '30s',
+    }),
+    newBlock('metricStat', {
+      id: 'p99',
+      w: 1,
+      h: 1,
+      title: 'p99 latency',
+      queries: [{ expr: quantile(0.99) }],
+      unit: 's',
+      thresholds: [{ color: 'green' }, { value: 0.5, color: 'orange' }, { value: 1, color: 'red' }],
+      refresh: '30s',
+    }),
+    newBlock('metricGauge', {
+      id: 'cpu',
+      w: 1,
+      h: 1,
+      title: 'CPU of requests',
+      queries: [
+        {
+          expr: `100 * sum(rate(container_cpu_usage_seconds_total{${ns}}[$__rate_interval])) / sum(kube_pod_container_resource_requests{${ns}, resource="cpu"})`,
+        },
+      ],
+      unit: 'percent',
+      min: 0,
+      max: 100,
+      thresholds: [{ color: 'green' }, { value: 70, color: 'yellow' }, { value: 90, color: 'red' }],
+      refresh: '30s',
+    }),
+    newBlock('note', {
+      id: 'runbook',
+      w: 2,
+      h: 1,
+      title: 'Runbook',
+      text: '**Error rate above 1 %:** check the last deploy, then Stripe’s status page. Roll back with `kubectl rollout undo deploy/checkout`.',
+    }),
+    newBlock('metricSeries', {
+      id: 'by-status',
+      w: 3,
+      h: 2,
+      title: 'Requests by status',
+      queries: [{ expr: `sum by (status) (rate(http_requests_total{${ns}}[$__rate_interval]))`, legend: '{{status}}' }],
+      unit: 'reqps',
+      refresh: '30s',
+    }),
+    newBlock('metricSeries', {
+      id: 'latency',
+      w: 3,
+      h: 2,
+      title: 'Latency p50 / p99',
+      queries: [
+        { expr: quantile(0.5), legend: 'p50' },
+        { expr: quantile(0.99), legend: 'p99' },
+      ],
+      unit: 's',
+      thresholds: [{ color: 'green' }, { value: 0.5, color: 'orange' }],
+      refresh: '30s',
+    }),
+    newBlock('metricTable', {
+      id: 'pods',
+      w: 6,
+      h: 2,
+      title: 'Pod restarts, last hour',
+      queries: [
+        {
+          expr: `sum by (pod) (increase(kube_pod_container_status_restarts_total{${ns}}[1h]))`,
+          legend: '{{pod}}',
+        },
+      ],
+      thresholds: [{ color: 'green' }, { value: 3, color: 'red' }],
+    }),
+  ];
 }
 
 export function sampleProjects(): Project[] {
@@ -318,6 +437,7 @@ export function sampleProjects(): Project[] {
     ...project,
     key: keys[project.id],
     tasks: project.tasks.map((t, i) => ({ ...t, number: i + 1 })),
+    metrics: project.id === 'sample-checkout' ? { ...SAMPLE_METRICS } : null,
   }));
 }
 

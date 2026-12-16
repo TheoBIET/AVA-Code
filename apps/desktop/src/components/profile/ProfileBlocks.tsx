@@ -95,6 +95,10 @@ function BlockContent(props: BlockProps) {
     case 'taskChart':
     case 'taskCount':
     case 'services':
+    case 'metricSeries':
+    case 'metricStat':
+    case 'metricGauge':
+    case 'metricTable':
       return <PageBlock {...props} />;
     case 'heading':
       return <SectionTitle block={props.block} />;

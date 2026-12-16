@@ -93,6 +93,7 @@ import { IntegrationsSettings } from './IntegrationsSettings';
 import { KeyboardSettings } from './KeyboardSettings';
 import { LoginAvatar } from './LoginAvatar';
 import { useOverlay } from './Overlay';
+import { MetricsSourceSettings } from './pages/MetricsSourceSettings';
 import { ProjectHistory } from './ProjectHistory';
 import { ProjectLogo } from './ProjectLogo';
 import { RailwayLink } from './RailwayView';
@@ -636,6 +637,7 @@ export function SettingsModal({
                 'Codex permissions|approvals',
                 'Commit messages',
                 'Railway project|deploy link',
+                'Metrics source|prometheus grafana monitoring metrics thanos mimir victoriametrics',
               ],
             },
             {
@@ -1764,6 +1766,7 @@ function ProjectSettingsPage({
           </Row>
         </Card>
       </Section>
+      <MetricsSourceSettings key={project.id} project={project} />
       <SharingSettings project={project} onLeft={onLeft} />
     </>
   );

@@ -23,6 +23,7 @@ import { Title } from '../profile/ProfileKit';
 import { ServiceIconView } from '../ServiceIcon';
 import { StatusIcon } from '../StatusIcon';
 import { TaskTypeIcon } from '../TaskTypeIcon';
+import { MetricBlock } from './MetricBlocks';
 
 /** What a page's blocks may do beyond the grid: open a task. Absent in the gallery's previews. */
 export const PageContext = createContext<{ onOpenTask: (id: string) => void } | null>(null);
@@ -50,6 +51,11 @@ export function PageBlock(props: BlockProps) {
       return <TaskCount block={props.block} project={project} />;
     case 'services':
       return <Services block={props.block} project={project} />;
+    case 'metricSeries':
+    case 'metricStat':
+    case 'metricGauge':
+    case 'metricTable':
+      return <MetricBlock block={props.block} project={project} editing={props.editing} />;
     default:
       return null;
   }
