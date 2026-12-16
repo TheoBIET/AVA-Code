@@ -249,9 +249,16 @@ export function assigneesOf(tasks: Task[], task: Task): { own: string[]; fromSub
   return { own, fromSubTasks, all: [...own, ...fromSubTasks] };
 }
 
-/** The tasks' sizes with their sub-tasks', in points; null when none has one. */
-export function pointsTotal(tasks: Task[], all: Task[]): number | null {
-  const totals = tasks.map((t) => sizeOf(all, t).points).filter((n): n is number => n !== null);
+/**
+ * The tasks' sizes with their sub-tasks', in points; null when none has one. `own` counts each task's own size only,
+ * for a board whose sub-tasks are cards of their own (and count for themselves).
+ */
+export function pointsTotal(tasks: Task[], all: Task[], own = false): number | null {
+  const pointsOfTask = (t: Task): number | null => {
+    if (!own) return sizeOf(all, t).points;
+    return t.size ? pointsOf(t.size) : null;
+  };
+  const totals = tasks.map(pointsOfTask).filter((n): n is number => n !== null);
   return totals.length ? totals.reduce((a, b) => a + b, 0) : null;
 }
 
@@ -369,6 +376,7 @@ export function filterCount(filter: TaskFilter): number {
     filter.tags,
     filter.members,
     filter.sprints,
+    filter.parents,
   ].reduce((n, list) => n + (list?.length ? 1 : 0), (filter.archived ? 1 : 0) + propertyFilterCount(filter.properties));
 }
 

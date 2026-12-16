@@ -710,7 +710,12 @@ export type TaskView = {
   groupBy: TaskGroupBy | null;
   /** What the board's cards show; the defaults when left out. */
   cardFields?: CardField[] | null;
+  /** How sub-tasks show; hidden (in their parent only) when left out. */
+  subTasks?: SubTaskMode | null;
 };
+
+/** Sub-tasks on the board: in their parent only, as cards of their own, or nested in their parent's card. */
+export type SubTaskMode = 'hidden' | 'cards' | 'nested';
 
 /** A field a board card can show or hide. */
 export type CardField =
@@ -762,6 +767,8 @@ export type TaskFilter = {
   properties?: Record<string, string[]>;
   /** Sprint ids, `current` for the one under way (whichever it is then), `none` for tasks in no sprint. */
   sprints?: string[];
+  /** The focus: parent task ids whose sub-tasks the board shows, in place of the board's own tasks. */
+  parents?: string[];
   /** The archived tasks only, in place of the others. */
   archived?: boolean;
 };

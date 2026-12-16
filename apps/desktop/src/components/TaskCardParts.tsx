@@ -83,6 +83,12 @@ export const CardDisplayContext = createContext<CardDisplay>({
 
 export const useCardDisplay = () => useContext(CardDisplayContext);
 
+/**
+ * The board's focus on parent tasks, for the cards' and the rows' menus: the parents focused on, and a way to set
+ * them. Null where there is no board to focus.
+ */
+export const FocusContext = createContext<{ focus: string[]; onFocus: (ids: string[]) => void } | null>(null);
+
 /** The agent processes on this Mac, read every 15 s: a busy one in a session's folder is working. */
 function useAgentProcesses(): AgentProcess[] {
   const [processes, setProcesses] = useState<AgentProcess[]>([]);
@@ -404,6 +410,7 @@ export function useTaskMenu({
 }): (task: Task) => MenuItem[] {
   const { confirm } = useOverlay();
   const everyone = useEveryone(project);
+  const focusing = useContext(FocusContext);
   return (task) => {
     const save = (changes: Partial<TaskFields>) =>
       void actions.updateTask(project.id, task.id, { ...taskFields(task), ...changes });
@@ -468,8 +475,20 @@ export function useTaskMenu({
             : []),
         ];
     const pull = task.pullRequest ? parsePullUrl(task.pullRequest) : null;
+    // A parent's sub-tasks, alone on the board; another parent's join those already there.
+    const focus = focusing?.focus ?? [];
+    const focusItems: MenuItem[] =
+      focusing && subTasks(project.tasks, task.id).some((t) => !t.archived)
+        ? [
+            { label: 'Focus its sub-tasks', onSelect: () => focusing.onFocus([task.id]) },
+            ...(focus.length > 0 && !focus.includes(task.id)
+              ? [{ label: 'Add its sub-tasks to the focus', onSelect: () => focusing.onFocus([...focus, task.id]) }]
+              : []),
+          ]
+        : [];
     return [
       { label: 'Open', onSelect: () => onOpen(task.id) },
+      ...focusItems,
       ...(pull
         ? [
             {

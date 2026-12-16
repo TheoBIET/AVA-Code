@@ -1330,6 +1330,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_view_keeps_how_it_shows_sub_tasks_and_an_old_one_loads() {
+        let old: TaskView = serde_json::from_str(r#"{"id":"v1","name":"Mine","layout":"board","filter":{}}"#).unwrap();
+        assert_eq!(old.sub_tasks, None);
+        let view: TaskView = serde_json::from_str(
+            r#"{"id":"v2","name":"Epic","layout":"list","filter":{"parents":["t1"]},"subTasks":"nested"}"#,
+        )
+        .unwrap();
+        assert_eq!(view.sub_tasks.as_deref(), Some("nested"));
+        let back = serde_json::to_value(&view).unwrap();
+        assert_eq!(back["subTasks"], "nested");
+        assert_eq!(back["filter"]["parents"][0], "t1");
+    }
+
+    #[test]
     fn keeps_every_pull_request_with_the_first_in_the_old_field() {
         let (a, b, c) = (
             "https://github.com/h/core/pull/1",
@@ -1930,6 +1944,10 @@ pub struct TaskView {
     /// What the board's cards show (`key`, `priority`, `agents`…); the defaults when none.
     #[serde(default)]
     pub card_fields: Option<Vec<String>>,
+    /// How sub-tasks show: `hidden` (in their parent only, when none), `cards` (their own cards) or `nested`
+    /// (under their parent's card).
+    #[serde(default)]
+    pub sub_tasks: Option<String>,
 }
 
 /// Adds or replaces a saved view of the board.

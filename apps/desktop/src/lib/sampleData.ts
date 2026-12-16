@@ -411,6 +411,17 @@ function rawProjects(): Project[] {
           to: 'agent.default: claude',
         },
       ],
+      // A saved view focused on the checkout epic: its sub-tasks alone, each with its own nested.
+      views: [
+        {
+          id: 'v-checkout',
+          name: 'Checkout epic',
+          layout: 'board',
+          filter: { parents: ['t1'] },
+          groupBy: null,
+          subTasks: 'nested',
+        },
+      ],
       // Its own properties: the markets a task is for, and how critical a service is. A task shows its services'
       // values too, as "Market (via services)".
       properties: [
