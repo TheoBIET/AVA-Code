@@ -279,6 +279,15 @@ pub async fn variable_values(
         let api = Api::new(resolved)?;
         let text = crate::metrics::fill_builtins(text, window.range, window.step)?;
         let (function, args) = crate::metrics::prom_variable_query(&text)?;
+        // Grafana's uids are letters, digits, `-` and `_`: a page's can't send the token's request elsewhere.
+        if grafana.uid.is_empty()
+            || !grafana
+                .uid
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err(format!("“{}” is not a Grafana data source's uid.", grafana.uid));
+        }
         let resource = format!("/api/datasources/uid/{}/resources/api/v1", grafana.uid);
         let strings = |v: Value| -> Vec<(String, String)> {
             v.get("data")
@@ -300,7 +309,7 @@ pub async fn variable_values(
                 }
                 let path = format!(
                     "{resource}/label/{}/values?{}",
-                    args[0],
+                    crate::metrics::label_name(&args[0])?,
                     url.query().unwrap_or_default()
                 );
                 return Ok(strings(api.get(&path).await?));

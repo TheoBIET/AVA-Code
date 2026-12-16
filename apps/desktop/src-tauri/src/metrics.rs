@@ -1009,6 +1009,21 @@ pub fn table_values(table: &Table) -> Vec<(String, String)> {
         .collect()
 }
 
+/// A label's name as a URL's path takes it: letters, digits and `_`, so a query can't send the request elsewhere.
+pub fn label_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    let fine = name
+        .as_bytes()
+        .first()
+        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if fine {
+        Ok(name)
+    } else {
+        Err(format!("“{name}” is not a label's name: letters, digits and _."))
+    }
+}
+
 /// A Prometheus variable query's function: `label_values(selector, label)`, `query_result(expr)`, `metrics(regex)`.
 pub fn prom_variable_query(query: &str) -> Result<(&'static str, Vec<String>)> {
     let query = query.trim();
@@ -1076,7 +1091,9 @@ async fn variable_values(
                     if let Some(selector) = args.get(1) {
                         params.push(("match[]", selector.clone()));
                     }
-                    let data = client.call(&format!("label/{}/values", args[0]), &params).await?;
+                    let data = client
+                        .call(&format!("label/{}/values", label_name(&args[0])?), &params)
+                        .await?;
                     Ok(strings(data).into_iter().map(pair).collect())
                 }
                 "metrics" => {
@@ -1425,6 +1442,9 @@ mod tests {
         assert_eq!(prom_variable_query("label_values(job)").unwrap().1, ["job"]);
         assert_eq!(prom_variable_query("query_result(up == 0)").unwrap().0, "query_result");
         assert!(prom_variable_query("SELECT 1").is_err());
+        assert_eq!(label_name(" pod ").unwrap(), "pod");
+        assert!(label_name("../../api/admin").is_err());
+        assert!(label_name("job?x=1").is_err());
         assert!(
             check_filled("SELECT $collection")
                 .unwrap_err()
