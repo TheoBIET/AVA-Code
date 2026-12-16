@@ -28,7 +28,7 @@ import { keep, peek } from '@/lib/cache';
 import { commandShortcut, useCommand, VIEW_SLOTS } from '@/lib/commands';
 import { baseName } from '@/lib/format';
 import type { IconComponent } from '@/lib/icons';
-import { useInbox } from '@/lib/inbox';
+import { useInboxCount } from '@/lib/inbox';
 import { useInterval } from '@/lib/interval';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { hoursLabel } from '@/lib/stats';
@@ -132,7 +132,7 @@ export function HomeView(props: HomeProps) {
   };
   const shown = tab;
   const newProject = commandShortcut('newProject');
-  const inbox = useInbox(props.projects);
+  const waiting = useInboxCount(props.projects);
   useCommand('inbox', () => choose('inbox'));
   // ⌘⇧] and ⌘⇧[ go through Home's views as through a project's, and ⌃1…⌃9 to the nth one the sidebar lists.
   useCommand(['nextView', 'previousView', ...VIEW_SLOTS], (id) => {
@@ -162,8 +162,8 @@ export function HomeView(props: HomeProps) {
               icon: o.icon,
               current: o.id === shown,
               disabled: o.disabled,
-              count: o.id === 'inbox' && inbox.items.length > 0 ? String(inbox.items.length) : undefined,
-              dot: o.id === 'inbox' && inbox.items.length > 0,
+              count: o.id === 'inbox' && waiting > 0 ? String(waiting) : undefined,
+              dot: o.id === 'inbox' && waiting > 0,
               shortcut: key ? commandShortcut(key) : undefined,
               onClick: () => choose(o.id),
             };

@@ -28,7 +28,7 @@ import { createPortal } from 'react-dom';
 import { type Activity, useActivity } from '@/lib/activity';
 import type { Project, RailEntry, ViewLayout } from '@/lib/api';
 import { commandShortcut, VIEW_SLOTS } from '@/lib/commands';
-import { useInbox } from '@/lib/inbox';
+import { useInboxCount } from '@/lib/inbox';
 import { isMac } from '@/lib/platform';
 import { type RailDrop, dropOnRail, normalizeRail } from '@/lib/rail';
 import { categoryOf } from '@/lib/tasks';
@@ -121,7 +121,7 @@ export function Sidebar(props: Props) {
   const onPage = !home && !profileOpen && !settingsOpen;
   const homeCurrent = home && !settingsOpen && !profileOpen;
   // What needs the user across the projects: a count on Home.
-  const inbox = useInbox(props.projects);
+  const waiting = useInboxCount(props.projects);
   const tasksOpen = project
     ? project.tasks.filter(
         // Open: todo, started or in review (the backlog is not counted).
@@ -129,7 +129,8 @@ export function Sidebar(props: Props) {
       )
     : [];
   // The project's Inbox counts what in it needs the user, as Home's counts it across the projects.
-  const projectInbox = project ? inbox.items.filter((i) => i.projectId === project.id).length : 0;
+  const projectCount = useInboxCount(props.projects, project?.id ?? null);
+  const projectInbox = project ? projectCount : 0;
   const counts: Partial<Record<ProjectTab, number>> = { tasks: tasksOpen.length, inbox: projectInbox };
   const countOf = (id: ProjectTab) => (counts[id] ? String(counts[id]) : undefined);
   // Skills & MCP has a dot while the project's `.mcp.json` runs a service that is not connected in AVA.
@@ -265,13 +266,7 @@ export function Sidebar(props: Props) {
         data-tauri-drag-region
         className={`flex h-11 shrink-0 items-center gap-1 pr-1.5 ${isMac ? 'pl-[66px]' : 'pl-1'}`}
       >
-        <HomeButton
-          current={homeCurrent}
-          folded={false}
-          onClick={props.onHome}
-          tip={tipProps}
-          waiting={inbox.items.length}
-        />
+        <HomeButton current={homeCurrent} folded={false} onClick={props.onHome} tip={tipProps} waiting={waiting} />
         <div data-tauri-drag-region className="h-full flex-1" />
         <SideButton label={toggleLabel} onClick={props.onToggle} tip={tipProps}>
           {/* The sidebar is open: its panel drawn filled in, as the explorer's toggle (the folded rail's is empty). */}
@@ -420,7 +415,7 @@ function RailSwitcher(props: Props & { tip: (label: string) => object; onTip: (t
   const { projects, selectedId, home, settingsOpen, profileOpen, loadingIcons, projectMenu, tip, onTip } = props;
   const { openMenu, menuKey } = useOverlay();
   const activity = useActivity();
-  const inbox = useInbox(projects);
+  const waiting = useInboxCount(projects);
   const [open, setOpen] = useState(false);
   const listId = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -547,7 +542,7 @@ function RailSwitcher(props: Props & { tip: (label: string) => object; onTip: (t
         ) : (
           <Logo className={`pointer-events-none size-mark-md ${LIFT}`} />
         )}
-        {!current && <InboxCount count={inbox.items.length} />}
+        {!current && <InboxCount count={waiting} />}
         {current?.shared && <SharedBadge />}
         <ActivityBadge activity={doing} size={16} />
         {call && (
@@ -565,13 +560,7 @@ function RailSwitcher(props: Props & { tip: (label: string) => object; onTip: (t
           <div className="flex flex-col items-center gap-1 px-1.5 pt-1">
             {current && (
               <div className="shutter-item">
-                <HomeButton
-                  current={false}
-                  folded
-                  onClick={() => pick(props.onHome)}
-                  tip={tip}
-                  waiting={inbox.items.length}
-                />
+                <HomeButton current={false} folded onClick={() => pick(props.onHome)} tip={tip} waiting={waiting} />
               </div>
             )}
             <Projects

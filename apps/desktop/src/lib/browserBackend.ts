@@ -520,7 +520,7 @@ function sampleInboxNow(): Inbox {
         ...i,
         who,
         taskKey: task?.number && project?.key ? `${project.key}-${task.number}` : null,
-        taskTitle: task?.title ?? null,
+        taskTitle: task?.title ?? i.taskTitle ?? null,
         snoozedUntil: until !== null && until > now ? until : null,
       };
     })

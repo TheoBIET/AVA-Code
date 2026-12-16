@@ -1,10 +1,22 @@
 import { listen } from '@tauri-apps/api/event';
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 
-import { type Inbox, type Project, api } from './api';
+import { type Inbox, type InboxKind, type Project, api } from './api';
 import { useSettingValue } from './appearance';
 import { peek } from './cache';
-import { BADGE_KEY, NOTIFY_KEY, arrivals, chatQuestions, mergeItems, notificationOf } from './inboxItems';
+import {
+  BADGE_KEY,
+  COUNT_FYI_KEY,
+  type InboxLevel,
+  LEVELS_KEY,
+  NOTIFY_KEY,
+  arrivals,
+  chatQuestions,
+  countOf,
+  levelsOf,
+  mergeItems,
+  notificationOf,
+} from './inboxItems';
 import { isForeground } from './interval';
 import { native } from './native';
 import { useSessionStates } from './sessionActivity';
@@ -100,25 +112,44 @@ export function useInbox(projects: Project[]): Inbox & { loaded: boolean } {
   }, [inbox, ready, states, projects]);
 }
 
+/** How each kind shows (needs you, FYI, hidden) and whether the FYI count, from settings.json. */
+export function useInboxLevels(): { levels: Record<InboxKind, InboxLevel>; countFyi: boolean } {
+  const value = useSettingValue(LEVELS_KEY);
+  const countFyi = useSettingValue(COUNT_FYI_KEY) === true;
+  const levels = useMemo(() => levelsOf(value), [value]);
+  return { levels, countFyi };
+}
+
+/** What the counts show (Home's Inbox, a project's, the Dock): what needs the user, of one project or all of them. */
+export function useInboxCount(projects: Project[], projectId: string | null = null): number {
+  const { items } = useInbox(projects);
+  const { levels, countFyi } = useInboxLevels();
+  return countOf(projectId ? items.filter((i) => i.projectId === projectId) : items, levels, countFyi);
+}
+
 /**
  * The inbox outside its view, mounted once in the app: the count on the Dock icon, and a macOS notification when an
- * item arrives while AVA is not in front (settings.json: `inbox.notifications`, `inbox.dockBadge`). What is there at
+ * item that needs the user arrives while AVA is not in front (settings.json: `inbox.notifications`, `inbox.dockBadge`,
+ * `inbox.levels`, `inbox.countFyi`). What is there at
  * launch is known already: only what comes after is announced.
  */
 export function useInboxAlerts(projects: Project[]) {
   const { items, loaded } = useInbox(projects);
+  const { levels, countFyi } = useInboxLevels();
   const notify = useSettingValue(NOTIFY_KEY) !== false;
   const badge = useSettingValue(BADGE_KEY) !== false;
   const known = useRef<Set<string> | null>(null);
-  const count = badge ? items.length : 0;
+  const count = badge ? countOf(items, levels, countFyi) : 0;
   const lastCount = useRef<number | null>(null);
   useEffect(() => {
     if (!loaded) return;
     const fresh = known.current ? arrivals(known.current, items) : [];
     known.current = new Set([...(known.current ?? []), ...items.map((i) => i.id)]);
-    const note = notify && !isForeground() ? notificationOf(fresh, projects) : null;
+    // Only what needs the user is announced: FYI and hidden kinds arrive quietly.
+    const loud = fresh.filter((i) => levels[i.kind] === 'shown');
+    const note = notify && !isForeground() ? notificationOf(loud, projects) : null;
     if (count === lastCount.current && !note) return;
     lastCount.current = count;
     void api.inboxAlert(count, note?.title ?? null, note?.body ?? null).catch(() => {});
-  }, [items, loaded, notify, count, projects]);
+  }, [items, loaded, notify, count, projects, levels]);
 }

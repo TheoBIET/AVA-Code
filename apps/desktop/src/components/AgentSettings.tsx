@@ -3,7 +3,18 @@ import { FileTextIcon, ProhibitIcon } from '@getnothing/icons';
 import { CHAT_AGENTS, INTERFACE_KEY, agentInterface, interfaceKey } from '@/lib/agentInterface';
 import { AGENT_NAMES, type AgentKind } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
-import { BADGE_KEY, NOTIFY_KEY } from '@/lib/inbox';
+import {
+  BADGE_KEY,
+  COUNT_FYI_KEY,
+  type InboxLevel,
+  KIND_LABELS,
+  KINDS,
+  LEVEL_LABELS,
+  LEVELS_KEY,
+  NOTIFY_KEY,
+  useInboxLevels,
+  withLevel,
+} from '@/lib/inbox';
 import { MACHINE } from '@/lib/platform';
 import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
 import { SOUND_KEY } from '@/lib/sessionActivity';
@@ -256,6 +267,7 @@ export function SessionSettings() {
           <InboxNotifications />
         </Card>
       </Section>
+      <InboxLevels />
       <RunSettings />
       <DelegationSettings />
       <WatchdogSettings />
@@ -355,7 +367,7 @@ function InboxNotifications() {
     <>
       <Row
         label="Notify me when something needs me"
-        detail="A macOS notification when an agent asks, stops, or has work to review while AVA is not in front."
+        detail="A macOS notification when something that needs you arrives (not FYI) while AVA is not in front."
       >
         <Toggle
           label="Notify me when something needs me"
@@ -367,6 +379,58 @@ function InboxNotifications() {
         <Toggle label="Count on the Dock icon" on={badge} onChange={(on) => save(BADGE_KEY, on ? null : false)} />
       </Row>
     </>
+  );
+}
+
+/** What each kind of inbox item does, the detail its row says. */
+const KIND_DETAILS: Record<(typeof KINDS)[number], string> = {
+  ask: 'An agent’s questionnaire or design review, answered from the inbox.',
+  question: 'An agent asks a permission or a question in its session.',
+  blocker: 'A bot reports it is stuck.',
+  delegation: 'Agents handed the work around as often as allowed: you decide.',
+  review: 'A task in review, or a pull request an agent opened.',
+  mention: 'A comment or a message that names you.',
+  limitHit: 'An agent stopped at its usage limit.',
+  ciFailed: 'An agent’s pull request has failing checks.',
+  ciInfra:
+    'CI could not run at all (billing, spending limit, no runner, cancelled): one item per project, never sent to an agent.',
+  stopped: 'An agent ended before its task was done.',
+};
+
+const LEVEL_OPTIONS: { id: InboxLevel; label: string }[] = (['shown', 'quiet', 'hidden'] as const).map((id) => ({
+  id,
+  label: LEVEL_LABELS[id],
+}));
+
+/**
+ * Settings › Sessions › Inbox: per kind, whether it needs you (on top, counted), is FYI (below, folded, counted only if
+ * chosen) or never shows (settings.json `inbox.levels`, `inbox.countFyi`).
+ */
+function InboxLevels() {
+  const stored = useSettingValue(LEVELS_KEY);
+  const { levels, countFyi } = useInboxLevels();
+  return (
+    <Section
+      title="Inbox"
+      detail="What needs you sits on top and in the counts; FYI waits below, folded; hidden never shows."
+    >
+      <Card>
+        {KINDS.map((kind) => (
+          <Row key={kind} label={KIND_LABELS[kind]} detail={KIND_DETAILS[kind]}>
+            <Tabs
+              compact
+              label={`${KIND_LABELS[kind]} in the inbox`}
+              value={levels[kind]}
+              options={LEVEL_OPTIONS}
+              onChange={(level) => save(LEVELS_KEY, withLevel(stored, kind, level))}
+            />
+          </Row>
+        ))}
+        <Row label="Count FYI too" detail="The FYI items in the counts on Home, a project's Inbox and the Dock icon.">
+          <Toggle label="Count FYI too" on={countFyi} onChange={(on) => save(COUNT_FYI_KEY, on ? true : null)} />
+        </Row>
+      </Card>
+    </Section>
   );
 }
 

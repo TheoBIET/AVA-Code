@@ -256,7 +256,8 @@ const NAV: { group: string; items: NavItem[] }[] = [
         id: 'sessions',
         columns: true,
         label: 'Sessions',
-        detail: 'What agents may do without asking, when they wait for resources, and what happens after a crash.',
+        detail:
+          'What agents may do without asking, what the inbox shows, when they wait for resources, and what happens after a crash.',
         icon: TerminalWindowIcon,
         keywords: 'worktree watchdog',
         settings: [
@@ -266,6 +267,8 @@ const NAV: { group: string; items: NavItem[] }[] = [
           'Play a sound when an agent finishes|chime notification sound',
           'Notify me when something needs me|inbox notifications macos alert',
           'Count on the Dock icon|inbox badge dock',
+          'Inbox|needs you fyi quiet hidden kinds ci billing priority',
+          'Count FYI too|inbox badge fyi',
           'Resource watchdog|cpu memory ram swap queue overload',
           'Hold agent starts when resources run short|watchdog queue',
           'Most agents at once|concurrent limit max',
