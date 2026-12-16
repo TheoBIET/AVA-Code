@@ -10,6 +10,8 @@ import {
   type AppRelease,
   type Ask,
   type AskAnswer,
+  type DataSource,
+  type DataSourceKind,
   type AskReply,
   type BoardAccess,
   type McpHit,
@@ -170,6 +172,7 @@ import {
   sampleRailwayLogs,
   sampleRailwayMetrics,
 } from './sampleRailway';
+import { sampleVariableOptions } from './sampleSql';
 import { SAMPLE_E2E_MORE, sampleSubagents } from './sampleSubagents';
 import { joinGlobals, sampleBots, sampleEvents, sampleMessages, withTeams } from './sampleWorkforce';
 import { markWorking } from './sessionActivity';
@@ -4596,28 +4599,34 @@ const sampleBackend: Backend = {
   deleteProjectPage: async (projectId, slug) => {
     pages[projectId] = pagesOf(projectId).filter((p) => p.slug !== slug);
   },
-  grafanaPreview: async (json, substitute) => {
+  grafanaPreview: async (projectId, json, mapping) => {
     await delay(300);
-    return sampleGrafanaImport(json, substitute);
+    return sampleGrafanaImport(json, find(projectId).sources ?? [], mapping, pagesOf(projectId));
   },
-  importGrafanaPage: async (projectId, json, substitute, title) => {
+  importGrafanaPage: async (projectId, json, title, mapping, update) => {
     await delay(400);
-    const { doc } = sampleGrafanaImport(json, substitute);
     const list = pagesOf(projectId);
-    const named = title?.trim() || doc.title;
+    const imported = sampleGrafanaImport(json, find(projectId).sources ?? [], mapping, list);
+    const { doc } = imported;
+    const before = update && imported.update ? list.find((p) => p.slug === imported.update?.slug) : undefined;
+    const named = title?.trim() || before?.title || doc.title;
     const page: ProjectPage = {
       ...doc,
       title: named,
-      slug: freeSlug(
-        named,
-        list.map((p) => p.slug),
-      ),
+      slug:
+        before?.slug ??
+        freeSlug(
+          named,
+          list.map((p) => p.slug),
+        ),
       origin: 'user',
       template: null,
-      created: Date.now(),
+      created: before?.created ?? Date.now(),
       file: null,
     };
-    list.push(page);
+    const at = list.findIndex((p) => p.slug === page.slug);
+    if (at === -1) list.push(page);
+    else list[at] = page;
     return structuredClone(page);
   },
   pageMonitoringYaml: async (projectId, slug) => {
@@ -4625,49 +4634,109 @@ const sampleBackend: Backend = {
     const blocks = (page?.blocks ?? []).filter((b) => b.kind.startsWith('metric'));
     if (!page || blocks.length === 0) throw new Error(`“${page?.title ?? slug}” has no monitoring blocks.`);
     return asYaml(
-      { title: page.title, columns: page.columns, blocks },
+      {
+        title: page.title,
+        columns: page.columns,
+        range: page.range,
+        refresh: page.refresh,
+        datasources: page.datasources,
+        variables: page.variables,
+        blocks,
+      },
       `The monitoring blocks of “${page.title}”, from AVA`,
     );
   },
-  setMetricsSource: async (projectId, source, secret) => {
+  saveDataSource: async (projectId, input, secret) => {
     await delay();
-    const before = find(projectId).metrics;
-    if (source && !/^https?:\/\//.test(source.url.trim()))
-      throw new Error('The metrics source is an address that starts with https:// or http://.');
-    // A saved secret goes on for the same way of signing in to the same server only, as metrics.rs keeps it.
-    const origin = (url: string) => {
+    const project = find(projectId);
+    const sources = project.sources ?? [];
+    const before = input.id ? sources.find((x) => x.id === input.id) : undefined;
+    if (input.id && !before) throw new Error(`The project has no data source “${input.id}”.`);
+    const name = input.name.trim();
+    if (!name) throw new Error('A data source needs a name.');
+    if (input.type !== 'postgres' && !/^https?:\/\//.test(input.url.trim()))
+      throw new Error('The address starts with https:// or http://.');
+    if (input.type === 'postgres' && (!input.host.trim() || !input.database.trim() || !input.user.trim()))
+      throw new Error('A PostgreSQL source needs its host, its database and a user.');
+    // A saved secret goes on for the same way of signing in to the same server only, as datasources.rs keeps it.
+    const origin = (x: DataSourceKind) => {
+      if (x.type === 'postgres') return `${x.user}@${x.host.toLowerCase()}:${x.port}/${x.database}`;
       try {
-        return new URL(url.trim()).origin;
+        return new URL(x.url.trim()).origin;
       } catch {
         return null;
       }
     };
-    const kept = (url: string, auth: string) =>
-      !!before?.secretSaved && before.auth === auth && origin(before.url) === origin(url);
-    if (source && source.auth !== 'none' && !secret && !kept(source.url, source.auth))
-      throw new Error(source.auth === 'bearer' ? 'Paste the token.' : 'Type the password.');
-    const metrics = source
-      ? {
-          url: source.url.trim().replace(/\/+$/, ''),
-          auth: source.auth,
-          user: source.auth === 'basic' ? source.user : null,
-          secretSaved: source.auth !== 'none',
-        }
-      : null;
-    const next = save({ ...find(projectId), metrics });
+    const needs = input.type === 'postgres' || input.type === 'grafana' || input.auth !== 'none';
+    const kept =
+      !!before?.secretSaved &&
+      before.type === input.type &&
+      origin(before) === origin(input) &&
+      (before.type !== 'prometheus' || input.type !== 'prometheus' || before.auth === input.auth);
+    if (needs && !secret && !kept)
+      throw new Error(
+        input.type === 'postgres' || (input.type === 'prometheus' && input.auth === 'basic')
+          ? 'Type the password.'
+          : 'Paste the token.',
+      );
+    const taken = sources.map((x) => x.id);
+    let id =
+      before?.id ??
+      (name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') ||
+        'source');
+    if (!before) for (let n = 2; taken.includes(id); n++) id = `${id.replace(/-\d+$/, '')}-${n}`;
+    const { id: _drop, ...rest } = input;
+    const source: DataSource = {
+      ...rest,
+      ...(rest.type === 'prometheus' || rest.type === 'grafana' ? { url: rest.url.trim().replace(/\/+$/, '') } : {}),
+      id,
+      name,
+      secretSaved: needs,
+    };
+    const next = save({
+      ...project,
+      sources: before ? sources.map((x) => (x.id === id ? source : x)) : [...sources, source],
+    });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return { project: next, id };
+  },
+  removeDataSource: async (projectId, sourceId) => {
+    await delay();
+    const project = find(projectId);
+    const next = save({ ...project, sources: (project.sources ?? []).filter((x) => x.id !== sourceId) });
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
     return next;
   },
-  testMetricsSource: async (projectId) => {
+  testDataSource: async (projectId, sourceId) => {
     await delay(500);
-    const source = find(projectId).metrics;
-    if (!source) throw new Error('Set the project’s metrics source first.');
+    const source = (find(projectId).sources ?? []).find((x) => x.id === sourceId);
+    if (!source) throw new Error(`The project has no data source “${sourceId}”.`);
+    if (source.type === 'postgres') return `${source.database} on ${source.host} answers, read-only (PostgreSQL 16.4).`;
+    if (source.type === 'grafana') return `${source.url} answers: Grafana 11.3.0, 4 data sources.`;
     return `${source.url} answers.`;
   },
-  metricsQuery: async (projectId, queries, range, instant, points) => {
+  grafanaDatasources: async (projectId, sourceId) => {
+    await delay(300);
+    const source = (find(projectId).sources ?? []).find((x) => x.id === sourceId);
+    if (source?.type !== 'grafana') throw new Error('Only a Grafana source has data sources of its own.');
+    return [
+      { uid: 'P3A1F0C9D2E5B7A41', name: 'orders-db', type: 'grafana-postgresql-datasource', isDefault: false },
+      { uid: 'prometheus-prod', name: 'Prometheus', type: 'prometheus', isDefault: true },
+      { uid: 'loki-prod', name: 'Loki', type: 'loki', isDefault: false },
+    ];
+  },
+  metricsQuery: async (projectId, queries, range, instant, points, variables) => {
     await delay(250);
-    if (!find(projectId).metrics) throw new Error('Set the project’s metrics source first.');
-    return sampleMetrics(queries, range, instant, points);
+    const sources = find(projectId).sources ?? [];
+    if (sources.length === 0) throw new Error('No data source yet: add one in Settings.');
+    return sampleMetrics(queries, range, instant, points, sources, variables);
+  },
+  metricsVariableOptions: async (_projectId, _run, query) => {
+    await delay(200);
+    return sampleVariableOptions(query);
   },
   homeLayout: async () => structuredClone(homeLayout),
   saveHomeLayout: async (next) => {

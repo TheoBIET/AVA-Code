@@ -123,10 +123,33 @@ const RATES: Record<string, string> = {
   watt: 'W',
 };
 
+const dateTime = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+const relative = new Intl.RelativeTimeFormat('en-US', { numeric: 'auto' });
+
+/** A time (ms) from now: `3 hours ago`, `in 2 days`. */
+export function fromNow(at: number, now = Date.now()): string {
+  const secs = Math.round((at - now) / 1000);
+  const steps: [number, Intl.RelativeTimeFormatUnit][] = [
+    [60, 'second'],
+    [3600, 'minute'],
+    [86_400, 'hour'],
+    [2_592_000, 'day'],
+    [31_536_000, 'month'],
+  ];
+  let size = 1;
+  for (const [limit, unit] of steps) {
+    if (Math.abs(secs) < limit) return relative.format(Math.round(secs / size), unit);
+    size = limit;
+  }
+  return relative.format(Math.round(secs / 31_536_000), 'year');
+}
+
 /** A value in its unit, as a tile shows it: `12.4 req/s`, `1.2 GiB`, `350 ms`, `99.2%`; a gap is an en dash. */
 export function formatValue(value: number | null | undefined, unit?: string | null, decimals?: number | null): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '–';
-  const u = unit ?? '';
+  const u = unit === 'none' || unit === 'short' ? '' : (unit ?? '');
+  if (u === 'dateTimeFromNow') return fromNow(value);
+  if (u.startsWith('dateTime')) return dateTime.format(value);
   if (u === 'percent') return `${round(value, decimals)}%`;
   if (u === 'percentunit') return `${round(value * 100, decimals)}%`;
   if (u === 's' || u === 'dtdurations') return duration(value, decimals);

@@ -1,15 +1,25 @@
 import type {
+  DataSource,
+  FieldOverride,
   GrafanaImport,
   MetricQuery,
   MetricsAnswer,
   MetricSeries,
+  MetricTable,
   MetricThreshold,
+  PageDoc,
+  PageSource,
+  PageVariable,
   ProfileBlock,
   ProfileBlockKind,
   ProjectPage,
+  RunQuery,
 } from './api';
+import { canRun, typeLabel } from './dataSources';
 import { DEFAULT_RANGE, parseDuration } from './metrics';
+import { ALL, customOptions } from './pageVariables';
 import { newBlock } from './profile';
+import { sampleSql } from './sampleSql';
 
 /**
  * The demo's metrics (`pnpm dev:web`): believable series for Halden's queries, drawn from what each asks (a rate by
@@ -62,13 +72,42 @@ function fillLegend(legend: string | null | undefined, labels: Record<string, st
   return legend.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, key: string) => labels[key] ?? '');
 }
 
-/** A block's series in the demo. */
+/** A block's series (or rows) in the demo: PromQL drawn from its words, SQL from its select list. */
 export function sampleMetrics(
-  queries: MetricQuery[],
+  runs: RunQuery[],
   range: string | null,
   instant: boolean,
   points: number,
+  sources: DataSource[] = [],
+  variables: PageVariable[] = [],
 ): MetricsAnswer {
+  const answer = promMetrics(runs, range, instant, points);
+  const sqlOf = (run: RunQuery) => {
+    const source = sources.find((x) => x.id === run.source) ?? sources[0];
+    return source?.type === 'postgres' || /postgres|mysql|mssql/.test(run.dsType ?? '');
+  };
+  if (!runs.some(sqlOf)) return answer;
+  const window = { from: answer.from, to: answer.to, step: answer.step };
+  const picked = (name: string) => {
+    const v = variables.find((x) => x.name === name);
+    if (!v) return null;
+    return v.current.includes(ALL) ? v.options.map((o) => o.value) : v.current;
+  };
+  const series: MetricSeries[] = answer.series.filter((x) => {
+    const run = runs[x.query];
+    return run ? !sqlOf(run) : true;
+  });
+  const tables: MetricTable[] = [];
+  runs.forEach((run, i) => {
+    if (!sqlOf(run)) return;
+    const ran = sampleSql(run, i, window, instant, picked);
+    series.push(...ran.series.map((x) => ({ ...x, name: fillLegend(run.legend, x.labels, x.name) })));
+    tables.push(...ran.tables);
+  });
+  return { ...answer, series, tables };
+}
+
+function promMetrics(queries: MetricQuery[], range: string | null, instant: boolean, points: number): MetricsAnswer {
   const secs = parseDuration(range ?? DEFAULT_RANGE) ?? 21_600;
   const step = Math.max(1, Math.floor(secs / Math.min(1000, Math.max(10, points))));
   const to = Math.floor(Date.now() / 1000 / step) * step;
@@ -102,7 +141,7 @@ export function sampleMetrics(
       });
     });
   });
-  return { series, errors: [], from: from * 1000, to: to * 1000, step };
+  return { series, tables: [], errors: [], from: from * 1000, to: to * 1000, step };
 }
 
 type Json = Record<string, unknown>;
@@ -126,8 +165,32 @@ const KINDS: Record<string, ProfileBlockKind> = {
 const colorOf = (c: string): MetricThreshold['color'] =>
   (['red', 'orange', 'yellow', 'green', 'blue', 'purple'] as const).find((n) => c.toLowerCase().includes(n)) ?? 'gray';
 
-/** A Grafana dashboard as a page, in the demo: the common panels, their places, queries and variables. */
-export function sampleGrafanaImport(text: string, substitute: boolean): GrafanaImport {
+const CALCS: Record<string, ProfileBlock['reduce']> = {
+  mean: 'mean',
+  max: 'max',
+  min: 'min',
+  sum: 'sum',
+  firstNotNull: 'first',
+  first: 'first',
+};
+
+/** A dashboard's window as a page's: `now-24h` → `24h`. */
+const rangeOf = (from: unknown) => {
+  const m = /^now-(\d+[smhdwy])$/.exec(str(from) ?? '');
+  return m && m[1] !== '6h' ? (m[1] ?? null) : null;
+};
+
+/**
+ * A Grafana dashboard as a page, in the demo, as `grafana.rs` makes it: the common panels, their places and queries as
+ * written, its variables, and each data source it reads mapped to one of the project's sources (the user's pick, the
+ * page's before, else a Grafana source, else one of the same type).
+ */
+export function sampleGrafanaImport(
+  text: string,
+  sources: DataSource[] = [],
+  mapping: Record<string, string> = {},
+  pages: ProjectPage[] = [],
+): GrafanaImport {
   let value: Json;
   try {
     value = obj(JSON.parse(text));
@@ -136,28 +199,64 @@ export function sampleGrafanaImport(text: string, substitute: boolean): GrafanaI
   }
   const dashboard = obj(value.dashboard).panels ? obj(value.dashboard) : value;
   if (!dashboard.panels) throw new Error('This is not a Grafana dashboard: it has no panels.');
-  const values = new Map<string, string>();
+  const notes: string[] = [];
+  const uid = str(dashboard.uid);
+  const before = uid ? pages.find((p) => p.grafana?.uid === uid) : undefined;
+
+  // Its variables; a data source variable is an entry of the map, read through its current data source.
+  const dsVars = new Map<string, { type: string; current: string | null }>();
+  const variables: PageVariable[] = [];
   for (const v of list(obj(dashboard.templating).list).map(obj)) {
     const name = str(v.name);
+    if (!name) continue;
     const current = obj(v.current).value;
-    const picked = Array.isArray(current) ? current.map(String) : [current].filter((c) => c !== undefined).map(String);
-    if (!name || !substitute || v.type === 'datasource' || picked.length === 0) continue;
-    let one = picked.length > 1 ? `(${picked.join('|')})` : (picked[0] ?? '');
-    if (picked.includes('$__all')) one = '.*';
-    values.set(name, one);
+    const picked = (Array.isArray(current) ? current : [current])
+      .filter((c) => c !== undefined && c !== null)
+      .map(String);
+    const type = str(v.type) ?? 'custom';
+    if (type === 'datasource') {
+      dsVars.set(name, { type: str(v.query) ?? 'prometheus', current: picked[0] ?? null });
+      continue;
+    }
+    if (!['custom', 'constant', 'textbox', 'interval', 'query'].includes(type)) {
+      notes.push(`$${name} is a Grafana ${type} variable: AVA leaves it out.`);
+      continue;
+    }
+    const ds = v.datasource;
+    const query = typeof v.query === 'string' ? v.query : (str(obj(v.query).query) ?? str(obj(v.query).rawSql));
+    variables.push({
+      name,
+      type: type as PageVariable['type'],
+      label: str(v.label),
+      query: query ?? null,
+      datasource: typeof ds === 'string' ? ds : str(obj(ds).uid),
+      regex: str(v.regex) || null,
+      multi: v.multi === true,
+      includeAll: v.includeAll === true,
+      allValue: str(v.allValue),
+      current: picked,
+      options: type === 'custom' ? customOptions(query) : [],
+      hide: v.hide === 2,
+    });
   }
-  const used = new Map<string, string | null>();
-  const fill = (t: string) =>
-    t.replace(
-      /\$\{([A-Za-z_]\w*)(?::[^}]*)?\}|\[\[([A-Za-z_]\w*)\]\]|\$([A-Za-z_]\w*)/g,
-      (whole, a?: string, b?: string, c?: string) => {
-        const name = a ?? b ?? c ?? '';
-        if (name.startsWith('__')) return whole;
-        const v = values.get(name) ?? null;
-        used.set(name, v);
-        return v ?? whole;
-      },
-    );
+
+  const entries = new Map<string, PageSource>();
+  const uses: Record<string, number> = {};
+  const dsOf = (p: Json, target?: Json): string => {
+    const raw = target?.datasource ?? p.datasource;
+    const ref = typeof raw === 'string' ? raw : str(obj(raw).uid);
+    const declared = typeof raw === 'string' ? null : str(obj(raw).type);
+    const key = ref ?? 'default';
+    if (!entries.has(key)) {
+      const variable = /^\$\{?(\w+)\}?$/.exec(key)?.[1];
+      const known = variable ? dsVars.get(variable) : undefined;
+      const type =
+        declared ?? known?.type ?? (target && str(target.rawSql) ? 'grafana-postgresql-datasource' : 'prometheus');
+      entries.set(key, { uid: key, type, name: variable ? `$${variable}` : key, grafanaUid: known?.current ?? null });
+    }
+    return key;
+  };
+
   const panels: Json[] = [];
   const pos = (p: Json) => obj(p.gridPos);
   const order = (a: Json, b: Json) =>
@@ -166,51 +265,106 @@ export function sampleGrafanaImport(text: string, substitute: boolean): GrafanaI
     panels.push(p);
     panels.push(...list(p.panels).map(obj).sort(order));
   }
-  const notes: string[] = [];
   const blocks: ProfileBlock[] = panels.slice(0, 80).map((p, i) => {
     const g = pos(p);
     const x = Number(g.x ?? 0);
     const w = Math.max(1, Math.round(((x + Number(g.w ?? 12)) * 6) / 24) - Math.round((x * 6) / 24));
     const h = Math.min(3, Math.max(1, Math.round((Number(g.h ?? 8) * 38) / 160)));
-    const title = fill(str(p.title) ?? `Panel ${i + 1}`);
+    const title = str(p.title) ?? `Panel ${i + 1}`;
     const kind = KINDS[str(p.type) ?? ''];
     const base = { id: `b${i + 1}`, w, h, title };
     if (kind === 'heading') return newBlock('heading', { ...base, w: 6, h: 1, title: null, text: title });
-    if (kind === 'note') return newBlock('note', { ...base, text: fill(str(obj(p.options).content) ?? '') });
-    const queries = list(p.targets)
+    if (kind === 'note') return newBlock('note', { ...base, text: str(obj(p.options).content) ?? '' });
+    const targets = list(p.targets)
       .map(obj)
-      .filter((t) => t.hide !== true && str(t.expr))
-      .map((t) => ({
-        expr: fill(str(t.expr) ?? ''),
-        legend: str(t.legendFormat) === '__auto' ? null : str(t.legendFormat),
-      }));
-    if (!kind || queries.length === 0) {
-      const why = kind ? 'it has no Prometheus query' : `AVA does not draw ${String(p.type)} panels yet`;
+      .filter((t) => t.hide !== true && (str(t.expr) || str(t.rawSql) || str(t.query)));
+    if (!kind || targets.length === 0) {
+      const why = kind ? 'it has no query' : `AVA does not draw ${String(p.type)} panels yet`;
       notes.push(`“${title}” became a note: ${why}.`);
       return newBlock('note', { ...base, text: `**${title}** was a Grafana *${String(p.type)}* panel: ${why}.` });
     }
-    const defaults = obj(obj(p.fieldConfig).defaults);
+    const datasource = dsOf(p, targets[0]);
+    uses[datasource] = (uses[datasource] ?? 0) + 1;
+    const queries: MetricQuery[] = targets.map((t) => {
+      let key: string | null = 'query';
+      if (str(t.rawSql)) key = 'rawSql';
+      else if (str(t.expr)) key = null;
+      const own = dsOf(p, t);
+      return {
+        expr: str(t.rawSql) ?? str(t.expr) ?? str(t.query) ?? '',
+        legend: str(t.legendFormat) === '__auto' ? null : str(t.legendFormat),
+        format: str(t.format),
+        refId: str(t.refId),
+        key,
+        datasource: own === datasource ? null : own,
+      };
+    });
+    const config = obj(p.fieldConfig);
+    const defaults = obj(config.defaults);
     const unit = str(defaults.unit);
+    const fields: FieldOverride[] = [];
+    for (const o of list(config.overrides).map(obj)) {
+      const matcher = obj(o.matcher);
+      if (matcher.id !== 'byName' || !str(matcher.options)) continue;
+      const field: FieldOverride = { name: str(matcher.options) ?? '' };
+      for (const prop of list(o.properties).map(obj)) {
+        if (prop.id === 'displayName') field.rename = str(prop.value);
+        if (prop.id === 'unit') field.unit = str(prop.value);
+        if (prop.id === 'color') field.color = colorOf(str(obj(prop.value).fixedColor) ?? '');
+        if (prop.id === 'custom.hidden') field.hidden = prop.value === true;
+      }
+      fields.push(field);
+    }
+    const calc = str(list(obj(obj(p.options).reduceOptions).calcs)[0]);
     return newBlock(kind, {
       ...base,
+      datasource,
       queries,
+      fields,
       unit: unit && unit !== 'short' && unit !== 'none' ? unit : null,
+      decimals: typeof defaults.decimals === 'number' ? defaults.decimals : null,
+      reduce: calc ? (CALCS[calc] ?? null) : null,
+      range: rangeOf(`now-${str(p.timeFrom) ?? ''}`),
       thresholds: list(obj(defaults.thresholds).steps)
         .map(obj)
         .map((s) => ({ value: typeof s.value === 'number' ? s.value : null, color: colorOf(str(s.color) ?? 'green') })),
       min: typeof defaults.min === 'number' ? defaults.min : null,
       max: typeof defaults.max === 'number' ? defaults.max : null,
-      refresh: str(dashboard.refresh) || null,
     });
   });
-  const variables = [...used.entries()].map(([name, v]) => ({ name, value: v }));
-  const left = variables.filter((v) => v.value === null).map((v) => `$${v.name}`);
-  if (left.length)
-    notes.push(
-      `${left.join(', ')} ${left.length === 1 ? 'is' : 'are'} left as written: put ${left.length === 1 ? 'its value' : 'their values'} in the queries.`,
-    );
-  const doc = { title: str(dashboard.title) ?? 'Grafana dashboard', columns: 6, blocks };
-  return { doc, yaml: asYaml(doc), panels: panels.length, variables, notes };
+
+  // Each data source mapped once: the user's pick, the page's before, a Grafana source, one of its type.
+  const datasources = [...entries.values()].map((entry) => {
+    const kept = before?.datasources?.find((d) => d.uid === entry.uid);
+    let source: string | null;
+    if (entry.uid in mapping) source = mapping[entry.uid] || null;
+    else if (kept?.source) source = kept.source;
+    else
+      source = sources.find((x) => x.type === 'grafana')?.id ?? sources.find((x) => canRun(x, entry.type))?.id ?? null;
+    if (!source && (uses[entry.uid] ?? 0) > 0)
+      notes.push(
+        `${uses[entry.uid]} ${uses[entry.uid] === 1 ? 'panel reads' : 'panels read'} ${entry.uid} (${typeLabel(entry.type)}), which no source of the project reads yet: map it, or add a source.`,
+      );
+    return { ...entry, source, grafanaUid: kept?.grafanaUid ?? entry.grafanaUid };
+  });
+  const doc: PageDoc = {
+    title: str(dashboard.title) ?? 'Grafana dashboard',
+    columns: 6,
+    range: rangeOf(obj(dashboard.time).from),
+    refresh: str(dashboard.refresh) || null,
+    grafana: uid ? { uid, version: typeof dashboard.version === 'number' ? dashboard.version : null } : null,
+    datasources,
+    variables,
+    blocks,
+  };
+  return {
+    doc,
+    yaml: asYaml(doc),
+    panels: panels.length,
+    notes,
+    update: before ? { slug: before.slug, title: before.title } : null,
+    uses,
+  };
 }
 
 /** A scalar as YAML writes it: plain when it reads back the same, quoted otherwise, a block for several lines. */
@@ -248,6 +402,6 @@ function yamlOf(value: unknown, indent = ''): string {
 }
 
 /** A page's YAML in the demo, under AVA's header. */
-export function asYaml(doc: Pick<ProjectPage, 'title' | 'columns' | 'blocks'>, header = 'An AVA page'): string {
+export function asYaml(doc: Partial<PageDoc>, header = 'An AVA page'): string {
   return `# ${header}.\n${yamlOf(doc)}\n`;
 }

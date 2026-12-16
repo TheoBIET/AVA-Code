@@ -47,6 +47,7 @@ import { TaskModal } from '../TaskModal';
 import { Button, IconButton, Input } from '../ui';
 import { GrafanaImportDialog, MonitoringExportDialog } from './GrafanaImport';
 import { MetricBlockSettings } from './MetricSettings';
+import { MonitoringBar, MonitoringContext, SourceMapDialog, hasMonitoring, useMonitoringState } from './Monitoring';
 import { PageContext } from './PageBlocks';
 import { TaskBlockSettings } from './PageSettings';
 
@@ -127,7 +128,7 @@ export function ProjectOverviewTabs(props: ComponentProps<typeof ProjectOverview
 
   return (
     <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${shown ? '' : 'hidden'}`}>
-      <div className="flex shrink-0 items-center gap-1.5 pt-2 pr-8 pl-6">
+      <div className="flex shrink-0 items-center gap-1.5 px-4 pt-2">
         <Tabs
           label="Overview pages"
           value={current}
@@ -165,6 +166,7 @@ export function ProjectOverviewTabs(props: ComponentProps<typeof ProjectOverview
         <GrafanaImportDialog
           project={project}
           onClose={() => setImporting(false)}
+          pages={pages}
           onImported={(made) => {
             setImporting(false);
             setPages((list) => [...(list ?? []).filter((p) => p.slug !== made.slug), made]);
@@ -218,6 +220,8 @@ function PageView({
   const [openTask, setOpenTask] = useState<string | null>(null);
   const layout = doc ?? page;
   const blocks = layout.blocks;
+  const monitoringShown = !page.error && hasMonitoring(blocks);
+  const monitor = useMonitoringState(project, page.slug, layout);
 
   const change = (update: (list: ProfileBlock[]) => ProfileBlock[]) =>
     editor.change((p) => {
@@ -269,249 +273,276 @@ function PageView({
 
   return (
     <PageContext value={{ onOpenTask: setOpenTask }}>
-      <div className="relative min-h-0 flex-1 animate-enter">
-        <div
-          data-scroll
-          className="absolute inset-0 overflow-y-auto"
-          onClick={(e) => {
-            if (editing && e.target === e.currentTarget) setSelected(null);
-          }}
-        >
-          <div className={`mx-auto flex max-w-[1240px] flex-col gap-2 pt-3 pr-8 pl-6 ${editing ? 'pb-40' : 'pb-14'}`}>
-            <div className="flex h-8 items-center gap-3 pl-1">
-              {renaming ? (
-                <Input
-                  autoFocus
-                  defaultValue={layout.title}
-                  aria-label="Page title"
-                  className="h-8 max-w-80 text-base font-semibold"
-                  onBlur={(e) => rename(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') e.currentTarget.blur();
-                    if (e.key === 'Escape') setRenaming(false);
-                  }}
-                />
-              ) : (
-                <h1
-                  className="truncate text-base font-semibold tracking-[-0.01em]"
-                  onDoubleClick={() => !page.error && setRenaming(true)}
-                  title={page.error ? undefined : 'Double-click to rename'}
+      <MonitoringContext value={monitor.monitoring}>
+        <div className="relative min-h-0 flex-1 animate-enter">
+          <div
+            data-scroll
+            className="absolute inset-0 overflow-y-auto"
+            onClick={(e) => {
+              if (editing && e.target === e.currentTarget) setSelected(null);
+            }}
+          >
+            <div className={`flex flex-col gap-2 px-4 pt-2 ${editing ? 'pb-40' : 'pb-10'}`}>
+              <div className="flex h-8 items-center gap-3 pl-1">
+                {renaming ? (
+                  <Input
+                    autoFocus
+                    defaultValue={layout.title}
+                    aria-label="Page title"
+                    className="h-8 max-w-80 text-base font-semibold"
+                    onBlur={(e) => rename(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                      if (e.key === 'Escape') setRenaming(false);
+                    }}
+                  />
+                ) : (
+                  <h1
+                    className="truncate text-base font-semibold tracking-[-0.01em]"
+                    onDoubleClick={() => !page.error && setRenaming(true)}
+                    title={page.error ? undefined : 'Double-click to rename'}
+                  >
+                    {layout.title}
+                  </h1>
+                )}
+                {layout.origin === 'agent' && (
+                  <span
+                    className="flex shrink-0 items-center gap-1 text-xs text-muted"
+                    title="An agent arranged it last"
+                  >
+                    <SparkleIcon className="size-3.5 text-accent-text" /> Arranged by an agent
+                  </span>
+                )}
+                {layout.grafana && (
+                  <span className="shrink-0 text-xs text-faint" title={`Grafana dashboard ${layout.grafana.uid}`}>
+                    From Grafana
+                  </span>
+                )}
+                <span className="ml-auto" />
+                {!editing && !page.error && (
+                  <Button
+                    variant="ghost"
+                    className="h-7"
+                    onClick={startEditing}
+                    title={keyLabel('Customize the page (⌘E)')}
+                  >
+                    <PencilSimpleIcon /> Customize
+                  </Button>
+                )}
+                <IconButton
+                  label="Page"
+                  onClick={(e) =>
+                    openMenu(e, [
+                      // A file that can't be read is left as it is: fixed by hand or by an agent, or deleted.
+                      ...(page.error
+                        ? []
+                        : [
+                            { label: 'Rename…', onSelect: () => setRenaming(true) },
+                            {
+                              label: editing ? 'Done arranging' : 'Customize',
+                              onSelect: editing ? finish : startEditing,
+                            },
+                          ]),
+                      ...(!page.error &&
+                      blocks.some((b) => isMetricKind(b.kind) || b.items.some((i) => isMetricKind(i.kind)))
+                        ? [{ label: 'Monitoring blocks as YAML…', onSelect: () => setExporting(true) }]
+                        : []),
+                      ...(layout.file
+                        ? [
+                            {
+                              label: 'Copy the file’s path',
+                              hint: layout.file,
+                              onSelect: () => void navigator.clipboard.writeText(layout.file ?? ''),
+                            },
+                          ]
+                        : []),
+                      'separator' as const,
+                      { label: 'Delete page…', danger: true, onSelect: () => void remove() },
+                    ])
+                  }
                 >
-                  {layout.title}
-                </h1>
+                  <DotsThreeIcon className="size-4" />
+                </IconButton>
+              </div>
+              {monitoringShown && <MonitoringBar project={project} doc={layout} state={monitor} />}
+              {page.error && (
+                <div className="flex items-start gap-2 rounded-plate bg-panel px-4 py-3.5 text-[13px] shadow-[inset_0_0_0_1px_var(--color-border)]">
+                  <WarningIcon className="mt-0.5 size-4 shrink-0 text-warning" />
+                  <span className="flex min-w-0 flex-col gap-1">
+                    <span>{page.file ?? 'The page'} can’t be read.</span>
+                    <span className="font-mono text-xs break-words text-muted">{page.error}</span>
+                  </span>
+                </div>
               )}
-              {layout.origin === 'agent' && (
-                <span className="flex shrink-0 items-center gap-1 text-xs text-muted" title="An agent arranged it last">
-                  <SparkleIcon className="size-3.5 text-accent-text" /> Arranged by an agent
-                </span>
+              {!page.error && blocks.length === 0 && !editing && (
+                <div className="flex flex-col items-center gap-3 rounded-plate bg-panel px-6 py-12 text-center shadow-[inset_0_0_0_1px_var(--color-border)]">
+                  <p className="text-muted">
+                    An empty page. Add task lists, charts, counts, notes and services, or ask an agent to lay it out.
+                  </p>
+                  <Button
+                    onClick={() => {
+                      startEditing();
+                      setSheet('gallery');
+                    }}
+                  >
+                    <PlusIcon /> Add a block
+                  </Button>
+                </div>
               )}
-              <span className="ml-auto" />
-              {!editing && !page.error && (
+              {!page.error && (blocks.length > 0 || editing) && (
+                <ProfileGrid
+                  columns={layout.columns}
+                  cards="outline"
+                  blocks={blocks}
+                  editing={editing}
+                  selected={selected}
+                  onSelect={setSelected}
+                  onReorder={(next) => change(() => next)}
+                  onUpdate={updateBlock}
+                  onRemove={removeBlock}
+                  onStack={(draggedId, targetId, order) => {
+                    change((list) => stackOnto(order, draggedId, targetId) ?? list);
+                    setSelected(null);
+                  }}
+                  onSettings={(b) => setSheet({ block: b.id })}
+                  onLongPress={startEditing}
+                  onMenu={(e, block) =>
+                    openMenu(e, [
+                      ...(editing
+                        ? []
+                        : [{ label: 'Customize the page', onSelect: startEditing }, 'separator' as const]),
+                      {
+                        label: 'Settings…',
+                        onSelect: () => {
+                          setSelected(null);
+                          setSheet({ block: block.id });
+                        },
+                      },
+                      {
+                        label: block.hidden ? 'Show on the page' : 'Hide from the page',
+                        onSelect: () => updateBlock(block.id, { hidden: !block.hidden }),
+                      },
+                      ...(editing
+                        ? ['separator' as const, { label: 'Remove', danger: true, onSelect: () => removeBlock(block) }]
+                        : []),
+                    ])
+                  }
+                  render={(block, isSelected) => (
+                    <BlockBody
+                      {...shared}
+                      block={block}
+                      editing={editing}
+                      selected={isSelected}
+                      onUpdate={(patch) => updateBlock(block.id, patch)}
+                    />
+                  )}
+                />
+              )}
+            </div>
+          </div>
+
+          {editing && !page.error && (
+            <EditBar
+              label="Customize the page"
+              removed={editor.removed}
+              canUndo={editor.canUndo}
+              onUndo={editor.undo}
+              onAdd={() => setSheet('gallery')}
+              onDone={finish}
+            >
+              {page.template && page.template !== 'blank' && (
                 <Button
                   variant="ghost"
-                  className="h-7"
-                  onClick={startEditing}
-                  title={keyLabel('Customize the page (⌘E)')}
+                  title="Put back the template's blocks"
+                  onClick={() =>
+                    void (async () => {
+                      const ok = await confirm({
+                        title: 'Reset the page?',
+                        body: 'Its blocks go back to its template’s.',
+                        confirmLabel: 'Reset page',
+                        danger: true,
+                      });
+                      if (!ok) return;
+                      const fresh = await api.pageTemplate(page.template ?? 'blank');
+                      setSelected(null);
+                      change(() => fresh.blocks);
+                    })().catch((e: unknown) => notify.error('Couldn’t reset the page', e))
+                  }
                 >
-                  <PencilSimpleIcon /> Customize
+                  <ArrowCounterClockwiseIcon /> Reset
                 </Button>
               )}
-              <IconButton
-                label="Page"
-                onClick={(e) =>
-                  openMenu(e, [
-                    // A file that can't be read is left as it is: fixed by hand or by an agent, or deleted.
-                    ...(page.error
-                      ? []
-                      : [
-                          { label: 'Rename…', onSelect: () => setRenaming(true) },
-                          {
-                            label: editing ? 'Done arranging' : 'Customize',
-                            onSelect: editing ? finish : startEditing,
-                          },
-                        ]),
-                    ...(!page.error &&
-                    blocks.some((b) => isMetricKind(b.kind) || b.items.some((i) => isMetricKind(i.kind)))
-                      ? [{ label: 'Monitoring blocks as YAML…', onSelect: () => setExporting(true) }]
-                      : []),
-                    ...(layout.file
-                      ? [
-                          {
-                            label: 'Copy the file’s path',
-                            hint: layout.file,
-                            onSelect: () => void navigator.clipboard.writeText(layout.file ?? ''),
-                          },
-                        ]
-                      : []),
-                    'separator' as const,
-                    { label: 'Delete page…', danger: true, onSelect: () => void remove() },
-                  ])
-                }
-              >
-                <DotsThreeIcon className="size-4" />
-              </IconButton>
-            </div>
-            {page.error && (
-              <div className="flex items-start gap-2 rounded-plate bg-panel px-4 py-3.5 text-[13px] shadow-[inset_0_0_0_1px_var(--color-border)]">
-                <WarningIcon className="mt-0.5 size-4 shrink-0 text-warning" />
-                <span className="flex min-w-0 flex-col gap-1">
-                  <span>{page.file ?? 'The page'} can’t be read.</span>
-                  <span className="font-mono text-xs break-words text-muted">{page.error}</span>
-                </span>
-              </div>
-            )}
-            {!page.error && blocks.length === 0 && !editing && (
-              <div className="flex flex-col items-center gap-3 rounded-plate bg-panel px-6 py-12 text-center shadow-[inset_0_0_0_1px_var(--color-border)]">
-                <p className="text-muted">
-                  An empty page. Add task lists, charts, counts, notes and services, or ask an agent to lay it out.
-                </p>
-                <Button
-                  onClick={() => {
-                    startEditing();
-                    setSheet('gallery');
-                  }}
-                >
-                  <PlusIcon /> Add a block
-                </Button>
-              </div>
-            )}
-            {!page.error && (blocks.length > 0 || editing) && (
-              <ProfileGrid
-                columns={layout.columns}
-                cards="outline"
-                blocks={blocks}
-                editing={editing}
-                selected={selected}
-                onSelect={setSelected}
-                onReorder={(next) => change(() => next)}
-                onUpdate={updateBlock}
-                onRemove={removeBlock}
-                onStack={(draggedId, targetId, order) => {
-                  change((list) => stackOnto(order, draggedId, targetId) ?? list);
-                  setSelected(null);
-                }}
-                onSettings={(b) => setSheet({ block: b.id })}
-                onLongPress={startEditing}
-                onMenu={(e, block) =>
-                  openMenu(e, [
-                    ...(editing ? [] : [{ label: 'Customize the page', onSelect: startEditing }, 'separator' as const]),
-                    {
-                      label: 'Settings…',
-                      onSelect: () => {
-                        setSelected(null);
-                        setSheet({ block: block.id });
-                      },
-                    },
-                    {
-                      label: block.hidden ? 'Show on the page' : 'Hide from the page',
-                      onSelect: () => updateBlock(block.id, { hidden: !block.hidden }),
-                    },
-                    ...(editing
-                      ? ['separator' as const, { label: 'Remove', danger: true, onSelect: () => removeBlock(block) }]
-                      : []),
-                  ])
-                }
-                render={(block, isSelected) => (
-                  <BlockBody
-                    {...shared}
+            </EditBar>
+          )}
+
+          {sheet === 'gallery' && (
+            <WidgetGallery
+              surface="project"
+              columns={layout.columns}
+              blocks={blocks}
+              cards="outline"
+              preview={shared}
+              onAdd={addBlock}
+              onShow={(id) => {
+                updateBlock(id, { hidden: false });
+                setSheet(null);
+                setSelected(id);
+              }}
+              onClose={() => setSheet(null)}
+            />
+          )}
+          {settingsBlock && (
+            <ProfileInspector
+              profile={asPage(blocks)}
+              gh={null}
+              blocks={blocks}
+              selected={settingsBlock}
+              onChange={(update) => change((list) => update(asPage(list)).blocks ?? list)}
+              onUpdate={updateBlock}
+              onRemove={removeBlock}
+              onOpen={(id) => setSheet({ block: id })}
+              onUnstack={(id) => change((list) => unstack(list, id))}
+              onClose={() => setSheet(null)}
+              onReset={() => {}}
+              extra={(block) => (
+                <>
+                  <TaskBlockSettings
+                    project={project}
                     block={block}
-                    editing={editing}
-                    selected={isSelected}
                     onUpdate={(patch) => updateBlock(block.id, patch)}
                   />
-                )}
-              />
-            )}
-          </div>
+                  <MetricBlockSettings
+                    project={project}
+                    block={block}
+                    onUpdate={(patch) => updateBlock(block.id, patch)}
+                  />
+                </>
+              )}
+            />
+          )}
+          {exporting && <MonitoringExportDialog project={project} page={page} onClose={() => setExporting(false)} />}
+          {monitor.fixing && (
+            <SourceMapDialog
+              project={project}
+              doc={layout}
+              focus={monitor.fixing.uid}
+              adding={monitor.fixing.add}
+              onChange={(datasources) => editor.change((p) => ({ ...p, datasources }))}
+              onClose={() => monitor.setFixing(null)}
+            />
+          )}
+          {task && (
+            <TaskModal
+              key={task.id}
+              project={project}
+              task={task}
+              actions={actions}
+              onOpen={setOpenTask}
+              onClose={() => setOpenTask(null)}
+            />
+          )}
         </div>
-
-        {editing && !page.error && (
-          <EditBar
-            label="Customize the page"
-            removed={editor.removed}
-            canUndo={editor.canUndo}
-            onUndo={editor.undo}
-            onAdd={() => setSheet('gallery')}
-            onDone={finish}
-          >
-            {page.template && page.template !== 'blank' && (
-              <Button
-                variant="ghost"
-                title="Put back the template's blocks"
-                onClick={() =>
-                  void (async () => {
-                    const ok = await confirm({
-                      title: 'Reset the page?',
-                      body: 'Its blocks go back to its template’s.',
-                      confirmLabel: 'Reset page',
-                      danger: true,
-                    });
-                    if (!ok) return;
-                    const fresh = await api.pageTemplate(page.template ?? 'blank');
-                    setSelected(null);
-                    change(() => fresh.blocks);
-                  })().catch((e: unknown) => notify.error('Couldn’t reset the page', e))
-                }
-              >
-                <ArrowCounterClockwiseIcon /> Reset
-              </Button>
-            )}
-          </EditBar>
-        )}
-
-        {sheet === 'gallery' && (
-          <WidgetGallery
-            surface="project"
-            columns={layout.columns}
-            blocks={blocks}
-            cards="outline"
-            preview={shared}
-            onAdd={addBlock}
-            onShow={(id) => {
-              updateBlock(id, { hidden: false });
-              setSheet(null);
-              setSelected(id);
-            }}
-            onClose={() => setSheet(null)}
-          />
-        )}
-        {settingsBlock && (
-          <ProfileInspector
-            profile={asPage(blocks)}
-            gh={null}
-            blocks={blocks}
-            selected={settingsBlock}
-            onChange={(update) => change((list) => update(asPage(list)).blocks ?? list)}
-            onUpdate={updateBlock}
-            onRemove={removeBlock}
-            onOpen={(id) => setSheet({ block: id })}
-            onUnstack={(id) => change((list) => unstack(list, id))}
-            onClose={() => setSheet(null)}
-            onReset={() => {}}
-            extra={(block) => (
-              <>
-                <TaskBlockSettings project={project} block={block} onUpdate={(patch) => updateBlock(block.id, patch)} />
-                <MetricBlockSettings
-                  project={project}
-                  block={block}
-                  onUpdate={(patch) => updateBlock(block.id, patch)}
-                />
-              </>
-            )}
-          />
-        )}
-        {exporting && <MonitoringExportDialog project={project} page={page} onClose={() => setExporting(false)} />}
-        {task && (
-          <TaskModal
-            key={task.id}
-            project={project}
-            task={task}
-            actions={actions}
-            onOpen={setOpenTask}
-            onClose={() => setOpenTask(null)}
-          />
-        )}
-      </div>
+      </MonitoringContext>
     </PageContext>
   );
 }

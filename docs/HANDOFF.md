@@ -43,6 +43,13 @@
   imported as a page (`grafana.rs`, `GrafanaImport.tsx`) and the blocks exported as YAML. Not done: `$__from`/`$__to`,
   variable dropdowns, a page-wide time picker, heatmaps and logs (notes instead), export to Grafana JSON; not tried
   against a real Prometheus from the app.
+- Monitoring data sources (2026-12-16, task/monitoring-sources, AVA-552): several sources per project (`datasources.rs`:
+  Prometheus, PostgreSQL read directly through `metrics_sql.rs`, a Grafana instance through `grafana_proxy.rs`), the old
+  single source migrated; SQL with Grafana's macros, page variables with pickers, a page-wide range and refresh, imports
+  that map each data source once and update their page, tighter page margins. Halden's demo has an Orders page on its
+  PostgreSQL. Not done: MySQL and other SQL dialects directly (through a Grafana source only), ad hoc filters,
+  `byRegexp`/`byType` overrides and transformations (noted at import), variables chained more than by re-reading, a
+  real Grafana tried from the app (the ignored `reads_a_real_postgres` test ran against Docker).
 - Sub-tasks on the board (2026-12-16, 0.7.0-exp.27): Hidden / Own cards / Nested per view, a focus on one or several
   parents (card menu, Filter → Parent, saved in views, new tasks start as the parent's sub-task), the list's three modes
   too (`components/TaskBoard.tsx`, `TaskList.tsx`, `lib/boardTasks.ts`, `useTaskMenu({ focus })`). Not done: reordering

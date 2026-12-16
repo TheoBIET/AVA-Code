@@ -27,6 +27,7 @@ import type {
   TaskPriority,
   TaskStatus,
   ProjectPage,
+  DataSource,
 } from './api';
 import { askSummary } from './asks';
 import { parseTemplate } from './automations';
@@ -354,16 +355,218 @@ export function samplePages(): Record<string, ProjectPage[]> {
         file: null,
         blocks: sampleMonitoringBlocks(),
       },
+      { slug: 'orders', created: Date.now() - 6 * 3_600_000, ...sampleOrdersPage() },
     ],
   };
 }
 
-/** Halden Store's metrics source in the demo: its Prometheus, a token saved. */
-export const SAMPLE_METRICS = {
-  url: 'https://prometheus.halden.example',
-  auth: 'bearer',
-  secretSaved: true,
-} as const;
+/** Halden Store's data sources in the demo: its Prometheus (a token saved) and its orders database's read replica. */
+export const SAMPLE_SOURCES: DataSource[] = [
+  {
+    id: 'prometheus',
+    name: 'Prometheus',
+    type: 'prometheus',
+    url: 'https://prometheus.halden.example',
+    auth: 'bearer',
+    secretSaved: true,
+  },
+  {
+    id: 'orders-db',
+    name: 'Orders DB',
+    type: 'postgres',
+    host: 'orders-ro.db.halden.example',
+    port: 5432,
+    database: 'orders',
+    user: 'grafana_ro',
+    sslmode: 'require',
+    secretSaved: true,
+  },
+];
+
+/** The Orders page's data source, as Halden's Grafana named its PostgreSQL. */
+const ORDERS_DS = 'P3A1F0C9D2E5B7A41';
+
+/**
+ * The Orders page, imported from Halden's Grafana: the orders database read directly (`Orders DB`), its variables
+ * at the top (regions, channels, what "stuck" means), its SQL with Grafana's macros.
+ */
+function sampleOrdersPage(): Omit<ProjectPage, 'slug' | 'created'> {
+  const where = `$__timeFilter(created_at)\n  AND region IN (\${region:sqlstring})\n  AND channel IN (\${channel:sqlstring})`;
+  return {
+    title: 'Orders',
+    origin: 'user',
+    template: null,
+    columns: 6,
+    file: null,
+    range: '24h',
+    refresh: '1m',
+    grafana: { uid: 'halden-orders', version: 12 },
+    datasources: [{ uid: ORDERS_DS, type: 'grafana-postgresql-datasource', name: 'orders-db', source: 'orders-db' }],
+    variables: [
+      {
+        name: 'region',
+        type: 'custom',
+        label: 'Region',
+        query: 'eu-west, eu-central, us-east',
+        multi: true,
+        includeAll: true,
+        current: ['$__all'],
+        options: [],
+        hide: false,
+      },
+      {
+        name: 'channel',
+        type: 'query',
+        label: 'Channel',
+        query: 'SELECT DISTINCT channel FROM orders ORDER BY 1',
+        datasource: ORDERS_DS,
+        multi: true,
+        includeAll: true,
+        current: ['web', 'ios', 'android'],
+        options: [],
+        hide: false,
+      },
+      {
+        name: 'stuck_minutes',
+        type: 'textbox',
+        label: 'Stuck after (min)',
+        query: '30',
+        multi: false,
+        includeAll: false,
+        current: [],
+        options: [],
+        hide: false,
+      },
+    ],
+    blocks: [
+      newBlock('metricStat', {
+        id: 'orders',
+        w: 1,
+        h: 1,
+        title: 'Orders',
+        datasource: ORDERS_DS,
+        queries: [{ expr: `SELECT count(*) AS orders\nFROM orders\nWHERE ${where}`, format: 'table', key: 'rawSql' }],
+      }),
+      newBlock('metricStat', {
+        id: 'revenue',
+        w: 1,
+        h: 1,
+        title: 'Revenue',
+        datasource: ORDERS_DS,
+        queries: [
+          {
+            expr: `SELECT sum(amount_eur) AS revenue\nFROM orders\nWHERE status = 'paid' AND ${where}`,
+            format: 'table',
+            key: 'rawSql',
+          },
+        ],
+        unit: 'currencyEUR',
+      }),
+      newBlock('metricStat', {
+        id: 'success',
+        w: 1,
+        h: 1,
+        title: 'Payment success',
+        datasource: ORDERS_DS,
+        queries: [
+          {
+            expr: `SELECT avg((status = 'paid')::int) AS success\nFROM orders\nWHERE status <> 'pending' AND ${where}`,
+            format: 'table',
+            key: 'rawSql',
+          },
+        ],
+        unit: 'percentunit',
+        decimals: 1,
+        thresholds: [{ color: 'red' }, { value: 0.95, color: 'orange' }, { value: 0.97, color: 'green' }],
+      }),
+      newBlock('metricStat', {
+        id: 'stuck',
+        w: 1,
+        h: 1,
+        title: 'Stuck over $stuck_minutes min',
+        datasource: ORDERS_DS,
+        queries: [
+          {
+            expr: "SELECT count(*) AS stuck\nFROM orders\nWHERE status = 'pending'\n  AND created_at < now() - interval '${stuck_minutes} minutes'",
+            format: 'table',
+            key: 'rawSql',
+          },
+        ],
+        thresholds: [{ color: 'green' }, { value: 1, color: 'orange' }, { value: 5, color: 'red' }],
+      }),
+      newBlock('metricStat', {
+        id: 'payout',
+        w: 2,
+        h: 1,
+        title: 'Last payout from Stripe',
+        datasource: ORDERS_DS,
+        queries: [{ expr: 'SELECT max(paid_out_at) AS last_payout_at FROM payouts', format: 'table', key: 'rawSql' }],
+        fields: [{ name: 'last_payout_at', unit: 'dateTimeFromNow' }],
+      }),
+      newBlock('metricSeries', {
+        id: 'per-5m',
+        w: 3,
+        h: 2,
+        title: 'Orders per 5 minutes',
+        datasource: ORDERS_DS,
+        queries: [
+          {
+            expr: `SELECT $__timeGroupAlias(created_at, '5m', 0), count(*) AS paid\nFROM orders\nWHERE status = 'paid' AND ${where}\nGROUP BY 1 ORDER BY 1`,
+            format: 'time_series',
+            refId: 'A',
+            key: 'rawSql',
+          },
+          {
+            expr: `SELECT $__timeGroupAlias(created_at, '5m', 0), count(*) AS failed\nFROM orders\nWHERE status = 'failed' AND ${where}\nGROUP BY 1 ORDER BY 1`,
+            format: 'time_series',
+            refId: 'B',
+            key: 'rawSql',
+          },
+        ],
+        fields: [
+          { name: 'paid', rename: 'Paid', color: 'green' },
+          { name: 'failed', rename: 'Failed', color: 'red' },
+        ],
+      }),
+      newBlock('metricSeries', {
+        id: 'by-channel',
+        w: 3,
+        h: 2,
+        title: 'Orders by channel',
+        datasource: ORDERS_DS,
+        queries: [
+          {
+            expr: `SELECT $__timeGroupAlias(created_at, $__interval), channel AS metric, count(*) AS value\nFROM orders\nWHERE ${where}\nGROUP BY 1, 2 ORDER BY 1`,
+            format: 'time_series',
+            key: 'rawSql',
+          },
+        ],
+      }),
+      newBlock('metricTable', {
+        id: 'declined',
+        w: 6,
+        h: 2,
+        title: 'Latest declined payments',
+        datasource: ORDERS_DS,
+        queries: [
+          {
+            expr: `SELECT created_at AS "time", order_id, channel, region, amount_eur, decline_code\nFROM orders\nWHERE status = 'failed' AND ${where}\nORDER BY created_at DESC\nLIMIT 10`,
+            format: 'table',
+            key: 'rawSql',
+          },
+        ],
+        fields: [
+          { name: 'time', rename: 'When' },
+          { name: 'order_id', rename: 'Order' },
+          { name: 'channel', rename: 'Channel' },
+          { name: 'region', rename: 'Region' },
+          { name: 'amount_eur', rename: 'Amount', unit: 'currencyEUR' },
+          { name: 'decline_code', rename: 'Reason' },
+        ],
+      }),
+    ],
+  };
+}
 
 /**
  * The Production page's monitoring blocks, as importing Halden's Grafana dashboard made them: the checkout's traffic,
@@ -480,7 +683,7 @@ export function sampleProjects(): Project[] {
       ...project,
       key: keys[project.id],
       tasks: project.tasks.map((t, i) => ({ ...t, number: i + 1 })),
-      metrics: project.id === 'sample-checkout' ? { ...SAMPLE_METRICS } : null,
+      sources: project.id === 'sample-checkout' ? structuredClone(SAMPLE_SOURCES) : [],
     };
     return project.id === 'sample-checkout' ? withSprints(numbered) : numbered;
   });

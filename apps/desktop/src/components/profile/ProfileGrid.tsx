@@ -27,6 +27,12 @@ export const CARD: Record<Profile['cards'], string> = {
   plain: 'border border-transparent',
 };
 
+/** A tile's padding: none for a bare kind, tighter for a monitoring block (a dashboard's panels sit close). */
+function paddingOf(kind: ProfileBlock['kind']): string {
+  if (isBare(kind)) return '';
+  return kind.startsWith('metric') ? 'p-3' : 'p-4';
+}
+
 /** A tile's corner: the same on the page, in the gallery and in a stack. */
 export const RADIUS = 'rounded-2xl';
 
@@ -450,7 +456,7 @@ export function ProfileGrid(props: Props) {
             }`}
           >
             <div
-              className={`h-full overflow-hidden ${RADIUS} ${isBare(block.kind) ? '' : 'p-4'} ${block.kind === 'heading' ? 'px-1' : ''} ${
+              className={`h-full overflow-hidden ${RADIUS} ${paddingOf(block.kind)} ${block.kind === 'heading' ? 'px-1' : ''} ${
                 editing ? 'pointer-events-none select-none' : ''
               } ${isDragged ? 'invisible' : ''}`}
             >
@@ -561,9 +567,9 @@ export function ProfileGrid(props: Props) {
             if (g) g.style.transform = `translate(${drag.x}px, ${drag.y}px) scale(1.03)`;
           }}
           aria-hidden="true"
-          className={`pointer-events-none fixed top-0 left-0 z-50 overflow-hidden ${RADIUS} bg-panel shadow-[0_18px_48px_rgb(0_0_0/0.28)] ring-1 ring-accent/60 transition-opacity duration-100 ${
-            isBare(draggedBlock.kind) ? '' : 'p-4'
-          } ${merge ? 'opacity-80' : ''}`}
+          className={`pointer-events-none fixed top-0 left-0 z-50 overflow-hidden ${RADIUS} bg-panel shadow-[0_18px_48px_rgb(0_0_0/0.28)] ring-1 ring-accent/60 transition-opacity duration-100 ${paddingOf(
+            draggedBlock.kind,
+          )} ${merge ? 'opacity-80' : ''}`}
           style={{ width: drag.width, height: drag.height }}
         >
           {render(draggedBlock, false)}
