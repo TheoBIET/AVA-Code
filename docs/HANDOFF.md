@@ -4,7 +4,7 @@
 
 ### Latest (December 2026)
 
-- Project properties (2026-12-16, 0.7.0-exp.24): a project's own single and multi-selects on tasks and services
+- Project properties (2026-12-16, 0.7.0-exp.25): a project's own single and multi-selects on tasks and services
   (`properties.rs`, `lib/properties.ts`), edited in Settings → Project → Properties; a task shows its own values and,
   read-only, "<Property> (via services)"; service chips on the Overview; board filters, group-by and saved views on both,
   dropping a card in a lane sets the option. MCP: `properties` on `create_task`/`update_task`/`list_tasks`
@@ -12,19 +12,19 @@
   change left behind no longer block edits (`properties::checked_over`); empty `properties` is no change in `sync.rs`'s
   diff. Not done: text/number/date properties and a table view, MCP editing of definitions or service values, property
   columns in the list view, per-property merge of synced definitions, a multi-valued task grouped under each option.
-- Add-ons (2026-12-16, 0.7.0-exp.24): core views (Overview, Inbox, Tasks, Code, Team) and add-ons (Releases, Memory,
+- Add-ons (2026-12-16, 0.7.0-exp.25): core views (Overview, Inbox, Tasks, Code, Team) and add-ons (Releases, Memory,
   Automations, Skills & MCP, Design, Railway, Cloudflare, a new Docker view) from a gallery behind the Views header's +;
   `Project.addons` (`projects::save_addons`, `set_project_addons`), new projects start with core views only, older ones
   keep theirs. Home: Team, Automations and Memory are add-ons (localStorage). Switching to a project without the open
   add-on lands on Overview (`lib/viewLayout.ts` `landingView`, `projectTabs.ts` `landingTab`). Not done: third-party
   add-ons, a + on the folded rail.
-- Multi-repo sessions, phase 2 (2026-12-16, 0.7.0-exp.24): a library in the session is linked into its consumers while
+- Multi-repo sessions, phase 2 (2026-12-16, 0.7.0-exp.25): a library in the session is linked into its consumers while
   the session lives (`session_links.rs`, `lib/sessionLinks.ts`): `node_modules/<pkg>` links (npm, pnpm, Yarn
   node_modules, Bun; the consumer's copy kept in `node_modules/.ava-links`), an editable install in the consumer's
   `.venv` (uv, else pip; the previous version put back); Yarn PnP not linked, with the command to try. The tile shows
   the links; the session folder's `AGENTS.md`/`CLAUDE.md` tell the agent. Not done: Windows, Python environments outside
   the consumer (Poetry), uv workspace members, phase 3 (CI template ref, release order), links in the grid look.
-- GitLab level with GitHub, part 2 (2026-12-16, 0.7.0-exp.24): merge requests wherever pull requests are
+- GitLab level with GitHub, part 2 (2026-12-16, 0.7.0-exp.25): merge requests wherever pull requests are
   (`gitlab_mr.rs`): task links, cards, tiles, the pull request dialog (approvals, jobs, approve, merge, merge train,
   merge when the pipeline succeeds), the CI loop on MR pipelines, assignees; a GitLab-only Profile
   (`gitlab_profile.rs`); the sync server signs in with GitLab (device flow, self-hosted, allowlist `user@host` and
