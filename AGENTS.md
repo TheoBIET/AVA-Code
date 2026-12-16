@@ -102,12 +102,22 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `pages.rs`: a project's Overview pages, grids of blocks from templates (Weekly, Sprint planning, Sprint review,
   Services health, Blank) kept as `.ava/pages/<slug>.yaml` or in `ava.json` without a folder, `save_from_ui` refusing to
   write over an unreadable file, `page_*` tools on ava-pages; UI `components/pages/`, `lib/pages.ts`,
-  `lib/pageTemplates.ts` (the browser preview's copy of the templates), `metrics.rs`: a project's metrics source
-  (a Prometheus-compatible API; its token or password kept as the integrations' keys, tied to the source's origin,
-  `forget_secret(project)` on delete; `window(secs)` keeps a range between a minute and 400 days) for the pages'
-  monitoring blocks (time series, stat, gauge, table: `components/pages/MetricBlocks.tsx`, `MetricSettings.tsx`,
-  `MetricsSourceSettings.tsx`, `lib/metrics.ts`), `grafana.rs`: a Grafana dashboard's JSON imported as a page's YAML and
-  a page's monitoring blocks exported as YAML (`components/pages/GrafanaImport.tsx`),
+  `lib/pageTemplates.ts` (the browser preview's copy of the templates), `datasources.rs`: a project's data sources
+  (`Project.sources`: Prometheus, PostgreSQL, Grafana; the old single `metrics` source migrated into the list at
+  load; tokens and passwords kept as the integrations' keys, tied to the source's origin; `lib/dataSources.ts` resolves
+  a block's source through its page's map, `components/pages/DataSources.tsx` in Settings and from a page),
+  `metrics.rs`: running a monitoring block's queries on its source (`metrics_query`: series, or tables of rows;
+  `window(secs)` keeps a range between a minute and 400 days; long tables made wide, empty buckets filled),
+  `metrics_sql.rs`: PostgreSQL through tokio-postgres and rustls (Grafana's `$__` macros, a read-only transaction,
+  `statement_timeout`, a row cap, a pool per source closed when idle), `grafana_proxy.rs`: a Grafana source
+  (`/api/datasources`, `/api/ds/query` with raw targets, frames as tables), `metrics_vars.rs`: a page's variables
+  (`$var`, `${var:sqlstring|csv|regex…}`, `[[var]]` put into queries, SQL-safe quoting; pickers at the page's top in
+  `components/pages/Monitoring.tsx`, `lib/pageVariables.ts`), for the pages' monitoring blocks (time series, stat,
+  gauge, table: `components/pages/MetricBlocks.tsx`, `MetricSettings.tsx`, `QueryEditor.tsx`, `lib/metrics.ts`; the
+  demo's PostgreSQL in `lib/sampleSql.ts`), `grafana.rs`: a Grafana dashboard's JSON imported as a page's YAML (each
+  data source mapped once to a project's source, kept on the page; variables, rows, units, thresholds, overrides by
+  name; importing it again updates its page) and a page's monitoring blocks exported as YAML
+  (`components/pages/GrafanaImport.tsx`),
   `profile.rs`: the user's page opened from the avatar (its saved layout of blocks, Home's dashboard layout, and the GitHub account read in one
   GraphQL query: bio, status, contributions, pinned and active repositories, languages, organizations),
   `home_chat.rs`: Home's chat, the conversations with the lead (the user's own agent, any of them, across every

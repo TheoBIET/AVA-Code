@@ -278,6 +278,13 @@ pub struct Block {
     /// How a stat or a gauge sums a series up (`metrics::REDUCERS`); the last value when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reduce: Option<String>,
+    /// The source a monitoring block reads: a data source of the page's map, or a project's source (its first when
+    /// unset).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub datasource: Option<String>,
+    /// How some of its series or columns show: renamed, in another unit or colour, hidden (Grafana's overrides).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<crate::metrics::FieldOverride>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -509,8 +516,12 @@ fn clean_metric_fields(block: &mut Block) -> Result<()> {
         block.max = None;
         block.decimals = None;
         block.reduce = None;
+        block.datasource = None;
+        block.fields.clear();
         return Ok(());
     }
+    block.datasource = trimmed(block.datasource.take());
+    crate::metrics::clean_fields(&mut block.fields)?;
     crate::metrics::clean_queries(&mut block.queries)?;
     crate::metrics::clean_thresholds(&mut block.thresholds)?;
     block.unit = trimmed(block.unit.take()).filter(|u| u != "none" && u != "short");

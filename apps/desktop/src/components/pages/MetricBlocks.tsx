@@ -1,21 +1,34 @@
 import { WarningIcon } from '@getnothing/icons';
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 
-import { type MetricsAnswer, type MetricSeries, type ProfileBlock, type Project, api, errorMessage } from '@/lib/api';
+import {
+  type FieldOverride,
+  type MetricsAnswer,
+  type MetricSeries,
+  type MetricTable,
+  type PageVariable,
+  type ProfileBlock,
+  type Project,
+  type RunQuery,
+  api,
+  errorMessage,
+} from '@/lib/api';
+import type { Resolution } from '@/lib/dataSources';
 import {
   COLOR_VAR,
-  DEFAULT_RANGE,
   formatValue,
   gaugeShare,
   labelColumns,
-  parseDuration,
   rangeLabel,
   reduceSeries,
   thresholdColor,
-  unfilledVariables,
+  parseDuration,
 } from '@/lib/metrics';
+import { ALL, fillText, usedBy } from '@/lib/pageVariables';
 
 import { Title } from '../profile/ProfileKit';
+import { Button } from '../ui';
+import { blockRange, runPlan, useMonitoring } from './Monitoring';
 
 /** A line a series, in the fixed order Home's charts use; past five they come round again. */
 const SERIES = [
@@ -36,21 +49,43 @@ const FALLBACK_TITLES: Partial<Record<ProfileBlock['kind'], string>> = {
   metricTable: 'Table',
 };
 
-/** A page's monitoring block: the project's metrics source's series as a chart, a stat, a gauge or a table. */
+/** A series as its block's fields say: renamed, coloured, hidden. */
+type Drawn = MetricSeries & { color: string; field: FieldOverride | null };
+
+function drawn(series: MetricSeries[], fields: FieldOverride[] | undefined): Drawn[] {
+  const byName = new Map((fields ?? []).map((f) => [f.name, f]));
+  const out: Drawn[] = [];
+  for (const s of series) {
+    // A field names a series by its name, or a SQL column by the name it had.
+    const field = byName.get(s.name) ?? byName.get(s.labels.__field ?? '') ?? null;
+    if (field?.hidden) continue;
+    const color = field?.color ? COLOR_VAR[field.color] : (lineOf(out.length) ?? 'var(--color-accent)');
+    out.push({ ...s, name: field?.rename ?? s.name, color, field });
+  }
+  return out;
+}
+
+/**
+ * A page's monitoring block: its source's series as a chart, a stat, a gauge or a table; a SQL query's rows as a table.
+ * Its source, window and variables are the page's unless it says its own (`MonitoringContext`).
+ */
 export function MetricBlock({ block, project, editing }: Props) {
   const table = block.kind === 'metricTable';
   const root = useRef<HTMLDivElement>(null);
-  const { answer, error, loading } = useMetrics(project, block, table, editing, root);
-  const title = block.title ?? FALLBACK_TITLES[block.kind] ?? 'Metric';
-  const range = block.range ?? DEFAULT_RANGE;
-  let problem = error;
-  if (!project.metrics) problem = `No metrics source yet: set one in Settings › ${project.name} › Metrics source.`;
-  else if ((block.queries ?? []).length === 0) problem = 'No query yet: add one in the block’s settings.';
+  const monitoring = useMonitoring();
+  const plan = useMemo(() => runPlan(project, monitoring?.doc ?? null, block), [project, monitoring?.doc, block]);
+  const { answer, error, loading } = useMetrics(project, block, plan.ok ? plan.runs : null, table, editing, root);
+  const variables = monitoring?.variables ?? [];
+  const title = fillText(block.title ?? FALLBACK_TITLES[block.kind] ?? 'Metric', variables);
+  const range = blockRange(block, monitoring);
+  let problem: { text: string; fix?: Resolution & { ok: false } } | null = error ? { text: error } : null;
+  if ((block.queries ?? []).length === 0) problem = { text: 'No query yet: add one in the block’s settings.' };
+  else if (!plan.ok) problem = { text: plan.problem.text, fix: plan.problem };
   const body = () => {
-    if (problem) return <Problem text={problem} />;
+    if (problem) return <Problem text={problem.text} fix={problem.fix} />;
     if (!answer)
       return <p className="grid flex-1 place-items-center text-xs text-faint">{loading ? 'Reading…' : ''}</p>;
-    if (answer.series.length === 0)
+    if (answer.series.length === 0 && answer.tables.length === 0)
       return <Problem text={answer.errors[0] ?? 'No data in this window.'} quiet={answer.errors.length === 0} />;
     switch (block.kind) {
       case 'metricStat':
@@ -58,12 +93,24 @@ export function MetricBlock({ block, project, editing }: Props) {
       case 'metricGauge':
         return <Gauge block={block} answer={answer} />;
       case 'metricTable':
-        return <Table block={block} answer={answer} />;
+        return answer.tables.length > 0 ? (
+          <Rows block={block} tables={answer.tables} />
+        ) : (
+          <Table block={block} answer={answer} />
+        );
       default:
-        return <Chart block={block} answer={answer} />;
+        return answer.series.length > 0 ? (
+          <Chart block={block} answer={answer} />
+        ) : (
+          <Rows block={block} tables={answer.tables} />
+        );
     }
   };
-  const partial = answer && answer.series.length > 0 && answer.errors.length > 0 ? answer.errors.join(' ') : null;
+  const partial =
+    answer && (answer.series.length > 0 || answer.tables.length > 0) && answer.errors.length > 0
+      ? answer.errors.join(' ')
+      : null;
+  const truncated = answer?.tables.some((t) => t.truncated);
   // Some queries failed: a warning says which; else when a chart or a table reads its values.
   let aside: ReactNode;
   if (partial)
@@ -74,63 +121,90 @@ export function MetricBlock({ block, project, editing }: Props) {
     );
   else if (block.kind === 'metricSeries' || table)
     aside = (
-      <span title={block.refresh ? `Reads again every ${block.refresh}` : undefined}>
-        {table ? 'Now' : rangeLabel(range)}
+      <span title={truncated ? 'More rows than the source reads at once: the first ones' : undefined}>
+        {truncated ? 'First rows · ' : ''}
+        {block.range || !monitoring ? rangeLabel(range) : ''}
       </span>
     );
   return (
-    <div ref={root} className={`flex h-full min-h-0 flex-col gap-1.5 ${table ? 'px-4 pt-3.5 pb-2' : ''}`}>
+    <div ref={root} className={`flex h-full min-h-0 flex-col gap-1.5 ${table ? 'px-3 pt-3 pb-1.5' : ''}`}>
       <Title aside={aside}>{title}</Title>
       {body()}
     </div>
   );
 }
 
-function Problem({ text, quiet = false }: { text: string; quiet?: boolean }) {
+const FIXES: Record<(Resolution & { ok: false })['reason'], string> = {
+  noSources: 'Add a source',
+  pickGrafana: 'Pick it',
+  unmapped: 'Map it',
+  missing: 'Map it',
+  cannotRun: 'Map it',
+};
+
+function Problem({ text, quiet = false, fix }: { text: string; quiet?: boolean; fix?: Resolution & { ok: false } }) {
+  const monitoring = useMonitoring();
   return (
-    <p
-      className={`flex flex-1 items-center justify-center gap-1.5 overflow-hidden px-2 text-center text-xs ${quiet ? 'text-faint' : 'text-muted'}`}
-      title={text}
-    >
-      {!quiet && <WarningIcon className="size-3.5 shrink-0 text-warning" />}
-      <span className="line-clamp-3">{text}</span>
-    </p>
+    <div className="flex flex-1 flex-col items-center justify-center gap-2 overflow-hidden px-2 text-center">
+      <p className={`flex items-center gap-1.5 text-xs ${quiet ? 'text-faint' : 'text-muted'}`} title={text}>
+        {!quiet && <WarningIcon className="size-3.5 shrink-0 text-warning" />}
+        <span className="line-clamp-3">{text}</span>
+      </p>
+      {fix && monitoring && (
+        <Button variant="secondary" className="h-6 px-2 text-xs" onClick={() => monitoring.onFix(fix)}>
+          {FIXES[fix.reason]}
+        </Button>
+      )}
+    </div>
   );
 }
 
 /**
  * Reads a block's queries, and again every `refresh` while the page shows and is not being arranged: not while the
  * window is hidden, nor while the block is off screen (another project's or view's, kept mounted but not displayed).
+ * A page's variable read again only reads the blocks that use it.
  */
 function useMetrics(
   project: Project,
   block: ProfileBlock,
+  runs: RunQuery[] | null,
   instant: boolean,
   editing: boolean,
   root: RefObject<HTMLElement | null>,
 ) {
+  const monitoring = useMonitoring();
   const [answer, setAnswer] = useState<MetricsAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const queries = useMemo(() => block.queries ?? [], [block.queries]);
-  const key = JSON.stringify([project.id, project.metrics?.url, queries, block.range, instant, block.w]);
-  const refresh = block.refresh ? parseDuration(block.refresh) : null;
+  const variables: PageVariable[] = monitoring?.variables ?? [];
+  const used = usedBy(block, variables);
+  const range = blockRange(block, monitoring);
+  const key = JSON.stringify([
+    project.id,
+    project.sources,
+    runs,
+    range,
+    instant,
+    block.w,
+    // All without a value of its own stands for every choice: read again once a query variable's choices load.
+    variables
+      .filter((v) => used.includes(v.name))
+      .map((v) => [v.name, v.current, v.current.includes(ALL) && !v.allValue ? v.options.map((o) => o.value) : null]),
+    monitoring?.tick ?? 0,
+  ]);
+  const own = block.refresh ? parseDuration(block.refresh) : null;
+  const refresh = own ?? monitoring?.refresh ?? null;
+  const latest = useRef(variables);
+  latest.current = variables;
   useEffect(() => {
-    if (!project.metrics || queries.length === 0) return;
-    const unfilled = [...new Set(queries.flatMap((q) => unfilledVariables(q.expr)))];
-    if (unfilled.length > 0) {
-      setError(
-        `${unfilled.map((v) => `$${v}`).join(', ')} ${unfilled.length === 1 ? 'is a dashboard variable' : 'are dashboard variables'} without a value: write ${unfilled.length === 1 ? 'its value' : 'their values'} in the query.`,
-      );
-      return;
-    }
+    if (!runs || runs.length === 0) return;
     let gone = false;
     const read = (tick: boolean) => {
       if (document.hidden) return;
       // A block under a `display: none` view has no offset parent: its refresh waits until it shows again.
       if (tick && root.current && root.current.offsetParent === null) return;
       setLoading(true);
-      api.metricsQuery(project.id, queries, block.range ?? null, instant, Math.max(60, block.w * 80)).then(
+      api.metricsQuery(project.id, runs, range, instant, Math.max(60, block.w * 80), latest.current).then(
         (next) => {
           if (gone) return;
           setAnswer(next);
@@ -174,13 +248,23 @@ function useSize<T extends Element>() {
 
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
-const when = (at: number, span: number) => (span > 2 * 86_400_000 ? day.format(at) : time.format(at));
+const dayTime = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+/** A time on a chart's axis: the day past two days, the day and the hour past twenty hours, else the hour. */
+function when(at: number, span: number): string {
+  if (span > 2 * 86_400_000) return day.format(at);
+  return span >= 20 * 3_600_000 ? dayTime.format(at) : time.format(at);
+}
 
 /** The series as lines over the window, the thresholds as dashed rules; hovering reads every series at that time. */
 function Chart({ block, answer }: { block: ProfileBlock; answer: MetricsAnswer }) {
   const [ref, { width, height }] = useSize<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
-  const series = answer.series;
+  const series = drawn(answer.series, block.fields);
   const values = series.flatMap((s) => s.points.map((p) => p[1]).filter((v): v is number => v !== null));
   const steps = (block.thresholds ?? []).filter((t) => t.value !== null && t.value !== undefined);
   let lo = block.min ?? Math.min(...values, ...(values.length ? [] : [0]));
@@ -251,7 +335,7 @@ function Chart({ block, answer }: { block: ProfileBlock; answer: MetricsAnswer }
                 key={`${s.query}:${s.name}:${i}`}
                 d={path(s)}
                 fill="none"
-                stroke={lineOf(i)}
+                stroke={s.color}
                 strokeWidth={1.5}
                 strokeLinejoin="round"
                 strokeLinecap="round"
@@ -279,9 +363,11 @@ function Chart({ block, answer }: { block: ProfileBlock; answer: MetricsAnswer }
             <span className="num text-faint">{when(at, 0)}</span>
             {series.slice(0, 8).map((s, i) => (
               <span key={`${s.query}:${s.name}:${i}`} className="flex items-center gap-1.5">
-                <span className="size-2 shrink-0 rounded-full" style={{ background: lineOf(i) }} />
+                <span className="size-2 shrink-0 rounded-full" style={{ background: s.color }} />
                 <span className="min-w-0 flex-1 truncate text-muted">{s.name}</span>
-                <span className="num text-foreground">{formatValue(nearest(s)?.[1], block.unit, block.decimals)}</span>
+                <span className="num text-foreground">
+                  {formatValue(nearest(s)?.[1], s.field?.unit ?? block.unit, s.field?.decimals ?? block.decimals)}
+                </span>
               </span>
             ))}
           </div>
@@ -291,7 +377,7 @@ function Chart({ block, answer }: { block: ProfileBlock; answer: MetricsAnswer }
         <ul className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted">
           {legend.map((s, i) => (
             <li key={`${s.query}:${s.name}:${i}`} className="flex max-w-40 items-center gap-1" title={s.name}>
-              <span className="size-2 shrink-0 rounded-full" style={{ background: lineOf(i) }} />
+              <span className="size-2 shrink-0 rounded-full" style={{ background: s.color }} />
               <span className="truncate">{s.name}</span>
             </li>
           ))}
@@ -302,10 +388,13 @@ function Chart({ block, answer }: { block: ProfileBlock; answer: MetricsAnswer }
   );
 }
 
-/** One number from the first series, coloured by the thresholds, with its trend over the window beneath. */
+/** One number from the first series, coloured by the thresholds, with its trend over the window beneath; a text
+ * when the query answers one (a SQL query's first cell). */
 function Stat({ block, answer }: { block: ProfileBlock; answer: MetricsAnswer }) {
-  const first = answer.series[0];
+  const first = drawn(answer.series, block.fields)[0];
   const value = reduceSeries(first, block.reduce);
+  const unit = first?.field?.unit ?? block.unit;
+  const decimals = first?.field?.decimals ?? block.decimals;
   const color = thresholdColor(value, block.thresholds);
   const [ref, { width, height }] = useSize<HTMLDivElement>();
   const points = (first?.points ?? []).filter((p): p is [number, number] => p[1] !== null);
@@ -325,14 +414,17 @@ function Stat({ block, answer }: { block: ProfileBlock; answer: MetricsAnswer })
           )
           .join('')
       : '';
+  const text = first ? null : firstCell(answer.tables, block);
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-between gap-1">
       <span
         className="num truncate text-[28px] leading-none font-semibold tracking-[-0.025em]"
         style={color ? { color: COLOR_VAR[color] } : undefined}
-        title={answer.series.length > 1 ? `${first?.name} (of ${answer.series.length} series)` : first?.name}
+        title={
+          answer.series.length > 1 ? `${first?.name} (of ${answer.series.length} series)` : (first?.name ?? text ?? '')
+        }
       >
-        {formatValue(value, block.unit, block.decimals)}
+        {text ?? formatValue(value, unit, decimals)}
       </span>
       <div ref={ref} className="h-7 min-h-0">
         {spark && (
@@ -349,6 +441,18 @@ function Stat({ block, answer }: { block: ProfileBlock; answer: MetricsAnswer })
       </div>
     </div>
   );
+}
+
+/** A table's first row's first shown cell, as a stat shows a text. */
+function firstCell(tables: MetricTable[], block: ProfileBlock): string | null {
+  const table = tables[0];
+  const row = table?.rows[0];
+  if (!table || !row) return null;
+  const hidden = new Set((block.fields ?? []).filter((f) => f.hidden).map((f) => f.name));
+  const at = table.columns.findIndex((c) => !hidden.has(c.name));
+  if (at < 0) return null;
+  const column = table.columns[at];
+  return column ? cellText(row[at] ?? null, column, block) : null;
 }
 
 /** A value on an arc from min to max, the arc in its threshold's colour, the steps as ticks on the track. */
@@ -437,6 +541,96 @@ function Table({ block, answer }: { block: ProfileBlock; answer: MetricsAnswer }
               </tr>
             );
           })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** A cell as its column reads: a time, a number in its field's unit, a text, yes or no. */
+function cellText(
+  value: number | string | boolean | null,
+  column: MetricTable['columns'][number],
+  block: ProfileBlock,
+) {
+  if (value === null) return '';
+  const field = block.fields?.find((f) => f.name === column.name);
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (typeof value === 'string') return value;
+  if (column.kind === 'time') {
+    // A stat of a time takes the block's date unit (`dateTimeFromNow`: 5 minutes ago).
+    const blockUnit = block.unit?.startsWith('dateTime') ? block.unit : null;
+    return formatValue(value, field?.unit ?? blockUnit ?? 'dateTimeAsLocal', null);
+  }
+  return formatValue(
+    value,
+    field?.unit ?? (column.kind === 'number' ? block.unit : null),
+    field?.decimals ?? block.decimals,
+  );
+}
+
+const CELL: Record<MetricTable['columns'][number]['kind'], string> = {
+  number: 'num text-right',
+  time: 'num text-muted',
+  string: '',
+  bool: '',
+};
+
+/** A number cell's colour: its field's, else the block's threshold it reaches. */
+function cellColor(value: number, field: FieldOverride | undefined, block: ProfileBlock): string | undefined {
+  if (field?.color) return COLOR_VAR[field.color];
+  const step = thresholdColor(value, block.thresholds);
+  return step ? COLOR_VAR[step] : undefined;
+}
+
+/** A query's rows as they came (SQL's, a Grafana frame's): its columns renamed or hidden by the block's fields; the
+ * rows of several queries one after another when they have the same columns. */
+function Rows({ block, tables }: { block: ProfileBlock; tables: MetricTable[] }) {
+  const first = tables[0];
+  if (!first) return null;
+  const same = tables.filter(
+    (t) => t.columns.length === first.columns.length && t.columns.every((c, i) => c.name === first.columns[i]?.name),
+  );
+  const rows = same.flatMap((t) => t.rows);
+  const fields = new Map((block.fields ?? []).map((f) => [f.name, f]));
+  const shown = first.columns.map((c, i) => ({ c, i, field: fields.get(c.name) })).filter((x) => !x.field?.hidden);
+  return (
+    <div className="min-h-0 flex-1 overflow-auto">
+      <table className="w-full text-left text-[13px]">
+        <thead className="sticky top-0 bg-panel text-xs text-faint">
+          <tr>
+            {shown.map(({ c, field }) => (
+              <th
+                key={c.name}
+                className={`py-1 pr-3 font-normal whitespace-nowrap ${c.kind === 'number' ? 'text-right' : ''}`}
+              >
+                {field?.rename ?? c.display ?? c.name}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="[&>tr+tr]:shadow-[0_-1px_0_var(--color-border)]">
+          {rows.map((row, r) => (
+            // oxlint-disable-next-line no-array-index-key -- a query's rows have no id of their own
+            <tr key={r} className="h-8">
+              {shown.map(({ c, i, field }) => {
+                const value = row[i] ?? null;
+                const color =
+                  typeof value === 'number' && c.kind === 'number' ? cellColor(value, field, block) : undefined;
+                const text = cellText(value, c, block);
+                return (
+                  <td
+                    key={c.name}
+                    className={`max-w-72 truncate pr-3 ${CELL[c.kind]}`}
+                    style={color ? { color } : undefined}
+                    title={text}
+                  >
+                    {text}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>

@@ -33,6 +33,7 @@ mod dap_adapters;
 mod dap_attach;
 mod dap_config;
 mod dap_task;
+mod datasources;
 mod delegations;
 mod design;
 mod discord;
@@ -52,6 +53,7 @@ mod gitlab_profile;
 mod gitlab_review;
 mod goals;
 mod grafana;
+mod grafana_proxy;
 mod home_chat;
 mod ide;
 mod imports;
@@ -78,6 +80,8 @@ mod memory_graph;
 mod memory_import;
 mod memory_mcp;
 mod metrics;
+mod metrics_sql;
+mod metrics_vars;
 mod opencode;
 mod org_chart;
 mod pages;
@@ -829,9 +833,12 @@ pub fn run() {
             grafana::grafana_preview,
             grafana::import_grafana_page,
             grafana::page_monitoring_yaml,
-            metrics::set_metrics_source,
-            metrics::test_metrics_source,
+            datasources::save_data_source,
+            datasources::remove_data_source,
+            datasources::test_data_source,
+            datasources::grafana_datasources,
             metrics::metrics_query,
+            metrics::metrics_variable_options,
             set_unsaved,
             watch::watch_folder,
             design::design_capture_done,

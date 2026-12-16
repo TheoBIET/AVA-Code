@@ -42,12 +42,55 @@ pub struct PageDoc {
     /// When it was made (ms since the epoch): the tabs follow it.
     #[serde(default)]
     pub created: u64,
+    /// The window its monitoring blocks show (`6h`), unless a block says its own; the time picker starts there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<String>,
+    /// How often its monitoring blocks read again (`1m`), unless a block says its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<String>,
+    /// The Grafana dashboard it was imported from: importing it again updates this page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grafana: Option<GrafanaOrigin>,
+    /// The data sources its blocks name (a Grafana dashboard's), each mapped to one of the project's sources.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub datasources: Vec<PageSource>,
+    /// Its variables (Grafana's dashboard variables): pickers at the top, put into the queries that use them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variables: Vec<crate::metrics_vars::Variable>,
     #[serde(default)]
     pub blocks: Vec<Block>,
 }
 
 fn columns() -> u8 {
     COLUMNS
+}
+
+/// The Grafana dashboard a page was imported from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrafanaOrigin {
+    pub uid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u64>,
+}
+
+/// A data source a page's blocks name (by `uid`: a Grafana dashboard's data source, `${DS_…}` input or variable),
+/// and the project's source that reads for it. Through a Grafana source, `grafanaUid` is the data source of that
+/// Grafana its queries go to (the `uid` itself when unset).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageSource {
+    pub uid: String,
+    /// Grafana's plugin id: `grafana-postgresql-datasource`, `prometheus`, `loki`…
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The project's source (its id) that reads for it; none yet when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grafana_uid: Option<String>,
 }
 
 /// A page and its name in the project (`weekly` for `.ava/pages/weekly.yaml`).
@@ -223,9 +266,35 @@ fn clean(mut page: Page) -> Result<Page> {
     }
     page.doc.columns = page.doc.columns.clamp(2, COLUMNS);
     page.doc.template = page.doc.template.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+    clean_monitoring(&mut page.doc)?;
     crate::profile::clean_page_blocks(&mut page.doc.blocks, page.doc.columns)?;
     page.error = None;
     Ok(page)
+}
+
+/// A page's window, refresh, sources and variables, checked.
+pub fn clean_monitoring(doc: &mut PageDoc) -> Result<()> {
+    let trimmed = |v: Option<String>| v.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    doc.range = match trimmed(doc.range.take()) {
+        Some(range) => Some(crate::metrics::clean_range(&range)?),
+        None => None,
+    };
+    doc.refresh = match trimmed(doc.refresh.take()) {
+        Some(refresh) => crate::metrics::clean_refresh(&refresh)?,
+        None => None,
+    };
+    let mut seen: Vec<String> = Vec::new();
+    doc.datasources.retain_mut(|d| {
+        d.uid = d.uid.trim().to_owned();
+        d.kind = trimmed(d.kind.take());
+        d.name = trimmed(d.name.take());
+        d.source = trimmed(d.source.take());
+        d.grafana_uid = trimmed(d.grafana_uid.take());
+        let fresh = !d.uid.is_empty() && !seen.contains(&d.uid);
+        seen.push(d.uid.clone());
+        fresh
+    });
+    crate::metrics_vars::clean(&mut doc.variables)
 }
 
 /// A slug is a file's name: lowercase letters, digits and dashes.
@@ -322,6 +391,11 @@ fn read_dir(root: &Path) -> Vec<Page> {
                         .ok()
                         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                         .map_or(0, |d| d.as_millis() as u64),
+                    range: None,
+                    refresh: None,
+                    grafana: None,
+                    datasources: Vec::new(),
+                    variables: Vec::new(),
                     blocks: Vec::new(),
                 },
                 error: Some(e),
@@ -765,6 +839,11 @@ pub fn template_doc(id: &str) -> Option<PageDoc> {
         template: Some(info.id.to_owned()),
         columns: COLUMNS,
         created: 0,
+        range: None,
+        refresh: None,
+        grafana: None,
+        datasources: Vec::new(),
+        variables: Vec::new(),
         blocks: blocks(list),
     })
 }
@@ -899,16 +978,18 @@ pub fn tools() -> Vec<Value> {
             "name": "page_import_grafana",
             "description": "Makes a page of a Grafana dashboard's JSON (as Grafana exports it): panels become blocks \
                 (time series, stat, gauge, table, text; others a note that says what they were), gridPos the grid, \
-                targets PromQL queries, $variables their current values. Answers with the page's YAML and what did \
-                not come across. The blocks read the project's metrics source.",
+                targets their queries as written (PromQL, SQL…), the dashboard's variables the page's. Each data \
+                source it names is mapped to one of the project's sources (a Grafana source first, else one of the \
+                same type). Importing the same dashboard again updates its page. Answers with the page's YAML and \
+                what did not come across.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "project": project,
                     "json": { "type": "string", "description": "The dashboard's JSON." },
                     "title": { "type": "string", "description": "The page's title; default: the dashboard's." },
-                    "substitute": { "type": "boolean", "description": "Put the variables' current values in the \
-                        queries (default true); false leaves them as written." },
+                    "update": { "type": "boolean", "description": "Update the page made from the same dashboard \
+                        before (default true); false makes a new page." },
                 },
                 "required": ["json"],
             },
@@ -1066,10 +1147,16 @@ fn run(name: &str, args: &Value, store: &Store, caller: &Caller) -> Result<Answe
                 .get("json")
                 .and_then(Value::as_str)
                 .ok_or("Give the dashboard's JSON.")?;
-            let substitute = args.get("substitute").and_then(Value::as_bool).unwrap_or(true);
-            let imported = crate::grafana::import(json, substitute)?;
-            let notes = imported.notes.clone();
-            let page = crate::grafana::create(store, &project, imported, text("title"), Origin::Agent)?;
+            let update = args.get("update").and_then(Value::as_bool).unwrap_or(true);
+            let (page, notes) = crate::grafana::import_into(
+                store,
+                &project,
+                json,
+                &std::collections::BTreeMap::new(),
+                text("title"),
+                update,
+                Origin::Agent,
+            )?;
             let where_ = page.file.clone().unwrap_or_else(|| "AVA's data".into());
             let mut text = format!("Imported “{}” ({}) to {where_}.\n", page.doc.title, page.slug);
             for note in notes {
@@ -1118,8 +1205,11 @@ fn run(name: &str, args: &Value, store: &Store, caller: &Caller) -> Result<Answe
             out.insert(
                 "monitoring".into(),
                 json!({
-                    "source": "The project's metrics source (a Prometheus-compatible API), set by the user in the project's settings.",
-                    "queries": "a list of { expr: PromQL, legend: \"{{label}} text\" }; $__rate_interval, $__interval and $__range are filled",
+                    "sources": "The project's data sources, set by the user in Settings: Prometheus APIs, PostgreSQL databases (read-only), Grafana instances (any of their data sources). A block reads `datasource` (an entry of the page's `datasources` map, or a source's id), the project's first source when unset.",
+                    "queries": "a list of { expr: PromQL or SQL, legend: \"{{label}} text\", format: time_series | table, datasource }; SQL takes Grafana's macros ($__timeFilter(col), $__timeGroupAlias(col, '5m'[, 0]), $__timeFrom()…): a time column and value columns make series, a `metric` column names them; $__rate_interval, $__interval and $__range are filled",
+                    "variables": "the page's `variables`: { name, type: custom | constant | textbox | interval | query, query, datasource, multi, includeAll, allValue, current: [values] }; queries say $name, ${name}, ${name:sqlstring|csv|pipe|regex|raw|singlequote|doublequote}",
+                    "page": "`range` (6h) and `refresh` (1m) at the page's level; a block's own range or refresh wins",
+                    "fields": "a block's `fields`: { name, rename, unit, decimals, color, hidden } for its series or columns",
                     "unit": "Grafana's unit ids: percent, percentunit, s, ms, bytes, decbytes, bps, reqps, ops…",
                     "thresholds": "a list of { value, color } from the lowest; the first has no value; colors: green, yellow, orange, red, blue, purple, gray",
                     "range": "the window back from now: 15m, 1h, 6h, 24h, 7d",

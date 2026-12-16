@@ -156,7 +156,7 @@ fn keychain_delete(account: &str) {
 }
 
 /// A secret of AVA's own kept with the integrations' keys, under a name no integration uses (a project's metrics
-/// source's token: `metrics/<project>`). Never in `ava.json`, never given to terminals.
+/// sources' tokens and passwords: `metrics/<project>[/<source>]`). Never in `ava.json`, never given to terminals.
 pub(crate) fn secret_set(name: &str, secret: &str) -> Result<()> {
     keychain_set(name, secret)
 }

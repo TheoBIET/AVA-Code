@@ -103,7 +103,7 @@ import { LoginAvatar } from './LoginAvatar';
 import { ModelField } from './ModelField';
 import { reducesMotion } from './Motion';
 import { useOverlay } from './Overlay';
-import { MetricsSourceSettings } from './pages/MetricsSourceSettings';
+import { DataSourcesSettings } from './pages/DataSources';
 import { ProjectHistory } from './ProjectHistory';
 import { ProjectLogo } from './ProjectLogo';
 import { PropertySettings } from './PropertySettings';
@@ -654,7 +654,7 @@ export function SettingsModal({
                 'Codex permissions|approvals',
                 'Commit messages',
                 'Railway project|deploy link',
-                'Metrics source|prometheus grafana monitoring metrics thanos mimir victoriametrics',
+                'Data sources|prometheus grafana postgresql postgres database sql monitoring metrics thanos mimir victoriametrics',
               ],
             },
             {
@@ -2119,7 +2119,7 @@ function ProjectSettingsPage({
           </Row>
         </Card>
       </Section>
-      <MetricsSourceSettings key={project.id} project={project} />
+      <DataSourcesSettings key={project.id} project={project} />
       <SharingSettings project={project} onLeft={onLeft} />
     </>
   );

@@ -1,7 +1,8 @@
-import { CopyIcon, FileArrowDownIcon, WarningIcon } from '@getnothing/icons';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { CopyIcon, FileArrowDownIcon, PlusIcon, WarningIcon } from '@getnothing/icons';
+import { useEffect, useRef, useState } from 'react';
 
 import {
+  type DataSourceKind,
   type GrafanaImport,
   type ProfileBlockKind,
   type Project,
@@ -9,55 +10,20 @@ import {
   api,
   errorMessage,
 } from '@/lib/api';
+import { canRun, directKind, kindLabel, typeLabel } from '@/lib/dataSources';
 import { notify } from '@/lib/notify';
 import { keyLabel } from '@/lib/platform';
 import { BLOCKS } from '@/lib/profile';
 
 import { Toggle } from '../SettingsParts';
-import { Button, Input } from '../ui';
+import { Button, Input, Select } from '../ui';
+import { AddSourceDialog } from './DataSources';
+import { Dialog } from './PageDialog';
 
-/** A dialog on the glass, as AVA's others: Escape or a click outside closes it. */
-function Dialog({
-  title,
-  detail,
-  onClose,
-  footer,
-  children,
-}: {
-  title: string;
-  detail?: ReactNode;
-  onClose: () => void;
-  footer?: ReactNode;
-  children: ReactNode;
-}) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-  return (
-    <div
-      className="fixed inset-0 z-[60] grid animate-fade place-items-center bg-black/30 p-6 backdrop-blur-[4px]"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className="glass relative flex max-h-[88vh] w-full max-w-xl animate-sheet flex-col rounded-sheet glass-strong"
-      >
-        <header className="flex flex-col gap-1 px-5 pt-5 pb-3">
-          <h2 className="text-[15px] font-semibold">{title}</h2>
-          {detail && <p className="text-[13px] text-muted">{detail}</p>}
-        </header>
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pb-4">{children}</div>
-        {footer && <footer className="flex items-center justify-end gap-2 px-5 pt-1 pb-5">{footer}</footer>}
-      </div>
-    </div>
-  );
-}
+const submitLabel = (busy: boolean, updating: boolean) => {
+  if (busy) return 'Importing…';
+  return updating ? 'Update the page' : 'Import';
+};
 
 /** What the page's blocks are, counted by kind: `4 stats, 3 time series, 2 notes`. */
 function kindsSummary(kinds: ProfileBlockKind[]): string {
@@ -72,25 +38,33 @@ function kindsSummary(kinds: ProfileBlockKind[]): string {
 }
 
 /**
- * Imports a Grafana dashboard into a page: its JSON pasted (⌘V) or picked as a file, previewed as the page it makes
- * (its blocks, its variables and what does not come across), then written as the page's YAML.
+ * Imports a Grafana dashboard into a page: its JSON pasted (⌘V) or picked as a file, each data source it reads mapped
+ * once to one of the project's sources (or one added there and then), previewed as the page it makes (its blocks, its
+ * variables and what does not come across), then written as the page's YAML. A dashboard imported before updates its
+ * page.
  */
 export function GrafanaImportDialog({
-  project,
+  project: given,
+  pages,
   onImported,
   onClose,
 }: {
   project: Project;
+  pages: ProjectPage[];
   onImported: (page: ProjectPage) => void;
   onClose: () => void;
 }) {
+  const [project, setProject] = useState(given);
   const [json, setJson] = useState<string | null>(null);
-  const [substitute, setSubstitute] = useState(true);
+  const [mapping, setMapping] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<GrafanaImport | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState<string | null>(null);
+  const [update, setUpdate] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState<{ uid: string; type: DataSourceKind['type'] | null } | null>(null);
   const file = useRef<HTMLInputElement>(null);
+  const sources = project.sources ?? [];
 
   // ⌘V anywhere in the dialog brings the JSON in, without a text area.
   useEffect(() => {
@@ -105,15 +79,15 @@ export function GrafanaImportDialog({
     return () => window.removeEventListener('paste', onPaste);
   }, []);
 
+  const sourceKey = sources.map((x) => x.id).join();
   useEffect(() => {
     if (json === null) return;
     let gone = false;
-    api.grafanaPreview(json, substitute).then(
+    api.grafanaPreview(project.id, json, mapping).then(
       (next) => {
         if (gone) return;
         setPreview(next);
         setError(null);
-        setTitle((t) => t || next.doc.title);
       },
       (e: unknown) => {
         if (gone) return;
@@ -124,7 +98,7 @@ export function GrafanaImportDialog({
     return () => {
       gone = true;
     };
-  }, [json, substitute]);
+  }, [project.id, json, mapping, sourceKey]);
 
   const paste = () =>
     void navigator.clipboard.readText().then(
@@ -135,29 +109,52 @@ export function GrafanaImportDialog({
     if (!picked) return;
     picked.text().then(setJson, (e: unknown) => setError(errorMessage(e)));
   };
+  const updating = preview?.update && update ? preview.update : null;
+  const defaultTitle = updating?.title ?? preview?.doc.title ?? '';
   const submit = () => {
     if (json === null || !preview) return;
     setBusy(true);
-    api.importGrafanaPage(project.id, json, substitute, title.trim() || null).then(
-      (page) => {
-        notify.success(`Imported “${page.title}”`, page.file ?? undefined);
-        onImported(page);
-      },
-      (e: unknown) => {
-        setBusy(false);
-        setError(errorMessage(e));
-      },
-    );
+    const named = title?.trim();
+    api
+      .importGrafanaPage(project.id, json, named && named !== defaultTitle ? named : null, mapping, Boolean(updating))
+      .then(
+        (page) => {
+          notify.success(`${updating ? 'Updated' : 'Imported'} “${page.title}”`, page.file ?? undefined);
+          onImported(page);
+        },
+        (e: unknown) => {
+          setBusy(false);
+          setError(errorMessage(e));
+        },
+      );
   };
 
-  const metricBlocks = preview?.doc.blocks.filter((b) => b.kind.startsWith('metric')).length ?? 0;
+  if (adding)
+    return (
+      <AddSourceDialog
+        project={project}
+        type={adding.type}
+        onClose={() => setAdding(null)}
+        onAdded={(next, id) => {
+          setProject(next);
+          setMapping((m) => ({ ...m, [adding.uid]: id }));
+          setAdding(null);
+        }}
+      />
+    );
+
+  const entries = preview?.doc.datasources ?? [];
+  const unmapped = entries.filter((e) => !e.source).length;
+  const variables = preview?.doc.variables ?? [];
+  const existing = preview?.update ? pages.find((p) => p.slug === preview.update?.slug) : null;
   return (
     <Dialog
+      wide
       title="Import a Grafana dashboard"
       detail={
         <>
-          Its panels become blocks, its queries read {project.name}’s metrics source. The page is saved as YAML
-          {project.path ? ' in .ava/pages/' : ''}.
+          Its panels become blocks, each data source it reads mapped to one of {project.name}’s sources. The page is
+          saved as YAML{project.path ? ' in .ava/pages/' : ''}.
         </>
       }
       onClose={onClose}
@@ -167,35 +164,37 @@ export function GrafanaImportDialog({
             Cancel
           </Button>
           <Button onClick={submit} disabled={!preview || busy}>
-            {busy ? 'Importing…' : 'Import'}
+            {submitLabel(busy, Boolean(updating))}
           </Button>
         </>
       }
     >
-      <div className="flex flex-col items-center gap-3 rounded-plate border border-dashed border-border-strong px-4 py-5 text-center">
-        <p className="text-[13px] text-muted">
-          Paste the dashboard’s JSON ({keyLabel('⌘V')}) or choose its file: Grafana’s Export › Export as JSON, or the
-          API’s answer.
-        </p>
-        <div className="flex gap-2">
-          <Button variant="ghost" onClick={paste}>
-            Paste
-          </Button>
-          <Button variant="ghost" onClick={() => file.current?.click()}>
-            <FileArrowDownIcon /> Choose a file…
-          </Button>
-          <input
-            ref={file}
-            type="file"
-            accept="application/json,.json"
-            className="hidden"
-            onChange={(e) => {
-              pick(e.target.files?.[0]);
-              e.target.value = '';
-            }}
-          />
+      {!preview && (
+        <div className="flex flex-col items-center gap-3 rounded-plate border border-dashed border-border-strong px-4 py-5 text-center">
+          <p className="text-[13px] text-muted">
+            Paste the dashboard’s JSON ({keyLabel('⌘V')}) or choose its file: Grafana’s Export › Export as JSON, or the
+            API’s answer.
+          </p>
+          <div className="flex gap-2">
+            <Button variant="ghost" onClick={paste}>
+              Paste
+            </Button>
+            <Button variant="ghost" onClick={() => file.current?.click()}>
+              <FileArrowDownIcon /> Choose a file…
+            </Button>
+            <input
+              ref={file}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(e) => {
+                pick(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+          </div>
         </div>
-      </div>
+      )}
       {error && (
         <p className="flex items-start gap-2 text-[13px]">
           <WarningIcon className="mt-0.5 size-4 shrink-0 text-warning" />
@@ -204,33 +203,87 @@ export function GrafanaImportDialog({
       )}
       {preview && (
         <>
+          <p className="text-[13px]">
+            <span className="font-medium">{preview.doc.title}</span>: {preview.panels}{' '}
+            {preview.panels === 1 ? 'panel' : 'panels'} → {kindsSummary(preview.doc.blocks.map((b) => b.kind))}.
+          </p>
+          {preview.update && (
+            <div className="flex items-center justify-between gap-3 rounded-control bg-well px-3 py-2">
+              <span className="flex flex-col">
+                <span className="text-[13px]">Imported before as “{preview.update.title}”</span>
+                <span className="text-xs text-muted">
+                  {update
+                    ? `Its blocks, variables and map are replaced${existing?.file ? ` in ${existing.file}` : ''}.`
+                    : 'A new page is made beside it.'}
+                </span>
+              </span>
+              <Toggle label="Update that page" on={update} onChange={setUpdate} />
+            </div>
+          )}
           <label className="flex flex-col gap-1">
             <span className="text-xs text-muted">Page title</span>
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Page title" />
+            <Input value={title ?? defaultTitle} onChange={(e) => setTitle(e.target.value)} aria-label="Page title" />
           </label>
-          <p className="text-[13px]">
-            {preview.panels} {preview.panels === 1 ? 'panel' : 'panels'} →{' '}
-            {kindsSummary(preview.doc.blocks.map((b) => b.kind))}.
-            {metricBlocks > 0 && !project.metrics && (
-              <span className="text-muted"> Set the project’s metrics source in Settings for them to show data.</span>
-            )}
-          </p>
-          <div className="flex items-center justify-between gap-3">
-            <span className="flex flex-col">
-              <span className="text-[13px]">Put the variables’ current values in the queries</span>
-              <span className="text-xs text-muted">Off leaves $variables as they are written.</span>
-            </span>
-            <Toggle label="Substitute variables" on={substitute} onChange={setSubstitute} />
-          </div>
-          {preview.variables.length > 0 && (
-            <ul className="flex flex-col gap-0.5 rounded-control bg-well px-3 py-2 font-mono text-xs">
-              {preview.variables.map((v) => (
-                <li key={v.name} className="flex gap-2">
-                  <span className="text-foreground">${v.name}</span>
-                  <span className="truncate text-muted">{v.value === null ? 'left as written' : `= ${v.value}`}</span>
-                </li>
-              ))}
-            </ul>
+          {entries.length > 0 && (
+            <section className="flex flex-col gap-1.5">
+              <h3 className="text-xs text-muted">
+                Data sources{unmapped > 0 ? ` · ${unmapped} without a source: their blocks say so until mapped` : ''}
+              </h3>
+              <ul className="flex flex-col divide-y divide-border rounded-plate bg-panel shadow-[inset_0_0_0_1px_var(--color-border)]">
+                {entries.map((entry) => {
+                  const kind = directKind(entry.type);
+                  const n = preview.uses[entry.uid] ?? 0;
+                  return (
+                    <li key={entry.uid} className="flex flex-wrap items-center gap-2 px-3 py-2">
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-[13px]">{entry.name ?? entry.uid}</span>
+                        <span className="truncate text-xs text-muted">
+                          {typeLabel(entry.type)} · {n} {n === 1 ? 'panel' : 'panels'}
+                        </span>
+                      </span>
+                      <Select
+                        aria-label={`Source for ${entry.name ?? entry.uid}`}
+                        className="h-7 w-56"
+                        value={entry.source ?? ''}
+                        onChange={(e) => setMapping((m) => ({ ...m, [entry.uid]: e.target.value }))}
+                      >
+                        <option value="">None yet</option>
+                        {sources.map((x) => (
+                          <option key={x.id} value={x.id} disabled={!canRun(x, entry.type)}>
+                            {x.name} · {kindLabel(x.type)}
+                            {canRun(x, entry.type) ? '' : ' (can’t run it)'}
+                          </option>
+                        ))}
+                      </Select>
+                      <Button variant="ghost" onClick={() => setAdding({ uid: entry.uid, type: kind })}>
+                        <PlusIcon /> Add a source
+                      </Button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+          {variables.length > 0 && (
+            <section className="flex flex-col gap-1.5">
+              <h3 className="text-xs text-muted">Variables, as pickers at the page’s top</h3>
+              <ul className="flex flex-wrap gap-1.5">
+                {variables.map((v) => (
+                  <li
+                    key={v.name}
+                    className="flex items-center gap-1 rounded-chip bg-well px-2 py-0.5 text-xs"
+                    title={v.query ?? undefined}
+                  >
+                    <span className="font-mono">${v.name}</span>
+                    <span className="text-muted">
+                      {v.type}
+                      {v.multi ? ', several' : ''}
+                      {v.hide ? ', hidden' : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
           {preview.notes.length > 0 && (
             <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px] text-muted">
@@ -245,6 +298,18 @@ export function GrafanaImportDialog({
               {preview.yaml}
             </pre>
           </details>
+          <Button
+            variant="ghost"
+            className="self-start"
+            onClick={() => {
+              setJson(null);
+              setPreview(null);
+              setMapping({});
+              setTitle(null);
+            }}
+          >
+            Another dashboard…
+          </Button>
         </>
       )}
     </Dialog>
