@@ -2605,7 +2605,31 @@ export type AutomationTrigger =
   | { kind: 'taskCreated'; tag: string | null }
   /** The checks of a task's or a session's pull request fail; the run works on its branch. */
   | { kind: 'ciFailed' }
-  | { kind: 'manual' };
+  | { kind: 'manual' }
+  /** The forge (forge.rs): a task's pull request or merge request merged, or closed without a merge. */
+  | { kind: 'pullMerged' }
+  | { kind: 'pullClosed' }
+  /** The first tag made on its repository after the merge, holding it. */
+  | { kind: 'tagged' }
+  /** The first release published after the merge, whose tag holds it. */
+  | { kind: 'released' }
+  /** The merge commit's pipeline ended. */
+  | { kind: 'pipeline'; outcome: ForgeOutcome }
+  /** A deployment to `environment` that holds the merge ended (each failure until the first success). */
+  | { kind: 'deployed'; environment: string; outcome: ForgeOutcome };
+
+/** How a pipeline or a deployment ended. */
+export type ForgeOutcome = 'succeeded' | 'failed';
+
+/** A change an automation makes on the board, to its trigger's task, before its run when it has one. */
+export type BoardAction =
+  | { kind: 'move'; status: TaskStatus }
+  | { kind: 'addTag'; tag: string }
+  | { kind: 'removeTag'; tag: string }
+  /** `you`, a team member's or a person's id. */
+  | { kind: 'assign'; assignee: string }
+  /** Markdown, with the prompt's `{{placeholders}}`. */
+  | { kind: 'comment'; body: string };
 
 /**
  * What decides, before an agent starts, whether an automation has anything to do (prechecks.rs). Since the last run
@@ -2651,6 +2675,10 @@ export type AutomationRecord = {
   /** `consolidation` for the memory's nightly consolidation. */
   builtin: string | null;
   precheck: Precheck;
+  /** What it changes on the board first, in order (none when left out). */
+  boardActions?: BoardAction[];
+  /** Whether it starts its run (`action`): a workflow rule only changes the board. True when left out. */
+  runAgent?: boolean;
 };
 
 /** An automation as listed: when it runs next (null when off or not scheduled) and its last run. */
@@ -2658,7 +2686,7 @@ export type Automation = AutomationRecord & { nextRun: number | null; lastRun: R
 
 export type AutomationInput = Pick<
   AutomationRecord,
-  'name' | 'projectId' | 'enabled' | 'trigger' | 'action' | 'precheck'
+  'name' | 'projectId' | 'enabled' | 'trigger' | 'action' | 'precheck' | 'boardActions' | 'runAgent'
 > & {
   /** Null makes one. */
   id: string | null;

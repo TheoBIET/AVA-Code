@@ -1589,7 +1589,7 @@ fn apply_event(app: &impl Host, id: &str, event: &Value) {
 /// added from a pull request (`assignees.rs`). A new kind goes in this list: a test proves the sync server takes each
 /// once `real_authors` named it.
 #[cfg(test)]
-const LOCAL_AUTHORS: [&str; 14] = [
+const LOCAL_AUTHORS: [&str; 15] = [
     crate::tasks::YOU,
     crate::tasks::AGENT,
     "agent/claude",
@@ -1599,6 +1599,8 @@ const LOCAL_AUTHORS: [&str; 14] = [
     // Hermes, the lead before it was removed (2026-12-12): its old comments and activity still sync.
     "Hermes",
     "GitHub",
+    // A workflow rule's changes (automations.rs `ACTOR`).
+    "Automation",
     "Code Reviewer",
     "Developer",
     "An agent",

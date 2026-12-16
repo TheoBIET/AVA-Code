@@ -1,6 +1,7 @@
 import {
   DotsThreeIcon,
   FlowArrowIcon,
+  GitMergeIcon,
   PencilSimpleIcon,
   PlayIcon,
   PlusIcon,
@@ -10,9 +11,10 @@ import {
 } from '@getnothing/icons';
 import { type ReactNode, useState } from 'react';
 
-import { AGENT_NAMES, type Automation, api, type Project, type Run } from '@/lib/api';
+import { AGENT_NAMES, type Automation, api, type Bot, type Project, type Run } from '@/lib/api';
 import {
   agentLabel,
+  describeActions,
   describePrecheck,
   describeTrigger,
   finished,
@@ -25,9 +27,11 @@ import {
 import { formatAgo, formatCost, formatCount } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
 import { useAutomations } from '@/lib/useAutomations';
+import { useBots } from '@/lib/workforce';
 
 import { AgentMark } from './AgentMark';
 import { AutomationDialog } from './AutomationDialog';
+import { assigneeName } from './BoardActionsField';
 import { useOverlay } from './Overlay';
 import { RunDialog } from './RunDialog';
 import { Toggle } from './SettingsParts';
@@ -46,6 +50,7 @@ export function AutomationsView({ project, projects: all }: { project: Project |
   const projects = all ?? (project ? [project] : []);
   const { automations, runs, reload } = useAutomations(project?.id ?? null);
   const { openMenu, confirm } = useOverlay();
+  const { bots } = useBots();
   const [editing, setEditing] = useState<Automation | 'new' | null>(null);
   const [shown, setShown] = useState<string | null>(null);
   const projectName = (id: string | null) => (id ? (projects.find((p) => p.id === id)?.name ?? null) : null);
@@ -81,7 +86,10 @@ export function AutomationsView({ project, projects: all }: { project: Project |
   }
 
   const menu = (automation: Automation) => [
-    { label: 'Run now', icon: PlayIcon, onSelect: () => void runNow(automation) },
+    // A workflow rule has no run: it answers its task's events.
+    ...(automation.runAgent === false
+      ? []
+      : [{ label: 'Run now', icon: PlayIcon, onSelect: () => void runNow(automation) }]),
     { label: 'Edit…', icon: PencilSimpleIcon, onSelect: () => setEditing(automation) },
     'separator' as const,
     { label: 'Delete…', icon: TrashIcon, danger: true, onSelect: () => void remove(automation) },
@@ -109,7 +117,7 @@ export function AutomationsView({ project, projects: all }: { project: Project |
               <p className="max-w-[62ch] text-muted">
                 {home
                   ? 'Home’s own, like the memory’s consolidation, and every project’s. They run on this Mac, headless, on your own Claude Code or Codex subscription.'
-                  : `What runs on its own in ${project.name}: on a schedule, or when its board moves. Headless, on your own Claude Code or Codex subscription.`}
+                  : `What runs on its own in ${project.name}: on a schedule, when its board moves or when its code ships. Workflow rules move its tasks without an agent; runs are headless, on your own Claude Code or Codex subscription.`}
               </p>
             </div>
             <Button variant="primary" className="ml-auto" onClick={() => setEditing('new')}>
@@ -138,6 +146,7 @@ export function AutomationsView({ project, projects: all }: { project: Project |
                   automation={automation}
                   where={home ? (projectName(automation.projectId) ?? 'Home') : null}
                   project={projects.find((p) => p.id === automation.projectId) ?? null}
+                  bots={bots ?? []}
                   onEdit={() => setEditing(automation)}
                   onToggle={(on) => toggle(automation, on)}
                   onMenu={(e) => openMenu(e, menu(automation))}
@@ -169,7 +178,8 @@ export function AutomationsView({ project, projects: all }: { project: Project |
       {editing && (
         <AutomationDialog
           automation={editing === 'new' ? null : editing}
-          project={project}
+          // On Home, a project's automation is edited with its project's columns and people.
+          project={project ?? (editing === 'new' ? null : (projects.find((p) => p.id === editing.projectId) ?? null))}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -192,6 +202,7 @@ function AutomationRow({
   automation,
   where,
   project,
+  bots,
   onEdit,
   onToggle,
   onMenu,
@@ -202,15 +213,27 @@ function AutomationRow({
   where: string | null;
   /** Its project, whose columns its trigger names. */
   project: Project | null;
+  /** The bots, to name its assignees. */
+  bots: Bot[];
   onEdit: () => void;
   onToggle: (on: boolean) => void;
   onMenu: (event: React.MouseEvent) => void;
   onOpenRun: (id: string) => void;
 }) {
   const last = automation.lastRun;
+  const rule = automation.runAgent === false;
   return (
     <li className="flex min-h-row items-center gap-3 px-4 py-2.5" onContextMenu={onMenu}>
-      <AgentMark kind={automation.action.agent} size={28} state={last?.status === 'running' ? 'working' : 'idle'} />
+      {rule ? (
+        <span
+          className="grid size-7 shrink-0 place-items-center rounded-control bg-plate-2 text-muted"
+          title="A workflow rule: no agent"
+        >
+          <GitMergeIcon className="size-4" />
+        </span>
+      ) : (
+        <AgentMark kind={automation.action.agent} size={28} state={last?.status === 'running' ? 'working' : 'idle'} />
+      )}
       <button type="button" onClick={onEdit} className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
         <span className="flex min-w-0 items-center gap-2">
           <span className={`truncate font-medium ${automation.enabled ? '' : 'text-muted'}`}>{automation.name}</span>
@@ -222,8 +245,9 @@ function AutomationRow({
           {[
             where,
             describeTrigger(automation.trigger, project),
-            describePrecheck(automation.precheck),
-            agentLabel(automation.action),
+            describeActions(automation.boardActions, project, assigneeName(project, bots)),
+            rule ? null : describePrecheck(automation.precheck),
+            rule ? null : agentLabel(automation.action),
           ]
             .filter(Boolean)
             .join(' · ')}

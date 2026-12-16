@@ -243,6 +243,14 @@ pub fn set_workflow(
                 {
                     *status = to.clone();
                 }
+                // A rule's move follows the column's tasks too.
+                for action in &mut automation.board_actions {
+                    if let crate::automations::BoardAction::Move { status } = action
+                        && let Some(to) = gone.get(status.as_str())
+                    {
+                        *status = to.clone();
+                    }
+                }
             }
             Ok(project)
         })

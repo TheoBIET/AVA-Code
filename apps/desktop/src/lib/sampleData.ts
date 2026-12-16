@@ -714,7 +714,7 @@ function rawProjects(): Project[] {
     {
       id: 'sample-tidewater',
       name: 'Tidewater',
-      addons: ['releases', 'memory', 'skills'],
+      addons: ['releases', 'memory', 'automations', 'skills'],
       description:
         'The surf school booking app: lessons, board rentals and the tide charts, on iOS and Android. **1.0 in the App Store on January 15.**',
       createdAt: Date.now() - 50 * day,
@@ -1720,7 +1720,55 @@ export function sampleAutomations(): AutomationRecord[] {
       builtin: null,
       precheck: { kind: 'newCommits' },
     },
+    // Workflow rules: the forge moves Tidewater's tasks along its own columns, no agent.
+    sampleRule('auto-testflight', 'Deployed to TestFlight → On TestFlight', {
+      trigger: { kind: 'deployed', environment: 'testflight', outcome: 'succeeded' },
+      boardActions: [
+        { kind: 'move', status: 'testFlight' },
+        { kind: 'comment', body: 'Build {{forge.commit}} is on TestFlight: try it on a phone.' },
+      ],
+    }),
+    sampleRule('auto-app-store', 'Released → In the App Store', {
+      trigger: { kind: 'released' },
+      boardActions: [
+        { kind: 'move', status: 'done' },
+        { kind: 'removeTag', tag: 'beta' },
+      ],
+    }),
   ];
+}
+
+/** A workflow rule of Tidewater's: a forge event, board changes, no run. */
+function sampleRule(
+  id: string,
+  name: string,
+  rule: Pick<AutomationRecord, 'trigger' | 'boardActions'>,
+): AutomationRecord {
+  return {
+    id,
+    name,
+    projectId: 'sample-tidewater',
+    enabled: true,
+    ...rule,
+    runAgent: false,
+    action: {
+      agent: 'claude',
+      account: null,
+      model: null,
+      effort: null,
+      place: 'project',
+      access: 'edit',
+      prompt: '',
+      timeoutMinutes: null,
+      retries: 0,
+      maxTurns: null,
+      maxBudgetUsd: null,
+    },
+    createdAt: Date.now() - 6 * day,
+    lastFired: null,
+    builtin: null,
+    precheck: { kind: 'none' },
+  };
 }
 
 function sampleRun(fields: Partial<Run> & Pick<Run, 'id' | 'title' | 'agent'>, ago: number, minutes: number): Run {

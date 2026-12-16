@@ -62,6 +62,10 @@ pub struct Data {
     /// The pull requests the CI loop watches and their checks (`ci.rs`): this Mac's, not the shared boards'.
     #[serde(default)]
     pub ci: crate::ci::CiState,
+    /// What the forge said of the tasks' pull requests after their merge, for the workflow rules (`forge.rs`): this
+    /// Mac's, not the shared boards'.
+    #[serde(default)]
+    pub forge: crate::forge::ForgeState,
     /// The stdio MCP servers each project shares between its sessions (`mcp_share.rs`), by project id: this Mac's.
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub mcp_shared: std::collections::HashMap<String, Vec<String>>,

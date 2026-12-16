@@ -901,7 +901,13 @@ fn link(value: Option<String>) -> Result<Option<String>> {
     }
 }
 
-fn move_to(project: &mut Project, id: &str, status: Status, before: Option<&str>, actor: &str) -> Result<()> {
+pub(crate) fn move_to(
+    project: &mut Project,
+    id: &str,
+    status: Status,
+    before: Option<&str>,
+    actor: &str,
+) -> Result<()> {
     let from = project.tasks.iter().position(|t| t.id == id).ok_or_else(not_found)?;
     let status = workflow::checked(project, status, Some(&project.tasks[from].status))?;
     let (done, starting) = (

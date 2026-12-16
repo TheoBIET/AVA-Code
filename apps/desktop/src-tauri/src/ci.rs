@@ -1160,6 +1160,15 @@ fn start_automations(app: &AppHandle, store: &Store, pull: &PullCi) {
     }
     let mut logs: Option<Vec<(String, String)>> = None;
     for automation in automations {
+        // A workflow rule's changes on the board (a tag, a column) need no guard: they are made once per failure.
+        if !automation.board_actions.is_empty()
+            && let Some(task_id) = pull.task_id.as_deref()
+        {
+            crate::automations::act_on_board(app, &automation, task_id, &values(store, pull, &[]));
+        }
+        if !automation.run_agent {
+            continue;
+        }
         // Claimed in the file first, so the guard holds across AVAs and retries.
         let claimed = store.write(|d| {
             let Some(kept) = d.ci.pulls.iter_mut().find(|p| p.url == pull.url) else {
@@ -1177,7 +1186,8 @@ fn start_automations(app: &AppHandle, store: &Store, pull: &PullCi) {
         });
         if !claimed.unwrap_or(false) {
             eprintln!("ci: {} asked for fixes enough times, not again", pull.url);
-            return;
+            // The next automations' board changes still come.
+            continue;
         }
         let logs = logs.get_or_insert_with(|| failing_logs(pull));
         let folder = crate::sessions::folder_on_branch(
