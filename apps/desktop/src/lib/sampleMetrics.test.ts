@@ -104,6 +104,38 @@ describe('the demo’s monitoring', () => {
     ]);
   });
 
+  it('answers the archive’s SQL with months, missions, ratios and times', () => {
+    const window = { from: 0, to: Date.UTC(2026, 11, 16), step: 60 };
+    const monthly = sampleSql(
+      {
+        expr: `SELECT to_char(d.month, 'YYYY-MM') AS month, d.platform, sum(d.products) AS products
+          FROM archive_monthly_collection d GROUP BY d.month, d.platform`,
+        format: 'table',
+      },
+      0,
+      window,
+      true,
+      () => null,
+    ).tables[0];
+    expect(monthly?.columns.map((c) => c.kind)).toEqual(['string', 'string', 'number']);
+    expect(monthly?.rows[0]?.[0]).toBe('2026-12');
+    expect(monthly?.rows[1]?.[0]).toBe('2026-11');
+    expect(String(monthly?.rows[0]?.[1])).toMatch(/Sentinel|Landsat/);
+    const conform = sampleSql(
+      {
+        expr: `WITH latest AS (SELECT DISTINCT ON (c.id) c.id, m.delta FROM collections c)
+          SELECT count(*) FILTER (WHERE delta = 0) || ' / ' || count(*) AS conform FROM latest`,
+      },
+      0,
+      window,
+      false,
+      () => null,
+    ).tables[0];
+    expect(String(conform?.rows[0]?.[0])).toMatch(/^\d+ \/ \d+$/);
+    const stuck = columnsOf('SELECT j.id AS job, pc.name AS chain, j."startedAt" AS started FROM job j');
+    expect(stuck.map((c) => c.kind)).toEqual(['number', 'string', 'time']);
+  });
+
   it('answers SQL as series, values or rows', () => {
     const window = { from: 0, to: 3_600_000, step: 60 };
     const none = () => null;

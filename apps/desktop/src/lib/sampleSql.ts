@@ -22,6 +22,7 @@ function wave(seed: number, at: number, base: number, swing: number): number {
 
 /** The words a text column picks its values from, by its name. */
 const WORDS: [RegExp, string[]][] = [
+  [/lasterror/, ['INGEST: checksum mismatch', 'ARCHIVE: tape library busy', 'CATALOG: STAC item rejected']],
   [/channel/, ['web', 'ios', 'android', 'pos']],
   [/region/, ['eu-west', 'eu-central', 'us-east']],
   [/decline|reason|cause|error/, ['insufficient_funds', 'card_declined', 'expired_card', 'authentication_required']],
@@ -29,23 +30,34 @@ const WORDS: [RegExp, string[]][] = [
   [/method|provider/, ['card', 'apple_pay', 'paypal', 'klarna']],
   [/country/, ['FR', 'DE', 'NL', 'SE', 'US']],
   [/collection/, ['S2_MSIL1C', 'S1_GRD', 'S3_OLCI']],
+  [/platform|mission|product_type|acronym/, ['Sentinel-1', 'Sentinel-2', 'Sentinel-3', 'Landsat 9']],
+  [/chain/, ['INGEST', 'ARCHIVE', 'CATALOG']],
+  [/product/, ['S2B_MSIL1C_20261216T103329', 'S1A_IW_GRDH_20261216T054112', 'S3A_OL_1_EFR_20261216T091045']],
 ];
 
 const TEXT =
-  /(^|_)(metric|id|name|code|email|customer|order|sku|channel|region|reason|cause|status|state|method|provider|country|collection|decline|error|message|text)($|_)/;
-const TIME = /(^time$|_at$|^at$|date|day|when|^ts$)/;
+  /(^|_)(metric|id|name|code|email|customer|order|sku|channel|region|reason|cause|status|state|method|provider|country|collection|decline|error|message|text|platform|mission|chain|product|type|month)($|_)/;
+const TIME = /(^time$|_at$|^at$|date|day|when|^ts$|^(started|ended|updated|created)$)/;
 
 type Column = { name: string; expr: string; kind: 'time' | 'number' | 'string' };
 
 /** The select list's columns: each one's name (its alias, else its last word) and what it holds. */
 export function columnsOf(sql: string): Column[] {
   const text = sql.replace(/--[^\n]*/g, ' ');
-  const start = /\bselect\b/i.exec(text);
-  if (!start) return [];
+  // The outer query's SELECT: a `WITH`'s own are in parentheses.
+  let level = 0;
+  let start = -1;
+  for (let i = 0; i < text.length && start < 0; i++) {
+    const c = text[i];
+    if (c === '(') level++;
+    else if (c === ')') level--;
+    else if (level === 0 && /^select\b/i.test(text.slice(i, i + 7)) && !/\w/.test(text[i - 1] ?? '')) start = i;
+  }
+  if (start < 0) return [];
   let depth = 0;
   let end = text.length;
   const items: string[] = [];
-  let from = start.index + start[0].length;
+  let from = start + 'select'.length;
   for (let i = from; i < text.length; i++) {
     const c = text[i];
     if (c === '(') depth++;
@@ -69,8 +81,14 @@ export function columnsOf(sql: string): Column[] {
       const lower = alias.toLowerCase();
       let kind: Column['kind'] = 'number';
       if (TIME.test(lower)) kind = 'time';
-      else if (TEXT.test(lower) || /^'.*'$/.test(expr)) kind = 'string';
-      if (/\b(count|sum|avg|min|max|percentile_cont|round)\s*\(/i.test(expr) && !TIME.test(lower)) kind = 'number';
+      // Text, a quoted literal, a date written out (`to_char`) or texts put together (`||`).
+      else if (TEXT.test(lower) || /^'.*'$/.test(expr) || /\bto_char\s*\(|\|\|/i.test(expr)) kind = 'string';
+      if (
+        /\b(count|sum|avg|min|max|percentile_cont|round)\s*\(/i.test(expr) &&
+        !TIME.test(lower) &&
+        !/\|\||\bto_char\s*\(/i.test(expr)
+      )
+        kind = 'number';
       // The latest or the first of a time is a time.
       const of = /\b(?:max|min)\s*\(\s*"?(\w+)"?\s*\)/i.exec(expr)?.[1];
       if (of && TIME.test(of.toLowerCase())) kind = 'time';
@@ -110,12 +128,23 @@ function wordsFor(name: string, picked: string[] | null): string[] {
   return WORDS.find(([re]) => re.test(n))?.[1] ?? ['alpha', 'beta', 'gamma'];
 }
 
-/** A text cell: an order's id, a customer, a word from the column's list. */
-function textCell(name: string, row: number, seed: number): string {
+/** A text cell: an order's id, a customer, a month, a ratio, a word from the column's list. */
+function textCell(column: Column, row: number, seed: number, now: number): string {
+  const { name, expr } = column;
   const n = name.toLowerCase();
+  if (/month/.test(n) || /\bto_char\s*\([^)]*'YYYY-MM'/i.test(expr)) {
+    const at = new Date(now);
+    at.setUTCMonth(at.getUTCMonth() - row);
+    return at.toISOString().slice(0, 7);
+  }
+  // `a || ' / ' || b`: so many of so many.
+  if (/'\s*\/\s*'/.test(expr)) {
+    const total = 4 + Math.floor(hash(`${expr}${row}`) * 6);
+    return `${total - Math.floor(hash(`${seed}${row}`) * 2)} / ${total}`;
+  }
   if (/order/.test(n)) return `HS-${String(48_213 - row * 7 - Math.floor(seed * 5)).padStart(6, '0')}`;
   if (/email|customer/.test(n)) return ['ines.m', 'jonas.b', 'lea.k', 'omar.s', 'sara.l'][row % 5] + '@example.com';
-  const words = wordsFor(n, null);
+  const words = wordsFor(`${expr.toLowerCase()} ${n}`, null);
   return words[Math.floor(hash(`${name}${row}${seed}`) * words.length)] ?? words[0] ?? '';
 }
 
@@ -146,7 +175,7 @@ export function sampleSql(
     for (let t = start; t * 1000 <= window.to; t += bucket) stamps.push(t * 1000);
     // A long table: a series for each of the metric column's values (a variable's picks when it reads one).
     const variable = metric && /\b(\w+)\s+as\s+"?metric/i.exec(metric.expr)?.[1];
-    const names = metric ? wordsFor(variable ?? 'metric', variable ? picked(variable) : null) : [null];
+    const names = metric ? wordsFor(variable ?? metric.expr.toLowerCase(), variable ? picked(variable) : null) : [null];
     const series: MetricSeries[] = [];
     names.forEach((name, i) => {
       for (const column of values) {
@@ -182,7 +211,7 @@ export function sampleSql(
   const data = Array.from({ length: rows }, (_, r) =>
     tableColumns.map((c) => {
       if (c.kind === 'time') return Math.round(window.to - (r + hash(`${seed}${r}`)) * 9 * 60_000);
-      if (c.kind === 'string') return textCell(c.name, r, seed);
+      if (c.kind === 'string') return textCell(c, r, seed, window.to);
       const level = levelOf(c.name);
       const v = wave(hash(`${seed}${c.name}${r}`), window.to - r * 3_600_000, level.base, level.swing * 0.5);
       return Number(v.toFixed(level.decimals));
