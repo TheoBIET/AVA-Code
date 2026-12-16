@@ -599,6 +599,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/projects/{id}/tasks/{task}", put(update_task).delete(delete_task))
         .route("/projects/{id}/order", put(set_order))
         .route("/projects/{id}/workflow", put(set_workflow))
+        .route("/projects/{id}/properties", put(set_properties))
         .route("/projects/{id}/tasks/{task}/claim", post(claim).delete(release))
         .route("/projects/{id}/heartbeat", post(heartbeat))
         .route("/projects/{id}/usage", put(report_usage))
@@ -733,6 +734,7 @@ async fn snapshot(State(s): Shared, headers: HeaderMap, Path(id): Path<String>) 
         "tasks": tasks,
         "order": order,
         "workflow": workflow,
+        "properties": s.db.properties(&id).map_err(ApiError::internal)?,
         "claims": s.db.claims(&id, s.wall()).map_err(ApiError::internal)?,
         "collectsUsage": s.db.collects_usage().map_err(ApiError::internal)?,
     })))
@@ -1056,6 +1058,60 @@ async fn set_workflow(
 }
 
 #[derive(Deserialize)]
+struct Properties {
+    properties: Vec<Value>,
+}
+
+/// The most properties a project has, and options a property has (`properties.rs` in AVA).
+const MAX_PROPERTIES: usize = 64;
+const MAX_OPTIONS: usize = 200;
+
+/// Sets the project's properties (an empty list: none) and tells every member. The latest write wins, as a whole: the
+/// values of a property that went are dropped by the AVA that removed it, as edits of its own.
+async fn set_properties(
+    State(s): Shared,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Properties>,
+) -> ApiResult {
+    let (login, _) = s.login(&headers).await?;
+    s.writer(&id, &login)?;
+    let bad = |message: &str| ApiError::new(StatusCode::BAD_REQUEST, message);
+    if body.properties.len() > MAX_PROPERTIES {
+        return Err(bad("A project has 64 properties at most."));
+    }
+    let text = |value: &Value, key: &str| value[key].as_str().is_some_and(|t| !t.trim().is_empty());
+    for property in &body.properties {
+        if !text(property, "id") || !text(property, "name") {
+            return Err(bad("A property has an id and a name."));
+        }
+        if !matches!(property["type"].as_str(), Some("select" | "multiSelect")) {
+            return Err(bad("A property's type is select or multiSelect."));
+        }
+        let options = property["options"].as_array().map_or(&[][..], Vec::as_slice);
+        if options.len() > MAX_OPTIONS {
+            return Err(bad("A property has 200 options at most."));
+        }
+        if !options.iter().all(|o| text(o, "id") && text(o, "name")) {
+            return Err(bad("An option has an id and a name."));
+        }
+    }
+    let properties = json!(body.properties);
+    s.db.set_properties(&id, &properties).map_err(ApiError::internal)?;
+    s.audit(
+        &login,
+        "project.properties",
+        Some(&id),
+        &format!("{} properties", body.properties.len()),
+    );
+    s.publish(
+        &id,
+        json!({ "kind": "properties", "properties": properties, "by": login }),
+    );
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
 struct ClaimBody {
     #[serde(default)]
     agent: String,
@@ -1374,6 +1430,39 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn the_project_carries_its_properties() {
+        let app = app();
+        let id = shared(&app).await;
+        let (_, snapshot) = call(&app, "GET", &format!("/projects/{id}"), "ta", Value::Null).await;
+        assert_eq!(snapshot["properties"], json!([]), "none stored");
+        let properties = json!([{
+            "id": "project", "name": "Project", "type": "multiSelect",
+            "options": [{ "id": "odp", "name": "ODP", "colour": "accent" }, { "id": "dae", "name": "DAE" }],
+        }]);
+        let path = format!("/projects/{id}/properties");
+        let (status, _) = call(&app, "PUT", &path, "ta", json!({ "properties": properties })).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, snapshot) = call(&app, "GET", &format!("/projects/{id}"), "ta", Value::Null).await;
+        assert_eq!(snapshot["properties"], properties);
+        // A task's values travel with it, as any field.
+        let (_, answer) = call(
+            &app,
+            "PUT",
+            &format!("/projects/{id}/tasks/t1"),
+            "ta",
+            json!({ "fields": { "properties": { "project": ["odp"] } } }),
+        )
+        .await;
+        assert_eq!(answer["task"]["properties"], json!({ "project": ["odp"] }));
+        let bad = json!({ "properties": [{ "id": "x", "name": "X", "type": "date" }] });
+        let (status, _) = call(&app, "PUT", &path, "ta", bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let bad = json!({ "properties": [{ "id": "x", "name": "X", "type": "select", "options": [{ "name": "A" }] }] });
+        let (status, _) = call(&app, "PUT", &path, "ta", bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

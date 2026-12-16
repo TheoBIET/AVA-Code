@@ -44,6 +44,12 @@ A project can have columns of its own (`columns` in `list_projects`: id, name an
 started, review, done). Move tasks into them by id or name, following the team's flow; the ids above still work on such
 a board, each standing for the first column of its kind.
 
+A project can also have properties of its own, Notion-style (`properties` in `list_projects`, their options in
+`list_properties`): single or multi-selects such as `Client` or `Tier`. Set a task's with `create_task` or `update_task`
+(`properties: { "Client": ["ODP", "DAE"], "Tier": "2" }`; `null` clears one). `list_tasks` shows each task's own
+(`properties`) and, read-only, its services' (`propertiesViaServices`): the task's says who it is for, its services' who
+is impacted.
+
 Every task has a key (`STO-12`, in `list_tasks` as `key`): `task_id` takes the key or its number as well as the id, and
 the key belongs in branch names and commit messages. The description's `- [ ]` list is the task's checklist
 (`checklist` in `list_tasks`): tick items with `- [x]` as you finish them. `size` is a T-shirt size, XS to XL; a

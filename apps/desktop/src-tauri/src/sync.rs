@@ -86,6 +86,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::properties::{self, Property};
 use crate::store::{Data, Project, Store};
 use crate::tasks::Task;
 use crate::workflow::{self, Column};
@@ -214,6 +215,9 @@ struct Mirror {
     /// The board's columns as the server last said them (empty: the default ones). `None` until a server that keeps
     /// workflows answered: an older one is never sent the local workflow.
     workflow: Option<Vec<Column>>,
+    /// The project's properties as the server last said them (empty: none), `None` until a server that keeps them
+    /// answered, as `workflow`.
+    properties: Option<Vec<Property>>,
 }
 
 /// Fields a merge without a base found changed on both sides: the local values are kept in the store and held back.
@@ -607,6 +611,25 @@ pub(crate) fn check_columns(project: &Project) -> Result<()> {
     } else {
         Err(format!(
             "{}'s sync server can't carry a board's own columns yet: update it to change them.",
+            project.name
+        ))
+    }
+}
+
+/// Refuses to change the properties of a shared board whose sync server keeps none (an older one): its members would
+/// get values they cannot read.
+pub(crate) fn check_properties(project: &Project) -> Result<()> {
+    if project.shared.is_none() {
+        return Ok(());
+    }
+    let carried = live()
+        .get(&project.id)
+        .is_some_and(|entry| entry.mirror.properties.is_some());
+    if carried {
+        Ok(())
+    } else {
+        Err(format!(
+            "{}'s sync server can't carry properties yet: update it to change them.",
             project.name
         ))
     }
@@ -1215,6 +1238,36 @@ fn take_workflow(app: &impl Host, project_id: &str, base: Option<&[Column]>, the
     }
 }
 
+/// The project's properties a snapshot or a `properties` event carries; `None` from a server that keeps none. A list
+/// this AVA would refuse is taken as none.
+fn properties_in(value: &Value) -> Option<Vec<Property>> {
+    let list: Vec<Property> = serde_json::from_value(value.get("properties")?.clone()).ok()?;
+    Some(properties::cleaned(list))
+}
+
+/// The server's properties, unless the ones here changed since the server last said them (`base`): those are sent
+/// with the next push instead, the latest write winning as a whole. Without a base, the server's win over none.
+fn take_properties(app: &impl Host, project_id: &str, base: Option<&[Property]>, theirs: &[Property]) {
+    let store = app.store();
+    let project = store.write(|d| {
+        let project = d.projects.iter_mut().find(|p| p.id == project_id).ok_or("gone")?;
+        let unchanged = match base {
+            Some(base) => project.properties == base,
+            None => project.properties.is_empty(),
+        };
+        if !unchanged || project.properties == theirs {
+            return Err("nothing to take".to_owned());
+        }
+        // The values a removed property or option leaves are kept: the AVA that removed it drops them from the
+        // tasks, as edits of its own, and every reader ignores them meanwhile.
+        project.properties = theirs.to_vec();
+        Ok(project.clone())
+    });
+    if let Ok(project) = project {
+        app.emit_json("project-changed", json!(&project));
+    }
+}
+
 fn to_task(value: &Value) -> Option<Task> {
     crate::tasks::from_value(value)
 }
@@ -1312,6 +1365,11 @@ fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
         let base = old_mirror.as_ref().and_then(|m| m.workflow.clone());
         take_workflow(app, id, base.as_deref(), theirs);
     }
+    let their_properties = properties_in(snapshot);
+    if let Some(theirs) = &their_properties {
+        let base = old_mirror.as_ref().and_then(|m| m.properties.clone());
+        take_properties(app, id, base.as_deref(), theirs);
+    }
     if let Some(why) = no_base {
         let titles: Vec<&str> = found.iter().map(|(_, c)| c.title.as_str()).collect();
         eprintln!(
@@ -1333,6 +1391,7 @@ fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
         m.order = order;
         m.link = link;
         m.workflow = their_workflow;
+        m.properties = their_properties;
         m.conflicts.extend(found);
     });
     if let Some(entry) = live().get_mut(id) {
@@ -1417,6 +1476,12 @@ fn apply_event(app: &impl Host, id: &str, event: &Value) {
             let base = live().get(id).and_then(|entry| entry.mirror.workflow.clone());
             take_workflow(app, id, base.as_deref(), &theirs);
             commit(app, id, |m| m.workflow = Some(theirs));
+        }
+        Some("properties") => {
+            let Some(theirs) = properties_in(event) else { return };
+            let base = live().get(id).and_then(|entry| entry.mirror.properties.clone());
+            take_properties(app, id, base.as_deref(), &theirs);
+            commit(app, id, |m| m.properties = Some(theirs));
         }
         Some("claims") => {
             if let Some(entry) = live().get_mut(id) {
@@ -1602,6 +1667,7 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
         conflicts,
         link: _,
         workflow: their_workflow,
+        properties: their_properties,
     } = base;
     // The columns first, so the tasks moved out of a removed one land in columns the others already have.
     if let Some(theirs) = their_workflow {
@@ -1621,6 +1687,28 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
                 Some(json!({ "workflow": ours })),
             ) {
                 Ok(_) => commit(app, id, |m| m.workflow = Some(ours)),
+                Err(e) => return failed(app, id, &e),
+            }
+        }
+    }
+    // The properties before the tasks too, so the values the tasks get are of properties the others have.
+    if let Some(theirs) = their_properties {
+        let ours = app.store().read(|d| {
+            d.projects
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.properties.clone())
+                .unwrap_or_default()
+        });
+        if ours != theirs {
+            let path = format!("/projects/{}/properties", link.id);
+            match http(
+                reqwest::Method::PUT,
+                &link.server,
+                &path,
+                Some(json!({ "properties": ours })),
+            ) {
+                Ok(_) => commit(app, id, |m| m.properties = Some(ours)),
                 Err(e) => return failed(app, id, &e),
             }
         }
@@ -2047,6 +2135,7 @@ fn add_joined(app: &impl Host, link: &SharedLink, snapshot: &Value) -> Result<(P
             && let Ok(parsed) = crate::repo::parse(&format!("https://github.com/{repo}"))
         {
             p.services.push(crate::store::Service {
+                properties: Default::default(),
                 extra: Default::default(),
                 id: uuid::Uuid::new_v4().to_string(),
                 name: repo.rsplit('/').next().unwrap_or(repo).to_owned(),
@@ -2491,9 +2580,12 @@ fn copy_tasks(app: &impl Host, from: &str, to: &str) -> Result<Project> {
             .iter()
             .map(|(t, _)| (t.id.clone(), uuid::Uuid::new_v4().to_string()))
             .collect();
+        let from_properties = from.clone();
         let target = crate::projects::find(d, to)?;
         check_writable(target)?;
         for (mut task, category) in source {
+            // The values of the properties both have, by name.
+            task.properties = properties::carried(&from_properties, target, &task.properties);
             // The shared board may have columns of its own: a column it lacks becomes its first of the same kind.
             if workflow::column(target, &task.status).is_none() {
                 task.status = workflow::first(target, category);
@@ -3240,6 +3332,75 @@ mod shared_tests {
     }
 
     #[test]
+    fn the_properties_travel_with_the_board() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        let link = share_with_bob(&host, &id);
+        let project = |host: &TestHost| {
+            host.store()
+                .read(|d| d.projects.iter().find(|p| p.id == id).unwrap().clone())
+        };
+        // Not synced yet: the server may keep no properties, so none change.
+        assert!(check_properties(&project(&host)).is_err());
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        assert!(check_properties(&project(&host)).is_ok(), "this server keeps them");
+        // Theo adds a property here and gives the task a value: both go with the next push.
+        let task_id = project(&host).tasks[0].id.clone();
+        host.store()
+            .write(|d| {
+                let p = crate::projects::find(d, &id)?;
+                properties::apply(
+                    p,
+                    vec![Property {
+                        id: "project".into(),
+                        name: "Project".into(),
+                        kind: properties::Kind::MultiSelect,
+                        options: vec![properties::Choice {
+                            id: "odp".into(),
+                            name: "ODP".into(),
+                            colour: None,
+                        }],
+                    }],
+                )?;
+                let mut fields = crate::tasks::TaskFields::of(&p.tasks[0]);
+                fields.properties = Some([("project".to_owned(), vec!["odp".to_owned()])].into());
+                crate::tasks::update(p, &task_id, fields, crate::tasks::YOU)
+            })
+            .unwrap();
+        push(&host, &id, &link);
+        let snapshot = bob(&server, reqwest::Method::GET, &format!("/projects/{}", link.id), None);
+        assert_eq!(snapshot["properties"][0]["name"], "Project");
+        assert_eq!(snapshot["tasks"][0]["properties"], json!({ "project": ["odp"] }));
+        // Bob renames it there: the change reaches this board.
+        let mut theirs: Vec<Value> = snapshot["properties"].as_array().unwrap().clone();
+        theirs[0]["name"] = json!("Client");
+        bob(
+            &server,
+            reqwest::Method::PUT,
+            &format!("/projects/{}/properties", link.id),
+            Some(json!({ "properties": theirs })),
+        );
+        assert!(pump(&host, &rx, || project(&host)
+            .properties
+            .first()
+            .is_some_and(|p| p.name == "Client")));
+        assert_eq!(
+            live().get(&id).unwrap().mirror.properties.as_ref(),
+            Some(&project(&host).properties)
+        );
+        // Bob clears the task's value: the cleared value reaches this board too.
+        bob(
+            &server,
+            reqwest::Method::PUT,
+            &format!("/projects/{}/tasks/{task_id}", link.id),
+            Some(json!({ "fields": { "properties": {} } })),
+        );
+        assert!(pump(&host, &rx, || project(&host).tasks[0].properties.is_empty()));
+    }
+
+    #[test]
     fn offline_writes_are_refused() {
         let host = host("http://127.0.0.1:1");
         let id = project_with_task(&host);
@@ -3519,6 +3680,7 @@ mod shared_tests {
             .write(|d| {
                 let p = crate::projects::find(d, &id)?;
                 p.services.push(crate::store::Service {
+                    properties: Default::default(),
                     extra: Default::default(),
                     id: "web".into(),
                     name: "web".into(),

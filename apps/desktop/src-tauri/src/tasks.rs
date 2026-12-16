@@ -212,6 +212,10 @@ pub struct Task {
     /// Its number in the project, for its key (`STO-12`); 0 until numbered.
     #[serde(default)]
     pub number: u32,
+    /// Its values of the project's properties (`properties.rs`). Always written, `{}` for none: a shared board sends a
+    /// cleared value as such.
+    #[serde(default)]
+    pub properties: crate::properties::Values,
     #[serde(default)]
     pub comments: Vec<Comment>,
     /// What happened to the task, oldest first: who changed what, from what to what.
@@ -332,6 +336,9 @@ pub struct NewTask {
     /// A time estimate in minutes, from an older page: read as a size.
     #[serde(default)]
     pub(crate) estimate_minutes: Option<u32>,
+    /// Its values of the project's properties; a sub-task given none takes its parent's.
+    #[serde(default)]
+    pub(crate) properties: crate::properties::Values,
     /// Who takes it when it starts in progress: `you` when none (see `staff`).
     #[serde(skip)]
     pub(crate) starter: Option<String>,
@@ -375,6 +382,9 @@ pub struct TaskFields {
     /// Left out, it stays; `null`, none.
     #[serde(default, deserialize_with = "given")]
     pub(crate) size: Option<Option<Size>>,
+    /// Its values of the project's properties, all of them; left out, they stay.
+    #[serde(default)]
+    pub(crate) properties: Option<crate::properties::Values>,
     /// Who takes it when it goes in progress with no one on it: `you` when none (see `staff`).
     #[serde(skip)]
     pub(crate) starter: Option<String>,
@@ -407,6 +417,7 @@ impl TaskFields {
             blocked_by: Some(task.blocked_by.clone()),
             assignees: Some(task.assignees.clone()),
             size: Some(task.size),
+            properties: Some(task.properties.clone()),
             starter: None,
         }
     }
@@ -521,6 +532,7 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
     let mut service_ids: Vec<String> = check_service(project, task.service_id)?.into_iter().collect();
     // A sub-task is about what its parent is about: its services and tags, unless it says otherwise.
     let mut tags = clean_tags(task.tags);
+    let mut properties = crate::properties::checked(project, task.properties)?;
     if let Some(parent_id) = &task.parent_id {
         let parent = project
             .tasks
@@ -535,6 +547,9 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
         }
         if tags.is_empty() {
             tags.clone_from(&parent.tags);
+        }
+        if properties.is_empty() {
+            properties = crate::properties::known(project, &parent.properties);
         }
     }
     let status = match task.status {
@@ -578,6 +593,7 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
             project.task_seq += 1;
             project.task_seq
         },
+        properties,
         comments: Vec::new(),
         activity: vec![Activity {
             at: created_at,
@@ -640,6 +656,33 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     );
     let blockers_after = titles(&blocked_by);
     let assignees = fields.assignees.map(|list| known_assignees(project, list));
+    let properties = fields
+        .properties
+        .map(|values| crate::properties::checked(project, values))
+        .transpose()?;
+    // Each property that changed, in words, for the activity log.
+    let property_changes: Vec<(Option<String>, Option<String>)> = match &properties {
+        Some(after) => {
+            let before = project
+                .tasks
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| crate::properties::known(project, &t.properties))
+                .unwrap_or_default();
+            project
+                .properties
+                .iter()
+                .filter(|p| before.get(&p.id) != after.get(&p.id))
+                .map(|p| {
+                    (
+                        crate::properties::in_words(project, &p.id, &before),
+                        crate::properties::in_words(project, &p.id, after),
+                    )
+                })
+                .collect()
+        }
+        None => Vec::new(),
+    };
     let starter = starter(project, fields.starter);
     let task = project.tasks.iter_mut().find(|t| t.id == id).ok_or_else(not_found)?;
     let size = fields.size.unwrap_or(task.size);
@@ -683,6 +726,10 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
         task.size.map(|s| s.label().to_owned()),
         size.map(|s| s.label().to_owned()),
     );
+    // `Project: ODP` to `Project: ODP, DAE`; the name is in `from` when the value goes.
+    for (from, to) in property_changes {
+        changes.push(("property", from, to));
+    }
     if archiving {
         changes.push((if archived { "archived" } else { "restored" }, None, None));
     }
@@ -705,6 +752,9 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     task.blocked_by = blocked_by;
     task.assignees = assignees;
     task.size = size;
+    if let Some(properties) = properties {
+        task.properties = properties;
+    }
     if archiving {
         let family = descendants(project, id);
         for sub in project.tasks.iter_mut().filter(|t| family.contains(&t.id)) {

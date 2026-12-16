@@ -122,6 +122,9 @@ pub struct Project {
     /// The board's columns, in order (`workflow.rs`); empty for the default eight, and then not written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workflow: Vec<crate::workflow::Column>,
+    /// Its own properties of tasks and services, Notion-style (`properties.rs`); none written when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub properties: Vec<crate::properties::Property>,
     /// The project's website.
     #[serde(default)]
     pub website: Option<String>,
@@ -261,6 +264,9 @@ pub struct Service {
     /// Its repository's clone on this Mac, found under the project's folder or cloned there.
     #[serde(default)]
     pub folder: Option<String>,
+    /// Its values of the project's properties (`properties.rs`), which its tasks read as their rollup.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub properties: crate::properties::Values,
     /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
     /// never drops them.
     #[serde(flatten)]
@@ -557,6 +563,7 @@ mod tests {
         store
             .write(|d| {
                 d.projects.push(Project {
+                    properties: Default::default(),
                     extra: Default::default(),
                     id: "p".into(),
                     name: "Alpha".into(),

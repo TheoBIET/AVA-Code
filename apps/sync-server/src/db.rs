@@ -134,7 +134,8 @@ impl Db {
                PRIMARY KEY (project_id, login, device, day, agent, model));
              CREATE INDEX IF NOT EXISTS usage_day ON usage (day);
              CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS workflows (project_id TEXT PRIMARY KEY, columns TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS workflows (project_id TEXT PRIMARY KEY, columns TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS properties (project_id TEXT PRIMARY KEY, properties TEXT NOT NULL);",
         )
         .map_err(sql)?;
         Ok(Self(Mutex::new(conn)))
@@ -469,6 +470,34 @@ impl Db {
                 "INSERT INTO workflows (project_id, columns) VALUES (?1, ?2)
                  ON CONFLICT (project_id) DO UPDATE SET columns = excluded.columns",
                 params![project, columns.to_string()],
+            )
+            .map(|_| ())
+            .map_err(sql)
+    }
+
+    /// The project's properties of tasks and services, as its members' AVA keeps them (`properties.rs` there): an
+    /// empty list for none.
+    pub fn properties(&self, project: &str) -> Result<Value> {
+        let properties: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT properties FROM properties WHERE project_id = ?1",
+                params![project],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sql)?;
+        Ok(properties
+            .and_then(|p| serde_json::from_str(&p).ok())
+            .unwrap_or_else(|| json!([])))
+    }
+
+    pub fn set_properties(&self, project: &str, properties: &Value) -> Result<()> {
+        self.conn()
+            .execute(
+                "INSERT INTO properties (project_id, properties) VALUES (?1, ?2)
+                 ON CONFLICT (project_id) DO UPDATE SET properties = excluded.properties",
+                params![project, properties.to_string()],
             )
             .map(|_| ())
             .map_err(sql)

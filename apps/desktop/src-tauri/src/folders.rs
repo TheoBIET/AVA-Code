@@ -187,6 +187,7 @@ pub async fn link_repo(store: &Store, project_id: &str) -> Result<Project> {
             .map(|w| w.packages.iter().map(|m| m.path.clone()).collect())
             .unwrap_or_default();
         project.services.push(Service {
+            properties: Default::default(),
             extra: Default::default(),
             id: service_id.clone(),
             name,
@@ -484,6 +485,7 @@ mod tests {
 
     fn project(name: &str, website: Option<&str>) -> Project {
         Project {
+            properties: Default::default(),
             extra: Default::default(),
             id: "p".into(),
             name: name.into(),
@@ -555,6 +557,7 @@ mod tests {
         ];
         let mut matepedia = project("Wiki", None);
         matepedia.services.push(crate::store::Service {
+            properties: Default::default(),
             extra: Default::default(),
             id: "s".into(),
             name: "web".into(),

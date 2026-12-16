@@ -126,6 +126,7 @@ pub(crate) fn split(project: &mut Project, service_id: &str, paths: &[String]) -
         .iter()
         .filter(|m| paths.contains(&m.path) && !existing.contains(m.path.as_str()))
         .map(|m| Service {
+            properties: Default::default(),
             extra: Default::default(),
             id: Uuid::new_v4().to_string(),
             name: service_name(m),
