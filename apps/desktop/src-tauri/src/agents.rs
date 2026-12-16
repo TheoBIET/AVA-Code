@@ -43,6 +43,14 @@ pub enum AgentKind {
     Opencode,
 }
 
+/// How a chat speaks with an agent's CLI, see [`AgentKind::chat_protocol`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatProtocol {
+    StreamJson,
+    AppServer,
+    Acp,
+}
+
 impl AgentKind {
     pub const ALL: [Self; 6] = [
         Self::Claude,
@@ -57,6 +65,16 @@ impl AgentKind {
     /// Codex's `exec`, OpenCode's and Kilo's `run --format json`.
     pub fn headless(self) -> bool {
         matches!(self, Self::Claude | Self::Codex | Self::Kilo | Self::Opencode)
+    }
+
+    /// How a chat speaks with it (chat.rs): Claude Code's stream-json, Codex's app-server, and ACP (the Agent Client
+    /// Protocol, `<cli> acp`) for the others: OpenCode, Kilo, Cursor's `cursor-agent acp`, Antigravity's `agy acp`.
+    pub fn chat_protocol(self) -> ChatProtocol {
+        match self {
+            Self::Claude => ChatProtocol::StreamJson,
+            Self::Codex => ChatProtocol::AppServer,
+            Self::Cursor | Self::Antigravity | Self::Kilo | Self::Opencode => ChatProtocol::Acp,
+        }
     }
 
     /// OpenCode or its fork Kilo: one command line, one config format, one JSON stream (opencode/).

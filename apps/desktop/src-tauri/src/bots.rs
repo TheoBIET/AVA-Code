@@ -324,6 +324,16 @@ fn model_of(value: &serde_json::Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// A runtime's default model (`agents.<kind>.model`): the project's override, else the user's; the user's alone outside a
+/// project (Home's chat).
+pub(crate) fn default_model(project: Option<&Project>, kind: AgentKind) -> Option<String> {
+    let key = model_setting(kind);
+    match project {
+        Some(project) => preference(project, &key, model_of),
+        None => crate::runs::setting(&key).as_ref().and_then(model_of),
+    }
+}
+
 /// The runtime the project (else the user) runs members on when they have none of their own.
 pub(crate) fn default_runtime(project: &Project) -> Option<AgentKind> {
     preference(project, DEFAULT_RUNTIME_SETTING, runtime_of)
