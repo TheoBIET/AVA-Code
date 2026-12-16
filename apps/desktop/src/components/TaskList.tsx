@@ -70,7 +70,7 @@ import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
 import { ColumnIcon } from './StatusIcon';
 import { TagChip, tagsOf } from './TaskActivity';
-import { ClaimChip, sizeTitle } from './TaskBoard';
+import { ClaimChip, pointsTitle, sizeTitle } from './TaskBoard';
 import {
   AgentsPill,
   FocusContext,
@@ -323,7 +323,7 @@ export function TaskList({
                 {group.label}
                 <span className="num font-normal text-faint">{group.tasks.length}</span>
                 {points !== null && (
-                  <span className="num font-normal text-faint" title="Sizes as points, with the sub-tasks">
+                  <span className="num font-normal text-faint" title={pointsTitle(mode === 'cards')}>
                     {formatPoints(points)}
                   </span>
                 )}

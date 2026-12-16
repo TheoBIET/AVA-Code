@@ -87,7 +87,8 @@ export const useCardDisplay = () => useContext(CardDisplayContext);
  * The board's focus on parent tasks, for the cards' and the rows' menus: the parents focused on, and a way to set
  * them. Null where there is no board to focus.
  */
-export const FocusContext = createContext<{ focus: string[]; onFocus: (ids: string[]) => void } | null>(null);
+export type FocusState = { focus: string[]; onFocus: (ids: string[]) => void };
+export const FocusContext = createContext<FocusState | null>(null);
 
 /** The agent processes on this Mac, read every 15 s: a busy one in a session's folder is working. */
 function useAgentProcesses(): AgentProcess[] {
@@ -402,15 +403,19 @@ export function useTaskMenu({
   actions,
   readOnly,
   onOpen,
+  focus,
 }: {
   project: Project;
   actions: ProjectActions;
   readOnly: boolean;
   onOpen: (taskId: string) => void;
+  /** The board's focus, for a menu made above the board's own FocusContext; the context's otherwise. */
+  focus?: FocusState;
 }): (task: Task) => MenuItem[] {
   const { confirm } = useOverlay();
   const everyone = useEveryone(project);
-  const focusing = useContext(FocusContext);
+  const fromContext = useContext(FocusContext);
+  const focusing = focus ?? fromContext;
   return (task) => {
     const save = (changes: Partial<TaskFields>) =>
       void actions.updateTask(project.id, task.id, { ...taskFields(task), ...changes });

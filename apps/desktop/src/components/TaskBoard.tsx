@@ -485,7 +485,8 @@ function Board({
   }, [cursor]);
 
   const { openMenuAt } = useOverlay();
-  const taskMenu = useTaskMenu({ project, actions, readOnly, onOpen: setOpenId });
+  // Made above the FocusContext it provides, so it is given the focus: the nested sub-tasks' and the keys' menus.
+  const taskMenu = useTaskMenu({ project, actions, readOnly, onOpen: setOpenId, focus: focusing });
 
   function onKeyDown(event: KeyboardEvent) {
     const target = event.target;
@@ -790,10 +791,7 @@ function Board({
                               {lane.label}
                               <span className="num font-normal text-faint">{lane.tasks.length}</span>
                               {pointsTotal(lane.tasks, project.tasks, ownPoints) !== null && (
-                                <span
-                                  className="num font-normal text-faint"
-                                  title="Sizes as points, with the sub-tasks"
-                                >
+                                <span className="num font-normal text-faint" title={pointsTitle(ownPoints)}>
                                   {formatPoints(pointsTotal(lane.tasks, project.tasks, ownPoints) ?? 0)}
                                 </span>
                               )}
@@ -1394,6 +1392,10 @@ function ViewNameInput({
   );
 }
 
+/** What a points total counts: each card its own size when sub-tasks are cards, else with its sub-tasks'. */
+export const pointsTitle = (own: boolean): string =>
+  own ? 'Sizes as points, each card its own' : 'Sizes as points, with the sub-tasks';
+
 /** A sub-task mode as the menu says it; the list folds its sub-tasks where the board hides them. */
 function subTaskLabel(layout: TaskView['layout'], mode: SubTaskMode): string {
   if (layout === 'list' && mode === 'hidden') return 'Folded';
@@ -1590,7 +1592,8 @@ function Column({
   const limit = wipLimit(project, status);
   const total = project.tasks.filter((t) => t.status === status && t.parentId === null && !t.archived).length;
   const over = limit !== null && total > limit && tasks.length > 0;
-  const points = pointsTotal(tasks, project.tasks, useContext(NestContext).mode === 'cards');
+  const ownPoints = useContext(NestContext).mode === 'cards';
+  const points = pointsTotal(tasks, project.tasks, ownPoints);
   function columnMenu(event: MouseEvent) {
     event.preventDefault();
     const raw = project.settings?.['board.wipLimits'];
@@ -1804,7 +1807,7 @@ function Column({
         )}
         {count}
         {points !== null && (
-          <span className="num shrink-0 whitespace-nowrap text-faint" title="Sizes as points, with the sub-tasks">
+          <span className="num shrink-0 whitespace-nowrap text-faint" title={pointsTitle(ownPoints)}>
             {formatPoints(points)}
           </span>
         )}
