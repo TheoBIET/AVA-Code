@@ -214,6 +214,8 @@ pub fn add_service(
             inspected_at: None,
             icon: None,
             folder: None,
+            place: None,
+            remote: None,
         });
         crate::repos::locate(project);
         Ok(project.clone())
@@ -245,6 +247,8 @@ pub fn add_services(store: State<'_, Store>, project_id: String, services: Vec<N
                 manifest: None,
                 workspace: None,
                 inspected_at: None,
+                place: None,
+                remote: None,
                 icon: None,
                 folder: None,
             })

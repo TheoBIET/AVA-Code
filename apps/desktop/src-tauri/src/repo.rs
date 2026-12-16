@@ -27,14 +27,24 @@ pub struct Repo {
 /// GitHub), and `git@host:owner/repo.git`. `github.com` is GitHub; any other host is taken for a GitLab.
 pub fn parse(input: &str) -> Result<Repo, String> {
     let input = input.trim();
-    let (host, rest) = if let Some(rest) = input.strip_prefix("git@") {
+    let (host, rest) = if let Some(rest) = input.strip_prefix("ssh://") {
+        // `ssh://git@git.acme.lan:2222/team/api.git`: the user and the port are not part of the repository.
+        let rest = rest
+            .split_once('@')
+            .filter(|(user, _)| !user.contains('/'))
+            .map_or(rest, |(_, r)| r);
+        let (host, rest) = rest.split_once('/').ok_or_else(|| invalid(input))?;
+        (host.split(':').next().unwrap_or(host), rest)
+    } else if let Some(rest) = input.strip_prefix("git@") {
         rest.split_once(':').ok_or_else(|| invalid(input))?
     } else {
         let rest = input
             .strip_prefix("https://")
             .or_else(|| input.strip_prefix("http://"))
             .unwrap_or(input);
-        rest.split_once('/').ok_or_else(|| invalid(input))?
+        let (host, rest) = rest.split_once('/').ok_or_else(|| invalid(input))?;
+        // `https://oauth2:<token>@gitlab.com/...`: the credentials are no part of the repository, and never kept.
+        (host.rsplit_once('@').map_or(host, |(_, h)| h), rest)
     };
     let host = host.strip_prefix("www.").unwrap_or(host);
     if host.is_empty() || (!host.contains('.') && host != "localhost") {
@@ -89,6 +99,17 @@ mod tests {
         assert_eq!(repo.provider, Provider::Gitlab);
         assert_eq!(repo.url, "https://gitlab.example.org/acme/api");
         assert_eq!(repo.host, "gitlab.example.org");
+        let repo = parse("ssh://git@git.acme.lan:2222/platform/billing/api.git").unwrap();
+        assert_eq!(repo.host, "git.acme.lan");
+        assert_eq!(repo.path, "platform/billing/api");
+        let repo = parse("https://oauth2:glpat-secret@gitlab.com/acme/api.git").unwrap();
+        assert_eq!(
+            (repo.host.as_str(), repo.url.as_str()),
+            ("gitlab.com", "https://gitlab.com/acme/api")
+        );
+        // A clone of a repository on this Mac is no hosted repository.
+        assert!(parse("/srv/git/api.git").is_err());
+        assert!(parse("file:///srv/git/api.git").is_err());
     }
 
     #[test]
