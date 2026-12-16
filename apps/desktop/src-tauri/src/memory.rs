@@ -1150,26 +1150,54 @@ pub async fn vault_publish(vault: String, name: String, gitlab_host: Option<Stri
     .map_err(|e| e.to_string())?
 }
 
-/// `glab repo create` in the vault (it adds the `origin` remote), then the first push.
+/// A private project of the account's on `host`, made through the GitLab CLI's API call (`glab repo create <name>` adds
+/// no remote when it does not run in a TTY), then `origin` set to it with the protocol glab was set up with, and the
+/// first push.
 fn publish_on_gitlab(vault: &Path, name: &str, host: &str) -> Result<()> {
-    if !host
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'))
+    if host.is_empty()
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'))
     {
         return Err(format!("{host} is not a GitLab host."));
     }
     let glab = crate::gitlab::glab_path().ok_or("The GitLab CLI (glab) is not installed.")?;
-    let out = crate::wsl::Command::new(glab)
-        .current_dir(vault)
+    let out = crate::wsl::Command::new(&glab)
         .env("GITLAB_HOST", host)
-        .args(["repo", "create", name, "--private", "--remoteName", "origin"])
+        .args(["api", "--hostname", host, "-X", "POST", "projects", "-f"])
+        .arg(format!("name={name}"))
+        .args(["-f", "visibility=private"])
         .output()
         .map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(last_line(&out.stderr, "glab failed"));
     }
+    let protocol = crate::wsl::Command::new(&glab)
+        .env("GITLAB_HOST", host)
+        .args(["config", "get", "git_protocol", "--host", host])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default();
+    let remote = gitlab_remote(&out.stdout, &protocol)?;
+    git(vault, &["remote", "add", "origin", &remote])?;
     git(vault, &["push", "-q", "-u", "origin", "HEAD"])?;
     Ok(())
+}
+
+/// The new project's address to push to, as glab picks it: HTTPS when its `git_protocol` says so, else SSH.
+fn gitlab_remote(created: &[u8], protocol: &str) -> Result<String> {
+    let project: serde_json::Value =
+        serde_json::from_slice(created).map_err(|e| format!("Unexpected answer from GitLab: {e}"))?;
+    let key = if protocol.eq_ignore_ascii_case("https") {
+        "http_url_to_repo"
+    } else {
+        "ssh_url_to_repo"
+    };
+    project[key]
+        .as_str()
+        .filter(|url| !url.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "GitLab did not say where the new project is.".to_owned())
 }
 
 /// A CLI's last words on stderr: the reason it failed.
@@ -1186,6 +1214,21 @@ fn last_line(stderr: &[u8], fallback: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pushes_a_new_gitlab_project_with_glabs_protocol() {
+        let created = br#"{"ssh_url_to_repo":"git@gitlab.acme.dev:jo/obsidian-vault.git","http_url_to_repo":"https://gitlab.acme.dev/jo/obsidian-vault.git"}"#;
+        assert_eq!(
+            gitlab_remote(created, "").unwrap(),
+            "git@gitlab.acme.dev:jo/obsidian-vault.git"
+        );
+        assert_eq!(
+            gitlab_remote(created, "https").unwrap(),
+            "https://gitlab.acme.dev/jo/obsidian-vault.git"
+        );
+        assert!(gitlab_remote(b"{}", "ssh").is_err());
+        assert!(gitlab_remote(b"not json", "ssh").is_err());
+    }
 
     #[test]
     fn keeps_notes_inside_the_memory() {
