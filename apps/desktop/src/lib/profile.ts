@@ -87,14 +87,7 @@ import {
 
 import type { IconComponent } from '@/lib/icons';
 
-import {
-  api,
-  type GitHubProfile,
-  type HomeLayout,
-  type Profile,
-  type ProfileBlock,
-  type ProfileBlockKind,
-} from './api';
+import type { GitHubProfile, HomeLayout, Profile, ProfileBlock, ProfileBlockKind } from './api';
 import { MACHINE } from './platform';
 
 export type BlockGroup = 'Project' | 'Home' | 'Widgets' | 'Social' | 'GitHub' | 'Content' | 'AVA';
@@ -1273,6 +1266,8 @@ export function coordsOf(url: string | null): { lat: number; lon: number } | nul
  * (`gitlab_profile.rs`), in the same shape. Fails as GitHub does when neither is linked.
  */
 export async function accountProfile(gitlabHost?: string | null): Promise<GitHubProfile> {
+  // Loaded when called: the sample data the browser backend loads with `api` take their blocks from this module.
+  const { api } = await import('./api');
   if (gitlabHost) return api.gitLabProfile(gitlabHost);
   try {
     return await api.gitHubProfile();

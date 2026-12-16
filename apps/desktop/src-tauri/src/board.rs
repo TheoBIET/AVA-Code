@@ -2244,7 +2244,11 @@ mod tests {
             "X-Ava-Ask-Wait": "3600",
             "X-Ava-Servers": "${AVA_MCP_SERVERS:-}",
         });
-        assert!(!claude_needs_update(&entry(all.clone(), json!(3_660_000)), "secret", None));
+        assert!(!claude_needs_update(
+            &entry(all.clone(), json!(3_660_000)),
+            "secret",
+            None
+        ));
         assert!(
             claude_needs_update(&entry(all.clone(), json!(60_000)), "secret", None),
             "too short"
@@ -2385,7 +2389,8 @@ mod tests {
     #[test]
     fn configs_follow_the_wsl_address_on_windows() {
         // Claude Code: another URL than the one given means adding the boards again; none given (macOS), no check.
-        let headers = json!({ "X-Ava-Token": "secret", "X-Ava-Terminal": "t", "X-Ava-Ask-Wait": "3600" });
+        let headers =
+            json!({ "X-Ava-Token": "secret", "X-Ava-Terminal": "t", "X-Ava-Ask-Wait": "3600", "X-Ava-Servers": "" });
         let at = |url: &str| json!({ "mcpServers": { "ava-boards": { "url": url, "headers": headers, "timeout": 3_660_000 } } });
         let wsl = "http://172.26.224.1:9130/mcp";
         assert!(claude_needs_update(
