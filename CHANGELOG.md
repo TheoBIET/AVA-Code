@@ -20,6 +20,23 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.32 (2026-12-16)
+
+### Fixed
+
+- **Windows: the window no longer freezes.** AVA ran much of its work on the thread that draws the window, and on Windows every git or agent command goes through WSL, so the window went white and "Not responding". That work now runs in the background, and short commands share a few WSL shells kept open instead of starting a new one each time, which is many times faster.
+- **Windows over Remote Desktop**: panes are solid and nothing is blurred when you are connected through Remote Desktop or Windows' transparency effects are off, and animations follow Windows' animation effects again (Settings → Appearance → Motion can turn them back on). Drawing everything without a graphics card was what made it crawl.
+- **Windows terminals open faster**: AVA answers the question the Windows console asks a terminal on start, which it otherwise waited up to 3 seconds for.
+
+### Improved
+
+- **AVA uses less memory on every system**:
+  - A project you are not looking at keeps only its terminals and agents running; its other views reload when you come back. After 10 minutes out of sight, its open files close in the editor (their text and unsaved changes are kept) so their language servers stop.
+  - A built-in browser tab hidden for 10 minutes unloads its page and reloads it when shown.
+  - The desktop companion's window closes when you turn it off, and GitHub Copilot's server stops after 15 minutes without use.
+  - A local Ollama model is freed 5 minutes after the last completion instead of 30.
+  - New terminals keep 5,000 lines of history by default.
+
 ## 0.7.0-exp.30 (2026-12-16)
 
 ### New
