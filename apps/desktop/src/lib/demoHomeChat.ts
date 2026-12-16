@@ -4,7 +4,7 @@
  */
 
 import type { ChatEvent, HomeChat } from './api';
-import type { DemoChat } from './demoChat';
+import { type DemoChat, demoModels } from './demoChat';
 
 const HOUR = 3_600_000;
 
@@ -20,6 +20,16 @@ export function sampleHomeChats(now = Date.now()): HomeChat[] {
       title: 'Weekly status of every project',
       createdAt: now - 2 * HOUR,
       updatedAt: now - HOUR,
+    },
+    {
+      id: 'home-release',
+      agent: 'opencode',
+      account: null,
+      folder: null,
+      conversation: 'ses_demo_release',
+      title: 'Draft the release notes of Halden Store 2.4',
+      createdAt: now - 6 * HOUR,
+      updatedAt: now - 5 * HOUR,
     },
     {
       id: 'home-issues',
@@ -64,6 +74,26 @@ export function sampleHomeHistory(chatId: string, now = Date.now()): ChatEvent[]
         at: at + 9000,
       },
       { type: 'turnEnd', at: at + 9100 },
+    ];
+  }
+  if (chatId === 'home-release') {
+    return [
+      { type: 'user', text: 'Draft the release notes of Halden Store 2.4 from the merged pull requests.', at },
+      {
+        type: 'tool',
+        id: 'r1',
+        name: 'bash',
+        summary: 'git log v2.3.0..main --merges --oneline',
+        status: 'running',
+        at: at + 1800,
+      },
+      { type: 'tool', id: 'r1', name: '', summary: '', status: 'done', output: '14 merges', at: at + 2600 },
+      {
+        type: 'message',
+        text: '**Halden Store 2.4**\n\n- Checkout: address autocomplete and saved cards\n- Returns: a label in one click\n- Fixed: an expired coupon no longer blocks the payment (#212)\n\nWritten on Halden’s own Qwen3 Coder, through OpenCode: nothing left the company’s network.',
+        at: at + 7000,
+      },
+      { type: 'turnEnd', cost: 0, at: at + 7100 },
     ];
   }
   if (chatId !== 'home-weekly') return [];
@@ -181,7 +211,12 @@ export function playHomeChat(agent: string, emit: (event: ChatEvent) => void): D
   let calls = 0;
   const pause = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
   const alive = () => !stopped && !interrupted;
-  emit({ type: 'ready', conversation: 'demo-home', model: agent === 'codex' ? 'gpt-5.2-codex' : 'claude-opus-5-5' });
+  let model = 'claude-opus-5-5';
+  if (agent === 'codex') model = 'gpt-5.2-codex';
+  if (agent === 'opencode' || agent === 'kilo') model = 'halden/qwen3-coder-32b';
+  emit({ type: 'ready', conversation: 'demo-home', model });
+  // OpenCode's and Kilo's pickers: the in-house models first, and their build and plan modes.
+  if (agent === 'opencode' || agent === 'kilo') emit(demoModels(agent));
 
   async function turn(text: string, attachments?: string[]) {
     emit({ type: 'user', text, attachments });

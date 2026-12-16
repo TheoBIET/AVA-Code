@@ -269,7 +269,7 @@ const REWRITTEN: &[(&str, &str, &str)] = &[
     (
         "skills/team-lead/SKILL.md",
         "board and messages. You lead: you decide who does what and keep the work moving. The code is the members' to write and\nthe user's to merge; AVA knows you as `hermes`.\n",
-        "board and messages. You are the lead: the user's own agent (Claude Code or Codex) in AVA's Home chat, across every\nproject's board. You decide who does what and keep the work moving. The code is the members' to write and the user's\nto merge; AVA knows you as `lead`, and members report to you unless told otherwise.\n",
+        "board and messages. You are the lead: the user's own agent (Claude Code, Codex, OpenCode…) in AVA's Home chat,\nacross every project's board. You decide who does what and keep the work moving. The code is the members' to write and the user's\nto merge; AVA knows you as `lead`, and members report to you unless told otherwise.\n",
     ),
     (
         "skills/team-lead/SKILL.md",
@@ -405,7 +405,7 @@ const REWRITTEN: &[(&str, &str, &str)] = &[
     (
         "shared/references/ava-environment.md",
         "- The coding agents (Claude Code, Codex) run on the Mac, in a project's folder or one of its sessions (git worktrees).\n  AVA tells Claude Code the vault's path and the project's folder in it (`projects/<slug>/`).\n",
-        "- The coding agents (Claude Code, Codex) run in a project's folder or one of its sessions (git worktrees).\n  AVA tells Claude Code the vault's path and the project's folder in it (`projects/<slug>/`).\n- The lead is the user's own agent (Claude Code or Codex) in AVA's Home chat: it works across every project's board\n  and with the vault. On the boards it is `lead`.\n",
+        "- The coding agents (Claude Code, Codex) run in a project's folder or one of its sessions (git worktrees).\n  AVA tells Claude Code the vault's path and the project's folder in it (`projects/<slug>/`).\n- The lead is the user's own agent (Claude Code, Codex, OpenCode, Kilo, Cursor or Antigravity) in AVA's Home chat:\n  it works across every project's board and with the vault. On the boards it is `lead`.\n",
     ),
     (
         "shared/references/ava-environment.md",
@@ -466,6 +466,17 @@ const REWRITTEN: &[(&str, &str, &str)] = &[
         "AGENTS.md",
         "- No secrets, no raw dumps, no task state (that is the job of AVA's boards), no second file on a subject that already\n  has one.\n",
         OWN_MEMORY_SECTION,
+    ),
+    // Every agent chats since 2026-12-16: the lead may be any of them (the entries above say so already).
+    (
+        "skills/team-lead/SKILL.md",
+        "board and messages. You are the lead: the user's own agent (Claude Code or Codex) in AVA's Home chat, across every\nproject's board.",
+        "board and messages. You are the lead: the user's own agent (Claude Code, Codex, OpenCode…) in AVA's Home chat,\nacross every project's board.",
+    ),
+    (
+        "shared/references/ava-environment.md",
+        "- The lead is the user's own agent (Claude Code or Codex) in AVA's Home chat: it works across every project's board\n  and with the vault.",
+        "- The lead is the user's own agent (Claude Code, Codex, OpenCode, Kilo, Cursor or Antigravity) in AVA's Home chat:\n  it works across every project's board and with the vault.",
     ),
 ];
 

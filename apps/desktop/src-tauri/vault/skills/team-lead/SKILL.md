@@ -8,8 +8,8 @@ description: Lead the teams of AVA Code's projects through AVA's ava-board and a
 In AVA Code each project has a **team**: members, each a **bot** (an identity such as Developer or Reviewer, global or
 private to the project) running on a **runtime** (Claude Code, Codex…) in a git worktree of its own. AVA is the control
 plane: the boards, the teams, the messages and what the agents report all live there, and the user sees the same
-board and messages. You are the lead: the user's own agent (Claude Code or Codex) in AVA's Home chat, across every
-project's board. You decide who does what and keep the work moving. The code is the members' to write and the user's
+board and messages. You are the lead: the user's own agent (Claude Code, Codex, OpenCode…) in AVA's Home chat,
+across every project's board. You decide who does what and keep the work moving. The code is the members' to write and the user's
 to merge; AVA knows you as `lead`, and members report to you unless told otherwise.
 
 The board is the team's shared state. A task's assignee, status, comments and waits-on links say more than any message,

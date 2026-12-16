@@ -4,6 +4,20 @@
 
 ### Latest (December 2026)
 
+- Every agent in the chats (2026-12-16, task/agent-runtimes, AVA-551 step 2): Home's chat and the project chats run
+  any agent. Claude Code and Codex keep their bridges; OpenCode, Kilo, Cursor and Antigravity speak ACP (`<cli> acp`,
+  `chat/acp.rs`, `AgentKind::chat_protocol`): streamed text and thoughts, tool calls, permission cards (the agent's
+  options, "always" when offered), cancel (`session/cancel`, open permissions answered cancelled), resume
+  (`session/resume`, else `session/load` with the replay ignored), the session's models, modes and thought level as
+  the composer's pickers (`configOptions`, or Cursor's older `models`/`modes`; a model filter past 12), the agent's
+  commands, usage and cost. OpenCode/Kilo get AVA's MCP servers and rules through their config (step 1); Cursor and
+  Antigravity get AVA's servers as ACP `mcpServers` and AVA's rules (the lead's role in Home) before the first
+  message, having no system prompt. A chat starts on `agents.<kind>.model`. Tried for real: OpenCode 1.19 and Kilo 7.8
+  over ACP on free models (prompt, tools, permission, cancel, resume, load), a custom OpenAI-compatible provider
+  through ACP end to end (key from `{env:…}`, listed in the picker), `cursor-agent acp` up to `session/new` and a mode
+  change (no prompt: it bills the user). Not done: Antigravity's `agy acp` untried (not installed); only Claude Code
+  and Codex switch a conversation between chat and terminal, and only theirs show subagents; usage limits of the ACP
+  agents are not read; the browser preview's Home chat on OpenCode plays the recorded demo.
 - Clone on a self-hosted GitLab (2026-12-16, 0.7.0-exp.33, AVA-550): `clone.rs` tries glab over SSH (when its
   `git_protocol` for the host says so), then HTTPS with glab's token through a one-command credential helper
   (`-c credential.helper=`, env `AVA_GIT_TOKEN`, answered for `AVA_GIT_HOST` only); without a login, the remote then
@@ -25,9 +39,8 @@
   (`--auto` only for a member on full autonomy). Not done: Home's and the project chats on OpenCode/Kilo (step 2, ACP); usage, costs and limits of
   OpenCode/Kilo (none shown); no fallback to OpenCode/Kilo after a usage limit; the plugin's `waiting` is OpenCode's
   permission/question events, not tried in the TUI with a real permission prompt.
-  Also not done: the website's and README's list of agents; the Sessions view's external "Open OpenCode" starts the bare
-  CLI; a Kilo provider in a project's `kilo.json` not picked up in testing; `opencode/instructions/` in app data never
-  cleaned up. Shipped in 0.7.0-exp.30.
+  Also not done: the Sessions view's external "Open OpenCode" starts the bare CLI; a Kilo provider in a project's
+  `kilo.json` not picked up in testing; `opencode/instructions/` in app data never cleaned up. Shipped in 0.7.0-exp.30.
 - GitHub and GitLab side by side (2026-12-16, branch `task/forge-parity`): one accounts layer (`lib/accounts.ts`,
   `lib/useAccounts.ts`: GitHub through gh, each GitLab host through glab) and a primary account (settings.json
   `accounts.primary`, `github` or `gitlab:<host>`; Settings › GitHub & GitLab, "Make primary"). The sidebar's foot,

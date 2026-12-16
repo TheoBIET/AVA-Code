@@ -1,6 +1,9 @@
-//! Chats with agents: Claude Code and Codex as a conversation in a tab, not a terminal. Each chat is one long-lived
-//! child process spoken to over JSON lines (Claude Code's stream-json, Codex's app-server). What the agent says becomes
-//! `ChatEvent`s for the page, and they are kept in `chats/<id>.jsonl` so a chat comes back after a restart.
+//! Chats with agents: every agent AVA knows as a conversation in a tab, not a terminal. Each chat is one long-lived
+//! child process spoken to over JSON lines (Claude Code's stream-json, Codex's app-server, and ACP, the Agent Client
+//! Protocol, for OpenCode, Kilo, Cursor and Antigravity: `acp`). What the agent says becomes `ChatEvent`s for the page,
+//! and they are kept in `chats/<id>.jsonl` so a chat comes back after a restart.
+
+mod acp;
 
 use crate::wsl::Command;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -15,7 +18,7 @@ use serde_json::{Value, json};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
-use crate::agents::AgentKind;
+use crate::agents::{AgentKind, ChatProtocol};
 use crate::logging::LogErr;
 use crate::store::Store;
 
@@ -109,6 +112,10 @@ pub enum ChatEvent {
         mode: Option<String>,
         #[serde(default)]
         effort: Option<String>,
+        /// The agent's own modes when it has some (an ACP agent's `build` and `plan`): the composer offers them instead
+        /// of Claude Code's permission modes or Codex's approval settings.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        modes: Vec<ChatMode>,
     },
     /// How much of the model's context the conversation fills, in tokens, and how much it holds; either may come
     /// alone.
@@ -138,6 +145,16 @@ pub struct ChatModel {
     pub resolved: Option<String>,
 }
 
+/// A mode an ACP agent offers (OpenCode's `build` and `plan`, Cursor's `agent`, `plan` and `ask`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMode {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
 /// A command the composer offers after `/`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -165,6 +182,8 @@ enum Pending {
     },
     /// The JSON-RPC id of the server's request.
     Codex { id: Value },
+    /// An ACP agent's `session/request_permission`: its id, and the options it offers (`optionId`, `kind`).
+    Acp { id: Value, options: Vec<(String, String)> },
 }
 
 /// One thing an agent's line means.
@@ -392,6 +411,7 @@ fn parse_claude(line: &str) -> Vec<Incoming> {
                     models: claude_models(body),
                     mode: text_of(body.get("current_permission_mode")),
                     effort: None,
+                    modes: Vec::new(),
                 }),
             ];
         }
@@ -677,6 +697,13 @@ enum Rpc {
     TurnStart,
     Skills,
     Models,
+    /// ACP: `initialize`, then a session (`new`, or `resume`/`load` of the one given), a prompt, a setting changed.
+    AcpInitialize,
+    AcpSession {
+        resumed: bool,
+    },
+    AcpPrompt,
+    AcpConfigure,
     Other,
 }
 
@@ -792,6 +819,8 @@ struct Shared {
     effort: Option<String>,
     /// The model, effort and permission mode picked in the chat: Codex takes them with each turn.
     picked: Picked,
+    /// An ACP agent's conversation as it goes (chat/acp.rs).
+    acp: acp::Acp,
 }
 
 /// What the composer's pickers chose; `None` leaves the agent's own.
@@ -821,6 +850,10 @@ struct Session {
     closed: AtomicBool,
     /// The user's Codex prompts, read when the chat opened.
     prompts: Vec<SlashCommand>,
+    /// ACP: AVA's MCP servers for the session (`mcpServers`), for an agent that got none in its own config.
+    mcp: Vec<Value>,
+    /// ACP: what an agent without a system prompt is told before its first message (AVA's rules, the lead's role).
+    preamble: Option<String>,
 }
 
 impl Session {
@@ -874,7 +907,16 @@ impl Session {
             shared.rpc.insert(id, purpose);
             id
         };
-        self.write(&json!({"id": id, "method": method, "params": params}))
+        let mut line = json!({"id": id, "method": method, "params": params});
+        if self.acp() {
+            line["jsonrpc"] = json!("2.0");
+        }
+        self.write(&line)
+    }
+
+    /// Whether it speaks ACP (chat/acp.rs).
+    fn acp(&self) -> bool {
+        self.agent.chat_protocol() == ChatProtocol::Acp
     }
 
     fn thread_params(&self, thread: Option<&str>) -> Value {
@@ -1023,7 +1065,11 @@ impl Session {
                     models: result.map(codex_models).unwrap_or_default(),
                     mode: None,
                     effort,
+                    modes: Vec::new(),
                 });
+            }
+            Rpc::AcpInitialize | Rpc::AcpSession { .. } | Rpc::AcpPrompt | Rpc::AcpConfigure => {
+                self.acp_answered(purpose, result, error);
             }
             Rpc::Other => {}
         }
@@ -1049,6 +1095,7 @@ fn decision(request: &str, pending: &Pending, allow: bool, always: bool) -> Valu
             };
             json!({"id": id, "result": {"decision": decision}})
         }
+        Pending::Acp { id, options } => acp::decision(id, options, allow, always),
     }
 }
 
@@ -1120,9 +1167,7 @@ pub fn chat_open(
     ticket: Option<u64>,
     account: Option<String>,
 ) -> Result<u32> {
-    if !matches!(agent, AgentKind::Claude | AgentKind::Codex) {
-        return Err(format!("{} has no chat yet.", agent.name()));
-    }
+    let protocol = agent.chat_protocol();
     let log = log_path(&app, &chat_id)?;
     let cwd = match workspace
         .filter(|w| !w.is_empty())
@@ -1167,7 +1212,9 @@ pub fn chat_open(
             }
             extra
         }
-        _ => vec!["app-server".into()],
+        AgentKind::Codex => vec!["app-server".into()],
+        // ACP: the model, effort and mode are the session's settings, set once it has started (chat/acp.rs).
+        _ => vec!["acp".into()],
     };
     let member = project_id.is_empty().then_some(crate::bots::LEAD);
     let account = account.filter(|a| !a.is_empty());
@@ -1191,6 +1238,10 @@ pub fn chat_open(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // A group of its own, ended whole (`end`): a CLI that is a wrapper (Kilo's node launcher) or that starts helpers
+    // (Cursor's worker server) leaves nothing running when the chat closes.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     crate::terminal::apply_env(
         &mut command,
         launch.env.iter().chain(&crate::isolation::env_for(&store, &cwd)),
@@ -1208,7 +1259,7 @@ pub fn chat_open(
         said_at: AtomicU64::new(0),
         project: Some(project_id.clone()).filter(|p| !p.is_empty()),
         cwd: cwd.clone(),
-        resume: if resume && agent == AgentKind::Codex {
+        resume: if resume && agent != AgentKind::Claude {
             conversation.clone()
         } else {
             None
@@ -1217,11 +1268,14 @@ pub fn chat_open(
         stdin: Mutex::new(stdin),
         child: Mutex::new(child),
         shared: Mutex::new(Shared {
-            // Codex takes the chat's model and effort with each turn; Claude Code had them as flags.
+            // Codex takes the chat's model and effort with each turn, an ACP agent once its session has started;
+            // Claude Code had them as flags.
             picked: Picked {
-                model: model.filter(|_| agent == AgentKind::Codex),
-                effort: effort.filter(|_| agent == AgentKind::Codex),
-                mode: None,
+                model: model
+                    .filter(|_| agent != AgentKind::Claude)
+                    .or_else(|| acp::default_model(&store, &project_id, agent)),
+                effort: effort.filter(|_| agent != AgentKind::Claude),
+                mode: Some(mode.clone()).filter(|m| protocol == ChatProtocol::Acp && !m.is_empty()),
             },
             ..Shared::default()
         }),
@@ -1239,6 +1293,17 @@ pub fn chat_open(
         } else {
             Vec::new()
         },
+        mcp: if protocol == ChatProtocol::Acp {
+            let vault = app
+                .try_state::<crate::user_settings::SettingsPath>()
+                .is_some_and(|s| crate::memory::vault(&s.0).is_some());
+            acp::mcp_servers(&store, &project_id, agent, member, vault)
+        } else {
+            Vec::new()
+        },
+        preamble: (protocol == ChatProtocol::Acp && !resume)
+            .then(|| acp::preamble(&store, &project_id, agent, member))
+            .flatten(),
     });
     let id = chats.next.fetch_add(1, Ordering::Relaxed) + 1;
     chats
@@ -1268,12 +1333,18 @@ pub fn chat_open(
                 session.emit(ChatEvent::Notice { text });
             }
         }
-        _ => {
+        AgentKind::Codex => {
             let _ = session.request(
                 "initialize",
                 &json!({"clientInfo": {"name": "ava_code", "title": "AVA Code", "version": env!("CARGO_PKG_VERSION")}}),
                 Rpc::Initialize,
             );
+        }
+        _ => {
+            if let Some(text) = notice.filter(|n| !n.is_empty()) {
+                session.emit(ChatEvent::Notice { text });
+            }
+            session.acp_start();
         }
     }
 
@@ -1307,10 +1378,10 @@ pub fn chat_open(
         // The limit message the agent said in this turn, if any: it is what stopped it once the turn ends.
         let mut limit: Option<String> = None;
         for line in BufReader::new(stdout).lines().map_while(std::result::Result::ok) {
-            let parsed = if session.agent == AgentKind::Claude {
-                parse_claude(&line)
-            } else {
-                parse_codex(&line)
+            let parsed = match protocol {
+                ChatProtocol::StreamJson => parse_claude(&line),
+                ChatProtocol::AppServer => parse_codex(&line),
+                ChatProtocol::Acp => session.shared().acp.read(&line),
             };
             for incoming in parsed {
                 let hit = match &incoming {
@@ -1319,9 +1390,10 @@ pub fn chat_open(
                 };
                 session.handle(incoming);
                 if let (Some(message), Some(account)) = (hit, &limit_account) {
-                    let conversation = match agent {
-                        AgentKind::Codex => session.shared().thread.clone(),
-                        _ => named.clone(),
+                    let conversation = match protocol {
+                        ChatProtocol::AppServer => session.shared().thread.clone(),
+                        ChatProtocol::Acp => session.shared().acp.session.clone(),
+                        ChatProtocol::StreamJson => named.clone(),
                     };
                     let seat = crate::limit_resume::Seat::Chat {
                         chat: session.chat.clone(),
@@ -1351,7 +1423,7 @@ pub fn chat_open(
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
             let status = status.or_else(|| {
-                let _ = child.kill();
+                end(&mut child);
                 child.wait().ok()
             });
             status.and_then(|s| s.code())
@@ -1455,6 +1527,8 @@ pub fn chat_send(
             "type": "user",
             "message": {"role": "user", "content": content},
         }))?;
+    } else if session.acp() {
+        session.acp_prompt(&text, &attachments)?;
     } else {
         let thread = session.shared().thread.clone().ok_or("The chat is not ready yet.")?;
         // Codex's TUI carries out its own commands; over the app-server, AVA does.
@@ -1482,7 +1556,8 @@ pub fn chat_send(
         }
     }
     session.said_at.store(now_ms(), Ordering::Relaxed);
-    if session.agent == AgentKind::Codex {
+    // OpenCode's and Kilo's events plugin says so for them (opencode/).
+    if session.agent == AgentKind::Codex || (session.acp() && !session.agent.opencode_family()) {
         // Claude Code's hooks say it was prompted; Codex's chat has none, and its folder would stay limited.
         crate::events::record(
             &app,
@@ -1530,6 +1605,9 @@ pub fn chat_configure(
     mode: Option<String>,
 ) -> Result<()> {
     let session = chats.get(id)?;
+    if session.acp() {
+        return session.acp_configure(model, effort, mode);
+    }
     if session.agent != AgentKind::Claude {
         let mut shared = session.shared();
         shared.picked.model = model.or(shared.picked.model.take());
@@ -1689,6 +1767,8 @@ pub fn chat_interrupt(chats: State<'_, Chats>, id: u32) -> Result<()> {
             "request_id": format!("ava-int-{n}"),
             "request": {"subtype": "interrupt"},
         }))
+    } else if session.acp() {
+        session.acp_cancel()
     } else {
         let (thread, turn) = {
             let shared = session.shared();
@@ -1721,10 +1801,25 @@ pub fn chat_close(chats: State<'_, Chats>, id: u32) -> Result<()> {
     if let Some(session) = session {
         session.closed.store(true, Ordering::Relaxed);
         let mut child = session.child.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = child.kill();
+        end(&mut child);
         let _ = child.wait();
     }
     Ok(())
+}
+
+/// Ends a chat's process and every one it started: its process group (made at spawn), or its tree on Windows.
+fn end(child: &mut Child) {
+    #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(child.id())
+        && pid > 0
+    {
+        // SAFETY: `kill` with a negative pid signals the process group the chat's child leads (`process_group(0)` at
+        // spawn); it touches no memory of ours, and a group already gone is an error we ignore.
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
+    }
+    #[cfg(windows)]
+    crate::wsl::kill_tree(child.id());
+    let _ = child.kill();
 }
 
 /// What a chat has said so far, from its transcript: events with the time they happened (`at`), when known. A chat
@@ -1942,6 +2037,35 @@ fn file_tool(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A chat's CLI may be a wrapper around the real program (Kilo's node launcher) or start helpers (Cursor's worker
+    /// server): closing the chat ends them too, not only the process AVA started.
+    #[cfg(unix)]
+    #[test]
+    fn closing_a_chat_ends_what_its_process_started() {
+        use std::io::BufRead as _;
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "sleep 30 & echo $!; wait"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command.spawn().unwrap();
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let helper: i32 = line.trim().parse().unwrap();
+        end(&mut child);
+        let _ = child.wait();
+        let gone = (0..40).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            // SAFETY: signal 0 only asks whether the process exists.
+            let alive = unsafe { libc::kill(helper, 0) } == 0;
+            !alive
+        });
+        assert!(gone, "the helper outlived the chat");
+    }
 
     #[test]
     fn opens_only_the_files_the_agent_touched() {

@@ -1,4 +1,5 @@
-//! Home's chat: conversations with the lead, the user's own agent (Claude Code or Codex) across every project, with
+//! Home's chat: conversations with the lead, the user's own agent (any of them: Claude Code, Codex, OpenCode, Kilo,
+//! Cursor, Antigravity) across every project, with
 //! the boards and the vault. The chat itself is `chat.rs`'s, without a project; this keeps the list of conversations
 //! to come back to: which agent and account, which folder, the agent's own conversation id to resume, a title.
 
@@ -65,9 +66,6 @@ pub fn home_chats(store: State<'_, Store>) -> Vec<HomeChat> {
 pub fn home_chat_save(store: State<'_, Store>, chat: HomeChat) -> Result<Vec<HomeChat>> {
     if !valid(&chat.id) {
         return Err("That is not a chat.".into());
-    }
-    if !matches!(chat.agent, AgentKind::Claude | AgentKind::Codex) {
-        return Err(format!("{} has no chat yet.", chat.agent.name()));
     }
     let list = store.write(|d| {
         upsert(&mut d.home_chats, chat);

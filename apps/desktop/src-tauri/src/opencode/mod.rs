@@ -116,8 +116,16 @@ pub fn prepare(
         i += 1;
     }
     // A headless run (`run`, wherever AVA's own flags put it) comes first, its prompt on stdin; the TUI takes a folder
-    // as its argument, so its first prompt goes with `--prompt`.
+    // as its argument, so its first prompt goes with `--prompt`. A chat's ACP server (`acp`) takes none of the flags:
+    // its model and agent are the session's settings (chat/acp.rs), the rest is in the config.
     let headless = positional.first().is_some_and(|p| p == "run");
+    if positional.first().is_some_and(|p| p == "acp") {
+        let config = config_of(data_dir, &prompts, &dirs, false, extras);
+        return (
+            vec!["acp".into()],
+            vec![(config_variable(kind).to_owned(), Some(config.to_string()))],
+        );
+    }
     // A read-only run ([`headless_args`]' `plan` agent): OpenCode's `plan` still runs any shell command, so the shell
     // and edits are denied outright (a denied tool fails at once, `run` never waits on it).
     let read_only = headless && out.windows(2).any(|w| w[0] == "--agent" && w[1] == READ_ONLY_AGENT);
@@ -696,6 +704,24 @@ mod tests {
         assert!(
             config(&env, AgentKind::Kilo).get("permission").is_none(),
             "an edit run may run its shell"
+        );
+        // A chat's ACP server: `acp` alone, the lead's role and folders in the config, no flag it would not take.
+        let lead: Vec<String> = [
+            "--add-dir",
+            "/vault",
+            "--append-system-prompt",
+            "You are the lead.",
+            "acp",
+        ]
+        .map(String::from)
+        .to_vec();
+        let (args, env) = prepare(AgentKind::Kilo, &dir, lead, &Extras::default());
+        assert_eq!(args, ["acp"]);
+        let given = config(&env, AgentKind::Kilo);
+        assert!(given["instructions"][0].is_string());
+        assert_eq!(
+            given["permission"]["external_directory"],
+            json!({ "/vault/**": "allow" })
         );
         // A read-only run (a side question, a review): `plan`, and neither shell nor edits.
         let (args, env) = prepare(

@@ -2,6 +2,7 @@ import { CaretDownIcon, CheckIcon, MicrophoneIcon, PlusIcon, ShieldCheckIcon } f
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { type AgentKind, api, type ChatModel, logFailure } from '@/lib/api';
+import { matching } from '@/lib/chatModels';
 import { toggleDictation, useDictation } from '@/lib/dictation';
 import type { IconComponent } from '@/lib/icons';
 import { keyLabel } from '@/lib/platform';
@@ -137,17 +138,23 @@ export function permissionModes(agent: AgentKind): Choice[] {
   return modes;
 }
 
-/** The shield: the session's permission mode, changed for this chat. */
+/**
+ * The shield: the session's permission mode, changed for this chat; or the agent's own modes when it has some (an ACP
+ * agent's `build` and `plan`), `own`.
+ */
 export function ModePicker({
   modes,
   value,
   onChange,
+  own = false,
 }: {
   modes: Choice[];
   value: string | null;
   onChange: (mode: string) => void;
+  own?: boolean;
 }) {
   const current = modes.find((m) => m.id === value) ?? null;
+  const what = own ? 'Mode' : 'Permission mode';
   return (
     <ComposerMenu
       width={300}
@@ -156,8 +163,8 @@ export function ModePicker({
           type="button"
           onClick={toggle}
           aria-expanded={open}
-          aria-label={`Permission mode: ${current?.label ?? 'the agent’s own'}`}
-          title={`Permission mode: ${current?.label ?? 'the agent’s own'}`}
+          aria-label={`${what}: ${current?.label ?? 'the agent’s own'}`}
+          title={`${what}: ${current?.label ?? 'the agent’s own'}`}
           className={`flex h-[30px] cursor-default items-center gap-1.5 rounded-control px-2 text-muted transition-colors duration-100 hover:bg-hover hover:text-foreground ${
             open ? 'bg-active text-foreground' : ''
           }`}
@@ -171,7 +178,7 @@ export function ModePicker({
     >
       {(close) => (
         <>
-          <MenuLabel>Permissions in this chat</MenuLabel>
+          <MenuLabel>{own ? 'The agent’s mode in this chat' : 'Permissions in this chat'}</MenuLabel>
           {modes.map((mode) => (
             <MenuRow
               key={mode.id}
@@ -234,6 +241,7 @@ export function ModelPicker({
   onModel: (value: string) => void;
   onEffort: (effort: string) => void;
 }) {
+  const [filter, setFilter] = useState('');
   const name = model?.name.replace(/ \(recommended\)$/, '') ?? fallback ?? 'Model';
   const shown = effort && model?.efforts.includes(effort) ? effortLabel(effort) : null;
   const label = (
@@ -271,14 +279,28 @@ export function ModelPicker({
       {(close) => (
         <>
           <MenuLabel>Model</MenuLabel>
-          {models.map((m) => (
+          {/* OpenCode lists hundreds, every provider of its config: a filter finds one. */}
+          {models.length > SEARCHED && (
+            <input
+              type="search"
+              // oxlint-disable-next-line jsx-a11y/no-autofocus -- the menu opens to find a model
+              autoFocus
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="Find a model (provider/model)"
+              aria-label="Find a model"
+              className="mx-1 mb-1 h-7 w-[calc(100%-8px)] rounded-control bg-hover px-2 text-[12.5px] outline-none placeholder:text-faint"
+            />
+          )}
+          {matching(models, filter).map((m) => (
             <MenuRow
               key={m.value}
               label={m.name}
-              detail={m.description}
+              detail={m.description || (m.name === m.value ? undefined : m.value)}
               checked={m.value === model?.value}
               onSelect={() => {
                 onModel(m.value);
+                setFilter('');
                 if (!m.efforts.length) close();
               }}
             />
@@ -315,6 +337,9 @@ export function ModelPicker({
     </ComposerMenu>
   );
 }
+
+/** Past this many models, the picker has a filter. */
+const SEARCHED = 12;
 
 const compact = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 

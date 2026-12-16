@@ -1,6 +1,7 @@
 import { FolderIcon, HouseIcon } from '@getnothing/icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { CHAT_AGENTS } from '@/lib/agentInterface';
 import { AGENT_NAMES, type AgentKind, type HomeChat as Conversation, api } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { playHomeChat, sampleHomeHistory } from '@/lib/demoHomeChat';
@@ -16,14 +17,18 @@ import { SessionGrid, SessionTile } from './SessionGrid';
 import { SidebarSlot } from './SidebarSlot';
 import { Select } from './ui';
 
-/** The agents Home's chat runs: those with a chat of their own in AVA. */
-const CHAT_AGENTS: AgentKind[] = ['claude', 'codex'];
 /** The conversation open last, to come back to. */
 const OPEN_KEY = 'ava.home.chat';
 /** The agent and account a new conversation starts with: the last ones picked. */
 const AGENT_KEY = 'ava.home.chat.agent';
 const ACCOUNT_KEY = 'ava.home.chat.account';
 const TITLE_LENGTH = 60;
+
+/** The agent a new conversation starts with: the last one picked. */
+function lastAgent(): AgentKind {
+  const saved = localStorage.getItem(AGENT_KEY);
+  return CHAT_AGENTS.find((k) => k === saved) ?? 'claude';
+}
 
 function newConversation(agent: AgentKind, account: string | null): Conversation {
   const now = Date.now();
@@ -45,7 +50,8 @@ function titleOf(text: string): string {
 }
 
 /**
- * Home's chat: the lead, the user's own Claude Code or Codex (their account, their model) across every project, with
+ * Home's chat: the lead, the user's own agent (Claude Code, Codex, OpenCode, Kilo, Cursor or Antigravity: their account,
+ * their model, an internal one through OpenCode) across every project, with
  * the boards and the memory. It hands out work, starts members and answers for the whole week. The chat is the
  * projects' chat (`ChatPane`) without a project; its conversations are listed in the sidebar and resumed where they
  * stopped. A new one picks its agent, account and folder before the first message.
@@ -56,10 +62,7 @@ export function HomeChat() {
   const [chats, setChats] = useState<Conversation[] | null>(() => peek('home.chats'));
   const [openId, setOpenId] = useState<string | null>(() => localStorage.getItem(OPEN_KEY));
   const [draft, setDraft] = useState<Conversation>(() =>
-    newConversation(
-      localStorage.getItem(AGENT_KEY) === 'codex' ? 'codex' : 'claude',
-      localStorage.getItem(ACCOUNT_KEY),
-    ),
+    newConversation(lastAgent(), localStorage.getItem(ACCOUNT_KEY)),
   );
   // Which agents are installed: a new conversation offers those.
   const installed = useMemo(
@@ -195,7 +198,8 @@ export function HomeChat() {
         {installed.length === 0 ? (
           <div className="grid flex-1 place-items-center">
             <p className="max-w-sm text-center text-muted">
-              Home’s chat runs your own Claude Code or Codex. Install one, then sign it in from Settings, Agents.
+              Home’s chat runs your own agent: Claude Code, Codex, OpenCode, Kilo, Cursor or Antigravity. Install one,
+              then sign it in from Settings, Agents.
             </p>
           </div>
         ) : (
@@ -254,7 +258,7 @@ function NewChatBar({
   return (
     <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3 text-[13px]">
       <span className="text-muted">New conversation with</span>
-      <div role="radiogroup" aria-label="Agent" className="flex items-center gap-1">
+      <div role="radiogroup" aria-label="Agent" className="flex min-w-0 items-center gap-1 overflow-x-auto">
         {agents.map((kind) => (
           <button
             key={kind}

@@ -1,6 +1,6 @@
 import { FileTextIcon, ProhibitIcon } from '@getnothing/icons';
 
-import { CHAT_AGENTS, INTERFACE_KEY, agentInterface, interfaceKey } from '@/lib/agentInterface';
+import { CHAT_AGENTS, INTERFACE_KEY, agentInterface, interfaceKey, useOwnInterfaces } from '@/lib/agentInterface';
 import { AGENT_NAMES, type AgentKind, type Project } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
 import {
@@ -145,7 +145,8 @@ const INTERFACES: Choice<'cli' | 'chat'>[] = [
   {
     id: 'chat',
     label: 'Chat',
-    detail: 'A conversation, with tool calls, diffs and questions shown in the page. Claude Code and Codex only.',
+    detail:
+      'A conversation, with tool calls, diffs and questions shown in the page. Only Claude Code and Codex move between the two.',
     preview: <ChatPreview />,
   },
 ];
@@ -255,10 +256,7 @@ function TeamRuntimeSettings() {
 /** How agents open, for all of them and for each one: a chat or a terminal. */
 function InterfaceSettings() {
   const global = agentInterface('claude', useSettingValue(INTERFACE_KEY), null);
-  const own: Partial<Record<AgentKind, unknown>> = {
-    claude: useSettingValue(interfaceKey('claude')),
-    codex: useSettingValue(interfaceKey('codex')),
-  };
+  const own = useOwnInterfaces();
   const name = (id: string) => INTERFACES.find((i) => i.id === id)?.label ?? id;
   const terminalOnly = Object.keys(AGENT_NAMES).filter(
     (k): k is AgentKind => k in AGENT_NAMES && !CHAT_AGENTS.some((c) => c === k),
@@ -308,12 +306,14 @@ function InterfaceSettings() {
           );
         })}
       </Card>
-      <p className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-muted">
-        {terminalOnly.map((kind) => (
-          <AgentMark key={kind} kind={kind} className="size-3.5" />
-        ))}
-        {new Intl.ListFormat('en').format(terminalOnly.map((k) => AGENT_NAMES[k]))} always open in a terminal.
-      </p>
+      {terminalOnly.length > 0 && (
+        <p className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-muted">
+          {terminalOnly.map((kind) => (
+            <AgentMark key={kind} kind={kind} className="size-3.5" />
+          ))}
+          {new Intl.ListFormat('en').format(terminalOnly.map((k) => AGENT_NAMES[k]))} always open in a terminal.
+        </p>
+      )}
     </Section>
   );
 }

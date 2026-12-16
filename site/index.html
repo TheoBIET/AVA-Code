@@ -6,7 +6,7 @@
     <title>AVA Code: the collaborative agentic OS</title>
     <meta
       name="description"
-      content="Any agent, one board, one memory. Put a task on the board: Claude Code, Codex, Cursor or Kilo picks it up in its own worktree and comes back for your review. Chat with your own agent across every project. For macOS and Linux."
+      content="Any agent, one board, one memory. Put a task on the board: Claude Code, Codex, Cursor, OpenCode or Kilo picks it up in its own worktree and comes back for your review. Chat with your own agent across every project, your company's own models included. For macOS and Linux."
     />
     <link rel="canonical" href="https://meetava.dev/" />
     <link rel="icon" type="image/png" sizes="32x32" href="favicon.png" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="AVA Code: the collaborative agentic OS" />
     <meta
       property="og:description"
-      content="Any agent, one board, one memory. Give a task to Claude Code, Codex, Cursor or Kilo; it works in its own worktree and comes back for your review."
+      content="Any agent, one board, one memory. Give a task to Claude Code, Codex, Cursor, OpenCode or Kilo; it works in its own worktree and comes back for your review."
     />
     <meta property="og:url" content="https://meetava.dev/" />
     <meta property="og:image" content="https://meetava.dev/media/card.png" />
@@ -71,6 +71,7 @@
         --codex: #10a37f;
         --cursor: light-dark(#2b2c31, #c9cad1);
         --kilo: #e3b341;
+        --opencode: #3d9a8b;
         --antigravity: #3d7bf5;
 
         --glass: light-dark(rgb(255 255 255 / 0.62), rgb(30 31 37 / 0.6));
@@ -1022,6 +1023,9 @@
       .m-kilo {
         --c: var(--kilo);
       }
+      .m-opencode {
+        --c: var(--opencode);
+      }
       .m-antigravity {
         --c: var(--antigravity);
       }
@@ -1531,7 +1535,7 @@
       /* ---- Every agent ---- */
       .agents {
         display: grid;
-        grid-template-columns: repeat(5, minmax(0, 1fr));
+        grid-template-columns: repeat(6, minmax(0, 1fr));
         gap: 12px;
       }
       .agent {
@@ -2022,9 +2026,9 @@
         </div>
         <h1>The collaborative agentic&nbsp;OS.</h1>
         <p class="lede">
-          <strong>Any agent, one board, one memory.</strong> Put a task on the board: Claude Code, Codex, Cursor or Kilo
-          picks it up in a worktree of its own and comes back for your review. Chat with your own agent across every
-          project.
+          <strong>Any agent, one board, one memory.</strong> Put a task on the board: Claude Code, Codex, Cursor,
+          OpenCode or Kilo picks it up in a worktree of its own and comes back for your review. Chat with your own agent
+          across every project.
         </p>
         <div class="actions">
           <a class="button primary" href="https://github.com/TheoBIET/AVA-Code/releases/latest">
@@ -2082,6 +2086,11 @@
                   </button>
                   <button type="button" data-agent="cursor" aria-pressed="false" aria-label="Cursor">
                     <span class="mark m-cursor"><img src="agents/cursor.png" alt="" /></span>
+                  </button>
+                  <button type="button" data-agent="opencode" aria-pressed="false" aria-label="OpenCode">
+                    <span class="mark m-opencode"
+                      ><svg aria-hidden="true"><use href="icons.svg#i-opencode" /></svg
+                    ></span>
                   </button>
                   <button type="button" data-agent="kilo" aria-pressed="false" aria-label="Kilo">
                     <span class="mark m-kilo"><i class="kilo"></i></span>
@@ -2166,6 +2175,9 @@
             ><svg class="icon"><use href="icons.svg#i-openai" /></svg>Codex</span
           >
           <span><img src="agents/cursor.png" alt="" />Cursor</span>
+          <span
+            ><svg class="icon" style="color: var(--opencode)"><use href="icons.svg#i-opencode" /></svg>OpenCode</span
+          >
           <span><i class="kilo" style="color: var(--kilo)"></i>Kilo</span>
           <span><img src="agents/antigravity.png" alt="" />Antigravity</span>
           <span
@@ -2325,6 +2337,9 @@
                     ><svg><use href="icons.svg#i-openai" /></svg
                   ></span>
                   <span class="mark m-cursor"><img src="agents/cursor.png" alt="" /></span>
+                  <span class="mark m-opencode"
+                    ><svg><use href="icons.svg#i-opencode" /></svg
+                  ></span>
                   <span class="mark m-kilo"><i class="kilo"></i></span>
                   <span class="mark m-antigravity"><img src="agents/antigravity.png" alt="" /></span>
                 </div>
@@ -2566,11 +2581,17 @@
             <span class="mark"><img src="agents/cursor.png" alt="" /></span>
             <b>Cursor</b><code>cursor-agent</code>
           </div>
-          <div class="agent m-kilo" data-reveal style="--d: 3">
+          <div class="agent m-opencode" data-reveal style="--d: 3">
+            <span class="mark"
+              ><svg aria-hidden="true"><use href="icons.svg#i-opencode" /></svg
+            ></span>
+            <b>OpenCode</b><code>opencode</code>
+          </div>
+          <div class="agent m-kilo" data-reveal style="--d: 4">
             <span class="mark"><i class="kilo"></i></span>
             <b>Kilo</b><code>kilo</code>
           </div>
-          <div class="agent m-antigravity" data-reveal style="--d: 4">
+          <div class="agent m-antigravity" data-reveal style="--d: 5">
             <span class="mark"><img src="agents/antigravity.png" alt="" /></span>
             <b>Antigravity</b><code>agy</code>
           </div>
@@ -2704,9 +2725,11 @@
           <details>
             <summary>Is it free? Do I need an API key?</summary>
             <p>
-              AVA Code is free. It runs the agents you already have, Claude Code, Codex, Cursor, Kilo or Antigravity,
-              signed in with your own accounts, so they use your subscriptions; Home's chat and the automations run your
-              own Claude Code or Codex too. AVA stores no token: GitHub calls take one from
+              AVA Code is free. It runs the agents you already have, Claude Code, Codex, Cursor, OpenCode, Kilo or
+              Antigravity, signed in with your own accounts, so they use your subscriptions; Home's chat runs any of
+              them, the automations your own Claude Code, Codex, OpenCode or Kilo. Through OpenCode, the models your
+              company serves itself work too: any provider its config declares. AVA stores no token: GitHub calls take
+              one from
               <code>gh auth token</code> each time.
             </p>
           </details>

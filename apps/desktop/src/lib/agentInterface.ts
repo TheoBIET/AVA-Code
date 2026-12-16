@@ -3,13 +3,18 @@ import { useSettingValue } from './appearance';
 
 /**
  * How an agent opens: as a chat or in a terminal (CLI), as in Orca. `agents.interface` is the user's choice for every
- * agent (absent is the terminal); `agents.claude.interface` and `agents.codex.interface` replace it for one agent
- * (absent follows the global one). Only these two have a chat; the others are always a terminal.
+ * agent (absent is the terminal); `agents.<kind>.interface` replaces it for one agent (absent follows the global one).
+ * Every agent has a chat: Claude Code over stream-json, Codex over its app-server, the others over ACP (chat.rs).
  */
 export type AgentInterface = 'cli' | 'chat';
 
 export const INTERFACE_KEY = 'agents.interface';
-export const CHAT_AGENTS: AgentKind[] = ['claude', 'codex'];
+export const CHAT_AGENTS: AgentKind[] = ['claude', 'codex', 'opencode', 'kilo', 'cursor', 'antigravity'];
+/**
+ * The agents whose conversation moves between a chat and a terminal (the same conversation resumed in the other), and
+ * whose subagents AVA reads from their transcripts: Claude Code and Codex.
+ */
+export const SWITCH_AGENTS: AgentKind[] = ['claude', 'codex'];
 export const interfaceKey = (kind: AgentKind) => `agents.${kind}.interface`;
 
 const valid = (value: unknown): value is AgentInterface => value === 'chat' || value === 'cli';
@@ -21,15 +26,21 @@ export function agentInterface(kind: AgentKind, global: unknown, own: unknown): 
   return global === 'chat' ? 'chat' : 'cli';
 }
 
+/** Each agent's own choice, as settings.json has it now. */
+export function useOwnInterfaces(): Partial<Record<AgentKind, unknown>> {
+  return {
+    claude: useSettingValue(interfaceKey('claude')),
+    codex: useSettingValue(interfaceKey('codex')),
+    opencode: useSettingValue(interfaceKey('opencode')),
+    kilo: useSettingValue(interfaceKey('kilo')),
+    cursor: useSettingValue(interfaceKey('cursor')),
+    antigravity: useSettingValue(interfaceKey('antigravity')),
+  };
+}
+
 /** `agentInterface` for the settings as they are now. */
 export function useAgentInterface(): (kind: AgentKind) => AgentInterface {
   const global = useSettingValue(INTERFACE_KEY);
-  const claude = useSettingValue(interfaceKey('claude'));
-  const codex = useSettingValue(interfaceKey('codex'));
-  return (kind) => {
-    let own: unknown = null;
-    if (kind === 'claude') own = claude;
-    if (kind === 'codex') own = codex;
-    return agentInterface(kind, global, own);
-  };
+  const own = useOwnInterfaces();
+  return (kind) => agentInterface(kind, global, own[kind] ?? null);
 }
