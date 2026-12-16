@@ -145,7 +145,8 @@ const INTERFACES: Choice<'cli' | 'chat'>[] = [
   {
     id: 'chat',
     label: 'Chat',
-    detail: 'A conversation, with tool calls, diffs and questions shown in the page. Claude Code and Codex only.',
+    detail:
+      'A conversation, with tool calls, diffs and questions shown in the page. Only Claude Code and Codex move between the two.',
     preview: <ChatPreview />,
   },
 ];

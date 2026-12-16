@@ -120,7 +120,7 @@ export function Tour() {
         );
       })}
       <Sequence from={at} durationInFrames={OUTRO}>
-        <Title line="For Claude Code and Codex · macOS" />
+        <Title line="For Claude Code, Codex, OpenCode and more · macOS" />
       </Sequence>
     </Backdrop>
   );
