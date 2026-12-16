@@ -148,6 +148,34 @@ fn quit_app(app: tauri::AppHandle) {
 }
 
 /// With unsaved files, a quit waits: the page is asked (`ava://quit`) and quits with `quit_app` when it may.
+/// The commands' handler, on Windows run off the main thread. Tauri runs a command that is not `async` on the main
+/// thread, which also draws the window: there every process goes through `wsl.exe` (about 180 ms each, seconds when
+/// Defender scans it or the distro starts), and the window turned white, "Not responding". On a Mac a spawn is quick
+/// and the main thread keeps the commands that need it.
+#[cfg(windows)]
+fn off_main_thread<R: tauri::Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    let handler = std::sync::Arc::new(handler);
+    move |invoke| {
+        let handler = handler.clone();
+        let command = invoke.message.command().to_string();
+        tauri::async_runtime::spawn_blocking(move || {
+            if !handler(invoke) {
+                eprintln!("no command {command}");
+            }
+        });
+        true
+    }
+}
+
+#[cfg(not(windows))]
+fn off_main_thread<R: tauri::Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    handler
+}
+
 fn hold_quit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     use tauri::Emitter;
     if !UNSAVED.load(std::sync::atomic::Ordering::Relaxed) {
@@ -384,7 +412,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(off_main_thread(tauri::generate_handler![
             logging::log_ui_error,
             wsl::wsl_status,
             wsl::wsl_distros,
@@ -872,7 +900,7 @@ pub fn run() {
             profile::link_preview,
             profile::geocode,
             website::link_icon,
-        ])
+        ]))
         .build(context)
         .expect("error while building Ava")
         .run(|app, event| {

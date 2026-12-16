@@ -602,14 +602,45 @@ pub fn reduce_transparency() -> bool {
     {
         objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
     }
-    // Windows: WebView2 blurs well, and its Transparency effects switch is one for speed more than a wish: glass stays.
+    // Windows: solid in a remote session (no GPU there, the blur is drawn by the processor and everything crawls) and
+    // when Personalization › Colors › Transparency effects is off.
     #[cfg(windows)]
     {
-        false
+        windows_reduces_transparency()
     }
     // Linux: the glass is solid, its blur being slow or missing in WebKitGTK.
     #[cfg(not(any(target_os = "macos", windows)))]
     true
+}
+
+/// Windows asks for solid panes: a Remote Desktop session, or its Transparency effects turned off.
+#[cfg(windows)]
+fn windows_reduces_transparency() -> bool {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
+    // SAFETY: plain calls with no pointers but the out value and its size, both on the stack.
+    let remote = unsafe { GetSystemMetrics(SM_REMOTESESSION) } != 0;
+    if remote {
+        return true;
+    }
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let name = wide("EnableTransparency");
+    let mut value: u32 = 1;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: the key and name are NUL-terminated UTF-16, the out value a u32 with its size.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&raw mut value).cast(),
+            &raw mut size,
+        )
+    };
+    status == 0 && value == 0
 }
 
 /// The open folder's `.vscode/settings.json` (comments and trailing commas allowed), under the project's own settings.

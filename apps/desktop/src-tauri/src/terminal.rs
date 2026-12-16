@@ -839,17 +839,25 @@ pub fn terminal_attach(terminals: State<'_, Terminals>, id: u32, output: Channel
     Ok(())
 }
 
-/// ConPTY's cursor position query (`ESC[6n`) taken out of the first output, `answer` sent the reply (row 1, column
-/// 1) instead of the page: the bytes left.
+/// Windows: answers the queries ConPTY's first output asks the terminal (where the cursor is, ESC[6n; what the terminal
+/// is, ESC[c, which ConPTY waits up to 3 s for, as Orca found) and takes them out of what the page gets. Returns the
+/// length left.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn answer_cursor_query(buf: &mut [u8], n: usize, answer: impl FnOnce(&[u8])) -> usize {
-    const QUERY: &[u8] = b"\x1b[6n";
-    let Some(at) = memchr::memmem::find(&buf[..n], QUERY) else {
-        return n;
-    };
-    buf.copy_within(at + QUERY.len()..n, at);
-    answer(b"\x1b[1;1R");
-    n - QUERY.len()
+fn answer_cursor_query(buf: &mut [u8], n: usize, mut answer: impl FnMut(&[u8])) -> usize {
+    const QUERIES: [(&[u8], &[u8]); 3] = [
+        (b"\x1b[6n", b"\x1b[1;1R"),
+        (b"\x1b[0c", b"\x1b[?1;2c"),
+        (b"\x1b[c", b"\x1b[?1;2c"),
+    ];
+    let mut n = n;
+    for (query, reply) in QUERIES {
+        if let Some(at) = memchr::memmem::find(&buf[..n], query) {
+            buf.copy_within(at + query.len()..n, at);
+            n -= query.len();
+            answer(reply);
+        }
+    }
+    n
 }
 
 #[tauri::command]
@@ -1127,6 +1135,11 @@ mod tests {
         let n = super::answer_cursor_query(&mut buf, 15, |r| replies.extend_from_slice(r));
         assert_eq!(&buf[..n], b"\x1b[?25lhello");
         assert_eq!(replies, b"\x1b[1;1R");
+        let mut both = *b"\x1b[c\x1b[6nhi";
+        let mut replies = Vec::new();
+        let n = super::answer_cursor_query(&mut both, 9, |r| replies.extend_from_slice(r));
+        assert_eq!(&both[..n], b"hi");
+        assert_eq!(replies, b"\x1b[1;1R\x1b[?1;2c");
         let mut plain = *b"hello";
         assert_eq!(super::answer_cursor_query(&mut plain, 5, |_| panic!("no query")), 5);
     }
