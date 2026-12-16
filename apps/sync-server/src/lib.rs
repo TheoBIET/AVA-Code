@@ -98,6 +98,9 @@ struct Setup {
     logged: Option<Instant>,
 }
 
+/// A GitLab account's groups, and when they were read.
+type GroupsSeen = (Vec<String>, Instant);
+
 /// A token's hash and an organisation's name: one membership check.
 type OrgKey = ([u8; 32], String);
 
@@ -127,7 +130,7 @@ pub struct AppState {
     /// GitLab grants refreshed one at a time: GitLab takes each refresh token once.
     gitlab_refresh: tokio::sync::Mutex<()>,
     /// A GitLab account's groups, by the hash of the grant they were read with, and when.
-    gitlab_groups: Mutex<HashMap<[u8; 32], (Vec<String>, Instant)>>,
+    gitlab_groups: Mutex<HashMap<[u8; 32], GroupsSeen>>,
 }
 
 const TOKEN_CACHE: Duration = Duration::from_secs(600);

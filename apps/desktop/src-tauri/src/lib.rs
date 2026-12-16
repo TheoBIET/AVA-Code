@@ -41,6 +41,7 @@ mod github;
 mod gitlab;
 mod gitlab_mr;
 mod gitlab_overview;
+mod gitlab_profile;
 mod goals;
 mod home_chat;
 mod ide;
@@ -716,6 +717,7 @@ pub fn run() {
             gitlab::gitlab_repos,
             gitlab::gitlab_groups,
             gitlab::gitlab_group_repos,
+            gitlab_profile::gitlab_profile,
             profile::profile,
             profile::save_profile,
             profile::home_layout,

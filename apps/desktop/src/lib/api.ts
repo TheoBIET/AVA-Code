@@ -1243,6 +1243,8 @@ export type HomeLayout = {
 
 /** What GitHub knows about the linked account. */
 export type GitHubProfile = {
+  /** `gitlab` for a GitLab account's page (no GitHub linked): the same blocks, GitLab's data. */
+  provider: 'github' | 'gitlab';
   login: string;
   name: string | null;
   avatarUrl: string;
@@ -2906,6 +2908,8 @@ export type Backend = CloudflareBackend & {
   /** The system's folder picker; null when cancelled. */
   pickFolder: (start: string | null) => Promise<string | null>;
   gitHubProfile: () => Promise<GitHubProfile>;
+  /** The page's data from a GitLab account (the first linked one without a host), for someone without GitHub. */
+  gitLabProfile: (host?: string) => Promise<GitHubProfile>;
   profile: () => Promise<Profile>;
   saveProfile: (profile: Profile) => Promise<Profile>;
   homeLayout: () => Promise<HomeLayout>;
@@ -3377,6 +3381,7 @@ const tauriBackend: Backend = {
   setProjectFolder: (projectId, path) => invoke('set_project_folder', { projectId, path }),
   pickFolder: (start) => invoke('pick_folder', { start }),
   gitHubProfile: () => invoke('github_profile'),
+  gitLabProfile: (host) => invoke('gitlab_profile', { host: host ?? null }),
   profile: () => invoke('profile'),
   saveProfile: (profile) => invoke('save_profile', { profile }),
   homeLayout: () => invoke('home_layout'),

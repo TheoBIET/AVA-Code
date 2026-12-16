@@ -3682,6 +3682,41 @@ const sampleBackend: Backend = {
     if (!account) throw new Error('Connect your GitHub account in Settings first.');
     return sampleGitHubProfile();
   },
+  // The same year, as GitLab tells it: groups for organizations, the most starred projects for pinned ones.
+  gitLabProfile: async (host) => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const linked = gitLabAccounts.find((a) => !host || a.host === host);
+    if (!linked) throw new Error('Connect your GitLab account in Settings first.');
+    const gh = sampleGitHubProfile();
+    const projects = gh.topRepos.map((r) => ({
+      ...r,
+      fullName: `halden/${r.name}`,
+      url: `https://${linked.host}/halden/${r.name}`,
+      languageColor: null,
+    }));
+    return {
+      ...gh,
+      provider: 'gitlab',
+      login: linked.login,
+      avatarUrl: linked.avatarUrl,
+      url: linked.webUrl,
+      gists: 0,
+      hireable: false,
+      status: gh.status && { ...gh.status, emoji: null, emojiUrl: null },
+      orgs: [
+        { login: 'halden', name: 'Halden', avatarUrl: '', url: `https://${linked.host}/halden` },
+        { login: 'halden/platform', name: 'Platform', avatarUrl: '', url: `https://${linked.host}/halden/platform` },
+      ],
+      pinned: projects,
+      topRepos: projects,
+      active: gh.active.map((a) => ({
+        ...a,
+        repo: { ...a.repo, fullName: `halden/${a.repo.name}`, languageColor: null },
+      })),
+      languages: gh.languages.map((l) => ({ ...l, color: null })),
+      contributions: { ...gh.contributions, private: 0 },
+    };
+  },
   profile: async () => structuredClone(profile),
   saveProfile: async (next) => {
     profile = structuredClone(next);
@@ -4014,6 +4049,7 @@ function sampleGitHubProfile(): GitHubProfile {
     repoCard('release-bot', 41, 'Go', '#00ADD8'),
   ];
   return {
+    provider: 'github',
     login: account?.login ?? 'jules-moreau',
     name: account?.name ?? 'Jules Moreau',
     avatarUrl: account?.avatarUrl ?? '',
