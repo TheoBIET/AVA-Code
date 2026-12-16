@@ -20,6 +20,22 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.1-exp.4 (2026-12-16)
+
+### Improved
+
+- **GitLab's own words**: the inbox's "CI could not run" item says merge requests on a GitLab project ("CI could not
+  run on 2 merge requests", "No runner on !7, !9"), and "1 pull request and 1 merge request" for a project with both. A
+  multi-repo session shows a merge request as `!n`; the Services block, automation variables and the agents' board
+  tools say "pull or merge request".
+- **Home without an account**: "Connect an account" opens Settings › GitHub & GitLab.
+
+### Fixed
+
+- **Backing up the memory vault on a self-hosted GitLab** works, a GitLab on a port included: the private project is
+  made, the vault is pushed with your glab sign-in, and when glab uses SSH without a key on your account it goes on
+  over HTTPS. A second Back up reuses the same project, and Sync pushes your new notes.
+
 ## 0.7.1-exp.3 (2026-12-16)
 
 ### Fixed
