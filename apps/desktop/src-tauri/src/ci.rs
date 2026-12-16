@@ -945,7 +945,8 @@ fn start_automations(app: &AppHandle, store: &Store, pull: &PullCi) {
         });
         if !claimed.unwrap_or(false) {
             eprintln!("ci: {} asked for fixes enough times, not again", pull.url);
-            return;
+            // The next automations' board changes still come.
+            continue;
         }
         let logs = logs.get_or_insert_with(|| failing_logs(pull));
         let folder = crate::sessions::folder_on_branch(
