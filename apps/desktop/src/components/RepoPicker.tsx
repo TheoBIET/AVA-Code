@@ -49,16 +49,17 @@ export function RepoPicker({
   const dialog = useRef<HTMLDialogElement>(null);
   const { accounts, primary, loading } = useAccounts();
   const [chosen, setChosen] = useState<string | null>(null);
-  // The account asked for (an organization's forge), else the one picked in the tabs, else the primary one.
+  // The account picked in the tabs, else the one asked for ("From GitHub", an organization's forge: never another
+  // forge's in its place, "Connect … first" without one), else the primary one.
   const askedGitLab =
     accounts.find((a) => a.key === accountKey('gitlab', startHost ?? '')) ?? accounts.find((a) => a.forge === 'gitlab');
   const askedGitHub = accounts.find((a) => a.forge === 'github');
   const asked = { gitlab: askedGitLab, github: askedGitHub, none: undefined }[provider ?? 'none'];
-  const account = (owner ? asked : (accounts.find((a) => a.key === chosen) ?? asked ?? primary)) ?? null;
+  const account = (owner ? asked : (accounts.find((a) => a.key === chosen) ?? (provider ? asked : primary))) ?? null;
   const gitlab = account ? account.forge === 'gitlab' : provider === 'gitlab';
   const host = account?.forge === 'gitlab' ? account.host : null;
   // While the accounts load, the list's skeleton shows rather than "Connect … first".
-  const connected = Boolean(account) || (loading && primary === undefined);
+  const connected = Boolean(account) || loading;
   const name = forgeName(account?.forge ?? provider);
   const sources = owner ? [] : accounts;
   // The organization's repositories, or every one the user can reach: services from elsewhere are welcome too.
