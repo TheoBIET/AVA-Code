@@ -20,6 +20,21 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.26 (2026-12-16)
+
+### New
+
+- **Sprints**: turn them on for a project in Settings → Project → Sprints. A sprint has a name, dates and a goal; start it to record what the team committed to, close it to keep its numbers and move what is left to the next one. Plan tasks from a card's menu, the list, the task's Sprint field or through agents. The Sprint view shows committed vs completed, each person's capacity, a burndown and velocity, and the board gets a Current sprint toggle and a Sprint filter. On a shared board, your capacity stays yours.
+- **Pages on a project's Overview**: the Overview has tabs. Add a page from a template (Weekly, Sprint planning, Sprint review, Services health or Blank) and arrange its blocks with Customize or ⌘E: task lists, charts, counts, services with their checks, notes, links and Home's widgets. A project with a folder keeps its pages in `.ava/pages/`, versioned with the code, and agents can read and write them.
+- **Review a pull request or a merge request in AVA**: the dialog has Files, Commits and Pipelines (Checks on GitHub) tabs. Read each file's diff, start, answer and resolve threads, send a thread to the agent working on the branch, open a job's log, retry or cancel a pipeline or a job. Merge opens a panel to pick the method, edit the message and delete the branch. Ready for review, Back to draft and Cancel auto-merge are in the header.
+- **AVA's servers for agents**: the agents AVA starts get AVA's tools as separate servers (board, orchestrator, ask, memory, design, pages), only the ones their project's add-ons need. With the Memory add-on, agents can list, search, read and write the vault's notes. Settings → Agents shows which servers a project's agents get and why. Claude Code may ask once more to allow each of AVA's tools, now named by server.
+
+### Improved
+
+- **Inbox**: "Needs you" on top, "FYI" folded below (CI failed, agent stopped, usage limit). The counts and notifications follow "Needs you" only, unless you count FYI too. Filter chips by kind, remembered per project, and in Settings › Sessions › Inbox each kind can be Needs you, FYI or Hidden.
+- **CI that could not run**: a pull request red only because of billing, a locked account, no runner or a cancelled run shows as one "CI couldn't run" item per project, with the cause. It no longer gets "CI failed", Fix it or a "When CI fails" run.
+- **Sessions in the sidebar**: sessions with an agent at work come first, then recent ones; merged and idle ones fold into "Inactive". Sessions started for an agent carry a small robot, and a Mine / Agents' / All filter appears once a project has some.
+
 ## 0.7.0-exp.25 (2026-12-16)
 
 ### New
