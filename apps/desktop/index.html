@@ -156,12 +156,18 @@
           opacity: 0.6;
         }
       }
+      /* Until the page says otherwise (data-motion, from the user's choice), the system's wish. */
       @media (prefers-reduced-motion: reduce) {
-        #ava-launch *,
-        #ava-launch {
+        :root:not([data-motion='full']) #ava-launch *,
+        :root:not([data-motion='full']) #ava-launch {
           animation: none !important;
           transition: none !important;
         }
+      }
+      :root[data-motion='reduce'] #ava-launch *,
+      :root[data-motion='reduce'] #ava-launch {
+        animation: none !important;
+        transition: none !important;
       }
     </style>
   </head>

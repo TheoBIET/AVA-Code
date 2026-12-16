@@ -100,7 +100,7 @@ textarea {
 .plate-lift:active {
   transform: scale(0.995);
 }
-@media (prefers-reduced-motion: reduce) {
+:root[data-motion='reduce'] {
   .plate-lift:hover,
   .plate-lift:active {
     transform: none;
@@ -120,7 +120,7 @@ textarea {
   opacity: 0;
   animation: ava-breathe 2.4s var(--ease-out-soft) infinite;
 }
-@media (prefers-reduced-motion: reduce) {
+:root[data-motion='reduce'] {
   .live-dot::after {
     animation: none;
   }

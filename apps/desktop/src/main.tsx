@@ -8,6 +8,7 @@ import { CompanionWindow } from './components/companion/CompanionWindow';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OverlayProvider } from './components/Overlay';
 import { PopoutWindow } from './components/PopoutWindow';
+import { WindowControls } from './components/WindowControls';
 import { logUiError } from './lib/api';
 import { applyAppearance, watchSettings } from './lib/appearance';
 import { guardExternalLinks } from './lib/externalLinks';
@@ -75,6 +76,8 @@ createRoot(root).render(
           </BotAvaProvider>
         )}
       </ErrorBoundary>
+      {/* Windows' caption buttons, outside the boundary: a crashed page can still be closed. */}
+      {!companion && <WindowControls />}
     </IconProvider>
   </StrictMode>,
 );

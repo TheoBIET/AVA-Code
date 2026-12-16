@@ -11,6 +11,7 @@ import {
 } from '@/lib/dictation';
 import { keyLabel, MACHINE } from '@/lib/platform';
 
+import { reducesMotion } from './Motion';
 import { Button, IconButton } from './ui';
 
 const PILL =
@@ -136,7 +137,7 @@ function Waveform() {
     const style = getComputedStyle(element);
     const ink = style.getPropertyValue('--color-danger').trim() || 'currentColor';
     const track = style.getPropertyValue('--color-border-strong').trim() || 'transparent';
-    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const still = reducesMotion();
     let frame = 0;
     let timer = 0;
     const draw = () => {

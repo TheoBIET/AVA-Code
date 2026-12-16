@@ -20,6 +20,7 @@ import type { ProjectActions } from '@/lib/useProjects';
 import { describeEvent, PRESENCE_DOT, PRESENCE_LABEL } from '@/lib/workforce';
 
 import { AgentMark, presenceState } from '../AgentMark';
+import { useReducedMotion } from '../Motion';
 import { useOverlay } from '../Overlay';
 import { BotAvatar } from '../team/BotAvatar';
 import { Button, IconButton } from '../ui';
@@ -34,17 +35,6 @@ type Controls = ComponentRef<typeof OrbitControls>;
 const START: [number, number, number] = [20, 18, 20];
 const AZIMUTH = Math.PI / 4;
 const SPREAD = (35 * Math.PI) / 180;
-
-function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  useEffect(() => {
-    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const change = () => setReduced(query.matches);
-    query.addEventListener('change', change);
-    return () => query.removeEventListener('change', change);
-  }, []);
-  return reduced;
-}
 
 /** The camera and its orbit: it fits the island to the window, turns 35 degrees each way and zooms 0.7 to 2 times. */
 function Rig({ reset, controls }: { reset: number; controls: RefObject<Controls | null> }) {

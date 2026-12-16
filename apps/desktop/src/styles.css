@@ -375,7 +375,7 @@ textarea {
     inset 0 0 0 1px var(--color-border),
     inset 0 1px 0 light-dark(rgb(255 255 255 / 0.6), rgb(255 255 255 / 0.06));
 }
-@media (prefers-reduced-motion: no-preference) {
+:root:not([data-motion='reduce']) {
   .cover-art {
     animation: ava-cover-in 900ms var(--ease-out-soft) backwards;
   }
@@ -417,7 +417,7 @@ textarea {
 .plate-lift:active {
   transform: scale(0.99);
 }
-@media (prefers-reduced-motion: reduce) {
+:root[data-motion='reduce'] {
   .plate-lift:hover,
   .plate-lift:active {
     transform: none;
@@ -456,7 +456,7 @@ textarea {
     opacity 200ms var(--ease-out-soft) calc(var(--shutter-i, 0) * 28ms),
     transform 260ms var(--ease-spring) calc(var(--shutter-i, 0) * 28ms);
 }
-@media (prefers-reduced-motion: reduce) {
+:root[data-motion='reduce'] {
   .shutter,
   .shutter[data-open],
   .shutter-item,
@@ -490,7 +490,7 @@ textarea {
     transform: rotate(-0.3deg);
   }
 }
-@media (prefers-reduced-motion: no-preference) {
+:root:not([data-motion='reduce']) {
   .jiggle-a {
     animation: ava-jiggle-a 0.26s ease-in-out infinite alternate;
   }
@@ -864,7 +864,7 @@ textarea {
     stroke-dashoffset: 0;
   }
 }
-@media (prefers-reduced-motion: reduce) {
+:root[data-motion='reduce'] {
   .ava-draw {
     animation: none;
     stroke-dashoffset: 0;
@@ -905,7 +905,7 @@ textarea {
     transform: scaleY(1);
   }
 }
-@media (prefers-reduced-motion: no-preference) {
+:root:not([data-motion='reduce']) {
   .group\/music:hover .profile-eq {
     animation: ava-eq 0.42s ease-in-out infinite alternate;
   }
@@ -1125,7 +1125,7 @@ textarea {
     transform: translateY(4px) scale(0.7);
   }
 }
-@media (prefers-reduced-motion: reduce) {
+:root[data-motion='reduce'] {
   .ava-breathe,
   .ava-float,
   .ava-pose,

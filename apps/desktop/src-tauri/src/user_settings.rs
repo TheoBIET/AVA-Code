@@ -602,8 +602,13 @@ pub fn reduce_transparency() -> bool {
     {
         objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
     }
+    // Windows: WebView2 blurs well, and its Transparency effects switch is one for speed more than a wish: glass stays.
+    #[cfg(windows)]
+    {
+        false
+    }
     // Linux: the glass is solid, its blur being slow or missing in WebKitGTK.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     true
 }
 

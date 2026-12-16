@@ -14,6 +14,7 @@ import { type TabOption, Tabs } from './Tabs';
 import { TerminalPane } from './TerminalPane';
 import { Toaster } from './Toaster';
 import { Button } from './ui';
+import { WINDOW_CONTROLS_WIDTH, drawsWindowControls } from './WindowControls';
 
 function isSpec(value: unknown): value is PopoutSpec {
   return typeof value === 'object' && value !== null && 'tabs' in value && 'projectId' in value;
@@ -96,6 +97,7 @@ export function PopoutWindow({ label }: { label: string }) {
     <div className="flex h-screen flex-col bg-window text-ui text-foreground">
       <header
         data-tauri-drag-region
+        style={drawsWindowControls ? { paddingRight: WINDOW_CONTROLS_WIDTH + 8 } : undefined}
         className={`flex h-12 shrink-0 items-center gap-2.5 pr-3 select-none ${native && isMac ? 'pl-[84px]' : 'pl-3'}`}
       >
         <AgentMark kind={(spec.agent as AgentKind | null) ?? null} size={22} ring="var(--ava-window)" />

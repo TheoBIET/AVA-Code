@@ -96,6 +96,7 @@ import { GitLabMark } from './GitLabMark';
 import { IntegrationsSettings } from './IntegrationsSettings';
 import { KeyboardSettings } from './KeyboardSettings';
 import { LoginAvatar } from './LoginAvatar';
+import { reducesMotion } from './Motion';
 import { useOverlay } from './Overlay';
 import { MetricsSourceSettings } from './pages/MetricsSourceSettings';
 import { ProjectHistory } from './ProjectHistory';
@@ -203,6 +204,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
           'Accent|colour color highlight',
           'Project light|wash glow tint project colour',
           'Translucency|glass blur transparency solid subtle',
+          'Motion|animations animate reduce motion effects',
           'Density|compact comfortable rows spacing',
           'Interface font|typeface',
           'Text size|font size bigger smaller',
@@ -605,7 +607,7 @@ export function SettingsModal({
   // The sheet leaves in 150 ms before it goes; at once when the Mac asks for less motion.
   const [leaving, setLeaving] = useState(false);
   const close = useCallback(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (reducesMotion()) {
       onClose();
       return;
     }

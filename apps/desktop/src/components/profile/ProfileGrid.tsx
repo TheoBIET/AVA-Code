@@ -11,6 +11,7 @@ import {
 import type { Profile, ProfileBlock } from '@/lib/api';
 import { BLOCKS, MAX_STACK, isBare, isCardless, sizesOf } from '@/lib/profile';
 
+import { reducesMotion } from '../Motion';
 import { IconButton } from '../ui';
 import { SizeGlyph } from './ProfileKit';
 
@@ -70,10 +71,6 @@ function useColumns(wanted: number) {
   return { ref, columns, height };
 }
 
-function reducedMotion() {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
-
 type Drag = { id: string; width: number; height: number; x: number; y: number };
 
 /**
@@ -124,7 +121,7 @@ export function ProfileGrid(props: Props) {
       const at = { x: el.offsetLeft, y: el.offsetTop };
       next.set(id, at);
       const before = positions.current.get(id);
-      if (!before || !editing || id === drag?.id || reducedMotion()) continue;
+      if (!before || !editing || id === drag?.id || reducesMotion()) continue;
       const dx = before.x - at.x;
       const dy = before.y - at.y;
       if (Math.abs(dx) > 1 || Math.abs(dy) > 1)

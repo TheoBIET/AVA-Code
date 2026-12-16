@@ -1,3 +1,4 @@
+import type { MotionChoice } from '@ava/ui/Motion.tsx';
 import {
   CheckIcon,
   CircleNotchIcon,
@@ -34,7 +35,7 @@ import { shortcutLabel } from '@/lib/commands';
 import type { IconComponent } from '@/lib/icons';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
-import { isMac, SYSTEM } from '@/lib/platform';
+import { isMac, isWindows, SYSTEM } from '@/lib/platform';
 import { schemeOf, themeSwatch } from '@/lib/vscodeTheme';
 
 import { AppIconBuilder } from './AppIconBuilder';
@@ -170,10 +171,10 @@ export function AppearanceSettings() {
                 onChange={(projectLight) => set({ projectLight })}
               />
             </Row>
-            {isMac && (
+            {(isMac || isWindows) && (
               <Row
                 label="Translucency"
-                detail="Glass behind the sidebar, menus and this sheet. Solid when macOS reduces transparency."
+                detail={`Glass behind the sidebar, menus and this sheet.${isMac ? ' Solid when macOS reduces transparency.' : ''}`}
               >
                 <Tabs
                   label="Translucency"
@@ -183,6 +184,16 @@ export function AppearanceSettings() {
                 />
               </Row>
             )}
+            <Row
+              label="Motion"
+              detail={
+                isMac
+                  ? 'Automatic follows macOS’s Reduce motion. Reduced keeps only colour changes.'
+                  : 'Automatic keeps AVA’s animations, whatever Windows’ animation effects say. Reduced keeps only colour changes.'
+              }
+            >
+              <Tabs label="Motion" value={appearance.motion} options={MOTION} onChange={(motion) => set({ motion })} />
+            </Row>
             <Row label="Density" detail="Compact fits more rows in the explorer and in settings.">
               <Tabs
                 label="Density"
@@ -317,6 +328,13 @@ const TRANSLUCENCY: TabOption<Translucency>[] = [
   { id: 'glass', label: 'Glass' },
   { id: 'subtle', label: 'Subtle' },
   { id: 'solid', label: 'Solid' },
+];
+
+/** VS Code's `workbench.reduceMotion`: `on` reduces it. */
+const MOTION: TabOption<MotionChoice>[] = [
+  { id: 'auto', label: 'Automatic' },
+  { id: 'off', label: 'Full' },
+  { id: 'on', label: 'Reduced' },
 ];
 
 const DENSITY: TabOption<Density>[] = [

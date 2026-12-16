@@ -7,12 +7,9 @@ import { shownScheme, useAppearance } from '@/lib/appearance';
 import { useInterval } from '@/lib/interval';
 import { coordsOf, isBare, shortUrl, spotifyKind, youtubeId } from '@/lib/profile';
 
+import { reducesMotion } from '../Motion';
 import { type BlockProps, BlockBody, BrandMark } from './ProfileBlocks';
 import { useOpen } from './ProfileKit';
-
-function reducedMotion() {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
 
 /** Whether the page is drawn in a dark theme: the map picks its tiles from it. */
 function useDark() {
@@ -407,11 +404,11 @@ export function StackTile(props: BlockProps) {
     const el = scroller.current;
     if (!el || count === 0) return;
     const index = (to + count) % count;
-    el.scrollTo({ left: index * el.clientWidth, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    el.scrollTo({ left: index * el.clientWidth, behavior: reducesMotion() ? 'auto' : 'smooth' });
   };
 
   useEffect(() => {
-    if (editing || paused || count < 2 || reducedMotion()) return;
+    if (editing || paused || count < 2 || reducesMotion()) return;
     const timer = setTimeout(() => {
       const el = scroller.current;
       if (!el) return;

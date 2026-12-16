@@ -5,7 +5,7 @@ import { useSettingValue } from '@/lib/appearance';
 import { dailyTotals, doneDates, levelOf, streaks, weekOverWeek, XP_PER_TASK } from '@/lib/stats';
 
 import type { AtWork, Need } from '../HomeView';
-import { reducedMotion } from '../profile/ProfileWidgets';
+import { reducesMotion } from '../Motion';
 import type { ProjectTab } from '../projectTabs';
 
 /** What Home's own widgets read beyond the projects: the agents running now, what needs you, the agents' usage. */
@@ -75,7 +75,7 @@ export function useRoll(target: number, ms = 900): number {
   const [value, setValue] = useState(0);
   const from = useRef(0);
   useEffect(() => {
-    if (reducedMotion()) return;
+    if (reducesMotion()) return;
     const start = performance.now();
     const origin = from.current;
     let frame = 0;
@@ -89,5 +89,5 @@ export function useRoll(target: number, ms = 900): number {
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
   }, [target, ms]);
-  return reducedMotion() ? target : value;
+  return reducesMotion() ? target : value;
 }

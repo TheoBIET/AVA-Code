@@ -28,13 +28,10 @@ import { isStarted, statusLabel } from '@/lib/tasks';
 import { localDay } from '@/lib/timeTracking';
 
 import { MarkdownEditor } from '../MarkdownEditor';
+import { reducesMotion } from '../Motion';
 import { ProjectLogo } from '../ProjectLogo';
 import type { BlockProps } from './ProfileBlocks';
 import { Markdown, Title, useOpen } from './ProfileKit';
-
-export function reducedMotion() {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
 
 /** True one frame after mount, so a ring or a bar can grow from nothing. */
 export function useMounted() {
@@ -438,7 +435,7 @@ export function Carousel({ block, gh, editing }: BlockProps) {
   const swipe = useRef<number | null>(null);
   const count = slides.length;
   const at = count === 0 ? 0 : index % count;
-  const autoplay = count > 1 && !editing && !reducedMotion();
+  const autoplay = count > 1 && !editing && !reducesMotion();
   const go = (to: number) => setIndex((to + count) % Math.max(count, 1));
 
   if (count === 0)

@@ -81,6 +81,9 @@ pub fn popout_open(
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
         .traffic_light_position(tauri::LogicalPosition::new(16.0, 18.0));
+    // Windows: no frame, the page draws its caption buttons (`WindowControls`) as the main window's does.
+    #[cfg(windows)]
+    let builder = builder.decorations(false);
     let window = builder.build().map_err(|e| format!("Could not open the window: {e}"))?;
     if let Some(color) = crate::canvas_color(&app) {
         let _ = window.set_background_color(Some(color));
