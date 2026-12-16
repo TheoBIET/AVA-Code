@@ -17,7 +17,12 @@
   through ACP end to end (key from `{env:…}`, listed in the picker), `cursor-agent acp` up to `session/new` and a mode
   change (no prompt: it bills the user). Not done: Antigravity's `agy acp` untried (not installed); only Claude Code
   and Codex switch a conversation between chat and terminal, and only theirs show subagents; usage limits of the ACP
-  agents are not read; the browser preview's Home chat on OpenCode plays the recorded demo.
+  agents are not read; the browser preview's Home chat on OpenCode plays the recorded demo. A chat runs in a process
+  group of its own (`process_group(0)`, `taskkill /T` on Windows) and closing it kills the group: Kilo's node launcher
+  and Cursor's `worker-server` were left running otherwise. Also not done: a reopened conversation goes back to
+  `agents.<kind>.model` rather than its last model; Kilo skips a project `kilo.json` that uses `{env:…}` (its own
+  rule: internal providers go in `~/.config/kilo/kilo.jsonc` or `kilo auth`); Cursor's ACP chat never sent a prompt
+  (billing); the showcase video not rendered again. Shipped in 0.7.0-exp.34.
 - Clone on a self-hosted GitLab (2026-12-16, 0.7.0-exp.33, AVA-550): `clone.rs` tries glab over SSH (when its
   `git_protocol` for the host says so), then HTTPS with glab's token through a one-command credential helper
   (`-c credential.helper=`, env `AVA_GIT_TOKEN`, answered for `AVA_GIT_HOST` only); without a login, the remote then

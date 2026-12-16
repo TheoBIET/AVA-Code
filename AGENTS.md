@@ -52,7 +52,7 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `user_settings.rs`: `settings.json` and `keybindings.json` (VS Code's format; VS Code's, Cursor's and Windsurf's
   read for import), the user's settings as files, and the Mac's fonts, `snippets.rs`: the user's and the project's
   snippets in VS Code's format (offered by `lib/snippets.ts`; Emmet is `lib/emmet.ts`, all UI), `terminal.rs`: terminals
-  (a PTY per tab), `chat.rs`: chats with every agent (Claude Code's stream-json and Codex's app-server bridges, the others over ACP in `chat/acp.rs`: `opencode acp`, `kilo acp`, `cursor-agent acp`, `agy acp`, their modes and models as the composer's pickers, recorded fixtures in `chat/fixtures/`; transcripts in `chats/`), `browser.rs`: the built-in browser (native webviews), `annotate.rs`: notes on a page's elements (picked by
+  (a PTY per tab), `chat.rs`: chats with every agent (Claude Code's stream-json and Codex's app-server bridges, the others over ACP in `chat/acp.rs`: `opencode acp`, `kilo acp`, `cursor-agent acp`, `agy acp`, their modes and models as the composer's pickers, recorded fixtures in `chat/fixtures/`; each chat in a process group of its own, killed whole when it closes; transcripts in `chats/`), `browser.rs`: the built-in browser (native webviews), `annotate.rs`: notes on a page's elements (picked by
   `lib/annotator.js` in the page) written as one message for an agent, `docker.rs`: Docker containers and stats,
   `discord.rs`: Discord rich presence, `commit.rs`: commit messages written by an agent (gitmoji skill) and commits,
   plus `ask`, the one-shot headless agent call, `inline_edit.rs`: Ctrl+K in the Code tab, `complete.rs`: autocomplete
