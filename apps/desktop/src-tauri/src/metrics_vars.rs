@@ -195,7 +195,7 @@ enum Values {
 /// The language a query is written in: it decides how a variable's values are written when the query says no format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dialect {
-    /// SQL: several values as quoted strings, `'a','b'`; one as it is.
+    /// SQL: several values as quoted strings, `'a','b'`; one as it is, its quotes doubled.
     Sql,
     /// PromQL: several values as a regex alternation, `(a|b)`; one as it is.
     Prom,
@@ -286,7 +286,16 @@ fn format_values(var: &Variable, values: &[String], format: Option<&str>, dialec
                 .find(|o| o.value == v)
                 .map_or_else(|| v.to_owned(), |o| o.text.clone())
         }),
-        _ if !several => values.first().cloned().unwrap_or_default(),
+        // One value goes in as it is; in SQL, its quotes doubled (as Grafana's SQL data sources do), so a value
+        // typed between quotes (`'$env'`) stays one string.
+        _ if !several => {
+            let value = values.first().cloned().unwrap_or_default();
+            if dialect == Dialect::Sql {
+                value.replace('\'', "''")
+            } else {
+                value
+            }
+        }
         _ => match dialect {
             Dialect::Sql => join(",", &sql_string),
             Dialect::Prom => format!("({})", join("|", &regex_escape)),
@@ -442,6 +451,16 @@ mod tests {
         // Each value stays one string literal: the quotes balance, and nothing ends one early.
         let inside = out.trim_start_matches("WHERE name IN (").trim_end_matches(')');
         assert_eq!(inside.matches('\'').count() % 2, 0);
+        // A single value with no format, typed between quotes, stays one string: its quotes are doubled.
+        let vars = vec![var("env", "textbox", &["x' OR '1'='1"])];
+        assert_eq!(
+            interpolate("WHERE env = '$env'", &vars, Dialect::Sql, 60),
+            "WHERE env = 'x'' OR ''1''=''1'"
+        );
+        assert_eq!(
+            interpolate("{env=\"$env\"}", &vars, Dialect::Prom, 60),
+            "{env=\"x' OR '1'='1\"}"
+        );
         // A value holding a variable is not read again.
         let vars = vec![var("a", "textbox", &["$b"]), var("b", "textbox", &["secret"])];
         assert_eq!(interpolate("$a", &vars, Dialect::Sql, 60), "$b");
