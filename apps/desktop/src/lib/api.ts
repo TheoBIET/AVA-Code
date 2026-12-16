@@ -420,6 +420,22 @@ export type MergeSides = {
 };
 
 export type { LspSession };
+/** One of AVA's own MCP servers (ava_mcp.rs), as a project's agents get it or not. */
+export type AvaMcpServer = {
+  id: 'board' | 'orchestrator' | 'ask' | 'memory' | 'design' | 'pages';
+  /** Its name in the agent's MCP servers, e.g. `ava-board`. */
+  name: string;
+  url: string;
+  about: string;
+  tools: string[];
+  /** The add-on that brings it; `null` for a core one. */
+  addon: string | null;
+  /** Whether the project's agents get it at launch. */
+  given: boolean;
+  /** Why not, when they do not. */
+  reason: string | null;
+};
+
 export type VaultSync = { git: boolean; remote: string | null; changes: number; ahead: number; behind: number };
 
 /** A note of the memory vault: its path from the folder listed, and when it last changed (seconds). */
@@ -2302,6 +2318,11 @@ export type Backend = CloudflareBackend & {
   boardMcpInstall: (agent: AgentKind) => Promise<void>;
   /** Whether the agent has the boards among its MCP servers; `outdated`: added before it said its project. */
   boardMcpStatus: (agent: AgentKind) => Promise<'missing' | 'added' | 'outdated'>;
+  /**
+   * AVA's MCP servers by concern and which ones the agents AVA launches in a project get (its add-ons decide); `null`:
+   * the lead's, in Home's chat.
+   */
+  avaMcpServers: (projectId: string | null) => Promise<AvaMcpServer[]>;
   /** Which boards agents may write to. */
   sharedState: (projectId: string) => Promise<SharedState | null>;
   sharingServer: () => Promise<string>;
@@ -2930,6 +2951,7 @@ const tauriBackend: Backend = {
   boardMcpHeader: () => invoke('board_mcp_header'),
   boardMcpInstall: (agent) => invoke('board_mcp_install', { agent }),
   boardMcpStatus: (agent) => invoke('board_mcp_status', { agent }),
+  avaMcpServers: (projectId) => invoke('ava_mcp_servers', { projectId }),
   sharedState: (projectId) => invoke('shared_state', { projectId }),
   sharingServer: () => invoke('sharing_server'),
   shareProject: (projectId, server) => invoke('share_project', { projectId, server }),

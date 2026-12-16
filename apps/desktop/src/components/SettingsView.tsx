@@ -246,6 +246,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
           'Terminal or chat|interface cli chat view',
           'Per agent|interface',
           'Installed agents|accounts login sign in quota',
+          "AVA's servers for agents|mcp servers add-ons ava-board memory design",
         ],
       },
       {
@@ -803,7 +804,7 @@ export function SettingsModal({
                 {section === 'appearance' && <AppearanceSettings />}
                 {section === 'companion' && <CompanionSettings projects={projects} />}
                 {section === 'shortcuts' && <KeyboardSettings />}
-                {section === 'agents' && <AgentSettings agents={agents} />}
+                {section === 'agents' && <AgentSettings agents={agents} projects={projects} project={project} />}
                 {section === 'sessions' && <SessionSettings />}
                 {section === 'usage' && <UsageStats agents={agents.overview?.agents ?? []} projects={projects} />}
                 {section === 'integrations' && <BoardsMcp projects={projects} />}
