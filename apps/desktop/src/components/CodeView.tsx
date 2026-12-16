@@ -79,6 +79,8 @@ import { SIDE_BY_SIDE_KEY } from '@/lib/diffLayout';
 import { editorPath } from '@/lib/editorCommands';
 import {
   DEFAULT_OPTIONS,
+  MINIMAP_KEY,
+  STICKY_SCROLL_KEY,
   WORD_WRAP_KEY,
   editorConfigOf,
   indentationOf,
@@ -142,6 +144,7 @@ import { setEditTarget } from '@/lib/workspaceEdit';
 
 import { AgentMark } from './AgentMark';
 import { AvaPet } from './ava/AvaPet';
+import { Breadcrumbs } from './Breadcrumbs';
 import { type AgentTarget, BrowserPane } from './BrowserPane';
 import { ChatPane, stopChat } from './ChatPane';
 import { CodeEditor } from './CodeEditor';
@@ -305,6 +308,7 @@ export function CodeView({
   // On save, as VS Code's settings say.
   const formatOnSave = useSettingValue('editor.formatOnSave') === true;
   const wordWrap = useSettingValue(WORD_WRAP_KEY) === 'on';
+  const { minimap, stickyScroll } = useEditorOptions();
   const trimSetting = useSettingValue('files.trimTrailingWhitespace') === true;
   const finalSetting = useSettingValue('files.insertFinalNewline') === true;
   const [formatError, setFormatError] = useState<string | null>(null);
@@ -438,6 +442,8 @@ export function CodeView({
       'saveAll',
       'formatDocument',
       'toggleWordWrap',
+      'toggleMinimap',
+      'toggleStickyScroll',
       'reopenClosedEditor',
       'navigateBack',
       'navigateForward',
@@ -581,6 +587,8 @@ export function CodeView({
       if (id === 'closeAllEditors') editor.closeWhere(editor.focus, () => true);
       if (id === 'pinEditor' && active) editor.togglePinned(active);
       if (id === 'toggleWordWrap') void setSetting(WORD_WRAP_KEY, wordWrap ? 'off' : 'on');
+      if (id === 'toggleMinimap') void setSetting(MINIMAP_KEY, !minimap);
+      if (id === 'toggleStickyScroll') void setSetting(STICKY_SCROLL_KEY, !stickyScroll);
       if (id === 'revertFile' && active && fileActive) editor.revert(active);
       if (id === 'markdownPreview' && markdown) showMarkdown(mdMode === 'preview' ? 'code' : 'preview');
       if (id === 'save' && active && fileActive) void saveAndReload(active);
@@ -1994,7 +2002,6 @@ function FileBody({
     if (indentLabel) onIndent(indentLabel);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- onIndent is a new function each render
   }, [indentLabel]);
-  const parts = path.split('/');
   // A large Markdown file is not rendered.
   const shownMode = plain ? 'code' : mode;
   // The file's language server, for the notice offering to install a missing one.
@@ -2010,6 +2017,8 @@ function FileBody({
   const proposalView = useRef<EditorView | null>(null);
   // This file's editor, for the explorer's Outline.
   const fileViewRef = useRef<EditorView | null>(null);
+  // The same, for the breadcrumbs of this group.
+  const [fileEditor, setFileEditor] = useState<EditorView | null>(null);
   const reviewing = proposal !== undefined && buffer !== undefined && buffer.text !== null;
   const answerAll = (how: 'accept' | 'reject') => {
     const view = proposalView.current;
@@ -2023,12 +2032,12 @@ function FileBody({
         aria-label="Path"
         className="flex h-8 shrink-0 items-center gap-1.5 overflow-hidden px-4 font-mono text-[11.5px] whitespace-nowrap text-faint"
       >
-        {parts.map((part, i) => (
-          <span key={`${i}-${part}`} className="flex items-center gap-1.5">
-            {i > 0 && <span aria-hidden="true">›</span>}
-            <span className={i === parts.length - 1 ? 'font-medium text-muted' : ''}>{part}</span>
-          </span>
-        ))}
+        <Breadcrumbs
+          projectId={projectId}
+          path={path}
+          view={isMarkdown(path) || reviewing || plain ? null : fileEditor}
+          onOpenFile={onOpenFile}
+        />
         {plain && (
           <span
             className="ml-auto shrink-0 font-sans"
@@ -2111,6 +2120,7 @@ function FileBody({
               onReady={(view) => {
                 trackFileView(path, view, fileViewRef.current);
                 fileViewRef.current = view;
+                setFileEditor(view);
               }}
             />
           </div>

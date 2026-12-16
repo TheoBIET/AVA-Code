@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { INLINE_BLAME_KEY, useInlineBlame, useSettingValue } from '@/lib/appearance';
 import { SIDE_BY_SIDE_KEY } from '@/lib/diffLayout';
-import { DEFAULT_OPTIONS, WORD_WRAP_KEY, useEditorOptions } from '@/lib/editorOptions';
+import { DEFAULT_OPTIONS, MINIMAP_KEY, STICKY_SCROLL_KEY, WORD_WRAP_KEY, useEditorOptions } from '@/lib/editorOptions';
 import { MACHINE, isMac } from '@/lib/platform';
 
 import { Card, FieldSelect, NumberSetting, Row, Section, Stepper, Toggle, ToggleRow, save } from './SettingsParts';
@@ -203,6 +203,18 @@ export function EditorSettings() {
             detail="Faint vertical lines at each indent level."
             on={options.indentGuides}
             onChange={(on) => flag('editor.guides.indentation', on, true)}
+          />
+          <ToggleRow
+            label="Sticky scroll"
+            detail="Keeps the function, class or block you are in at the top as you scroll. Click a line to go to it."
+            on={options.stickyScroll}
+            onChange={(on) => flag(STICKY_SCROLL_KEY, on, DEFAULT_OPTIONS.stickyScroll)}
+          />
+          <ToggleRow
+            label="Minimap"
+            detail="The file in small at the right of the editor, up to 10,000 lines."
+            on={options.minimap}
+            onChange={(on) => flag(MINIMAP_KEY, on, DEFAULT_OPTIONS.minimap)}
           />
           <Row label="Show spaces and tabs" detail="Draws a dot for each space and an arrow for each tab.">
             <ChoiceSelect

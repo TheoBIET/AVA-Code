@@ -106,6 +106,28 @@ export function applyTextEdits(text: string, edits: TextEdit[]): string {
   return out;
 }
 
+/** A place in a file, as a definition or a reference is given. */
+export type Location = { uri: string; range: Range };
+
+const isPosition = (value: unknown): value is Position =>
+  isRecord(value) && typeof value.line === 'number' && typeof value.character === 'number';
+const isRange = (value: unknown): value is Range => isRecord(value) && isPosition(value.start) && isPosition(value.end);
+
+/** The places in a server's answer (one, a list, links, or nothing), each once. */
+export function locationsOf(response: unknown): Location[] {
+  const seen = new Set<string>();
+  return (Array.isArray(response) ? (response as unknown[]) : [response]).flatMap((item): Location[] => {
+    if (!isRecord(item)) return [];
+    const uri = item.uri ?? item.targetUri;
+    const range = item.range ?? item.targetSelectionRange ?? item.targetRange;
+    if (typeof uri !== 'string' || !isRange(range)) return [];
+    const key = `${uri}#${range.start.line}:${range.start.character}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ uri, range }];
+  });
+}
+
 // ---- Server requests ----------------------------------------------------------------------------------------------
 
 export type ServerRequest = { id: number | string; method: string; params?: unknown };

@@ -2,6 +2,8 @@
 // The starter settings are one long `json!` (user_settings.rs).
 #![recursion_limit = "256"]
 
+// `user_settings.rs`'s starter settings are one `json!` past the default depth of 128.
+
 mod agents;
 mod ai;
 mod annotate;

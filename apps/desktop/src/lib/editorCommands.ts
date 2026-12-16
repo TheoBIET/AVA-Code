@@ -73,6 +73,7 @@ import {
   runChordIn,
   setEditorTarget,
 } from './commands';
+import { peekDefinition, peekReferences } from './peek';
 import { isMac } from './platform';
 import { focusedEditor } from './symbols';
 
@@ -264,6 +265,8 @@ const RUNS: Record<EditorCommandId, CmCommand> = {
   'editor.goToTypeDefinition': jumpToTypeDefinition,
   'editor.goToImplementation': jumpToImplementation,
   'editor.findReferences': findReferences,
+  'editor.peekDefinition': peekDefinition,
+  'editor.peekReferences': peekReferences,
   'editor.rename': renameSymbol,
   'editor.signatureHelp': showSignatureHelp,
   'editor.nextProblem': nextDiagnostic,

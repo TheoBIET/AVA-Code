@@ -37,6 +37,8 @@ fn defaults() -> Value {
         "editor.renderWhitespace": "none",
         "editor.guides.indentation": true,
         "diffEditor.renderSideBySide": true,
+        "editor.minimap.enabled": false,
+        "editor.stickyScroll.enabled": true,
         "files.trimTrailingWhitespace": false,
         "files.insertFinalNewline": false,
         "explorer.autoReveal": true,

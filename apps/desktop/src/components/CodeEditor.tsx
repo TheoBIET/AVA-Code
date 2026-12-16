@@ -43,7 +43,10 @@ import { type GhostSource, ghostText } from '@/lib/ghostText';
 import { type BlameLine, blameCard, gitGutter, inlineBlame } from '@/lib/gitGutter';
 import { chunkLines } from '@/lib/hunks';
 import { installState, type LspSession, languageServer, lspDiagnostics, onInstalls, onLspDiagnostics } from '@/lib/lsp';
-import { forgetView, noteFocus } from '@/lib/symbols';
+import { minimap } from '@/lib/minimap';
+import { peek } from '@/lib/peek';
+import { stickyScroll } from '@/lib/stickyScroll';
+import { forgetView, noteFocus, reportActivity } from '@/lib/symbols';
 import { testGutter } from '@/lib/testGutter';
 
 import { editorMenu } from './editorMenu';
@@ -230,6 +233,9 @@ export const chrome = EditorView.theme({
   },
 });
 
+/** How code looks, for the editors inside this one (a peek). */
+const look = [syntaxHighlighting(highlight), chrome];
+
 /** The language of a file, from its name: loaded on demand. */
 export async function languageOf(path: string) {
   const name = path.split('/').pop() ?? path;
@@ -341,7 +347,13 @@ export function CodeEditor({
     ];
   };
   const shown = options ?? DEFAULT_OPTIONS;
-  const configure = (doc: Text) => optionExtensions(shown, indentationOf(shown, editorConfig, doc), readOnly);
+  // A file's own editor, not a diff, a preview or a side of the merge editor.
+  const isFile = lsp !== undefined && !readOnly && original === undefined;
+  const configure = (doc: Text) => [
+    optionExtensions(shown, indentationOf(shown, editorConfig, doc), readOnly),
+    isFile && shown.stickyScroll ? stickyScroll() : [],
+    isFile && shown.minimap ? minimap(doc) : [],
+  ];
   // The problems shown: the linters' (after a save) and the language server's (while typing).
   const lintList = useRef<CmDiagnostic[]>([]);
   const serverUri = useRef<string | null>(null);
@@ -396,6 +408,7 @@ export function CodeEditor({
             ]),
         ...(readOnly || plain || original !== undefined ? [] : [codeActions(), mergeConflicts()]),
         ...(lsp && !readOnly && original === undefined ? [debugEditor(lsp, path), testGutter(lsp, path)] : []),
+        ...(isFile ? [peek({ projectId: lsp, path, look, language: languageOf }), reportActivity] : []),
         // Keys: CodeMirror's own for typing and moving; every command's key is AVA's (lib/commands.ts).
         editorKeymap(),
         language.current.of([]),

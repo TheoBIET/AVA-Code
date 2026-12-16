@@ -43,7 +43,7 @@ const markers = {
   deleted: new ChangeMarker('deleted'),
 };
 
-const gutterTheme = EditorView.baseTheme({
+export const gutterTheme = EditorView.baseTheme({
   '.cm-git-gutter .cm-gutterElement': { padding: '0 0 0 2px', width: '5px' },
   '.cm-git-added, .cm-git-modified': { height: '100%', width: '3px', borderRadius: '1px' },
   '.cm-git-added': { background: 'var(--color-success)' },

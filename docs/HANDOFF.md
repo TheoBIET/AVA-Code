@@ -120,6 +120,26 @@
   (window length read from its label, a Codex "0 minutes" counting as unknown and keeping Codex's order; sort, tightest,
   heat, ring geometry; tests in `quotaWindows.test.ts`). The limits panel lists the windows shortest first. No backend
   change. Not done: tried in dev:web only, not yet with a real weekly-only account.
+- Code tab, what VS Code users miss (branch `task/editor-view`): **sticky scroll** (`lib/stickyScroll.ts`,
+  `editor.stickyScroll.enabled`, on): up to 5 lines opening the scopes around the top of the view, read from the Lezer
+  tree's fold props (indentation for stream languages, nothing in Markdown), headed by the statement's first line (a
+  method whose parameters span lines shows its name), painted with the editor's syntax classes, a click goes there.
+  Only nodes around the top lines are read, so a 10,000-line file scrolls as cheaply as a small one. **Minimap**
+  (`lib/minimap.ts`, `editor.minimap.enabled`, off by default for the calm look; `toggleMinimap`): the
+  `@replit/codemirror-minimap` package in blocks, up to 10,000 lines, redrawn on a theme change (it reads token colours
+  at each render: an empty transaction is enough; its selection colour stays the old one until the next selection);
+  CSP fine (canvas, inline styles allowed). Both only in a file's own editor (`isFile` in `CodeEditor`), not diffs,
+  read-only views or the merge editor. **Breadcrumbs** (`components/Breadcrumbs.tsx`): the path row's segments open
+  their folder's files (`listDir`), then the symbols around the cursor (`symbolsAround`; `FileSymbol` now has
+  `start`/`end` from the server's `range`, guessed by indentation without a server), each opening its siblings;
+  re-read 500 ms after typing stops. **Peek definition** (⌥F12) and **peek references** (`lib/peek.ts`): a block under
+  the line like git's peek, a read-only editor on the target (open buffer, else `readFile`; outside the project it
+  says so), Escape closes, Enter or double-click opens (`openAbsolute`), previous/next for several places.
+  Tried in the browser preview with a real `typescript-language-server` bridged in by Playwright (definition in
+  another file and the same one, references, outside the project, nothing found). Not tried: the real app, Enter or
+  double-click opening another file (the harness's root is not the demo project's), very long minified lines.
+  Known upstream: the minimap package leaks its window mouse listeners each time it is turned off (no patch kept).
+  `lib.rs` sets `#![recursion_limit = "256"]`: `user_settings.rs`'s starter `json!` outgrew the default 128.
 - Windows follow-ups (0.7.0-exp.14): distro setting `wsl.distro`, NAT networking (`board/wsl_host.rs`), `windows-wsl` CI workflow with tests against a real distro. `cargo test` on Windows needs the Common Controls manifest (workflow passes it; proper fix in `build.rs`).
 - Windows (2026-12-15, 0.7.0-exp.13, never run on a real Windows machine yet): an NSIS installer from the release
   workflow (`build-windows`, added to latest.json as `windows-x86_64`; a failed Windows build does not hold the release
