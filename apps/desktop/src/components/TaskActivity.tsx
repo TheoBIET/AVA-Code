@@ -185,6 +185,9 @@ export function sentence(
       const [field = 'a property', value = ''] = (to ?? from ?? '').split(/: (.*)/s);
       return to ? `set ${field} to ${value}` : `cleared ${field}`;
     }
+    case 'sprint':
+      if (from && to) return `moved it from ${from} to ${to}`;
+      return to ? `planned it into ${to}` : `took it out of ${from ?? 'its sprint'}`;
     case 'archived':
       return 'archived it';
     case 'restored':

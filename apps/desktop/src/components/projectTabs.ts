@@ -4,6 +4,7 @@ import {
   FileCodeIcon,
   FlowArrowIcon,
   KanbanIcon,
+  PersonSimpleRunIcon,
   PenNibIcon,
   PlugIcon,
   RocketIcon,
@@ -16,6 +17,7 @@ import { useState } from 'react';
 import type { Project } from '@/lib/api';
 import { CloudflareIcon, RailwayIcon } from '@/lib/brandIcons';
 import { useCloudflareShown } from '@/lib/cloudflare';
+import { sprintsOn } from '@/lib/sprints';
 import { arrangeViews, type ViewSlot } from '@/lib/viewLayout';
 
 import type { TabOption } from './Tabs';
@@ -23,6 +25,7 @@ import type { TabOption } from './Tabs';
 export type ProjectTab =
   | 'overview'
   | 'tasks'
+  | 'sprint'
   | 'releases'
   | 'railway'
   | 'cloudflare'
@@ -40,6 +43,7 @@ export type ProjectTab =
 export const PROJECT_TABS: TabOption<ProjectTab>[] = [
   { id: 'overview', label: 'Overview', icon: SquaresFourIcon },
   { id: 'tasks', label: 'Tasks', icon: KanbanIcon },
+  { id: 'sprint', label: 'Sprint', icon: PersonSimpleRunIcon },
   { id: 'code', label: 'Code', icon: FileCodeIcon },
   { id: 'design', label: 'Design', icon: PenNibIcon },
   { id: 'releases', label: 'Releases', icon: RocketIcon },
@@ -54,7 +58,8 @@ export const PROJECT_TABS: TabOption<ProjectTab>[] = [
 /**
  * A project's views as its user arranged them, every one of them: in their order, each listed in the sidebar or not.
  * Until they arrange them, Railway and Cloudflare are listed once the project has one (a linked Railway project, a
- * Cloudflare zone or token). Design is hidden until a project turns it on. Overview is always listed.
+ * Cloudflare zone or token). Design is hidden until a project turns it on. Sprint is not a view at all of a project
+ * that doesn't use sprints. Overview is always listed.
  */
 export function useProjectViews(project: Project | null): ViewSlot<ProjectTab>[] {
   const cloudflare = useCloudflareShown(project);
@@ -62,7 +67,7 @@ export function useProjectViews(project: Project | null): ViewSlot<ProjectTab>[]
   if (!project?.railwayProjectId) auto.add('railway');
   if (!cloudflare) auto.add('cloudflare');
   return arrangeViews(
-    PROJECT_TABS.map((t) => t.id),
+    PROJECT_TABS.map((t) => t.id).filter((id) => id !== 'sprint' || sprintsOn(project)),
     project?.tabLayout,
     auto,
     'overview',

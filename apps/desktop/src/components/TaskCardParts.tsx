@@ -26,6 +26,7 @@ import { limitLabel } from '@/lib/limits';
 import { native } from '@/lib/native';
 import { openPull, parsePullUrl } from '@/lib/pulls';
 import { useSessionStates } from '@/lib/sessionActivity';
+import { openSprints, sprintDates, sprintsOn } from '@/lib/sprints';
 import { type TaskAgent, type TaskAgentStatus, agentsOn, elapsedLabel, taskAgents } from '@/lib/taskAgents';
 import { PRIORITIES, SIZES, TASK_TYPES, keyOf, shownColumns, subTasks, taskFields, typeOf } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
@@ -446,6 +447,9 @@ export function useTaskMenu({
             ],
           },
           { label: 'Size', submenu: sizeItems((size) => save({ size }), task.size) },
+          ...(sprintsOn(project)
+            ? [{ label: 'Sprint', submenu: sprintItems(project, task, (sprintId) => save({ sprintId })) }]
+            : []),
         ];
     const pull = task.pullRequest ? parsePullUrl(task.pullRequest) : null;
     return [
@@ -468,6 +472,25 @@ export function useTaskMenu({
           ]),
     ];
   };
+}
+
+/** The sprints a task can be planned into, as menu items: the one under way first, then none. */
+export function sprintItems(
+  project: Project,
+  task: Pick<Task, 'sprintId'> | null,
+  onPick: (sprintId: string | null) => void,
+): MenuItem[] {
+  const open = openSprints(project);
+  return [
+    ...open.map((s) => ({
+      label: s.name,
+      hint: s.state === 'active' ? 'Current' : sprintDates(s),
+      checked: task ? task.sprintId === s.id : undefined,
+      onSelect: () => onPick(s.id),
+    })),
+    ...(open.length ? ['separator' as const] : []),
+    { label: 'No sprint', checked: task ? !task.sprintId : undefined, onSelect: () => onPick(null) },
+  ];
 }
 
 /** The sizes a task can be given, as menu items: XS to XL with what each stands for, then none. */

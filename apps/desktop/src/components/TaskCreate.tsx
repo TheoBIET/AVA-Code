@@ -104,6 +104,8 @@ export function TaskCreate({ project, actions, defaults, onOpen, onClose }: Prop
       ...(defaults.version ? { version: defaults.version } : {}),
       // A property's group starts its tasks with its option.
       ...(defaults.properties ? { properties: defaults.properties } : {}),
+      // A board filtered to a sprint plans its new tasks into it.
+      ...(defaults.sprintId ? { sprintId: defaults.sprintId } : {}),
     });
     if (!another) return onClose();
     setCreated({ title: name, after: lastNumber });

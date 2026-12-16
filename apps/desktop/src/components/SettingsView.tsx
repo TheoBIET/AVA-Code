@@ -100,6 +100,7 @@ import { RailwayLink } from './RailwayView';
 import { Card, FieldSelect, Row, Section, Toggle, ToggleRow, save } from './SettingsParts';
 import { SimulatorSettings } from './SimulatorSettings';
 import { Skeleton } from './Skeleton';
+import { SprintSettings } from './SprintSettings';
 import { MODES } from './statusbar/KeepAwakeSegment';
 import { SyncAccountRow, useSyncSession } from './SyncSignIn';
 import { Tabs } from './Tabs';
@@ -1757,6 +1758,7 @@ function ProjectSettingsPage({
       <RepositorySettings project={project} onRepos={onRepos} />
       <WorkflowSettings project={project} />
       <PropertySettings project={project} />
+      <SprintSettings project={project} />
       <Section
         title="Link a Railway project"
         detail="Pick the Railway project this project deploys to. Its Railway tab then shows environments, services, usage and cost."
