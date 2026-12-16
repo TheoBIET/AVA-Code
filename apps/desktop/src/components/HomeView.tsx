@@ -35,7 +35,15 @@ import { hoursLabel } from '@/lib/stats';
 import { keyOf, isDone, reviewColumn } from '@/lib/tasks';
 import { localDay } from '@/lib/timeTracking';
 import type { ProjectActions } from '@/lib/useProjects';
-import { arrangeViews, layoutOf, stepIndex, useHomeLayout } from '@/lib/viewLayout';
+import {
+  addonsShown,
+  arrangeWithAddons,
+  landingView,
+  layoutOf,
+  stepIndex,
+  useHomeAddons,
+  useHomeLayout,
+} from '@/lib/viewLayout';
 import { botOf, useBots } from '@/lib/workforce';
 
 import { AGENT_STATE_NAMES, AgentMark, type AgentState } from './AgentMark';
@@ -81,6 +89,13 @@ const HOME_TABS: HomeTabOption[] = [
   { id: 'chat', label: 'Chat', icon: ChatsIcon },
   { id: 'memory', label: 'Memory', icon: BrainIcon },
 ];
+/** Home's add-ons, added from the views' gallery, and what each is for; Overview, Inbox and Chat are its core views. */
+const HOME_ADDONS: Partial<Record<HomeTab, string>> = {
+  team: "Every project's agents: who works on what, and their bots.",
+  automations: 'Runs started on a schedule or by a board event, across the projects.',
+  memory: "The agents' shared vault: every project's notes.",
+};
+const HOME_ADDON_IDS = new Set(HOME_TABS.map((t) => t.id).filter((id) => HOME_ADDONS[id] !== undefined));
 /**
  * Tabs saved under older names: Hermes's, before it was removed (2026-12-12). Its dashboard is the overview, its jobs
  * and logs the automations and their runs; its configuration went to Settings, so the overview.
@@ -111,26 +126,51 @@ export function HomeView(props: HomeProps) {
   };
   // The views as their user arranged them: the order and what the sidebar lists, kept on this Mac.
   const [layout, setLayout] = useHomeLayout();
+  // Its add-ons; until the user first adds or removes one, the ones it lists (all of them unless hidden).
+  const [savedAddons, setAddons] = useHomeAddons();
   const available = HOME_TABS;
-  const slots = arrangeViews(
-    available.map((t) => t.id),
-    layout,
-    new Set<HomeTab>(),
-    'overview',
-  );
+  const all = available.map((t) => t.id);
+  const added = savedAddons
+    ? HOME_TABS.map((t) => t.id).filter((id) => HOME_ADDON_IDS.has(id) && savedAddons.includes(id))
+    : addonsShown(all, layout, new Set<HomeTab>(), HOME_ADDON_IDS, 'overview');
+  const slots = arrangeWithAddons(all, layout, HOME_ADDON_IDS, new Set(added), 'overview');
   const items = slots.flatMap((slot) => {
     const tab = available.find((t) => t.id === slot.id);
-    return tab ? [{ ...slot, label: tab.label, icon: tab.icon }] : [];
+    return tab ? [{ ...slot, label: tab.label, icon: tab.icon, addon: HOME_ADDON_IDS.has(slot.id) }] : [];
   });
+  const keepAddons = () => !savedAddons && setAddons(added);
   const options = items.filter((i) => i.shown).flatMap((i) => available.filter((t) => t.id === i.id));
   const arrange: Arrange = {
     items,
     locked: 'overview',
     custom: layout !== null,
-    onChange: (next) => setLayout(layoutOf(next)),
-    onReset: () => setLayout(null),
+    onChange: (next) => {
+      keepAddons();
+      setLayout(layoutOf(next));
+    },
+    onReset: () => {
+      keepAddons();
+      setLayout(null);
+    },
+    addons: {
+      catalog: available.flatMap((tab) => {
+        const description = HOME_ADDONS[tab.id];
+        return description ? [{ ...tab, description, added: added.includes(tab.id) }] : [];
+      }),
+      onAdd: (id) => {
+        const tab = available.find((t) => t.id === id);
+        if (!tab) return;
+        setAddons([...added.filter((a) => a !== tab.id), tab.id]);
+        choose(tab.id);
+      },
+      onRemove: (id) => {
+        setAddons(added.filter((a) => a !== id));
+        if (tab === id) choose('overview');
+      },
+    },
   };
-  const shown = tab;
+  // A view saved as open but removed since shows the overview.
+  const shown = landingView(savedAddons, HOME_ADDON_IDS, tab, 'overview');
   const newProject = commandShortcut('newProject');
   const inbox = useInbox(props.projects);
   useCommand('inbox', () => choose('inbox'));

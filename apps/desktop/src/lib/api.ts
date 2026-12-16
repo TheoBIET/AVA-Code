@@ -808,6 +808,11 @@ export type Project = {
   sessionGroups?: SessionGroup[];
   /** Its sessions as stored (a multi-repo session's members carry its id); the sidebar reads them with git. */
   sessions?: { path: string; serviceId?: string | null; groupId?: string | null }[];
+  /**
+   * Its add-ons: views beyond the core ones (Railway, Design, Memory…), added from the views' gallery. Absent or null
+   * for a project from before add-ons, which keeps the views it listed.
+   */
+  addons?: string[] | null;
 };
 
 /** A multi-repo session as stored: its members are worktrees on its branch, in its folder (session_groups.rs). */
@@ -2376,6 +2381,8 @@ export type Backend = CloudflareBackend & {
   /** `null` goes back to the website's favicon, or the first letter. */
   setProjectLogo: (projectId: string, logo: PickedIcon | null) => Promise<Project>;
   setProjectTabs: (projectId: string, layout: ViewLayout | null) => Promise<Project>;
+  /** Its add-ons, the whole list; removing one keeps its data. */
+  setProjectAddons: (projectId: string, addons: string[]) => Promise<Project>;
   searchCovers: (query: string) => Promise<Cover[]>;
   repoOverview: (path: string) => Promise<RepoOverview>;
   /** The profile README of a GitHub organization or user; null when it has none. */
@@ -3064,6 +3071,7 @@ const tauriBackend: Backend = {
   setProjectBanner: (projectId, banner) => invoke('set_project_banner', { projectId, banner }),
   setProjectLogo: (projectId, logo) => invoke('set_project_logo', { projectId, logo }),
   setProjectTabs: (projectId, layout) => invoke('set_project_tabs', { projectId, layout }),
+  setProjectAddons: (projectId, addons) => invoke('set_project_addons', { projectId, addons }),
   searchCovers: (query) => invoke('search_covers', { query }),
   repoOverview: (path) => invoke('repo_overview', { path }),
   profileReadme: (login) => invoke('profile_readme', { login }),

@@ -525,6 +525,8 @@ function rawProjects(): Project[] {
       ],
       website: 'https://store.halden.dev/',
       railwayProjectId: 'rw-halden-store',
+      // The views it added from the gallery, beyond the core ones.
+      addons: ['releases', 'memory', 'automations', 'skills', 'design', 'railway', 'docker'],
       icon: ICONS.store,
       path: `${HOME}/dev/halden-store`,
       banner: pattern('rings', 'teal'),
@@ -534,6 +536,7 @@ function rawProjects(): Project[] {
     {
       id: 'sample-tidewater',
       name: 'Tidewater',
+      addons: ['releases', 'memory', 'skills'],
       description:
         'The surf school booking app: lessons, board rentals and the tide charts, on iOS and Android. **1.0 in the App Store on January 15.**',
       createdAt: Date.now() - 50 * day,

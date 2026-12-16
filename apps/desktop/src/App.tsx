@@ -15,7 +15,7 @@ import { NewProjectDialog, type NewProjectKind, type OwnerRef } from './componen
 import { type MenuItem, useOverlay } from './components/Overlay';
 import { ProfileView } from './components/profile/ProfileView';
 import { projectColor } from './components/ProjectBanner';
-import { toProjectTab } from './components/projectTabs';
+import { landingTab, toProjectTab } from './components/projectTabs';
 import { type ProjectTab, ProjectView } from './components/ProjectView';
 import { PullRequestDialog } from './components/PullRequestDialog';
 import { ResumeAgents } from './components/ResumeAgents';
@@ -266,7 +266,9 @@ export function App() {
     setHome(false);
     setProfile(false);
     setSettings(null);
-    if (tab) setProjectTab(tab);
+    // Another project may not have the add-on open here: its Overview then.
+    const target = projects?.find((p) => p.id === id);
+    setProjectTab(tab ?? landingTab(target, projectTab));
   }
 
   // Falls back to the first project when none is chosen or the chosen one was deleted.
@@ -430,6 +432,7 @@ export function App() {
           tab={projectTab}
           onTab={(tab) => shownProject && openProject(shownProject.id, tab)}
           onViews={(layout) => shownProject && void actions.setProjectTabs(shownProject.id, layout)}
+          onAddons={(addons) => shownProject && void actions.setProjectAddons(shownProject.id, addons)}
           agents={agents}
           onNewSession={() => {
             if (!selected) {

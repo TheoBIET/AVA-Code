@@ -78,6 +78,7 @@ import { CloudflareView } from './cloudflare/CloudflareView';
 import { CodeView } from './CodeView';
 import { defaultConfiguration } from './DebugPanel';
 import { DesignView } from './design/DesignView';
+import { DockerDashboard } from './DockerMonitor';
 import { ErrorBoundary } from './ErrorBoundary';
 import { type ExplorerRequest, type ExplorerView, FileExplorer } from './FileExplorer';
 import { InboxView } from './InboxView';
@@ -972,6 +973,23 @@ export function ProjectView({
             {tab === 'cloudflare' && (
               <ErrorBoundary label="Cloudflare">
                 <CloudflareView project={project} />
+              </ErrorBoundary>
+            )}
+            {tab === 'docker' && (
+              <ErrorBoundary label="Docker">
+                <DockerDashboard
+                  projectId={project.id}
+                  opener={{
+                    onTerminal: (command, title) => {
+                      editorState.openTerminal(command, title);
+                      onTab('code');
+                    },
+                    onBrowser: (url) => {
+                      editorState.openBrowser(url);
+                      onTab('code');
+                    },
+                  }}
+                />
               </ErrorBoundary>
             )}
             {tab === 'team' && !room && (

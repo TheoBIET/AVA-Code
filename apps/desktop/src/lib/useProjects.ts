@@ -320,6 +320,13 @@ export function useProjects() {
         (p) => ({ ...p, tabLayout: layout }),
         () => api.setProjectTabs(projectId, layout),
       ),
+    setProjectAddons: (projectId: string, addons: string[]) =>
+      mutate(
+        projectId,
+        'Couldn’t save the add-ons',
+        (p) => ({ ...p, addons }),
+        () => api.setProjectAddons(projectId, addons),
+      ),
     setProjectLogo: (projectId: string, logo: ServiceIcon | null) =>
       mutate(
         projectId,
