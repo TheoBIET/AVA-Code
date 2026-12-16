@@ -496,8 +496,9 @@ function RepoTile({ block, gh, editing }: BlockProps) {
   const known = useMemo(
     () =>
       path && gh
-        ? [...gh.pinned, ...gh.topRepos, ...gh.active.map((a) => a.repo)].find(
-            (r) => r.fullName.toLowerCase() === path.toLowerCase(),
+        ? [...gh.pinned, ...gh.topRepos, ...gh.active.map((a) => a.repo)].find((r) =>
+            // A GitLab account's repositories are also named with their host, `gitlab.com/group/project`.
+            [r.fullName, `${hostOf(gh.url)}/${r.fullName}`].some((name) => name.toLowerCase() === path.toLowerCase()),
           )
         : undefined,
     [gh, path],
@@ -998,3 +999,6 @@ function Time({ block, projects }: BlockProps) {
     </div>
   );
 }
+
+/** The host of an account's page, `gitlab.com`. */
+const hostOf = (url: string) => /^https?:\/\/([^/]+)/.exec(url)?.[1] ?? '';
