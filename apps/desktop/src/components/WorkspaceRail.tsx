@@ -697,7 +697,8 @@ function MemberLines({ lines, links }: { lines: MemberLine[]; links: SessionLink
           {state.merged && <span className="text-success">Merged</span>}
           {pull && (
             <span className="num flex items-center gap-1">
-              <CiDot pull={pull} />#{pull.number}
+              <CiDot pull={pull} />
+              {pullLabel(pull)}
             </span>
           )}
         </li>

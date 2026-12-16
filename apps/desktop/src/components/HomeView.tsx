@@ -78,6 +78,8 @@ type HomeProps = {
   actions: ProjectActions;
   onOpen: (projectId: string, tab: ProjectTab) => void;
   onCreate: () => void;
+  /** Settings › GitHub & GitLab, where the account blocks send you without an account. */
+  onOpenAccounts: () => void;
 };
 
 type HomeTab = 'overview' | 'inbox' | 'team' | 'automations' | 'chat' | 'memory';
@@ -263,7 +265,7 @@ export type Need = {
   run: () => void;
 };
 
-function HomeOverview({ user, projects, loadingIcons, onOpen, onCreate }: HomeProps) {
+function HomeOverview({ user, projects, loadingIcons, onOpen, onCreate, onOpenAccounts }: HomeProps) {
   const [running, setRunning] = useState<AgentProcess[] | null>(() => peek('home.agents'));
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [usage, setUsage] = useState<UsageReport | null>(() => peek('home.usage'));
@@ -355,7 +357,7 @@ function HomeOverview({ user, projects, loadingIcons, onOpen, onCreate }: HomePr
   };
   return (
     <HomeContext value={data}>
-      <HomeDashboard projects={projects} onOpen={onOpen} />
+      <HomeDashboard projects={projects} onOpen={onOpen} onOpenAccounts={onOpenAccounts} />
     </HomeContext>
   );
 }

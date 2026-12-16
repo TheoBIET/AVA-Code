@@ -503,6 +503,19 @@ fn pull_number(url: &str) -> Option<String> {
     (!number.is_empty() && number.chars().all(|c| c.is_ascii_digit())).then(|| format!("{noun}{number}"))
 }
 
+/// "2 pull requests", "1 merge request", "1 pull request and 2 merge requests": GitHub's and GitLab's own words.
+fn counted_pulls(pull_requests: usize, merge_requests: usize) -> String {
+    let counted = |n: usize, noun: &str| match n {
+        1 => format!("1 {noun}"),
+        n => format!("{n} {noun}s"),
+    };
+    match (pull_requests, merge_requests) {
+        (p, 0) => counted(p, "pull request"),
+        (0, m) => counted(m, "merge request"),
+        (p, m) => format!("{} and {}", counted(p, "pull request"), counted(m, "merge request")),
+    }
+}
+
 /// "merge request" for a GitLab merge request's link, else "pull request".
 fn pull_noun(url: Option<&str>) -> &'static str {
     if url.is_some_and(|u| u.contains("/merge_requests/")) {
@@ -768,7 +781,10 @@ fn ci_infra(ctx: &Context) -> Vec<Item> {
             causes.dedup();
             let first = pulls.iter().map(|(p, _)| p.failed_at.unwrap_or(p.changed_at)).min()?;
             let last = pulls.iter().map(|(p, _)| p.failed_at.unwrap_or(p.changed_at)).max()?;
-            let numbers: Vec<String> = pulls.iter().map(|(p, _)| format!("#{}", p.number)).collect();
+            let numbers: Vec<String> = pulls
+                .iter()
+                .map(|(p, _)| crate::ci::reference(&p.url, p.number))
+                .collect();
             let said = pulls.iter().find_map(|(p, _)| {
                 p.checks
                     .iter()
@@ -798,10 +814,14 @@ fn ci_infra(ctx: &Context) -> Vec<Item> {
                 line(&summary, 200),
             );
             out.url = Some(lead.url.clone());
-            out.task_title = Some(match pulls.len() {
-                1 => "CI could not run on 1 pull request".to_owned(),
-                n => format!("CI could not run on {n} pull requests"),
-            });
+            let merge_requests = pulls
+                .iter()
+                .filter(|(p, _)| crate::gitlab_mr::parse(&p.url).is_some())
+                .count();
+            out.task_title = Some(format!(
+                "CI could not run on {}",
+                counted_pulls(pulls.len() - merge_requests, merge_requests)
+            ));
             Some(out)
         })
         .collect()
@@ -1266,6 +1286,49 @@ mod tests {
             .push(serde_json::from_value(pull(45, "d", billing, NOW)).unwrap());
         let again = derived(&data, &[]);
         assert!(again.iter().any(|i| i.id == item.id));
+    }
+
+    #[test]
+    fn ci_that_could_not_run_says_the_forge_s_words() {
+        let mut data = data();
+        let pull = |url: &str, n: u64, at: u64| {
+            serde_json::json!({
+                "url": url, "projectId": "p", "number": n, "branch": format!("b{n}"), "headSha": "a",
+                "state": "failing", "failedAt": at, "changedAt": at,
+                "checks": [{ "name": "test", "workflow": "CI", "state": "failing",
+                             "diagnosis": { "infra": "runner", "message": null } }]
+            })
+        };
+        let mr = |n: u64| format!("https://gitlab.halden.dev/halden/store/-/merge_requests/{n}");
+        data.ci = serde_json::from_value(serde_json::json!({ "pulls": [
+            pull(&mr(7), 7, NOW - HOUR),
+            pull(&mr(9), 9, NOW),
+        ] }))
+        .unwrap();
+        let title = |data: &Data| {
+            let items = derived(data, &[]);
+            let item = items.iter().find(|i| i.kind == Kind::CiInfra).unwrap();
+            (item.task_title.clone().unwrap(), item.summary.clone())
+        };
+        assert_eq!(
+            title(&data),
+            (
+                "CI could not run on 2 merge requests".to_owned(),
+                "No runner on !7, !9".to_owned()
+            )
+        );
+        data.ci.pulls.truncate(1);
+        assert_eq!(title(&data).0, "CI could not run on 1 merge request");
+        data.ci
+            .pulls
+            .push(serde_json::from_value(pull("https://github.com/halden/store/pull/12", 12, NOW)).unwrap());
+        assert_eq!(
+            title(&data),
+            (
+                "CI could not run on 1 pull request and 1 merge request".to_owned(),
+                "No runner on !7, #12".to_owned()
+            )
+        );
     }
 
     /// An open questionnaire of three questions, from Codex in p1's session folder.

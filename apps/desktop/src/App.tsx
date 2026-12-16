@@ -511,6 +511,7 @@ export function App() {
                 actions={actions}
                 onOpen={openProject}
                 onCreate={() => setCreating(true)}
+                onOpenAccounts={() => setSettings('accounts')}
               />
             </ErrorBoundary>
           )}

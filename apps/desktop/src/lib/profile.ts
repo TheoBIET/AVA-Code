@@ -781,7 +781,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   },
   services: {
     label: 'Services',
-    description: 'Each service: its repository, its open work and the checks of its pull requests.',
+    description: 'Each service: its repository, its open work and the checks of its pull or merge requests.',
     icon: CubeIcon,
     group: 'Project',
     w: 3,
