@@ -443,6 +443,7 @@ pub fn adopt_clones(project: &mut Project) -> Vec<String> {
             folder: Some(clone.path.to_string_lossy().into_owned()),
             place: place_of(&base, &clone.path),
             remote,
+            properties: Default::default(),
         });
         added.push(name);
     }
