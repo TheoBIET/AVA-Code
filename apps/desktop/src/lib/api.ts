@@ -1549,7 +1549,14 @@ export type Session = {
   members?: Session[];
   /** A multi-repo session: the service of the member Source control follows. */
   focus?: string | null;
+  /** Who started it: the user, or AVA for an agent; older sessions are the user's. */
+  origin?: SessionOrigin;
+  /** The newest uncommitted change on disk, in milliseconds. */
+  touchedAt?: number | null;
 };
+
+/** Who started a session (sessions.rs `SessionOrigin`). */
+export type SessionOrigin = 'user' | 'member' | 'delegation' | 'run' | 'ci';
 
 /** A session's goal: Claude Code's own `/goal` (`native`), or AVA's loop that re-prompts at each turn's end. */
 export type SessionGoal = {
