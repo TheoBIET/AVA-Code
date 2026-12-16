@@ -40,6 +40,10 @@ a task you create needs another done first, say so with `update_task` and `block
 | It is approved and waits to be merged | `status: "waitingForMerge"`                   |
 | It is merged or delivered             | `status: "done"`                              |
 
+A project can have columns of its own (`columns` in `list_projects`: id, name and `category`, one of backlog, todo,
+started, review, done). Move tasks into them by id or name, following the team's flow; the ids above still work on such
+a board, each standing for the first column of its kind.
+
 Every task has a key (`STO-12`, in `list_tasks` as `key`): `task_id` takes the key or its number as well as the id, and
 the key belongs in branch names and commit messages. The description's `- [ ]` list is the task's checklist
 (`checklist` in `list_tasks`): tick items with `- [x]` as you finish them. `size` is a T-shirt size, XS to XL; a

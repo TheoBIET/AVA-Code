@@ -9,6 +9,7 @@ import {
   RocketIcon,
   SparkleIcon,
   SquaresFourIcon,
+  TrayIcon,
   UsersIcon,
 } from '@getnothing/icons';
 import { useState } from 'react';
@@ -22,6 +23,7 @@ import type { TabOption } from './Tabs';
 
 export type ProjectTab =
   | 'overview'
+  | 'inbox'
   | 'tasks'
   | 'releases'
   | 'railway'
@@ -34,11 +36,13 @@ export type ProjectTab =
   | 'skills';
 
 /**
- * A project's views in their default order: the daily ones first, then the team, its tools and its hosting. The user
+ * A project's views in their default order: the daily ones first (its Inbox: what in it needs the user), then the
+ * team, its tools and its hosting. The user
  * arranges them (`useProjectViews`); ⌘⇧] and ⌘⇧[ and ⌃1…⌃9 follow that order.
  */
 export const PROJECT_TABS: TabOption<ProjectTab>[] = [
   { id: 'overview', label: 'Overview', icon: SquaresFourIcon },
+  { id: 'inbox', label: 'Inbox', icon: TrayIcon },
   { id: 'tasks', label: 'Tasks', icon: KanbanIcon },
   { id: 'code', label: 'Code', icon: FileCodeIcon },
   { id: 'design', label: 'Design', icon: PenNibIcon },

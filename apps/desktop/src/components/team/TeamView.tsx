@@ -1,4 +1,12 @@
-import { ArrowUpRightIcon, PaperPlaneTiltIcon, PlayIcon, PlusIcon, RobotIcon } from '@getnothing/icons';
+import {
+  ArrowsSplitIcon,
+  ArrowUpRightIcon,
+  ChatsCircleIcon,
+  PaperPlaneTiltIcon,
+  PlayIcon,
+  PlusIcon,
+  SelectionPlusIcon,
+} from '@getnothing/icons';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import { type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
@@ -11,14 +19,30 @@ import {
   type BotInput,
   type Member,
   type MemberMemory,
-  type MemberState,
+  type OrgChart,
   type Project,
+  type Session,
   type TeamMessage,
   logFailure,
 } from '@/lib/api';
+import { useDelegations } from '@/lib/delegations';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
+import {
+  type ChartNode,
+  chartNodes,
+  chartOf,
+  departmentAt,
+  layout,
+  makesLoop,
+  managerOf,
+  managersOf,
+  nodeName,
+  reportsOf,
+  withManager,
+} from '@/lib/orgChart';
 import { keyLabel } from '@/lib/platform';
+import { categoryOf, isDone } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import {
   BOTS_ARE,
@@ -38,13 +62,15 @@ import { AgentMark, presenceState } from '../AgentMark';
 import { Toggle } from '../AppearanceSettings';
 import { MarkdownEditor } from '../MarkdownEditor';
 import { type MenuItem, useOverlay } from '../Overlay';
-import { StatusIcon } from '../StatusIcon';
-import { Button, Select } from '../ui';
+import { ColumnIcon } from '../StatusIcon';
+import { Button, Input, Select } from '../ui';
 import { BotEditor, blankBot } from './BotEditor';
-import { DelegationsEntry, DelegationsPanel } from './DelegationsPanel';
+import { DelegationsPanel, delegationLine } from './DelegationsPanel';
+import { nodeLine, OrgChartCanvas } from './OrgChart';
 
-/** The team's list entry that shows the delegations in place of a member. */
+/** The side panel's views besides a node's detail. */
 const DELEGATIONS = 'delegations';
+const MESSAGES = 'messages';
 
 const AUTONOMY: { id: Autonomy; label: string; detail: string }[] = [
   { id: 'ask', label: 'Asks first', detail: 'Your session settings: it asks before acting as they say.' },
@@ -53,10 +79,11 @@ const AUTONOMY: { id: Autonomy; label: string; detail: string }[] = [
 ];
 
 /**
- * A project's team (WF-1): the bots working on it as members, each on its runtime, with its own instructions and
- * memory here; who is doing what right now (WF-6), and the team's messages (WF-5). Every global bot is in it, on
- * unless turned off here with its switch; bots only this project has join it when made. A member starts in a session
- * from here, on a task or not (WF-3).
+ * A project's team (WF-1) as an org chart: the bots working on it as members, each on its runtime, with its own
+ * instructions and memory here, the people and the orchestrator; departments framing them and who reports to whom.
+ * A node opens its detail beside the chart: who is doing what right now (WF-6), its settings; with nothing selected the
+ * panel shows the team's messages (WF-5). Every global bot is in it, on unless turned off here; bots only this project
+ * has join it when made. A member starts in a session from its detail, on a task or not (WF-3).
  */
 export function TeamView({
   project,
@@ -76,9 +103,16 @@ export function TeamView({
   const overlay = useOverlay();
   const members = project.team?.members ?? [];
   const on = members.filter((m) => m.enabled).length;
-  const [selected, setSelected] = useState<string | null>(() => focus ?? members[0]?.id ?? null);
+  const [selected, setSelected] = useState<string | null>(focus);
   const [editing, setEditing] = useState<{ bot: BotInput | Bot; private: boolean } | null>(null);
-  const member = members.find((m) => m.id === selected) ?? members[0] ?? null;
+  const [newDepartment, setNewDepartment] = useState(0);
+  const nodes = useMemo(() => chartNodes(project, bots ?? []), [project, bots]);
+  const chart = useMemo(() => chartOf(project), [project]);
+  const node = nodes.find((n) => n.id === selected) ?? null;
+  const thread = useMessages(project.id);
+  const messages = thread.messages;
+  const unread = (messages ?? []).filter((m) => !m.readBy.includes('you')).length;
+  const delegations = useDelegations(project.id);
 
   /** Saves, then says why in a toast whose Retry runs it again if it fails. */
   const run = (work: () => Promise<unknown>, error: string) => void optimistic({ call: work, error });
@@ -127,12 +161,36 @@ export function TeamView({
     }
   }
 
-  /** A member's menu: open it, start it, edit its bot, switch it, copy its name, then take it out. */
-  const memberMenu = (m: Member): MenuItem[] => {
-    const bot = botOf(project, bots ?? [], m);
-    const name = bot?.name ?? 'this member';
+  const saveChart = (next: OrgChart) => void saveTeamChart(project, actions, next);
+
+  /** Who a node may report to: nobody, or anyone that is not one of its own reports. */
+  const reportsToMenu = (n: ChartNode): MenuItem => {
+    const current = managerOf(chart, n.id);
+    return {
+      label: 'Reports to',
+      hint: current ? nodeName(nodes, current) : 'Nobody',
+      submenu: [
+        { label: 'Nobody', checked: current === null, onSelect: () => saveChart(withManager(chart, n.id, null)) },
+        'separator',
+        ...nodes
+          .filter((x) => !makesLoop(chart, n.id, x.id))
+          .map((x) => ({
+            label: x.name,
+            checked: current === x.id,
+            onSelect: () => saveChart(withManager(chart, n.id, x.id)),
+          })),
+      ],
+    };
+  };
+
+  /** A node's menu: open it, its line on the chart, and for a member start it, edit its bot, switch it, take it out. */
+  const nodeMenu = (n: ChartNode): MenuItem[] => {
+    const head: MenuItem[] = [{ label: 'Open', onSelect: () => setSelected(n.id) }, reportsToMenu(n)];
+    if (n.kind !== 'member') return head;
+    const m = n.member;
+    const bot = n.bot;
     return [
-      { label: 'Open', onSelect: () => setSelected(m.id) },
+      ...head,
       {
         label: 'Start a session',
         disabled: !m.enabled,
@@ -141,7 +199,7 @@ export function TeamView({
       'separator',
       ...(bot ? [{ label: 'Edit bot…', onSelect: () => setEditing({ bot, private: isPrivate(bot.id) }) }] : []),
       { label: m.enabled ? 'Switch off here' : 'Switch on here', onSelect: () => setOn(m, !m.enabled) },
-      { label: 'Copy name', onSelect: () => void navigator.clipboard.writeText(name) },
+      { label: 'Copy name', onSelect: () => void navigator.clipboard.writeText(n.name) },
       'separator',
       { label: 'Take out of the team…', danger: true, onSelect: () => void takeOut(m) },
     ];
@@ -165,108 +223,102 @@ export function TeamView({
 
   const isPrivate = (botId: string) => project.team?.bots.some((b) => b.id === botId) ?? false;
 
+  const chartSection = node && (
+    <ChartSection node={node} nodes={nodes} chart={chart} onSelect={setSelected} onSave={saveChart} />
+  );
+
   return (
     <div className="flex min-h-0 flex-1 animate-enter">
-      <div className="flex w-[22rem] shrink-0 flex-col border-r border-border">
-        <div className="flex h-12 items-center gap-2 border-b border-border px-4">
-          <h2 className="flex-1 font-medium">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
+          <h2 className="flex-1 font-medium" title={BOTS_ARE}>
             Team{' '}
             <span className="text-muted tabular-nums" title={`${on} on, ${members.length - on} off`}>
               {on}
             </span>
           </h2>
+          <Button
+            onClick={() => setSelected(selected === MESSAGES ? null : MESSAGES)}
+            aria-pressed={selected === MESSAGES || selected === null}
+          >
+            <ChatsCircleIcon /> Messages
+            {unread > 0 && <span className="num text-accent-text">{unread}</span>}
+          </Button>
+          <Button
+            onClick={() => setSelected(DELEGATIONS)}
+            aria-pressed={selected === DELEGATIONS}
+            title={delegationLine(delegations?.stats)}
+          >
+            <ArrowsSplitIcon /> Delegations
+            {(delegations?.stats.live ?? 0) > 0 && (
+              <span className="num text-accent-text">{delegations?.stats.live}</span>
+            )}
+          </Button>
+          <Button
+            onClick={() => setNewDepartment((n) => n + 1)}
+            title="A frame that groups nodes: drag it to move them"
+          >
+            <SelectionPlusIcon /> Department
+          </Button>
           <Button onClick={addMenu}>
             <PlusIcon /> New bot
           </Button>
         </div>
-        <p className="border-b border-border px-4 py-2.5 text-xs text-muted">
-          {BOTS_ARE} Every bot is on here unless you turn it off.
-        </p>
-        <DelegationsEntry
-          project={project}
-          selected={selected === DELEGATIONS}
-          onSelect={() => setSelected(DELEGATIONS)}
-        />
-        {members.length === 0 ? (
-          <div className="flex flex-col items-start gap-3 p-4 text-muted">
-            <p>No bots yet. Make one for every project on Home › Team, or one only this project has.</p>
-            <Button onClick={addMenu}>
-              <PlusIcon /> New bot
-            </Button>
-          </div>
-        ) : (
-          <ul className="min-h-0 flex-1 overflow-y-auto py-1">
-            {members.map((m) => {
-              const bot = botOf(project, bots ?? [], m);
-              const state = states[m.id];
-              const presence = m.enabled ? (state?.state ?? 'offline') : 'disabled';
-              const open = project.tasks.filter(
-                (t) => t.assignees?.includes(m.id) && t.status !== 'done' && !t.archived,
-              );
-              return (
-                <li
-                  key={m.id}
-                  onContextMenu={(e) => overlay.openMenu(e, memberMenu(m))}
-                  className={`flex items-center gap-2 pr-4 transition-colors duration-100 ${
-                    member?.id === m.id && selected !== DELEGATIONS ? 'bg-active' : 'hover:bg-hover'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setSelected(m.id)}
-                    onKeyDown={(e) => overlay.menuKey(e, () => memberMenu(m))}
-                    className={`flex min-w-0 flex-1 items-center gap-3 py-2 pl-4 text-left ${m.enabled ? '' : 'opacity-55'}`}
-                  >
-                    <AgentMark
-                      kind={runtimeOf(m, bot)}
-                      bot={bot}
-                      state={presenceState(presence)}
-                      title={`${bot?.name ?? 'Missing bot'}, on ${AGENT_NAMES[runtimeOf(m, bot)]} · ${PRESENCE_LABEL[presence]}`}
-                    />
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate font-medium">{bot?.name ?? 'Missing bot'}</span>
-                      <span className="truncate text-xs text-muted">{memberLine(m, bot, state, open.length)}</span>
-                    </span>
-                  </button>
-                  <Toggle
-                    label={`${bot?.name ?? 'This bot'} in ${project.name}`}
-                    on={m.enabled}
-                    onChange={(enabled) => setOn(m, enabled)}
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        <Conversation project={project} bots={bots ?? []} />
+        <div className="relative flex min-h-0 flex-1">
+          <OrgChartCanvas
+            nodes={nodes}
+            chart={chart}
+            states={states}
+            selected={node?.id ?? null}
+            onSelect={setSelected}
+            onChange={saveChart}
+            nodeMenu={nodeMenu}
+            addDepartment={newDepartment}
+          />
+          {members.length === 0 && (
+            <div className="glass absolute top-3 left-3 flex max-w-sm flex-col items-start gap-3 rounded-glass p-4 text-muted">
+              <p>No bots yet. Make one for every project on Home › Team, or one only this project has.</p>
+              <Button onClick={addMenu}>
+                <PlusIcon /> New bot
+              </Button>
+            </div>
+          )}
+          <p className="pointer-events-none absolute right-52 bottom-4 left-3 truncate text-xs text-faint">
+            Drag a node to place it · drag from the dot under a node to someone who reports to it
+          </p>
+        </div>
       </div>
 
-      <div className="min-w-0 flex-1 overflow-y-auto">
-        {selected === DELEGATIONS && <DelegationsPanel project={project} />}
-        {selected !== DELEGATIONS && member && (
-          <MemberDetail
-            key={member.id}
-            project={project}
-            bots={bots ?? []}
-            member={member}
-            actions={actions}
-            onStart={(taskId) => run(() => onStart(member, taskId), 'Couldn’t start the member')}
-            onEditBot={(bot) => setEditing({ bot, private: isPrivate(bot.id) })}
-            onRemove={() => void takeOut(member)}
-          />
-        )}
-        {selected !== DELEGATIONS && !member && (
-          <div className="grid h-full place-items-center p-10 text-center text-muted">
-            <div className="flex max-w-sm flex-col items-center gap-3">
-              <RobotIcon className="size-6 text-faint" />
-              <p>
-                Members work in sessions of their own, talk through AVA and hand work to each other. Your agent in
-                Home’s chat can lead them.
-              </p>
-            </div>
+      <aside className="flex w-[min(30rem,45%)] shrink-0 flex-col border-l border-border">
+        {selected === DELEGATIONS && (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <DelegationsPanel project={project} />
           </div>
         )}
-      </div>
+        {node?.kind === 'member' && (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <MemberDetail
+              key={node.id}
+              project={project}
+              bots={bots ?? []}
+              member={node.member}
+              actions={actions}
+              chart={chartSection}
+              onStart={(taskId) => run(() => onStart(node.member, taskId), 'Couldn’t start the member')}
+              onEditBot={(bot) => setEditing({ bot, private: isPrivate(bot.id) })}
+              onRemove={() => void takeOut(node.member)}
+            />
+          </div>
+        )}
+        {node && node.kind !== 'member' && (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <NodeDetail key={node.id} project={project} node={node} chart={chartSection} />
+          </div>
+        )}
+        {(selected === null || selected === MESSAGES || (selected !== DELEGATIONS && !node)) && (
+          <Conversation project={project} bots={bots ?? []} thread={thread} />
+        )}
+      </aside>
 
       {editing && (
         <BotEditor
@@ -295,12 +347,69 @@ export function TeamView({
   );
 }
 
-/** What a member in the list is up to: off, its last action, or its role and open tasks. */
-function memberLine(member: Member, bot: Bot | null, state: MemberState | undefined, open: number): string {
-  if (!member.enabled) return 'Off in this project';
-  if (state?.last) return describeEvent(state.last);
-  const tasks = open ? ` · ${open} task${open > 1 ? 's' : ''}` : '';
-  return `${bot?.role || PRESENCE_LABEL[state?.state ?? 'offline']}${tasks}`;
+/** A node's place on the chart: who it reports to, its department, its reports. */
+function ChartSection({
+  node,
+  nodes,
+  chart,
+  onSelect,
+  onSave,
+}: {
+  node: ChartNode;
+  nodes: ChartNode[];
+  chart: OrgChart;
+  onSelect: (id: string) => void;
+  onSave: (chart: OrgChart) => void;
+}) {
+  const manager = managerOf(chart, node.id);
+  const reports = reportsOf(chart, node.id);
+  const places = layout(nodes, chart);
+  const department = departmentAt(chart, places.get(node.id));
+  const line = managersOf(chart, node.id).map((id) => nodeName(nodes, id));
+  return (
+    <section className="flex flex-col gap-3">
+      <h3 className="font-medium">On the chart</h3>
+      <div className="divide-y divide-border rounded-lg border border-border">
+        <Row
+          label="Reports to"
+          detail={line.length > 1 ? `Then ${line.slice(1).join(', then ')}` : 'Its asks show this line in the inbox.'}
+        >
+          <Select
+            value={manager ?? ''}
+            aria-label="Reports to"
+            onChange={(e) => onSave(withManager(chart, node.id, e.target.value || null))}
+          >
+            <option value="">Nobody</option>
+            {nodes
+              .filter((n) => !makesLoop(chart, node.id, n.id))
+              .map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.name}
+                </option>
+              ))}
+          </Select>
+        </Row>
+        <Row label="Department" detail="Drag the node into a frame on the chart to change it.">
+          <span className="text-muted">{department?.name ?? 'None'}</span>
+        </Row>
+      </div>
+      {reports.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
+          Its reports, the first it delegates to:
+          {reports.map((id) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => onSelect(id)}
+              className="rounded-chip bg-hover px-1.5 py-0.5 text-foreground hover:bg-active"
+            >
+              {nodeName(nodes, id)}
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
 }
 
 function MemberDetail({
@@ -308,6 +417,7 @@ function MemberDetail({
   bots,
   member,
   actions,
+  chart,
   onStart,
   onEditBot,
   onRemove,
@@ -316,6 +426,8 @@ function MemberDetail({
   bots: Bot[];
   member: Member;
   actions: ProjectActions;
+  /** Its place on the team's org chart. */
+  chart: ReactNode;
   onStart: (taskId: string | null) => void;
   onEditBot: (bot: Bot) => void;
   onRemove: () => void;
@@ -329,7 +441,9 @@ function MemberDetail({
   const [taskId, setTaskId] = useState('');
   const runtime = runtimeOf(member, bot);
   const tasks = project.tasks.filter((t) => t.assignees?.includes(member.id) && !t.archived);
-  const startable = project.tasks.filter((t) => t.status !== 'done' && !t.archived && !t.parentId);
+  const startable = project.tasks.filter((t) => !isDone(project, t.status) && !t.archived && !t.parentId);
+  const current = tasks.find((t) => categoryOf(project, t.status) === 'started') ?? null;
+  const sessions = useMemberSessions(project.id, member.id);
 
   useEffect(() => {
     let live = true;
@@ -348,7 +462,7 @@ function MemberDetail({
 
   const presence = member.enabled ? (state?.state ?? 'offline') : 'disabled';
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-8 px-8 py-8">
+    <div className="flex flex-col gap-8 px-6 py-6">
       <header className="flex items-start gap-4">
         <AgentMark
           kind={runtime}
@@ -397,6 +511,49 @@ function MemberDetail({
           <PlayIcon /> Start on {AGENT_NAMES[runtime]}
         </Button>
       </section>
+
+      <section className="flex flex-col gap-3">
+        <h3 className="font-medium">Now</h3>
+        <div className="divide-y divide-border rounded-lg border border-border">
+          <Row label="Model" detail={`On ${AGENT_NAMES[runtime]}; empty, the bot’s or the runtime’s own.`}>
+            <Input
+              key={member.model ?? ''}
+              defaultValue={member.model ?? ''}
+              placeholder={bot?.model ?? 'Default'}
+              aria-label="Model"
+              className="h-7 w-32 px-2"
+              onBlur={(e) => {
+                const model = e.currentTarget.value.trim() || null;
+                if (model !== (member.model ?? null)) save({ model });
+              }}
+            />
+          </Row>
+          <Row label="Current task" detail={current ? 'In progress, given to it.' : 'Nothing in progress.'}>
+            {current ? (
+              <span className="flex max-w-56 min-w-0 items-center gap-1.5">
+                <ColumnIcon project={project} status={current.status} />
+                <span className="truncate">{current.title}</span>
+              </span>
+            ) : (
+              <span className="text-muted">None</span>
+            )}
+          </Row>
+          <Row
+            label="Session"
+            detail={sessions.length > 1 ? `${sessions.length} sessions are its.` : 'The worktree it works in.'}
+          >
+            {sessions[0] ? (
+              <span className="max-w-56 truncate font-mono text-xs" title={sessions[0].path}>
+                {sessions[0].branch ?? sessions[0].name}
+              </span>
+            ) : (
+              <span className="text-muted">None</span>
+            )}
+          </Row>
+        </div>
+      </section>
+
+      {chart}
 
       <section className="flex flex-col gap-3">
         <h3 className="font-medium">In {project.name}</h3>
@@ -471,7 +628,7 @@ function MemberDetail({
           <ul className="divide-y divide-border rounded-lg border border-border">
             {tasks.map((t) => (
               <li key={t.id} className="flex items-center gap-2 px-3 py-2">
-                <StatusIcon status={t.status} />
+                <ColumnIcon project={project} status={t.status} />
                 <span className="truncate">{t.title}</span>
               </li>
             ))}
@@ -523,6 +680,73 @@ function MemberDetail({
   );
 }
 
+/** The sessions a member works in, from the project's worktrees. */
+function useMemberSessions(projectId: string, memberId: string): Session[] {
+  const [sessions, setSessions] = useState<Session[]>([]);
+  useEffect(() => {
+    let live = true;
+    api.projectSessions(projectId).then(
+      (all) => live && setSessions(all.sessions.filter((s) => s.memberId === memberId && !s.missing)),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [projectId, memberId]);
+  return sessions;
+}
+
+/** You, the orchestrator or a person: who they are, their place on the chart, their tasks. */
+function NodeDetail({ project, node, chart }: { project: Project; node: ChartNode; chart: ReactNode }) {
+  let assignee: string | null = null;
+  let about = 'A teammate tasks are given to.';
+  if (node.kind === 'person') {
+    assignee = node.person.id;
+    const owner = node.person.owner && project.team?.people?.find((p) => p.id === node.person.owner);
+    if (owner) about = `A bot of ${owner.name}’s.`;
+  } else if (node.kind === 'you') {
+    assignee = 'you';
+    about = 'You lead the team: asks from agents come up their lines to you, in the inbox.';
+  } else if (node.kind === 'orchestrator') {
+    about =
+      'The project’s orchestrator: an agent on main that leads its board and team. It hands work to its reports first.';
+  }
+  const tasks = assignee
+    ? project.tasks.filter(
+        (t) => assignee && t.assignees?.includes(assignee) && !isDone(project, t.status) && !t.archived,
+      )
+    : [];
+  return (
+    <div className="flex flex-col gap-8 px-6 py-6">
+      <header className="flex flex-col gap-1">
+        <h1 className="text-xl font-semibold tracking-[-0.015em]">{node.name}</h1>
+        <p className="text-muted">{nodeLine(node, undefined)}</p>
+        <p className="mt-1 text-muted">{about}</p>
+      </header>
+      {chart}
+      {assignee && (
+        <section className="flex flex-col gap-3">
+          <h3 className="font-medium">
+            Open tasks <span className="text-muted tabular-nums">{tasks.length}</span>
+          </h3>
+          {tasks.length === 0 ? (
+            <p className="text-muted">None.</p>
+          ) : (
+            <ul className="divide-y divide-border rounded-lg border border-border">
+              {tasks.map((t) => (
+                <li key={t.id} className="flex items-center gap-2 px-3 py-2">
+                  <ColumnIcon project={project} status={t.status} />
+                  <span className="truncate">{t.title}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
 function Row({ label, detail, children }: { label: string; detail: string; children: ReactNode }) {
   return (
     <div className="flex items-center gap-4 px-4 py-3">
@@ -556,8 +780,17 @@ const KIND_LABEL: Record<TeamMessage['kind'], string> = {
 };
 
 /** The team's messages, and a line to write to a member, the team or the lead. */
-function Conversation({ project, bots }: { project: Project; bots: Bot[] }) {
-  const { messages, setMessages } = useMessages(project.id);
+function Conversation({
+  project,
+  bots,
+  thread,
+}: {
+  project: Project;
+  bots: Bot[];
+  /** The team's messages, loaded once by the page so its Messages button counts the unread ones. */
+  thread: ReturnType<typeof useMessages>;
+}) {
+  const { messages, setMessages } = thread;
   const [to, setTo] = useState('team');
   const [draft, setDraft] = useState('');
   const [key, setKey] = useState(0);
@@ -573,8 +806,15 @@ function Conversation({ project, bots }: { project: Project; bots: Bot[] }) {
 
   useEffect(() => {
     // Quiet: the next visit marks them read again.
-    if (unread > 0) void api.readMessages(project.id).catch(logFailure('Couldn’t mark the messages read'));
-  }, [project.id, unread]);
+    if (unread > 0 && messages) {
+      void api
+        .readMessages(project.id)
+        .then(() =>
+          setMessages(messages.map((m) => (m.readBy.includes('you') ? m : { ...m, readBy: [...m.readBy, 'you'] }))),
+        )
+        .catch(logFailure('Couldn’t mark the messages read'));
+    }
+  }, [project.id, unread, messages, setMessages]);
 
   async function send() {
     if (!draft.trim()) return;
@@ -610,7 +850,7 @@ function Conversation({ project, bots }: { project: Project; bots: Bot[] }) {
   }
 
   return (
-    <div className="flex max-h-[55%] min-h-48 flex-col border-t border-border">
+    <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-10 shrink-0 items-center px-4 text-xs font-medium text-muted">Messages</div>
       <ol ref={list} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pb-3">
         {(messages ?? []).length === 0 && <li className="text-muted">No messages yet.</li>}
@@ -684,5 +924,17 @@ function saveMember(project: Project, actions: ProjectActions, next: Member) {
     commit: actions.replace,
     rollback: () => actions.replace(project),
     error: next.enabled ? 'Couldn’t save the member' : 'Couldn’t switch the member off',
+  });
+}
+
+/** The team's org chart, shown at once; a failure puts it back and says why. */
+function saveTeamChart(project: Project, actions: ProjectActions, chart: OrgChart) {
+  const team = project.team ?? { bots: [], members: [] };
+  return optimistic({
+    apply: () => actions.replace({ ...project, team: { ...team, chart } }),
+    call: () => api.saveTeamChart(project.id, chart),
+    commit: actions.replace,
+    rollback: () => actions.replace(project),
+    error: 'Couldn’t save the chart',
   });
 }

@@ -38,6 +38,7 @@ import {
   type GitHubOwner,
   type GitHubRepo,
   type GitHubRepoCard,
+  type GitLabAccount,
   type LinkPreview,
   type Profile,
   MAX_TASK_DEPTH,
@@ -52,6 +53,7 @@ import {
   type SettingsFile,
   type VsCodeTheme,
   type Task,
+  type TaskFields,
   type RailEntry,
   type Scm,
   type Bot,
@@ -80,6 +82,7 @@ import {
   type Isolation,
   type SessionGoal,
   type SessionSubagents,
+  type WorkflowColumn,
 } from './api';
 import { questionnaireRefusal, skipNote } from './asks';
 import { defaultSpec, isScheduled, nextAfter, parseTemplate } from './automations';
@@ -91,6 +94,7 @@ import type { Canvas, DesignServerConfig, ServerStatus } from './design/types';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { applyTextEdits } from './lspProtocol';
 import { queueRun } from './memberRuns';
+import { managerLine, withoutNode } from './orgChart';
 import { newBlock } from './profile';
 import { SAMPLE_DRAWN_AVATAR } from './sampleAvatar';
 import { SAMPLE_ZONES, sampleCloudflare, sampleZoneFor } from './sampleCloudflare';
@@ -111,6 +115,7 @@ import {
   sampleAvaProject,
   sampleCanvas,
   SAMPLE_DESIGN_PROJECT,
+  sampleFolderOfRepos,
   sampleProjects,
   sampleSessions,
   sampleTexts,
@@ -149,7 +154,16 @@ import {
 import { SAMPLE_E2E_MORE, sampleSubagents } from './sampleSubagents';
 import { joinGlobals, sampleBots, sampleEvents, sampleMessages, withTeams } from './sampleWorkforce';
 import { markWorking } from './sessionActivity';
-import { staffed } from './tasks';
+import {
+  CATEGORIES as COLUMN_KINDS,
+  DEFAULT_WORKFLOW,
+  columnId,
+  columnOf,
+  firstOf,
+  isDone,
+  pullsOfTask,
+  staffed,
+} from './tasks';
 import { deriveStates } from './workforce';
 
 const none = {
@@ -531,8 +545,12 @@ function sampleInboxNow(): Inbox {
       const project = projects.find((p) => p.id === i.projectId);
       const task = project?.tasks.find((t) => t.id === i.taskId);
       const until = inboxSnoozed.get(i.id) ?? null;
+      // A member's manager line on its team's chart, as inbox.rs gives it.
+      const who =
+        i.who?.memberId && project ? { ...i.who, managers: managerLine(project, bots, i.who.memberId) } : i.who;
       return {
         ...i,
+        who,
         taskKey: task?.number && project?.key ? `${project.key}-${task.number}` : null,
         taskTitle: task?.title ?? null,
         snoozedUntil: until !== null && until > now ? until : null,
@@ -612,7 +630,7 @@ export const demoAgents = {
     const next = save({
       ...project,
       tasks: project.tasks.map((t) =>
-        t.id === taskId ? staffed({ ...t, ...change, activity: [...(t.activity ?? []), ...logged] }) : t,
+        t.id === taskId ? staffed(project, { ...t, ...change, activity: [...(t.activity ?? []), ...logged] }) : t,
       ),
     });
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
@@ -990,6 +1008,68 @@ const ORG_REPOS: Record<string, OrgRepo[]> = {
   ],
 };
 
+/** The demo user's GitLab accounts: gitlab.com and Halden's own instance. */
+let gitLabAccounts: GitLabAccount[] = [
+  {
+    host: 'gitlab.com',
+    login: 'jules-moreau',
+    name: 'Jules Moreau',
+    avatarUrl: initials('Jules Moreau', '#5e6ad2'),
+    webUrl: 'https://gitlab.com/jules-moreau',
+  },
+];
+
+/** The hosts the demo's GitLab CLI is signed in to. */
+const GITLAB_HOSTS = ['gitlab.com', 'gitlab.halden.dev'];
+
+/** GitLab projects by group: name, description, private, pushed and created (hours ago), archived, fork. */
+const GITLAB_REPOS: Record<string, Record<string, OrgRepo[]>> = {
+  'gitlab.com': {
+    'halden/store': [
+      ['email-worker', 'Sends the store’s order and shipping emails', true, 6, 24 * 300],
+      ['search-indexer', 'Feeds the product search from the catalogue', true, 30, 24 * 20],
+    ],
+    'halden/platform': [
+      ['infra', 'Terraform and the Kubernetes manifests', true, 3, 24 * 520],
+      ['terraform-modules', 'Shared modules for every environment', false, 24 * 6, 24 * 410],
+      ['ci-templates', 'The pipelines every project includes', false, 24 * 14, 24 * 380, true],
+    ],
+    'jules-moreau': [['dotfiles', 'Shell, editor and git settings', false, 24 * 40, 24 * 900]],
+  },
+  'gitlab.halden.dev': {
+    'halden/warehouse': [
+      ['stock-sync', 'Stock levels from the warehouse system', true, 12, 24 * 200],
+      ['label-printer', 'Shipping labels for the packing stations', true, 24 * 9, 24 * 150],
+    ],
+  },
+};
+
+function gitLabProjects(host: string, group: string | null): GitHubRepo[] {
+  const groups = GITLAB_REPOS[host] ?? {};
+  return Object.entries(groups)
+    .filter(([g]) => group === null || g === group || g.startsWith(`${group}/`))
+    .flatMap(([g, list]) =>
+      list.map(([name, description, isPrivate, pushed, created, archived, fork]) => ({
+        name,
+        fullName: `${g}/${name}`,
+        url: `https://${host}/${g}/${name}`,
+        description,
+        private: isPrivate,
+        pushedAt: new Date(Date.now() - pushed * hour).toISOString(),
+        createdAt: new Date(Date.now() - created * hour).toISOString(),
+        archived: archived ?? false,
+        fork: fork ?? false,
+      })),
+    )
+    .sort((a, b) => b.pushedAt.localeCompare(a.pushedAt));
+}
+
+function gitLabAccountOf(host: string): GitLabAccount {
+  const found = gitLabAccounts.find((a) => a.host === host);
+  if (!found) throw new Error(`Connect your GitLab account on ${host} in Settings first.`);
+  return found;
+}
+
 function orgRepos(login: string): GitHubRepo[] {
   if (login === 'jules-moreau') return structuredClone(sampleRepos);
   return (ORG_REPOS[login] ?? []).map(([name, description, isPrivate, pushed, created, archived, fork]) => ({
@@ -1021,8 +1101,12 @@ function repo(url: string): Repo | null {
   const match = /^(?:https?:\/\/)?([^/]+)\/(.+?)(?:\.git)?\/?$/.exec(url.trim());
   if (!match?.[1] || !match[2]?.includes('/')) return null;
   const host = match[1];
+  // Halden's own GitHub Enterprise answers as GitHub; any other host is a GitLab.
+  let provider: Repo['provider'] = 'gitlab';
+  if (host === 'github.com') provider = 'github';
+  else if (host === 'github.halden.dev') provider = 'githubEnterprise';
   return {
-    provider: host === 'github.com' ? 'github' : 'gitlab',
+    provider,
     url: `https://${host}/${match[2]}`,
     host,
     path: match[2],
@@ -1250,6 +1334,29 @@ function port(number: number, name: string, address: string, folder: string | nu
 
 /** The demo projects' sessions by their first folder, so a project given a parent folder keeps them. */
 const SESSION_FOLDERS: Record<string, string> = { 'sample-checkout': 'halden-store', 'sample-tidewater': 'tidewater' };
+
+/** A task's pull requests after a change, as `tasks::pull_list` keeps them: the one-link field edits the first. */
+function pullsOf(task: Task, fields: TaskFields): Pick<Task, 'pullRequest' | 'pullRequests'> {
+  const list = [...(fields.pullRequests ?? pullsOfTask(task))];
+  const first = fields.pullRequest?.trim() || null;
+  if (first && list[0] !== first) {
+    if (list.length) list[0] = first;
+    else list.push(first);
+  } else if (!first && list.length) list.shift();
+  const pullRequests = [...new Set(list)];
+  return { pullRequest: pullRequests[0] ?? null, pullRequests };
+}
+
+/** A multi-repo session's numbers from its members', as `session_groups::aggregate` adds them up. */
+function regroup(group: Session): Session {
+  const members = group.members ?? [];
+  return {
+    ...group,
+    changes: members.reduce((n, m) => n + m.changes, 0),
+    ahead: members.reduce((n, m) => n + m.ahead, 0),
+    behind: Math.max(0, ...members.map((m) => m.behind)),
+  };
+}
 
 /** The sessions of a project, kept by its folder's name. */
 function sessionsOf(project: Project): Session[] {
@@ -1548,7 +1655,30 @@ const sampleBackend: Backend = {
     projects = [...projects, project];
     return structuredClone(project);
   },
-  openProjectFolder: async () => null,
+  // The picker always "chooses" Halden's folder of repositories: a project of all of them, at their places.
+  openProjectFolder: async () => {
+    await delay(600);
+    const folder = sampleFolderOfRepos();
+    const existing = projects.find((p) => p.path === folder.path);
+    if (existing) return structuredClone(existing);
+    const project = {
+      id: crypto.randomUUID(),
+      name: 'halden',
+      description: '',
+      createdAt: Date.now(),
+      services: folder.services,
+      tasks: [],
+      website: null,
+      icon: null,
+      parentFolder: true,
+      path: folder.path,
+      banner: null,
+      workspace: null,
+      team: joinGlobals({ bots: [], members: [] }, bots),
+    };
+    projects = [...projects, project];
+    return structuredClone(project);
+  },
   syncProjectRepo: async (projectId) => structuredClone(find(projectId)),
   updateProject: async (id, name, description) =>
     save({ ...find(id), name: required(name, 'project name'), description: description.trim() }),
@@ -1585,7 +1715,7 @@ const sampleBackend: Backend = {
   },
   repoOverview: async (path) => {
     await new Promise((resolve) => setTimeout(resolve, 600));
-    return sampleOverview(path);
+    return isHostedKey(path) ? gitLabOverview(path) : sampleOverview(path);
   },
   profileReadme: async (login) => {
     await delay();
@@ -1593,7 +1723,7 @@ const sampleBackend: Backend = {
   },
   reposSummary: async (paths) => {
     await new Promise((resolve) => setTimeout(resolve, 400));
-    return paths.map(sampleSummary);
+    return paths.map((p) => (isHostedKey(p) ? gitLabSummary(p) : sampleSummary(p)));
   },
   readImage: async () =>
     'data:image/svg+xml;utf8,' +
@@ -2170,7 +2300,7 @@ const sampleBackend: Backend = {
       views: [],
     };
     projects = [...projects.filter((p) => p.id !== joined.id), joined];
-    const openTasks = local.tasks.filter((t) => t.status !== 'done' && !t.archived && t.parentId === null).length;
+    const openTasks = local.tasks.filter((t) => !isDone(local, t.status) && !t.archived && t.parentId === null).length;
     return {
       access: 'joined',
       project: structuredClone(joined),
@@ -2179,7 +2309,8 @@ const sampleBackend: Backend = {
     };
   },
   copyOpenTasks: async (from, to) => {
-    const open = find(from).tasks.filter((t) => t.status !== 'done' && !t.archived && t.parentId === null);
+    const source = find(from);
+    const open = source.tasks.filter((t) => !isDone(source, t.status) && !t.archived && t.parentId === null);
     const copies = open.map((t) => ({ ...structuredClone(t), id: crypto.randomUUID() }));
     return save({ ...find(to), tasks: [...find(to).tasks, ...copies] });
   },
@@ -2341,9 +2472,16 @@ const sampleBackend: Backend = {
     const cloned = clones(project);
     // A parent folder with no clone yet is no repository.
     if (project.parentFolder && cloned.length === 0) return null;
-    if (cloned.length < 2 || project.workspace) return structuredClone(sampleScm);
+    // A multi-repo session: its member in focus, below the session's folder.
+    const group = project.sessionGroups?.find((g) => g.path === project.workspace);
+    const members = group
+      ? cloned.filter((s) => project.sessions?.some((m) => m.groupId === group.id && m.serviceId === s.id))
+      : [];
+    if (cloned.length < 2 || (project.workspace && !group)) return structuredClone(sampleScm);
     // A project of several repositories: the focused clone's changes, below its folder.
-    const focused = cloned.find((s) => s.id === project.repoFocus) ?? cloned[0];
+    const focused = group
+      ? (members.find((s) => s.id === group.focus) ?? members[0])
+      : (cloned.find((s) => s.id === project.repoFocus) ?? cloned[0]);
     const dir = lastFolder(focused?.folder ?? '');
     const changes: Record<string, [string, string][]> = {
       'tidewater-app': [
@@ -2353,9 +2491,9 @@ const sampleBackend: Backend = {
       'bookings-api': [['src/routes/sync.ts', 'M']],
     };
     return {
-      branch: 'main',
-      upstream: 'origin/main',
-      ahead: 0,
+      branch: group?.branch ?? 'main',
+      upstream: group ? null : 'origin/main',
+      ahead: group ? 2 : 0,
       behind: dir === 'bookings-api' ? 1 : 0,
       hasCommits: true,
       staged: [],
@@ -2602,6 +2740,15 @@ const sampleBackend: Backend = {
     const members = team.members.map((m) => (m.id === fields.id ? { ...m, ...fields } : m));
     return save({ ...project, team: { ...team, members } });
   },
+  saveTeamChart: async (projectId, chart) => {
+    const project = find(projectId);
+    const team = project.team ?? { bots: [], members: [] };
+    // One manager each, as the backend keeps it.
+    const links = chart.links.filter(
+      (l, i) => l.report !== l.manager && !chart.links.slice(i + 1).some((x) => x.report === l.report),
+    );
+    return save({ ...project, team: { ...team, chart: { ...chart, links } } });
+  },
   deleteMember: async (projectId, memberId) => {
     const project = find(projectId);
     const team = project.team ?? { bots: [], members: [] };
@@ -2613,7 +2760,11 @@ const sampleBackend: Backend = {
     }
     return save({
       ...project,
-      team: { ...team, members: team.members.filter((m) => m.id !== memberId) },
+      team: {
+        ...team,
+        members: team.members.filter((m) => m.id !== memberId),
+        chart: team.chart && withoutNode(team.chart, memberId),
+      },
       tasks: project.tasks.map((t) => ({ ...t, assignees: t.assignees?.filter((a) => a !== memberId) })),
     });
   },
@@ -2765,6 +2916,69 @@ const sampleBackend: Backend = {
     await delay();
     const project = find(projectId);
     const task = project.tasks.find((t) => t.id === session.taskId);
+    // Several repositories (asked for, or the task's): one multi-repo session, a worktree of each in one folder.
+    const several = clones(project).filter((s) =>
+      (session.serviceIds ?? (session.serviceId ? [] : (task?.serviceIds ?? []))).includes(s.id),
+    );
+    if (several.length > 1) {
+      const name = session.name.trim() || task?.title || 'session';
+      const branch = folderSlug(name) || 'session';
+      const id = crypto.randomUUID();
+      const path = `${SESSIONS}/${lastFolder(project.path ?? 'project')}/${branch}`;
+      const members: Session[] = several.map((s) => ({
+        id: crypto.randomUUID(),
+        name: lastFolder(s.folder ?? s.name),
+        path: `${path}/${lastFolder(s.folder ?? s.name)}`,
+        branch,
+        base: session.bases?.[s.id] ?? 'main',
+        createdAt: Date.now(),
+        taskId: null,
+        agent: null,
+        serviceId: s.id,
+        changes: 0,
+        ahead: 0,
+        behind: 0,
+        lastCommit: { subject: 'Merge pull request #57', time: Date.now() - 26 * 3600_000 },
+        state: 'active',
+        missing: false,
+      }));
+      const first = members[0];
+      if (!first) throw new Error('Pick the repositories of the session.');
+      sessionsOf(project).unshift({
+        ...first,
+        id,
+        name,
+        path,
+        base: null,
+        taskId: session.taskId,
+        agent: session.agent,
+        memberId: session.memberId ?? null,
+        serviceId: null,
+        focus: several[0]?.id ?? null,
+        members,
+      });
+      save({
+        ...project,
+        sessionGroups: [
+          ...(project.sessionGroups ?? []),
+          {
+            id,
+            name,
+            path,
+            branch,
+            createdAt: Date.now(),
+            taskId: session.taskId,
+            agent: session.agent,
+            focus: several[0]?.id ?? null,
+          },
+        ],
+        sessions: [
+          ...(project.sessions ?? []),
+          ...members.map((m) => ({ path: m.path, serviceId: m.serviceId ?? null, groupId: id })),
+        ],
+      });
+      return id;
+    }
     // The repository asked for, else the task's service's, else the first: its sessions folder.
     const cloned = clones(project);
     const target =
@@ -2919,9 +3133,57 @@ const sampleBackend: Backend = {
     else sharedMcp.delete(`${projectId}/${name}`);
   },
   removeSession: async (projectId, path) => {
-    const sessions = sessionsOf(find(projectId));
+    const project = find(projectId);
+    const sessions = sessionsOf(project);
     const at = sessions.findIndex((s) => s.path === path);
     if (at >= 0) sessions.splice(at, 1);
+    const group = project.sessionGroups?.find((g) => g.path === path);
+    if (group)
+      save({
+        ...project,
+        workspace: project.workspace === path ? null : project.workspace,
+        sessionGroups: project.sessionGroups?.filter((g) => g !== group),
+        sessions: project.sessions?.filter((m) => m.groupId !== group.id),
+      });
+  },
+  addSessionRepo: async (projectId, path, serviceId, base) => {
+    await delay();
+    const project = find(projectId);
+    const tile = sessionsOf(project).find((s) => s.path === path);
+    const group = project.sessionGroups?.find((g) => g.path === path);
+    const service = clones(project).find((s) => s.id === serviceId);
+    if (!tile?.members || !group || !service) throw new Error('This multi-repo session is not in AVA anymore.');
+    if (tile.members.some((m) => m.serviceId === serviceId))
+      throw new Error('This repository is in the session already.');
+    const folder = lastFolder(service.folder ?? service.name);
+    const first = tile.members[0];
+    if (!first) throw new Error('This multi-repo session has no repository left.');
+    const member: Session = {
+      ...first,
+      id: crypto.randomUUID(),
+      name: folder,
+      path: `${path}/${folder}`,
+      base: base ?? 'main',
+      serviceId,
+      changes: 0,
+      ahead: 0,
+      behind: 0,
+    };
+    Object.assign(tile, regroup({ ...tile, members: [...tile.members, member] }));
+    save({
+      ...project,
+      sessions: [...(project.sessions ?? []), { path: member.path, serviceId, groupId: group.id }],
+    });
+  },
+  removeSessionRepo: async (projectId, path, memberPath) => {
+    await delay();
+    const project = find(projectId);
+    const tile = sessionsOf(project).find((s) => s.path === path);
+    if (!tile?.members) throw new Error('This multi-repo session is not in AVA anymore.');
+    if (tile.members.length < 2)
+      throw new Error('A session keeps one repository at least: remove the session instead.');
+    Object.assign(tile, regroup({ ...tile, members: tile.members.filter((m) => m.path !== memberPath) }));
+    save({ ...project, sessions: project.sessions?.filter((m) => m.path !== memberPath) });
   },
   addService: async (projectId, name, repoUrl) => {
     const project = find(projectId);
@@ -2998,7 +3260,7 @@ const sampleBackend: Backend = {
       ...task(
         crypto.randomUUID(),
         required(title, 'task title'),
-        status ?? 'todo',
+        status ?? firstOf(project, 'todo'),
         serviceId || parent?.serviceId || null,
       ),
       parentId: parent?.id ?? null,
@@ -3013,7 +3275,7 @@ const sampleBackend: Backend = {
       // A sub-task is about what its parent is about, as the backend has it (`tasks::create`).
       tags: tags?.length ? tags : (parent?.tags ?? []),
     };
-    return save({ ...project, tasks: [...project.tasks, staffed(created)] });
+    return save({ ...project, tasks: [...project.tasks, staffed(project, created)] });
   },
   updateTask: async (projectId, taskId, fields) => {
     const project = find(projectId);
@@ -3029,9 +3291,10 @@ const sampleBackend: Backend = {
     }
     const tasks = project.tasks.map((t) =>
       t.id === taskId
-        ? staffed({
+        ? staffed(project, {
             ...t,
             ...fields,
+            ...pullsOf(t, fields),
             serviceId: fields.serviceIds[0] ?? null,
             title: required(fields.title, 'task title'),
             description: fields.description.trim(),
@@ -3067,8 +3330,50 @@ const sampleBackend: Backend = {
     if (!moved) throw new Error('Not found: it may have been deleted.');
     const tasks = project.tasks.filter((t) => t.id !== taskId);
     const at = beforeId === null ? tasks.length : tasks.findIndex((t) => t.id === beforeId);
-    tasks.splice(at, 0, staffed({ ...moved, status }));
+    tasks.splice(at, 0, staffed(project, { ...moved, status }));
     return save({ ...project, tasks });
+  },
+  setWorkflow: async (projectId, given, moves) => {
+    const project = find(projectId);
+    const columns: WorkflowColumn[] = [];
+    for (const column of given) {
+      const name = required(column.name, 'column name');
+      const id = column.id.trim() || columnId(name, columns);
+      if (columns.some((c) => c.id.toLowerCase() === id.toLowerCase()))
+        throw new Error(`Two columns have the id “${id}”.`);
+      if (columns.some((c) => c.name.toLowerCase() === name.toLowerCase()))
+        throw new Error(`Two columns are named “${name}”.`);
+      columns.push({ ...column, id, name });
+    }
+    for (const { id } of COLUMN_KINDS)
+      if (!columns.some((c) => c.category === id))
+        throw new Error(`A board keeps at least one ${id} column: hide it rather than delete it.`);
+    const first = (category: string) =>
+      (columns.find((c) => c.category === category && !c.hidden) ?? columns.find((c) => c.category === category))?.id ??
+      'todo';
+    const tasks = project.tasks.map((t) => {
+      if (columns.some((c) => c.id === t.status)) return t;
+      const to = moves[t.status] ?? first(columnOf(project, t.status).category);
+      return {
+        ...t,
+        status: to,
+        activity: [
+          ...(t.activity ?? []),
+          { at: Date.now(), actor: 'you', action: 'status' as const, from: t.status, to },
+        ],
+      };
+    });
+    const same =
+      columns.length === DEFAULT_WORKFLOW.length &&
+      columns.every((c, i) => {
+        const d = DEFAULT_WORKFLOW[i];
+        return (
+          d !== undefined && c.id === d.id && c.name === d.name && c.category === d.category && !c.colour && !c.hidden
+        );
+      });
+    const next = save({ ...project, tasks, workflow: same ? undefined : columns });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
   },
   saveTaskView: async (projectId, view) => {
     const project = find(projectId);
@@ -3533,12 +3838,64 @@ const sampleBackend: Backend = {
     if (!account) throw new Error('Connect your GitHub account in Settings first.');
     return orgRepos(login);
   },
-  linkProjectOrg: async (projectId, login) => {
+  gitLabAccounts: async () => structuredClone(gitLabAccounts),
+  gitLabCliStatus: async () => {
+    await delay();
+    return { installed: true, hosts: GITLAB_HOSTS.map((host) => ({ host, signedIn: true })) };
+  },
+  connectGitLab: async (host) => {
+    await delay();
+    const name = 'Jules Moreau';
+    const account: GitLabAccount = {
+      host,
+      login: host === 'gitlab.com' ? 'jules-moreau' : 'jmoreau',
+      name,
+      avatarUrl: initials(name, '#5e6ad2'),
+      webUrl: `https://${host}/${host === 'gitlab.com' ? 'jules-moreau' : 'jmoreau'}`,
+    };
+    gitLabAccounts = [...gitLabAccounts.filter((a) => a.host !== host), account];
+    return account;
+  },
+  disconnectGitLab: async (host) => {
+    gitLabAccounts = gitLabAccounts.filter((a) => a.host !== host);
+    return null;
+  },
+  gitLabRepos: async (host) => {
+    await delay(500);
+    gitLabAccountOf(host);
+    return gitLabProjects(host, null);
+  },
+  gitLabGroups: async (host) => {
+    await delay();
+    const account = gitLabAccountOf(host);
+    const groups = Object.keys(GITLAB_REPOS[host] ?? {}).filter((g) => g !== account.login);
+    const tops = [...new Set(groups.map((g) => g.split('/')[0] ?? g))];
+    return [
+      { login: account.login, name: account.name, avatarUrl: account.avatarUrl, kind: 'user' as const },
+      ...[...tops, ...groups.filter((g) => !tops.includes(g))].map((login) => ({
+        login,
+        name: null,
+        avatarUrl: initials(login.split('/').pop() ?? login, '#0f766e'),
+        kind: 'group' as const,
+      })),
+    ];
+  },
+  gitLabGroupRepos: async (host, group) => {
+    await delay(500);
+    gitLabAccountOf(host);
+    return gitLabProjects(host, group);
+  },
+  linkProjectOrg: async (projectId, login, provider, host) => {
     const project = find(projectId);
-    if (login && project.org?.login === login) return structuredClone(project);
+    const gitlab = provider === 'gitlab';
+    if (login && project.org?.login === login && (project.org.host ?? null) === (gitlab ? (host ?? null) : null))
+      return structuredClone(project);
+    if (!login) return save({ ...project, org: null });
     return save({
       ...project,
-      org: login ? { provider: 'github', login, linkedAt: Date.now(), dismissed: [] } : null,
+      org: gitlab
+        ? { provider: 'gitlab', host: host ?? 'gitlab.com', login, linkedAt: Date.now(), dismissed: [] }
+        : { provider: 'github', login, linkedAt: Date.now(), dismissed: [] },
     });
   },
   dismissOrgRepos: async (projectId, names) => {
@@ -3546,7 +3903,18 @@ const sampleBackend: Backend = {
     if (!project.org) throw new Error('This project follows no organization.');
     return save({ ...project, org: { ...project.org, dismissed: [...project.org.dismissed, ...names] } });
   },
-  setRepoFocus: async (projectId, serviceId) => save({ ...find(projectId), repoFocus: serviceId }),
+  setRepoFocus: async (projectId, serviceId) => {
+    const project = find(projectId);
+    // In a multi-repo session, the member the views follow.
+    if (project.sessionGroups?.some((g) => g.path === project.workspace))
+      return save({
+        ...project,
+        sessionGroups: project.sessionGroups.map((g) =>
+          g.path === project.workspace ? { ...g, focus: serviceId } : g,
+        ),
+      });
+    return save({ ...project, repoFocus: serviceId });
+  },
   locateServiceFolders: async (projectId) => structuredClone(find(projectId)),
   cloneService: async (projectId, serviceId) => {
     await delay(1800);
@@ -3558,7 +3926,9 @@ const sampleBackend: Backend = {
     return save({
       ...project,
       services: project.services.map((s) =>
-        s.id === serviceId && s.repo ? { ...s, folder: `${base}/${lastFolder(s.repo.path)}` } : s,
+        s.id === serviceId && (s.repo || s.remote)
+          ? { ...s, folder: `${base}/${s.place ?? lastFolder(s.repo?.path ?? s.remote ?? '').replace(/\.git$/, '')}` }
+          : s,
       ),
     });
   },
@@ -4096,6 +4466,109 @@ function sampleSource(path: string): string {
   return `${name}\n`;
 }
 
+/** `host/path`: a repository off github.com (a GitLab project in the demo). */
+const isHostedKey = (key: string) => (key.split('/')[0] ?? '').includes('.');
+
+/** What a demo GitLab project is made with, its README's second line and how to run it, by name. */
+const GITLAB_STACKS: Record<string, { topics: string[]; languages: [string, number][]; about: string; run: string }> = {
+  'email-worker': {
+    topics: ['worker', 'email', 'go'],
+    languages: [
+      ['Go', 7152],
+      ['Dockerfile', 2400],
+      ['Shell', 448],
+    ],
+    about: 'Reads the order events from the queue and renders the templates with MJML.',
+    run: 'make run\nmake test',
+  },
+  infra: {
+    topics: ['terraform', 'kubernetes', 'infrastructure'],
+    languages: [
+      ['HCL', 18420],
+      ['Shell', 2210],
+      ['Makefile', 640],
+    ],
+    about:
+      'Every environment of the platform: the clusters, their databases and the DNS, planned on each merge request.',
+    run: 'make plan ENV=staging\nmake apply ENV=staging',
+  },
+};
+
+/** A demo GitLab project's overview: the store's numbers, GitLab's links, no watchers nor Pages. */
+function gitLabOverview(key: string): RepoOverview {
+  const [host = 'gitlab.com', ...rest] = key.split('/');
+  const path = rest.join('/');
+  const name = rest[rest.length - 1] ?? path;
+  const url = `https://${host}/${path}`;
+  const base = storeOverview(path);
+  const listed = Object.values(GITLAB_REPOS[host] ?? {})
+    .flat()
+    .find(([n]) => n === name);
+  const stack = GITLAB_STACKS[name] ?? GITLAB_STACKS['email-worker'];
+  const description = listed?.[1] ?? 'Sends the store’s order and shipping emails';
+  return {
+    ...base,
+    provider: 'gitlab',
+    path,
+    url,
+    description,
+    homepage: null,
+    pages: null,
+    topics: stack?.topics ?? [],
+    stars: 4,
+    forks: 1,
+    watchers: 0,
+    openIssues: 3,
+    license: null,
+    private: listed?.[2] ?? true,
+    languages: (stack?.languages ?? []).map(([language, bytes]) => ({ name: language, bytes })),
+    readmeHtml: `<h1 data-sourcepos="1:1-1:14" dir="auto">${name}</h1>
+<p data-sourcepos="3:1-3:80" dir="auto">${description}. ${stack?.about ?? ''}</p>
+<h2 data-sourcepos="5:1-5:15" dir="auto">Running it</h2>
+<pre class="code highlight"><code>${stack?.run ?? 'make run'}</code></pre>
+<p dir="auto">See <a href="${url}/-/blob/main/CONTRIBUTING.md">CONTRIBUTING</a>.</p>`,
+    readmePath: 'README.md',
+    releases: [
+      {
+        tag: 'v1.8.2',
+        name: 'Retries',
+        publishedAt: base.releases[0]?.publishedAt ?? null,
+        url: `${url}/-/releases/v1.8.2`,
+        prerelease: false,
+      },
+      {
+        tag: 'v1.8.1',
+        name: null,
+        publishedAt: base.releases[2]?.publishedAt ?? null,
+        url: `${url}/-/releases/v1.8.1`,
+        prerelease: false,
+      },
+    ],
+    tags: ['v1.8.2', 'v1.8.1', 'v1.8.0'],
+    contributors: base.contributors.slice(0, 4).map((c) => ({ ...c, url: `${url}/-/commits/main?author=${c.login}` })),
+    commits: base.commits.map((c) => ({ ...c, url: `${url}/-/commit/${c.sha}` })),
+  };
+}
+
+function gitLabSummary(key: string): RepoSummary {
+  const o = gitLabOverview(key);
+  return {
+    provider: 'gitlab',
+    path: o.path,
+    url: o.url,
+    private: o.private,
+    archived: false,
+    pushedAt: o.pushedAt,
+    stars: o.stars,
+    forks: o.forks,
+    watchers: 0,
+    openIssues: o.openIssues,
+    openPullRequests: 2,
+    languages: o.languages,
+    latestRelease: o.releases[0] ?? null,
+  };
+}
+
 /** What GitHub says of a demo repository: Tidewater's are the surf school's, the others read as Halden's store. */
 function sampleOverview(path: string): RepoOverview {
   const store = storeOverview(path);
@@ -4193,6 +4666,7 @@ function sampleSummary(path: string): RepoSummary {
   const overview = sampleOverview(path);
   const released = repo?.release;
   return {
+    provider: 'github',
     path,
     url: overview.url,
     private: overview.private,
@@ -4249,6 +4723,7 @@ function storeOverview(path: string): RepoOverview {
     return d.getTime() / 1000;
   })();
   return {
+    provider: 'github',
     path,
     url: `https://github.com/${path}`,
     description: 'The Halden web store: storefront, back office and the shared checkout.',

@@ -1,4 +1,4 @@
-import type { TaskPriority, TaskStatus, TaskType } from '@ava/ui';
+import type { ColumnCategory, TaskPriority, TaskStatus, TaskType } from '@ava/ui';
 
 /**
  * The sync server's admin API (`apps/sync-server/src/console.rs`): `/api/admin/*`, JSON, the admin session in a
@@ -112,11 +112,22 @@ export type BoardTask = {
   updatedAt: number | null;
 };
 
+/** A column of a shared board's own workflow (AVA's `workflow.rs`). */
+export type BoardColumn = {
+  id: string;
+  name: string;
+  colour?: string | null;
+  category: ColumnCategory;
+  hidden?: boolean;
+};
+
 export type ProjectDetail = {
   project: { id: string; name: string; repo: string | null; createdAt: number };
   members: { login: string; role: Role }[];
   requests: { login: string; canPush: boolean; at: number }[];
   tasks: BoardTask[];
+  /** The board's columns as its members' AVA keeps them; empty for the default eight. */
+  workflow?: BoardColumn[];
   byStatus: ByStatus;
   working: Claim[];
   activity: ActivityItem[];

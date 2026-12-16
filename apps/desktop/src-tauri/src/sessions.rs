@@ -44,6 +44,9 @@ pub struct Session {
     /// What its agent works toward (goals.rs).
     #[serde(default)]
     pub goal: Option<crate::goals::SessionGoal>,
+    /// The multi-repo session it is a member of (`SessionGroup::id`, session_groups.rs).
+    #[serde(default)]
+    pub group_id: Option<String>,
 }
 
 /// Where a session's branch stands, from local git only.
@@ -60,7 +63,7 @@ pub enum MergeState {
 /// Days without a commit after which an unmerged session is stale.
 const STALE_DAYS: u64 = 14;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionView {
     /// `None` for a worktree made outside AVA.
@@ -87,9 +90,16 @@ pub struct SessionView {
     /// A worktree outside `~/ava/sessions/<folder>` (and the temp dir): where agents made it, not where AVA keeps them.
     pub misplaced: bool,
     pub goal: Option<crate::goals::SessionGoal>,
+    /// A multi-repo session's repositories, each a worktree on its branch (session_groups.rs); empty for a session of
+    /// one repository.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<SessionView>,
+    /// A multi-repo session: the service of the member Source control follows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Commit {
     pub subject: String,
@@ -132,7 +142,7 @@ pub struct SessionRepo {
 }
 
 /// The project's repositories, at least its folder, and the sessions AVA keeps.
-fn roots_of(store: &Store, project_id: &str) -> Result<(Vec<RepoRoot>, Vec<Session>)> {
+pub(crate) fn roots_of(store: &Store, project_id: &str) -> Result<(Vec<RepoRoot>, Vec<Session>)> {
     let found = store.read(|d| {
         d.projects.iter().find(|p| p.id == project_id).map(|p| {
             (
@@ -170,7 +180,7 @@ fn pick<'a>(roots: &'a [RepoRoot], service_id: Option<&str>, task_service: Optio
 }
 
 /// The repository that lists `path` among its worktrees, and that worktree.
-fn owner_of(roots: &[RepoRoot], path: &str) -> Result<(PathBuf, Worktree)> {
+pub(crate) fn owner_of(roots: &[RepoRoot], path: &str) -> Result<(PathBuf, Worktree)> {
     for root in roots {
         let Ok(trees) = worktrees(&root.path) else {
             continue;
@@ -185,26 +195,54 @@ fn owner_of(roots: &[RepoRoot], path: &str) -> Result<(PathBuf, Worktree)> {
 #[tauri::command]
 pub async fn project_sessions(store: State<'_, Store>, project_id: String) -> Result<ProjectSessions> {
     let (roots, stored) = roots_of(&store, &project_id)?;
+    let groups = groups_of(&store, &project_id);
     let total = stored.len();
-    let (overview, kept) = crate::github::blocking(move || Ok(read_all(&roots, &stored))).await?;
-    // Sessions removed outside AVA are forgotten.
-    if let Some(kept) = kept.filter(|k| k.len() != total) {
+    let group_count = groups.len();
+    let (overview, kept) = crate::github::blocking(move || {
+        let (mut overview, kept) = read_all(&roots, &stored, &groups);
+        let groups_kept = kept.as_ref().map(|k| {
+            let left: Vec<Session> = stored.iter().filter(|s| k.contains(&s.id)).cloned().collect();
+            crate::session_groups::kept(&groups, &left)
+        });
+        overview.sessions = crate::session_groups::gather(std::mem::take(&mut overview.sessions), &groups);
+        Ok((overview, kept.zip(groups_kept)))
+    })
+    .await?;
+    // Sessions removed outside AVA are forgotten, and the multi-repo sessions left with no folder or no member.
+    if let Some((kept, groups_kept)) = kept.filter(|(k, g)| k.len() != total || g.len() != group_count) {
         store.write(|d| {
             let project = find(d, &project_id)?;
             project.sessions.retain(|s| kept.contains(&s.id));
+            project.session_groups.retain(|g| groups_kept.contains(&g.id));
             Ok(())
         })?;
     }
     Ok(overview)
 }
 
+/// The project's multi-repo sessions, as stored.
+fn groups_of(store: &Store, project_id: &str) -> Vec<crate::session_groups::SessionGroup> {
+    store.read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .map(|p| p.session_groups.clone())
+            .unwrap_or_default()
+    })
+}
+
 /// Every repository's sessions in one list; the first repository answers for the rest (its branch, its branches).
 /// The ids of the stored sessions still there, unless a repository could not be read.
-fn read_all(roots: &[RepoRoot], stored: &[Session]) -> (ProjectSessions, Option<Vec<String>>) {
+fn read_all(
+    roots: &[RepoRoot],
+    stored: &[Session],
+    groups: &[crate::session_groups::SessionGroup],
+) -> (ProjectSessions, Option<Vec<String>>) {
+    let keep: Vec<PathBuf> = groups.iter().map(|g| PathBuf::from(&g.path)).collect();
     let mut kept: Option<Vec<String>> = Some(Vec::new());
     let mut all: Option<ProjectSessions> = None;
     for root in roots {
-        let (mut overview, ids) = read(&root.path, &sessions_root(&root.path), stored.to_vec());
+        let (mut overview, ids) = read(&root.path, &sessions_root(&root.path), stored.to_vec(), &keep);
         match (&mut kept, ids) {
             (Some(k), Some(ids)) => k.extend(ids),
             _ => kept = None,
@@ -251,7 +289,9 @@ fn read_all(roots: &[RepoRoot], stored: &[Session]) -> (ProjectSessions, Option<
 }
 
 /// A new branch, `base` by default the folder's, in its own worktree; the agent, if one is given, starts in it in
-/// Terminal, with the task as its first prompt.
+/// Terminal, with the task as its first prompt. Several repositories (`service_ids`, by default the task's services
+/// when it has several on this Mac) make a multi-repo session (session_groups.rs), each off its `bases` entry or its
+/// default branch.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn create_session(
@@ -263,6 +303,8 @@ pub async fn create_session(
     agent: Option<AgentKind>,
     member_id: Option<String>,
     service_id: Option<String>,
+    service_ids: Option<Vec<String>>,
+    bases: Option<std::collections::BTreeMap<String, String>>,
 ) -> Result<String> {
     let (roots, _) = roots_of(&store, &project_id)?;
     let member_id = member_id.filter(|m| !m.is_empty());
@@ -285,11 +327,47 @@ pub async fn create_session(
                 .and_then(|p| p.tasks.iter().find(|t| &t.id == id))
                 .map(|t| {
                     let service = t.service_ids.first().cloned().or_else(|| t.service_id.clone());
-                    (t.title.clone(), t.description.clone(), service)
+                    (t.title.clone(), t.description.clone(), service, t.service_ids.clone())
                 })
         }),
         None => None,
     };
+    // Several repositories asked for, or a task over several of the project's clones: one session over all of them.
+    let mut several: Vec<String> = match (&service_ids, &service_id) {
+        (Some(ids), _) => ids.clone(),
+        (None, None) => task.as_ref().map(|t| t.3.clone()).unwrap_or_default(),
+        (None, Some(_)) => Vec::new(),
+    };
+    several.retain(|id| roots.iter().any(|r| r.service_id.as_deref() == Some(id)));
+    let mut seen = Vec::new();
+    several.retain(|id| {
+        let new = !seen.contains(id);
+        seen.push(id.clone());
+        new
+    });
+    let service_id = service_id.or_else(|| match (service_ids.as_deref(), several.as_slice()) {
+        (Some(_), [only]) => Some(only.clone()),
+        _ => None,
+    });
+    if several.len() > 1 {
+        let name = match name.trim() {
+            "" => task.as_ref().map_or_else(|| "session".to_owned(), |t| t.0.clone()),
+            n => n.to_owned(),
+        };
+        let prompt = task.map(|(title, description, _, _)| prompt(&title, &description));
+        return crate::session_groups::create(
+            &store,
+            &project_id,
+            name,
+            several,
+            bases.unwrap_or_default(),
+            task_id,
+            agent,
+            member_id,
+            prompt,
+        )
+        .await;
+    }
     let root = pick(
         &roots,
         service_id.as_deref(),
@@ -297,7 +375,7 @@ pub async fn create_session(
     )?;
     let service_id = root.service_id.clone();
     let root = root.path.clone();
-    let task = task.map(|(title, description, _)| (title, description));
+    let task = task.map(|(title, description, _, _)| (title, description));
     let name = match name.trim() {
         "" => task
             .as_ref()
@@ -322,6 +400,7 @@ pub async fn create_session(
             service_id,
             slot: None,
             goal: None,
+            group_id: None,
         };
         Ok((session, path))
     })
@@ -341,20 +420,44 @@ pub async fn create_session(
     Ok(id)
 }
 
+/// Where an agent AVA starts on its own works: a session's worktree, or a multi-repo session's folder with its members
+/// (their folder below it, and their worktree), each on `branch`.
+#[derive(Debug, Clone)]
+pub(crate) struct Started {
+    pub path: String,
+    pub branch: String,
+    pub base: String,
+    /// A multi-repo session's members: their folder in the group, and their worktree. Empty for one repository.
+    pub members: Vec<(String, String)>,
+}
+
+impl From<Session> for Started {
+    fn from(session: Session) -> Self {
+        Self {
+            path: session.path,
+            branch: session.branch,
+            base: session.base,
+            members: Vec::new(),
+        }
+    }
+}
+
 /// A new session for a headless run (no terminal opens): a worktree on a branch of its own off the folder's branch,
-/// in the repository of the task's service when it has one. Blocking: git runs here.
+/// in the repository of the task's service when it has one; a multi-repo session when the task has several services on
+/// this Mac. Blocking: git runs here.
 pub(crate) fn session_for_run(
     store: &Store,
     project_id: &str,
     name: &str,
     task_id: Option<&str>,
     agent: AgentKind,
-) -> Result<Session> {
+) -> Result<Started> {
     session_off(store, project_id, name, task_id, agent, None, None)
 }
 
 /// A new session for a delegation's child (delegations.rs): as `session_for_run`, off `base` (the lead's branch) when
-/// given, and run by `member_id` when the child is a team member. Blocking: git runs here.
+/// given, and run by `member_id` when the child is a team member. A lead in a multi-repo session gets a child over the
+/// same repositories. Blocking: git runs here.
 pub(crate) fn session_for_delegation(
     store: &Store,
     project_id: &str,
@@ -363,8 +466,47 @@ pub(crate) fn session_for_delegation(
     agent: AgentKind,
     base: Option<String>,
     member_id: Option<String>,
-) -> Result<Session> {
+) -> Result<Started> {
     session_off(store, project_id, name, task_id, agent, base, member_id)
+}
+
+/// The repositories a session AVA starts on its own covers: the lead's group's when `base` is a group's branch, else
+/// (no lead) the task's services on this Mac. Fewer than two: an ordinary session.
+fn services_for(
+    store: &Store,
+    project_id: &str,
+    roots: &[RepoRoot],
+    task_id: Option<&str>,
+    base: Option<&str>,
+) -> Vec<String> {
+    let mut ids: Vec<String> = store.read(|d| {
+        let Some(p) = d.projects.iter().find(|p| p.id == project_id) else {
+            return Vec::new();
+        };
+        let lead = base.and_then(|b| p.session_groups.iter().find(|g| g.branch == b));
+        // A lead in a session of one repository: its child works in that repository, as before.
+        let in_session = base.is_some_and(|b| p.sessions.iter().any(|s| s.group_id.is_none() && s.branch == b));
+        match lead {
+            Some(group) => crate::session_groups::members_of(p, &group.id)
+                .iter()
+                .filter_map(|m| m.service_id.clone())
+                .collect(),
+            None if in_session => Vec::new(),
+            // No lead session (a lead at the project's folder, a run, an automation): the task's services.
+            None => task_id
+                .and_then(|id| p.tasks.iter().find(|t| t.id == id))
+                .map(|t| t.service_ids.clone())
+                .unwrap_or_default(),
+        }
+    });
+    ids.retain(|id| roots.iter().any(|r| r.service_id.as_deref() == Some(id)));
+    let mut seen = Vec::new();
+    ids.retain(|id| {
+        let new = !seen.contains(id);
+        seen.push(id.clone());
+        new
+    });
+    ids
 }
 
 fn session_off(
@@ -375,8 +517,24 @@ fn session_off(
     agent: AgentKind,
     base: Option<String>,
     member_id: Option<String>,
-) -> Result<Session> {
+) -> Result<Started> {
     let (roots, _) = roots_of(store, project_id)?;
+    let several = services_for(store, project_id, &roots, task_id, base.as_deref());
+    if several.len() > 1 {
+        let (group, members) =
+            crate::session_groups::start(store, project_id, name, &several, base, task_id, agent, member_id)?;
+        let below = |path: &str| {
+            Path::new(path)
+                .strip_prefix(&group.path)
+                .map_or_else(|_| path.to_owned(), |rel| rel.to_string_lossy().into_owned())
+        };
+        return Ok(Started {
+            members: members.iter().map(|m| (below(&m.path), m.path.clone())).collect(),
+            path: group.path,
+            branch: group.branch,
+            base: members.first().map(|m| m.base.clone()).unwrap_or_default(),
+        });
+    }
     let task_service = task_id.and_then(|id| {
         store.read(|d| {
             d.projects
@@ -403,13 +561,14 @@ fn session_off(
         service_id,
         slot: None,
         goal: None,
+        group_id: None,
     };
     store.write(|d| {
         find(d, project_id)?.sessions.push(session.clone());
         Ok(())
     })?;
     isolate(store, &session.path);
-    Ok(session)
+    Ok(session.into())
 }
 
 /// The folder where `branch` is checked out, for an agent to fix it (the CI loop): its session, the project's folder
@@ -423,12 +582,24 @@ pub(crate) fn folder_on_branch(
     task_id: Option<&str>,
     agent: AgentKind,
 ) -> Result<PathBuf> {
-    let (roots, stored) = roots_of(store, project_id)?;
-    if let Some(session) = stored
-        .iter()
-        .find(|s| s.branch == branch && Path::new(&s.path).is_dir())
-    {
-        return Ok(PathBuf::from(&session.path));
+    let (roots, _) = roots_of(store, project_id)?;
+    // Its session; in a multi-repo session, the group's folder with Source control on the pull request's repository.
+    let found = store.read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .and_then(|p| crate::session_groups::on_branch(p, branch, repo))
+    });
+    if let Some(found) = found.filter(|f| Path::new(&f.folder).is_dir()) {
+        if let (Some(group), Some(service)) = (&found.group_id, &found.service_id) {
+            store.write(|d| {
+                if let Some(g) = find(d, project_id)?.session_groups.iter_mut().find(|g| &g.id == group) {
+                    g.focus = Some(service.clone());
+                }
+                Ok(())
+            })?;
+        }
+        return Ok(PathBuf::from(found.folder));
     }
     let origin_of = |root: &RepoRoot| {
         git(&root.path, &["remote", "get-url", "origin"])
@@ -497,6 +668,7 @@ pub(crate) fn folder_on_branch(
         service_id: root.service_id.clone(),
         slot: None,
         goal: None,
+        group_id: None,
     };
     store.write(|d| {
         find(d, project_id)?.sessions.push(session);
@@ -592,6 +764,7 @@ fn imported(trees: Vec<Worktree>, paths: &[String], base: &str, service_id: Opti
                 service_id: service_id.cloned(),
                 slot: None,
                 goal: None,
+                group_id: None,
             }
         })
         .collect()
@@ -605,7 +778,12 @@ pub fn rename_session(store: State<'_, Store>, project_id: String, path: String,
         return Err("A session needs a name.".into());
     }
     store.write(|d| {
-        let session = find(d, &project_id)?
+        let project = find(d, &project_id)?;
+        if let Some(group) = project.session_groups.iter_mut().find(|g| g.path == path) {
+            group.name = name;
+            return Ok(());
+        }
+        let session = project
             .sessions
             .iter_mut()
             .find(|s| s.path == path)
@@ -621,7 +799,11 @@ pub async fn session_agent(store: State<'_, Store>, project_id: String, path: St
     let dir = worktree(&store, &project_id, &path).await?;
     agents::open_with_active(&store, kind, &dir, &[])?;
     store.write(|d| {
-        if let Some(s) = find(d, &project_id)?.sessions.iter_mut().find(|s| s.path == path) {
+        let project = find(d, &project_id)?;
+        if let Some(g) = project.session_groups.iter_mut().find(|g| g.path == path) {
+            g.agent = Some(kind);
+        }
+        if let Some(s) = project.sessions.iter_mut().find(|s| s.path == path) {
             s.agent = Some(kind);
         }
         Ok(())
@@ -647,6 +829,9 @@ pub async fn remove_session(
     path: String,
     delete_branch: bool,
 ) -> Result<()> {
+    if crate::session_groups::is_group(&store, &project_id, &path) {
+        return crate::session_groups::remove(&app, &store, &project_id, &path, delete_branch).await;
+    }
     let (roots, _) = roots_of(&store, &project_id)?;
     let target = path.clone();
     crate::github::blocking(move || {
@@ -709,11 +894,15 @@ pub async fn move_worktrees_into_ava(
 ) -> Result<MoveReport> {
     let (roots, _) = roots_of(&store, &project_id)?;
     let open = terminals.cwds();
+    let keep: Vec<PathBuf> = groups_of(&store, &project_id)
+        .iter()
+        .map(|g| PathBuf::from(&g.path))
+        .collect();
     let report = crate::github::blocking(move || {
         let mut report = MoveReport::default();
         for root in &roots {
             let destination = sessions_root(&root.path);
-            move_misplaced(&root.path, &destination, &open, true, &mut report);
+            move_misplaced(&root.path, &destination, &open, &keep, true, &mut report);
         }
         Ok(report)
     })
@@ -762,7 +951,15 @@ fn is_misplaced(path: &Path, repo: &Path, sessions_root: &Path, keep_temp: bool)
 
 /// Moves each worktree of `repo` that is misplaced into `destination`, a folder of its own name there (`-2`… when
 /// taken).
-fn move_misplaced(repo: &Path, destination: &Path, open: &[String], keep_temp: bool, report: &mut MoveReport) {
+/// A worktree below one of `keep` (a multi-repo session's folder) is in its place.
+fn move_misplaced(
+    repo: &Path,
+    destination: &Path,
+    open: &[String],
+    keep: &[PathBuf],
+    keep_temp: bool,
+    report: &mut MoveReport,
+) {
     let Ok(trees) = worktrees(repo) else {
         return;
     };
@@ -774,7 +971,11 @@ fn move_misplaced(repo: &Path, destination: &Path, open: &[String], keep_temp: b
             path: tree.path.clone(),
             reason,
         };
-        if tree.prunable || !dir.is_dir() || !is_misplaced(dir, repo, destination, keep_temp) {
+        if tree.prunable
+            || !dir.is_dir()
+            || keep.iter().any(|k| dir.starts_with(k))
+            || !is_misplaced(dir, repo, destination, keep_temp)
+        {
             continue;
         }
         if tree.locked {
@@ -834,7 +1035,9 @@ pub(crate) fn placement_rule(project_path: Option<&str>, project_name: &str) -> 
         "Keep the user's projects folder clean. Make git worktrees only under ~/ava/sessions/{folder}/<name> (the \
          folder AVA's sessions use), never next to the repository or anywhere in the projects folder; never copy or \
          clone a repository beside it. Put screenshots, scratch files and backups in ~/ava/var/{folder}/ (or your own \
-         temp dir), never in the repository or its parent."
+         temp dir), never in the repository or its parent. In a multi-repo session (a folder of AVA's holding one \
+         git worktree per repository, all on the same branch), each repository is its own folder: commit in each one \
+         you change and open one pull request per repository."
     )
 }
 
@@ -896,6 +1099,7 @@ pub async fn set_workspace(
         })
         .ok_or("Choose the project's folder first.")?;
     let path = match path {
+        Some(path) if path != root && crate::session_groups::is_group(&store, &project_id, &path) => Some(path),
         Some(path) if path != root => {
             let known = crate::github::blocking({
                 let path = path.clone();
@@ -920,7 +1124,14 @@ pub async fn set_workspace(
     })
 }
 
-fn read(root: &Path, sessions_root: &Path, stored: Vec<Session>) -> (ProjectSessions, Option<Vec<String>>) {
+/// The repository's worktrees as sessions. `keep` holds the multi-repo sessions' folders: a worktree there is in its
+/// place.
+pub(crate) fn read(
+    root: &Path,
+    sessions_root: &Path,
+    stored: Vec<Session>,
+    keep: &[PathBuf],
+) -> (ProjectSessions, Option<Vec<String>>) {
     let root_text = sessions_root.to_string_lossy().into_owned();
     let Ok(trees) = worktrees(root) else {
         let overview = ProjectSessions {
@@ -976,8 +1187,12 @@ fn read(root: &Path, sessions_root: &Path, stored: Vec<Session>) -> (ProjectSess
                 last_commit: last,
                 state,
                 missing,
-                misplaced: !missing && is_misplaced(Path::new(&tree.path), root, sessions_root, true),
+                misplaced: !missing
+                    && !keep.iter().any(|k| dir.starts_with(k))
+                    && is_misplaced(Path::new(&tree.path), root, sessions_root, true),
                 goal: own.and_then(|s| s.goal.clone()),
+                members: Vec::new(),
+                focus: None,
             }
         })
         .collect();
@@ -1003,14 +1218,14 @@ fn read(root: &Path, sessions_root: &Path, stored: Vec<Session>) -> (ProjectSess
 
 /// The first worktree git lists is the folder itself.
 #[derive(Debug, PartialEq)]
-struct Worktree {
-    path: String,
-    branch: Option<String>,
-    prunable: bool,
-    locked: bool,
+pub(crate) struct Worktree {
+    pub path: String,
+    pub branch: Option<String>,
+    pub prunable: bool,
+    pub locked: bool,
 }
 
-fn worktrees(root: &Path) -> Result<Vec<Worktree>> {
+pub(crate) fn worktrees(root: &Path) -> Result<Vec<Worktree>> {
     Ok(parse_worktrees(&git(root, &["worktree", "list", "--porcelain"])?))
 }
 
@@ -1057,7 +1272,7 @@ fn counts(root: &Path, base: &str, branch: &str) -> (u32, u32) {
 }
 
 /// The branch work lands in: origin's HEAD, else a local main or master, else the project folder's branch.
-fn default_branch(root: &Path) -> Option<String> {
+pub(crate) fn default_branch(root: &Path) -> Option<String> {
     git(
         root,
         &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
@@ -1130,14 +1345,14 @@ fn last_commit(dir: &Path) -> Option<Commit> {
     })
 }
 
-fn current_branch(root: &Path) -> Option<String> {
+pub(crate) fn current_branch(root: &Path) -> Option<String> {
     git(root, &["symbolic-ref", "--quiet", "--short", "HEAD"])
         .ok()
         .map(|b| b.trim().to_owned())
         .filter(|b| !b.is_empty())
 }
 
-fn branch_exists(root: &Path, branch: &str) -> bool {
+pub(crate) fn branch_exists(root: &Path, branch: &str) -> bool {
     git(
         root,
         &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")],
@@ -1167,6 +1382,14 @@ fn prompt(title: &str, description: &str) -> String {
 
 /// The path, if git lists it as one of the project's worktrees: nothing else is opened.
 async fn worktree(store: &Store, project_id: &str, path: &str) -> Result<PathBuf> {
+    if crate::session_groups::is_group(store, project_id, path) {
+        let dir = PathBuf::from(path);
+        return if dir.is_dir() {
+            Ok(dir)
+        } else {
+            Err("This session's folder is gone.".to_owned())
+        };
+    }
     let (roots, _) = roots_of(store, project_id)?;
     let path = path.to_owned();
     crate::github::blocking(move || {
@@ -1303,7 +1526,7 @@ mod tests {
         let inside = base.join("sessions").join("app");
         // The test's folders are in the temp dir, which a real move leaves alone: here it does not.
         let mut report = MoveReport::default();
-        move_misplaced(&repo, &inside, &[], false, &mut report);
+        move_misplaced(&repo, &inside, &[], &[], false, &mut report);
         assert_eq!(report.moved.len(), 1, "{:?}", report.skipped);
         assert_eq!(report.moved[0].to, inside.join("app-fix").to_string_lossy());
         assert!(!sibling.exists());
@@ -1317,6 +1540,7 @@ mod tests {
             &repo,
             &inside,
             &[other.to_string_lossy().into_owned()],
+            &[],
             false,
             &mut report,
         );
@@ -1342,6 +1566,7 @@ mod tests {
             &repo,
             &inside,
             &[other.to_string_lossy().into_owned()],
+            &[],
             false,
             &mut report,
         );
@@ -1434,7 +1659,7 @@ mod tests {
         let target = tree.to_string_lossy().into_owned();
         git(&repo, &["worktree", "add", "--no-track", "-b", "try", &target, "main"]).unwrap();
         std::fs::write(tree.join("new.txt"), "x").unwrap();
-        let (overview, _) = read(&repo, &dir.join("sessions"), Vec::new());
+        let (overview, _) = read(&repo, &dir.join("sessions"), Vec::new(), &[]);
         assert_eq!(overview.sessions.len(), 1);
         let session = &overview.sessions[0];
         assert_eq!(session.branch.as_deref(), Some("try"));
@@ -1454,12 +1679,12 @@ mod tests {
         ];
         git(&tree, &[commit.as_slice(), &["own"]].concat()).unwrap();
         assert_eq!(
-            read(&repo, &dir.join("sessions"), Vec::new()).0.sessions[0].state,
+            read(&repo, &dir.join("sessions"), Vec::new(), &[]).0.sessions[0].state,
             MergeState::Active
         );
         git(&repo, &["merge", "--ff-only", "-q", "try"]).unwrap();
         assert_eq!(
-            read(&repo, &dir.join("sessions"), Vec::new()).0.sessions[0].state,
+            read(&repo, &dir.join("sessions"), Vec::new(), &[]).0.sessions[0].state,
             MergeState::Merged
         );
         git(&repo, &["worktree", "remove", "--force", &target]).unwrap();
@@ -1510,8 +1735,9 @@ mod tests {
             service_id: Some("api".into()),
             slot: None,
             goal: None,
+            group_id: None,
         }];
-        let (overview, kept) = read_all(&roots, &stored);
+        let (overview, kept) = read_all(&roots, &stored, &[]);
         assert_eq!(overview.repos.len(), 2);
         assert_eq!(overview.repos[1].branches, ["main", "offline-bookings"]);
         assert_eq!(overview.sessions.len(), 1);

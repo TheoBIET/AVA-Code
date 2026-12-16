@@ -48,7 +48,7 @@ import { cancelResume } from '@/lib/limitResume';
 import { fallbacksOf, resumesLabel } from '@/lib/limits';
 import { notify } from '@/lib/notify';
 import { elapsedLabel } from '@/lib/taskAgents';
-import { STATUSES } from '@/lib/tasks';
+import { statusLabel } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import { useBots } from '@/lib/workforce';
 
@@ -108,6 +108,11 @@ type Props = {
   projects: Project[];
   actions: ProjectActions;
   onOpen: (projectId: string, tab: ProjectTab) => void;
+  /**
+   * A project's own Inbox: `projects` is that project alone, so only its items show, grouped by kind. Answering or
+   * snoozing here does it in Home's Inbox too: it is the same store.
+   */
+  scoped?: boolean;
 };
 
 /**
@@ -117,18 +122,21 @@ type Props = {
 type Target = 'session' | 'member' | 'comment' | 'ask';
 
 /**
- * Home › Inbox: everything that waits on the user across the projects, newest first, grouped by project or by kind.
+ * Home › Inbox: everything that waits on the user across the projects, newest first, grouped by project or by kind;
+ * a project's Inbox view is the same, for that project alone (`scoped`).
  * Three actions per item, after T3 Code's software factory: Decide does the natural thing, Defer snoozes it, Redirect
  * re-briefs the agent. j/k move, d/f/r act, Enter opens.
  */
-export function InboxView({ projects, actions, onOpen }: Props) {
+export function InboxView({ projects, actions, onOpen, scoped = false }: Props) {
   const { items, snoozed, loaded } = useInbox(projects);
   const limits = useLimitHits();
   const { bots } = useBots();
   const { openMenuAt } = useOverlay();
-  const [grouping, setGrouping] = useState<Grouping>(() =>
+  const [chosenGrouping, setGrouping] = useState<Grouping>(() =>
     localStorage.getItem(GROUPING_KEY) === 'kind' ? 'kind' : 'project',
   );
+  // One project has one group by project: its own Inbox groups by kind.
+  const grouping: Grouping = scoped ? 'kind' : chosenGrouping;
   const [selected, setSelected] = useState<string | null>(null);
   const [redirecting, setRedirecting] = useState<InboxItem | null>(null);
   const [picking, setPicking] = useState<InboxItem | null>(null);
@@ -245,11 +253,11 @@ export function InboxView({ projects, actions, onOpen }: Props) {
         return;
       case 'review': {
         const task = project.tasks.find((t) => t.id === item.taskId);
-        const next = task ? nextStatus(task.status, Boolean(task.pullRequest)) : null;
+        const next = task ? nextStatus(project, task.status, Boolean(task.pullRequest)) : null;
         if (task && next) {
           const moved = await actions.moveTask(project.id, task.id, next, null);
           if (!moved) return;
-          const label = STATUSES.find((s) => s.id === next)?.label ?? next;
+          const label = statusLabel(project, next);
           notify.success(`${item.taskKey ?? task.title} moved to ${label}`);
         }
         await dismiss(item);
@@ -432,18 +440,22 @@ export function InboxView({ projects, actions, onOpen }: Props) {
               Needs you {items.length > 0 && <span className="num font-normal text-faint">{items.length}</span>}
             </h1>
             <p className="text-muted">
-              Agents asking, failing checks, work to review, blockers and mentions, across your projects. Newest first.
+              {scoped
+                ? `Agents asking, failing checks, work to review, blockers and mentions, in ${projects[0]?.name ?? 'this project'}. Newest first.`
+                : 'Agents asking, failing checks, work to review, blockers and mentions, across your projects. Newest first.'}
             </p>
           </div>
-          <Tabs
-            label="Group by"
-            value={grouping}
-            onChange={group}
-            options={[
-              { id: 'project', label: 'Project' },
-              { id: 'kind', label: 'Kind' },
-            ]}
-          />
+          {!scoped && (
+            <Tabs
+              label="Group by"
+              value={grouping}
+              onChange={group}
+              options={[
+                { id: 'project', label: 'Project' },
+                { id: 'kind', label: 'Kind' },
+              ]}
+            />
+          )}
         </header>
 
         {loaded && items.length === 0 && (
@@ -474,7 +486,7 @@ export function InboxView({ projects, actions, onOpen }: Props) {
                     item={item}
                     project={projectOf(item)}
                     bot={botOf(item)}
-                    showProject={grouping === 'kind'}
+                    showProject={grouping === 'kind' && !scoped}
                     selected={item.id === selected}
                     resumesAt={item.kind === 'limitHit' ? (limits.get(item.folder ?? '')?.resumesAt ?? null) : null}
                     onSelect={() => setSelected(item.id)}
@@ -520,7 +532,8 @@ export function InboxView({ projects, actions, onOpen }: Props) {
                     <span className="flex min-w-0 flex-1 flex-col">
                       <Title item={item} />
                       <span className="truncate text-xs text-muted">
-                        {projectOf(item)?.name} · back {item.snoozedUntil ? backLabel(item.snoozedUntil) : 'soon'}
+                        {scoped ? 'Back' : `${projectOf(item)?.name ?? ''} · back`}{' '}
+                        {item.snoozedUntil ? backLabel(item.snoozedUntil) : 'soon'}
                       </span>
                     </span>
                     <Button className="h-6 px-2 text-xs" onClick={() => void wake(item)}>
@@ -661,6 +674,14 @@ function Row({
                 >
                   Cancel
                 </button>
+              </span>
+            )}
+            {item.who?.managers && item.who.managers.length > 0 && (
+              <span
+                className="max-w-[40%] shrink-0 truncate text-faint"
+                title={`On the team’s chart, ${item.who.name} reports to ${item.who.managers.join(', then ')}`}
+              >
+                ↑ {item.who.managers.join(' › ')}
               </span>
             )}
             <span className="truncate">{rowSummary(item)}</span>

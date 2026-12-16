@@ -454,11 +454,10 @@ pub async fn limit_handover(
     let (task, key) = store
         .read(|d| {
             let project = d.projects.iter().find(|p| p.id == project_id)?;
-            let session_task = project
-                .sessions
-                .iter()
+            let session_task = crate::session_groups::places(project)
+                .into_iter()
                 .find(|s| s.path == folder)
-                .and_then(|s| s.task_id.clone());
+                .and_then(|s| s.task_id);
             let id = task_id.clone().or(session_task)?;
             let task = project.tasks.iter().find(|t| t.id == id)?;
             let key = if task.number > 0 {

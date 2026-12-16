@@ -82,6 +82,25 @@ pub async fn list_dir(store: State<'_, Store>, project_id: String, path: String)
 #[tauri::command]
 pub async fn git_status(store: State<'_, Store>, project_id: String) -> Result<Option<GitStatus>> {
     let root = root(&store, &project_id)?;
+    // A multi-repo session's folder is no repository: each member says its files', below its folder.
+    let members: Vec<(String, PathBuf)> = store.read(|d| {
+        let Some(p) = d.projects.iter().find(|p| p.id == project_id) else {
+            return Vec::new();
+        };
+        let Some(group) = p.session_groups.iter().find(|g| Path::new(&g.path) == root) else {
+            return Vec::new();
+        };
+        crate::session_groups::members_of(p, &group.id)
+            .into_iter()
+            .filter_map(|m| {
+                let rel = Path::new(&m.path).strip_prefix(&root).ok()?;
+                Some((rel.to_string_lossy().replace('\\', "/"), PathBuf::from(&m.path)))
+            })
+            .collect()
+    });
+    if !members.is_empty() {
+        return crate::github::blocking(move || Ok(Some(group_status(&members)))).await;
+    }
     crate::github::blocking(move || {
         let output = Command::new("git")
             .arg("-C")
@@ -95,6 +114,33 @@ pub async fn git_status(store: State<'_, Store>, project_id: String) -> Result<O
         Ok(Some(parse_status(&String::from_utf8_lossy(&output.stdout))))
     })
     .await
+}
+
+/// The members' statuses as one, their paths below the group's folder; no branch, since each member has its own.
+fn group_status(members: &[(String, PathBuf)]) -> GitStatus {
+    let mut all = GitStatus::default();
+    for (rel, dir) in members {
+        let Ok(output) = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["status", "--porcelain=v1", "-z", "-b", "--ignored"])
+            .output()
+        else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        let one = parse_status(&String::from_utf8_lossy(&output.stdout));
+        all.files.extend(
+            one.files
+                .into_iter()
+                .map(|(path, state)| (format!("{rel}/{path}"), state)),
+        );
+        all.ignored
+            .extend(one.ignored.into_iter().map(|path| format!("{rel}/{path}")));
+    }
+    all
 }
 
 /// Opens the file or folder in the first editor found, else with the app macOS picks for it.
@@ -265,6 +311,7 @@ pub(crate) fn own_folder(store: &Store, project_id: &str, root: &Path, dir: &str
             own.extend(p.path.iter().map(PathBuf::from));
             own.extend(p.services.iter().filter_map(|s| s.folder.as_deref().map(PathBuf::from)));
             own.extend(p.sessions.iter().map(|s| PathBuf::from(&s.path)));
+            own.extend(p.session_groups.iter().map(|g| PathBuf::from(&g.path)));
         }
     });
     let plain = folder.components().all(|c| !matches!(c, Component::ParentDir));

@@ -539,16 +539,99 @@ fn slot_of(store: &Store, session_path: &str) -> Result<u32> {
     })
 }
 
-/// Works out the session's ports and database and writes `.env.ava`. Blocking: git runs here.
+/// A multi-repo session member's name in its variables: `libs/core` → `CORE`, `bookings-api` → `BOOKINGS_API`.
+pub(crate) fn member_prefix(folder: &str) -> String {
+    let last = folder.rsplit('/').next().unwrap_or(folder);
+    format!("AVA_{}", db_suffix(last).to_ascii_uppercase())
+}
+
+/// A member's ports as the other members of its session see them: `PORT` → `AVA_CORE_PORT`, `API_PORT` →
+/// `AVA_CORE_API_PORT`.
+pub(crate) fn prefixed(folder: &str, ports: &[PortVar]) -> Vec<PortVar> {
+    let prefix = member_prefix(folder);
+    ports
+        .iter()
+        .map(|p| PortVar {
+            name: format!("{prefix}_{}", p.name),
+            port: p.port,
+        })
+        .collect()
+}
+
+/// The multi-repo session whose folder holds `path`: its members' folder names and worktrees.
+fn group_members(store: &Store, path: &Path) -> Option<(String, Vec<(String, String)>)> {
+    store.read(|d| {
+        d.projects.iter().find_map(|p| {
+            let group = crate::session_groups::group_at(p, path)?;
+            let members = crate::session_groups::members_of(p, &group.id)
+                .into_iter()
+                .map(|m| (m.name.clone(), m.path.clone()))
+                .collect();
+            Some((group.path.clone(), members))
+        })
+    })
+}
+
+/// The ports of a member, as its own `.env.ava` names them.
+fn member_ports(store: &Store, path: &str) -> Vec<PortVar> {
+    let Ok(slot) = slot_of(store, path) else {
+        return Vec::new();
+    };
+    let (env, _) = read_inputs(Path::new(path));
+    let keys: Vec<String> = env
+        .iter()
+        .flat_map(|(_, text)| parse_env(text))
+        .map(|(k, _)| k)
+        .collect();
+    ports_for(slot, &port_names(&keys))
+}
+
+/// The other members' ports, prefixed, for a member of a multi-repo session (or every member's, at the group's folder).
+fn others_ports(store: &Store, path: &Path) -> Vec<PortVar> {
+    let Some((_, members)) = group_members(store, path) else {
+        return Vec::new();
+    };
+    members
+        .iter()
+        .filter(|(_, member)| !path.starts_with(member))
+        .flat_map(|(folder, member)| prefixed(folder, &member_ports(store, member)))
+        .collect()
+}
+
+/// What a process started at a multi-repo session's folder (not inside a member) gets: every member's ports, prefixed,
+/// and no bare `PORT`. Its slot is its first member's.
+fn group_isolation(store: &Store, path: &Path) -> Result<Isolation> {
+    let (_, members) = group_members(store, path).ok_or("This session is not one AVA keeps.")?;
+    let slot = members
+        .first()
+        .and_then(|(_, m)| slot_of(store, m).ok())
+        .unwrap_or_default();
+    let ports = others_ports(store, path);
+    Ok(Isolation {
+        slot,
+        env: ports.iter().map(|p| (p.name.clone(), p.port.to_string())).collect(),
+        ports,
+        database: None,
+        file: String::new(),
+    })
+}
+
+/// Works out the session's ports and database and writes `.env.ava`; a member of a multi-repo session also names the
+/// other members' ports there. Blocking: git runs here.
 pub(crate) fn prepare(store: &Store, session_path: &str) -> Result<Isolation> {
     let root = Path::new(session_path);
     if !root.is_dir() {
         return Err("This session's folder is gone.".into());
     }
-    let (_, _, name, _) = session_at(store, root).ok_or("This session is not one AVA keeps.")?;
+    let Some((_, _, name, _)) = session_at(store, root) else {
+        return group_isolation(store, root);
+    };
     let slot = slot_of(store, session_path)?;
     let (env, compose) = read_inputs(root);
     let mut isolation = plan(slot, &name, &env, compose.as_ref());
+    for other in others_ports(store, root) {
+        isolation.env.push((other.name, other.port.to_string()));
+    }
     let file = root.join(FILE);
     let text = file_text(&isolation, &name);
     if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
@@ -564,7 +647,13 @@ pub(crate) fn prepare(store: &Store, session_path: &str) -> Result<Isolation> {
 /// it out.
 pub(crate) fn env_for(store: &Store, cwd: &Path) -> Vec<crate::agents::EnvChange> {
     let Some((_, path, _, slot)) = session_at(store, cwd) else {
-        return Vec::new();
+        // At a multi-repo session's folder: every member's ports, prefixed.
+        return group_isolation(store, cwd)
+            .map(|i| i.env)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(k, v)| (k, Some(v)))
+            .collect();
     };
     let file = Path::new(&path).join(FILE);
     let pairs = match (slot, std::fs::read_to_string(&file)) {
@@ -583,6 +672,22 @@ pub async fn session_isolation(app: AppHandle, path: String) -> Result<Isolation
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_the_other_members_ports() {
+        assert_eq!(member_prefix("libs/core"), "AVA_CORE");
+        assert_eq!(member_prefix("bookings-api"), "AVA_BOOKINGS_API");
+        let names = port_names(&["API_PORT".to_owned()]);
+        let ports = prefixed("libs/core", &ports_for(1, &names));
+        assert_eq!(
+            ports.iter().map(|p| (p.name.as_str(), p.port)).collect::<Vec<_>>(),
+            [
+                ("AVA_CORE_PORT", 41_020),
+                ("AVA_CORE_VITE_PORT", 41_021),
+                ("AVA_CORE_API_PORT", 41_022)
+            ]
+        );
+    }
 
     #[test]
     fn hands_out_the_lowest_free_slot() {

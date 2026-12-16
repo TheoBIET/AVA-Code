@@ -627,6 +627,7 @@ async fn project(State(s): Shared, headers: HeaderMap, Path(id): Path<String>) -
         "members": s.db.members(&id).map_err(internal)?,
         "requests": s.db.requests(&id).map_err(internal)?,
         "tasks": list,
+        "workflow": s.db.workflow(&id).map_err(internal)?,
         "byStatus": by_status(tasks.iter().map(|(_, t)| t)),
         "working": working(&claims, &tasks, &names),
         "activity": items.iter().map(|i| i.json(&names)).collect::<Vec<_>>(),

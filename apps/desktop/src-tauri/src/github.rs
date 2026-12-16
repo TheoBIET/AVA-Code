@@ -297,6 +297,45 @@ pub(crate) fn gh_token() -> Result<String> {
     gh_token_at(&gh).ok_or_else(|| "The GitHub CLI is signed out: run `gh auth login` in a terminal.".to_owned())
 }
 
+/// The GitHub CLI's token for a GitHub Enterprise host (github.com's for `github.com`).
+pub(crate) fn gh_token_for(host: &str) -> Result<String> {
+    if host == "github.com" {
+        return gh_token();
+    }
+    let gh = gh_path().ok_or("The GitHub CLI (gh) is not installed.")?;
+    let output = Command::new(&gh)
+        .args(["auth", "token", "--hostname", host])
+        .output()
+        .map_err(|e| e.to_string())?;
+    let token = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if output.status.success() && !token.is_empty() {
+        Ok(token)
+    } else {
+        Err(format!(
+            "The GitHub CLI is signed out of {host}: run `gh auth login --hostname {host}` in a terminal."
+        ))
+    }
+}
+
+/// Where a host's GitHub API is: api.github.com, or a GitHub Enterprise's `/api/v3`. The paths given to `get` and the
+/// others may start with it; a path alone is github.com's.
+pub(crate) fn api_base(host: &str) -> String {
+    if host == "github.com" {
+        API.to_owned()
+    } else {
+        format!("https://{host}/api/v3")
+    }
+}
+
+/// A full URL as is, a path on api.github.com.
+fn url_of(path: &str) -> String {
+    if path.starts_with("https://") || path.starts_with("http://") {
+        path.to_owned()
+    } else {
+        format!("{API}{path}")
+    }
+}
+
 pub(crate) fn client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .user_agent("Ava")
@@ -326,7 +365,7 @@ pub(crate) async fn get_computed<T: DeserializeOwned>(
 /// A file rendered to HTML by GitHub, as on its site (a README); `None` when there is none.
 pub(crate) async fn get_html(client: &reqwest::Client, token: &str, path: &str) -> Result<Option<String>> {
     let response = client
-        .get(format!("{API}{path}"))
+        .get(url_of(path))
         .bearer_auth(token)
         .header("Accept", "application/vnd.github.html+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
@@ -343,7 +382,7 @@ pub(crate) async fn get_html(client: &reqwest::Client, token: &str, path: &str) 
 /// A file's bytes, through the contents API so that private repositories work too; `None` when it is not there.
 pub(crate) async fn get_raw(client: &reqwest::Client, token: &str, path: &str) -> Result<Option<Vec<u8>>> {
     let response = client
-        .get(format!("{API}{path}"))
+        .get(url_of(path))
         .bearer_auth(token)
         .header("Accept", "application/vnd.github.raw")
         .header("X-GitHub-Api-Version", "2022-11-28")
@@ -391,7 +430,7 @@ pub(crate) async fn graphql<T: DeserializeOwned>(client: &reqwest::Client, token
 async fn send(client: &reqwest::Client, token: &str, path: &str) -> Result<reqwest::Response> {
     let request = || {
         client
-            .get(format!("{API}{path}"))
+            .get(url_of(path))
             .bearer_auth(token)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
@@ -452,6 +491,17 @@ mod tests {
         assert!(!repos[0].archived && !repos[0].fork && repos[0].private);
         assert!(repos[1].archived && repos[1].fork);
         assert_eq!(repos[1].created_at, None);
+    }
+
+    #[test]
+    fn finds_a_hosts_api() {
+        assert_eq!(api_base("github.com"), "https://api.github.com");
+        assert_eq!(api_base("github.acme.corp"), "https://github.acme.corp/api/v3");
+        assert_eq!(url_of("/user"), "https://api.github.com/user");
+        assert_eq!(
+            url_of("https://github.acme.corp/api/v3/repos/a/b"),
+            "https://github.acme.corp/api/v3/repos/a/b"
+        );
     }
 
     #[test]

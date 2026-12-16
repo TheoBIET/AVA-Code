@@ -14,11 +14,18 @@ import {
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { type MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { type ProfileReadme, type RepoOverview, type RepoSummary, api, errorMessage } from '@/lib/api';
+import {
+  type ProfileReadme,
+  type RepoOverview,
+  type RepoProvider,
+  type RepoSummary,
+  api,
+  errorMessage,
+} from '@/lib/api';
 import { formatCount } from '@/lib/format';
 import { timeAgo } from '@/lib/time';
 
-import { GitHubMark } from './GitHubMark';
+import { ProviderMark, providerName } from './GitLabMark';
 import { Roll } from './Motion';
 import { PLATE } from './Plates';
 
@@ -90,7 +97,30 @@ export function useRepoOverview(path: string | null): RepoState {
   };
 }
 
-/** The numbers and links under the project's name: one quiet row, each a link to its page on GitHub. */
+/** A repository's pages on its host: GitHub's paths, or GitLab's (`/-/merge_requests`, `/-/tags/…`). */
+export function repoPages(repo: { provider?: RepoProvider; url: string }) {
+  const gitlab = repo.provider === 'gitlab';
+  const at = (github: string, gitlabPath: string) => `${repo.url}/${gitlab ? gitlabPath : github}`;
+  return {
+    pulls: at('pulls', '-/merge_requests'),
+    issues: at('issues', '-/issues'),
+    stars: at('stargazers', '-/starrers'),
+    forks: at('forks', '-/forks'),
+    watchers: at('watchers', ''),
+    releases: at('releases', '-/releases'),
+    tag: (tag: string) => at(`releases/tag/${encodeURIComponent(tag)}`, `-/tags/${encodeURIComponent(tag)}`),
+    contributors: (branch: string) => at('graphs/contributors', `-/graphs/${branch}`),
+    commits: (branch: string) => at(`commits/${branch}`, `-/commits/${branch}`),
+    blob: (branch: string, path: string) => at(`blob/${branch}/${path}`, `-/blob/${branch}/${path}`),
+    /** A topic's page: GitHub's, or the instance's explore page. */
+    topic: (topic: string) =>
+      gitlab
+        ? `${new URL(repo.url).origin}/explore/projects/topics/${encodeURIComponent(topic)}`
+        : `https://github.com/topics/${topic}`,
+  };
+}
+
+/** The numbers and links under the project's name: one quiet row, each a link to its page on GitHub (or GitLab). */
 export function RepoStats({
   repo,
   state,
@@ -105,13 +135,16 @@ export function RepoStats({
   onBrowse?: (url: string, title: string) => void;
 }) {
   const site = (url: string, title: string) => (onBrowse ? () => onBrowse(url, title) : () => void openUrl(url));
+  const pages = repoPages(repo);
+  const host = providerName(repo.provider);
+  const requests = repo.provider === 'gitlab' ? 'Merge requests' : 'Pull requests';
   const items: { icon: typeof StarIcon; label: string; title: string; href: string }[] = [
-    { icon: GitPullRequestIcon, label: 'Pull requests', title: 'Pull requests', href: `${repo.url}/pulls` },
+    { icon: GitPullRequestIcon, label: requests, title: requests, href: pages.pulls },
   ];
   return (
     <div className="contents">
-      <Chip href={repo.url} title={`Open ${repo.path} on GitHub`}>
-        <GitHubMark className="size-3.5" />
+      <Chip href={repo.url} title={`Open ${repo.path} on ${host}`}>
+        <ProviderMark provider={repo.provider} className="size-3.5" />
         <span className="font-mono text-[11.5px]">{repo.path}</span>
         {repo.private && <LockIcon className="size-3.5" title="Private" />}
         {repo.archived && <ArchiveIcon className="size-3.5" title="Archived" />}
@@ -135,7 +168,7 @@ export function RepoStats({
         </Chip>
       )}
       {repo.license && (
-        <Chip href={`${repo.url}/blob/${repo.defaultBranch}/LICENSE`} title="License">
+        <Chip href={pages.blob(repo.defaultBranch, 'LICENSE')} title="License">
           <ScalesIcon className="size-3.5" />
           {repo.license}
         </Chip>
@@ -144,8 +177,8 @@ export function RepoStats({
         {repo.pushedAt && <>Pushed {timeAgo(repo.pushedAt)}</>}
         <button
           type="button"
-          title={state.syncedAt ? `Synced with GitHub ${timeAgo(new Date(state.syncedAt).toISOString())}` : 'Sync'}
-          aria-label="Sync with GitHub"
+          title={state.syncedAt ? `Synced with ${host} ${timeAgo(new Date(state.syncedAt).toISOString())}` : 'Sync'}
+          aria-label={`Sync with ${host}`}
           onClick={state.reload}
           className="grid size-5 place-items-center rounded-chip text-faint transition-colors duration-[120ms] hover:bg-hover hover:text-foreground"
         >
@@ -186,15 +219,16 @@ function Chip({
   );
 }
 
-export function Topics({ topics }: { topics: string[] }) {
+export function Topics({ topics, repo }: { topics: string[]; repo?: { provider?: RepoProvider; url: string } }) {
   if (topics.length === 0) return null;
+  const page = repo ? repoPages(repo).topic : (t: string) => `https://github.com/topics/${t}`;
   return (
     <div className="flex flex-wrap gap-1.5">
       {topics.map((t) => (
         <button
           key={t}
           type="button"
-          onClick={() => void openUrl(`https://github.com/topics/${t}`)}
+          onClick={() => void openUrl(page(t))}
           className="flex h-[22px] items-center rounded-chip bg-hover px-[7px] text-xs text-muted transition-colors duration-[120ms] hover:bg-active hover:text-foreground"
         >
           {t}
@@ -205,7 +239,11 @@ export function Topics({ topics }: { topics: string[] }) {
 }
 
 /** What a README needs: its HTML, and where it is, for its relative links (a repository's, or an account's profile). */
-type ReadmeSource = Pick<RepoOverview, 'path' | 'url' | 'defaultBranch' | 'readmePath'> & { readmeHtml: string | null };
+type ReadmeSource = Pick<RepoOverview, 'path' | 'url' | 'defaultBranch' | 'readmePath'> & {
+  readmeHtml: string | null;
+  /** GitHub when absent (an account's profile). */
+  provider?: RepoProvider;
+};
 
 /** The README as GitHub renders it, cleaned of anything active, with its relative links pointed at GitHub. */
 export function Readme({ repo }: { repo: ReadmeSource }) {
@@ -253,6 +291,9 @@ function clean(source: string, repo: ReadmeSource): string {
     if (/^(https?:|mailto:|#|data:image\/)/i.test(url)) return url;
     if (/^[a-z]+:/i.test(url)) return null;
     const path = url.startsWith('/') ? url.slice(1) : dir + url;
+    if (repo.provider === 'gitlab') return `${repo.url}/-/${raw ? 'raw' : 'blob'}/${repo.defaultBranch}/${path}`;
+    if (repo.provider === 'githubEnterprise')
+      return `${repo.url}/${raw ? 'raw' : 'blob'}/${repo.defaultBranch}/${path}`;
     return raw
       ? `https://raw.githubusercontent.com/${repo.path}/${repo.defaultBranch}/${path}`
       : `${repo.url}/blob/${repo.defaultBranch}/${path}`;
@@ -303,13 +344,19 @@ export function Card({
 
 /** The repository's figures as tiles: stars, forks, watchers, open issues. */
 export function RepoNumbers({ repo }: { repo: RepoOverview }) {
+  const pages = repoPages(repo);
+  const host = providerName(repo.provider);
   return (
     <NumberTiles
+      host={host}
       tiles={[
-        { icon: StarIcon, label: 'Stars', value: repo.stars, href: `${repo.url}/stargazers` },
-        { icon: GitForkIcon, label: 'Forks', value: repo.forks, href: `${repo.url}/forks` },
-        { icon: EyeIcon, label: 'Watching', value: repo.watchers, href: `${repo.url}/watchers` },
-        { icon: RecordIcon, label: 'Open issues', value: repo.openIssues, href: `${repo.url}/issues` },
+        { icon: StarIcon, label: 'Stars', value: repo.stars, href: pages.stars },
+        { icon: GitForkIcon, label: 'Forks', value: repo.forks, href: pages.forks },
+        // GitLab does not count watchers: its tile is left out.
+        ...(repo.provider === 'gitlab'
+          ? []
+          : [{ icon: EyeIcon, label: 'Watching', value: repo.watchers, href: pages.watchers }]),
+        { icon: RecordIcon, label: 'Open issues', value: repo.openIssues, href: pages.issues },
       ]}
     />
   );
@@ -317,14 +364,14 @@ export function RepoNumbers({ repo }: { repo: RepoOverview }) {
 
 type Tile = { icon: typeof StarIcon; label: string; value: number; href: string; title?: string };
 
-function NumberTiles({ tiles }: { tiles: Tile[] }) {
+function NumberTiles({ tiles, host = 'GitHub' }: { tiles: Tile[]; host?: string }) {
   return (
     <div className="grid grid-cols-2 gap-2">
       {tiles.map(({ icon: Icon, label, value, href, title }) => (
         <button
           key={label}
           type="button"
-          title={title ?? `${value} ${label.toLowerCase()} on GitHub`}
+          title={title ?? `${value} ${label.toLowerCase()} on ${host}`}
           onClick={() => void openUrl(href)}
           className={`${PLATE} plate-lift group/tile flex flex-col items-start gap-1 px-3.5 py-3 text-left`}
         >
@@ -478,7 +525,7 @@ export function Releases({ repo }: { repo: RepoOverview }) {
             <button
               key={t}
               type="button"
-              onClick={() => void openUrl(`${repo.url}/releases/tag/${encodeURIComponent(t)}`)}
+              onClick={() => void openUrl(repoPages(repo).tag(t))}
               className="flex items-center gap-1 rounded-chip bg-hover px-1.5 py-0.5 font-mono text-[11px] text-muted hover:bg-active hover:text-foreground"
             >
               <TagIcon className="size-3.5" />
@@ -493,7 +540,7 @@ export function Releases({ repo }: { repo: RepoOverview }) {
     <Card
       title="Releases"
       aside={
-        <button type="button" className="hover:text-foreground" onClick={() => void openUrl(`${repo.url}/releases`)}>
+        <button type="button" className="hover:text-foreground" onClick={() => void openUrl(repoPages(repo).releases)}>
           All
         </button>
       }
@@ -545,7 +592,7 @@ export function Contributors({ repo }: { repo: RepoOverview }) {
         <button
           type="button"
           className="hover:text-foreground"
-          onClick={() => void openUrl(`${repo.url}/graphs/contributors`)}
+          onClick={() => void openUrl(repoPages(repo).contributors(repo.defaultBranch))}
         >
           {repo.contributors.length >= 12 ? '12+' : repo.contributors.length}
         </button>
@@ -559,12 +606,16 @@ export function Contributors({ repo }: { repo: RepoOverview }) {
               onClick={() => void openUrl(c.url)}
               className="group/person flex w-full items-center gap-2 text-left text-xs hover:text-foreground"
             >
-              <img
-                src={c.avatar}
-                alt=""
-                className="size-5 shrink-0 squircle transition-transform duration-300 ease-spring group-hover/person:scale-110"
-                loading="lazy"
-              />
+              {c.avatar ? (
+                <img
+                  src={c.avatar}
+                  alt=""
+                  className="size-5 shrink-0 squircle transition-transform duration-300 ease-spring group-hover/person:scale-110"
+                  loading="lazy"
+                />
+              ) : (
+                <span className="size-5 shrink-0 bg-active squircle" />
+              )}
               <span className="truncate">{c.login}</span>
               <span className="ml-auto text-faint tabular-nums">{formatCount(c.contributions)}</span>
             </button>
@@ -584,7 +635,7 @@ export function Commits({ repo }: { repo: RepoOverview }) {
         <button
           type="button"
           className="hover:text-foreground"
-          onClick={() => void openUrl(`${repo.url}/commits/${repo.defaultBranch}`)}
+          onClick={() => void openUrl(repoPages(repo).commits(repo.defaultBranch))}
         >
           {repo.defaultBranch}
         </button>
@@ -683,11 +734,18 @@ const readProfile = (login: string) => api.profileReadme(login);
 /** The profile README of a GitHub organization or user; nothing is read while `login` is null. */
 export const useProfileReadme = (login: string | null) => useKept(login, readProfile, profiles);
 
-/** A GitHub search of open issues or pull requests in these repositories. */
-const searchOpen = (repos: RepoSummary[], kind: 'issue' | 'pr') =>
-  `https://github.com/${kind === 'pr' ? 'pulls' : 'issues'}?q=${encodeURIComponent(
-    [`is:open is:${kind}`, ...repos.map((r) => `repo:${r.path}`)].join(' '),
+/**
+ * A GitHub search of open issues or pull requests in these repositories; GitLab's are left out of it (with GitLab
+ * repositories alone, the first one's page).
+ */
+function searchOpen(repos: RepoSummary[], kind: 'issue' | 'pr'): string {
+  const github = repos.filter((r) => r.provider === 'github');
+  const first = repos[0];
+  if (github.length === 0 && first) return kind === 'pr' ? repoPages(first).pulls : repoPages(first).issues;
+  return `https://github.com/${kind === 'pr' ? 'pulls' : 'issues'}?q=${encodeURIComponent(
+    [`is:open is:${kind}`, ...github.map((r) => `repo:${r.path}`)].join(' '),
   )}`;
+}
 
 const each = (repos: RepoSummary[], pick: (r: RepoSummary) => number) =>
   repos.map((r) => `${r.path}: ${formatCount(pick(r))}`).join('\n');
@@ -714,8 +772,8 @@ export function AllReposStats({ repos, state }: { repos: RepoSummary[]; state: K
         {pushed && <>Pushed {timeAgo(pushed)}</>}
         <button
           type="button"
-          title={state.syncedAt ? `Synced with GitHub ${timeAgo(new Date(state.syncedAt).toISOString())}` : 'Sync'}
-          aria-label="Sync with GitHub"
+          title={state.syncedAt ? `Synced ${timeAgo(new Date(state.syncedAt).toISOString())}` : 'Sync'}
+          aria-label="Sync the repositories"
           onClick={state.reload}
           className="grid size-5 place-items-center rounded-chip text-faint transition-colors duration-[120ms] hover:bg-hover hover:text-foreground"
         >
@@ -732,14 +790,17 @@ export function RepoList({ repos }: { repos: RepoSummary[] }) {
     <ul aria-label="Repositories" className="flex flex-col text-xs text-muted">
       {repos.map((r) => (
         <li key={r.path} className="flex items-center gap-3">
-          <Chip href={r.url} title={`Open ${r.path} on GitHub`}>
-            <GitHubMark className="size-3.5" />
+          <Chip href={r.url} title={`Open ${r.path} on ${providerName(r.provider)}`}>
+            <ProviderMark provider={r.provider} className="size-3.5" />
             <span className="font-mono text-[11.5px]">{r.path}</span>
             {r.private && <LockIcon className="size-3.5" title="Private" />}
             {r.archived && <ArchiveIcon className="size-3.5" title="Archived" />}
           </Chip>
           {r.pushedAt && <span className="text-faint">Pushed {timeAgo(r.pushedAt)}</span>}
-          <Chip href={`${r.url}/pulls`} title={`Open pull requests of ${r.path}`}>
+          <Chip
+            href={repoPages(r).pulls}
+            title={`Open ${r.provider === 'gitlab' ? 'merge' : 'pull'} requests of ${r.path}`}
+          >
             <GitPullRequestIcon className="size-3.5" />
             <span className="num">{r.openPullRequests}</span>
           </Chip>
@@ -752,7 +813,11 @@ export function RepoList({ repos }: { repos: RepoSummary[] }) {
 /** "All repositories": their figures added up, each repository's in the tooltip. */
 export function AllRepoNumbers({ repos }: { repos: RepoSummary[] }) {
   const sum = (pick: (r: RepoSummary) => number) => repos.reduce((n, r) => n + pick(r), 0);
-  const listed = `https://github.com/search?type=repositories&q=${encodeURIComponent(repos.map((r) => `repo:${r.path}`).join(' '))}`;
+  const github = repos.filter((r) => r.provider === 'github');
+  const listed =
+    github.length > 0 || !repos[0]
+      ? `https://github.com/search?type=repositories&q=${encodeURIComponent(github.map((r) => `repo:${r.path}`).join(' '))}`
+      : repos[0].url;
   return (
     <NumberTiles
       tiles={[
@@ -816,12 +881,12 @@ export function LatestReleases({ repos, onOpen }: { repos: RepoSummary[]; onOpen
           <li key={repo.path}>
             <button
               type="button"
-              title={`${release.tag} of ${repo.path} on GitHub`}
+              title={`${release.tag} of ${repo.path} on ${providerName(repo.provider)}`}
               onClick={() => void openUrl(release.url)}
               className="flex w-full items-center gap-2 text-left text-muted hover:text-foreground"
             >
               <TagIcon className="size-3.5 shrink-0 text-faint" />
-              <span className="truncate">{repo.path.slice(repo.path.indexOf('/') + 1)}</span>
+              <span className="truncate">{repo.path.slice(repo.path.lastIndexOf('/') + 1)}</span>
               <span className="font-mono text-foreground">{release.tag}</span>
               <span className="ml-auto shrink-0 text-faint">{release.publishedAt && timeAgo(release.publishedAt)}</span>
             </button>

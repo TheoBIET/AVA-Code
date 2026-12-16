@@ -26,9 +26,13 @@ import { pullOfTask, usePulls } from '@/lib/ci';
 import { useClaim, useReadOnly } from '@/lib/shared';
 import {
   PRIORITIES,
-  STATUSES,
   TASK_TYPES,
   assigneesOf,
+  columnsOf as workflowColumns,
+  isDone,
+  ownColumn,
+  shownColumns,
+  statusLabel,
   dueLabel,
   formatPoints,
   keyOf,
@@ -56,10 +60,10 @@ import {
 } from './Assignees';
 import { AvaRig } from './ava/AvaRig';
 import { CiDot } from './CiStatus';
-import { GitHubMark } from './GitHubMark';
+import { ProviderMark } from './GitLabMark';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
-import { StatusIcon, statusColor } from './StatusIcon';
+import { ColumnIcon } from './StatusIcon';
 import { TagChip, tagsOf } from './TaskActivity';
 import { ClaimChip, sizeTitle } from './TaskBoard';
 import { AgentsPill, ProgressEdge, sizeItems, useCardDisplay, useTaskMenu } from './TaskCardParts';
@@ -391,7 +395,7 @@ export function BulkBar({
         onClick={(e) =>
           openMenu(
             e,
-            STATUSES.map((s) => ({ label: s.label, onSelect: () => void all({ status: s.id }) })),
+            shownColumns(project).map((s) => ({ label: s.name, onSelect: () => void all({ status: s.id }) })),
           )
         }
       >
@@ -548,7 +552,7 @@ function Rows({
   const subs = order(subTasks(project.tasks, task.id));
   const people = useTaskAssignees(project, task);
   const size = sizeOf(project.tasks, task);
-  const due = dueLabel(task);
+  const due = dueLabel(task, project);
   const services = servicesOf(project, task);
   const pull = pullOfTask(usePulls(), task);
   const service = services[0];
@@ -561,7 +565,11 @@ function Rows({
     e.stopPropagation();
     openMenu(
       e,
-      STATUSES.map((s) => ({ label: s.label, checked: task.status === s.id, onSelect: () => save({ status: s.id }) })),
+      shownColumns(project, task.status).map((s) => ({
+        label: s.name,
+        checked: task.status === s.id,
+        onSelect: () => save({ status: s.id }),
+      })),
     );
   };
   const priorityMenu = (e: MouseEvent) => {
@@ -613,8 +621,8 @@ function Rows({
       <span key="service" role="cell" className="flex min-w-0 items-center gap-1.5 text-muted">
         {service ? (
           <>
-            {service.repo?.provider === 'github' ? (
-              <GitHubMark className="size-3.5 shrink-0" />
+            {service.repo ? (
+              <ProviderMark provider={service.repo.provider} className="size-3.5 shrink-0" />
             ) : (
               <GitBranchIcon className="size-3.5 shrink-0" />
             )}
@@ -703,18 +711,20 @@ function Rows({
           )}
           <button
             type="button"
-            aria-label={`Status: ${STATUSES.find((s) => s.id === task.status)?.label ?? task.status}`}
+            aria-label={`Status: ${statusLabel(project, task.status)}`}
             onClick={statusMenu}
             className="grid size-5 shrink-0 place-items-center rounded hover:bg-active"
           >
-            <StatusIcon status={task.status} className={`size-3.5 ${statusColor(task.status)}`} />
+            <ColumnIcon project={project} status={task.status} className="size-3.5" />
           </button>
           <AgentsPill agents={agents} compact />
           <TaskTypeIcon type={typeOf(task)} />
           {task.number ? (
             <span className="num shrink-0 font-mono text-[11.5px] text-faint">{keyOf(project, task)}</span>
           ) : null}
-          <span className={`min-w-16 truncate font-medium ${task.status === 'done' ? 'text-muted line-through' : ''}`}>
+          <span
+            className={`min-w-16 truncate font-medium ${isDone(project, task.status) ? 'text-muted line-through' : ''}`}
+          >
             {task.title}
           </span>
           {claim && (
@@ -874,11 +884,13 @@ export function groupsOf(
       ),
     ];
   }
-  return STATUSES.map((s) => ({
-    id: s.id,
-    label: s.label,
-    icon: <StatusIcon status={s.id} className={`size-3.5 ${statusColor(s.id)}`} />,
-    tasks: tasks.filter((t) => t.status === s.id),
-    add: { status: s.id },
-  })).filter((g) => g.tasks.length > 0);
+  return workflowColumns(project)
+    .map((s) => ({
+      id: s.id,
+      label: s.name,
+      icon: <ColumnIcon project={project} status={s.id} className="size-3.5" />,
+      tasks: tasks.filter((t) => ownColumn(project, t.status) === s.id),
+      add: { status: s.id },
+    }))
+    .filter((g) => g.tasks.length > 0);
 }

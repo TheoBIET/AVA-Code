@@ -38,7 +38,10 @@ import { refreshShared, useClaim, useReadOnly, useSharedContext } from '@/lib/sh
 import {
   PRIORITIES,
   SIZES,
-  STATUSES,
+  doneColumn,
+  firstOf,
+  isDone,
+  shownColumns,
   TASK_TYPES,
   ancestors,
   dueLabel,
@@ -52,6 +55,7 @@ import {
   taskFields,
   typeOf,
   versionsOf,
+  pullsOfTask,
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import { useBots } from '@/lib/workforce';
@@ -61,7 +65,7 @@ import { CiChecks } from './CiStatus';
 import { MarkdownEditor } from './MarkdownEditor';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
-import { StatusIcon, statusColor } from './StatusIcon';
+import { ColumnIcon } from './StatusIcon';
 import { TagsField, TaskActivityFeed, tagsOf } from './TaskActivity';
 import { ClaimChip, NewTaskInput } from './TaskBoard';
 import { TaskLinks } from './TaskLinks';
@@ -91,7 +95,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
   const [addingSub, setAddingSub] = useState(false);
   const parents = ancestors(project.tasks, task);
   const subs = subTasks(project.tasks, task.id);
-  const { done, total } = progress(project.tasks, task.id);
+  const { done, total } = progress(project.tasks, task.id, project);
   const canNest = parents.length < MAX_TASK_DEPTH;
   // The versions tasks use, then the services' releases and tags.
   const [published, setPublished] = useState<string[]>(() => peek<string[]>(`versions:${project.id}`) ?? []);
@@ -104,6 +108,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
   const versions = [...new Set([...versionsOf(project.tasks), ...published])];
   const pull = pullOfTask(usePulls(), task);
   const reviewable = task.pullRequest ? parsePullUrl(task.pullRequest) : null;
+  const pulls = pullsOfTask(task);
 
   const save = (changes: Partial<TaskFields>, target: Task = task) =>
     actions.updateTask(project.id, target.id, { ...taskFields(target), ...changes });
@@ -202,22 +207,27 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 {subs.length > 0 && (
                   <ul className="divide-y divide-border rounded-control bg-plate-2">
                     {subs.map((sub) => {
-                      const nested = progress(project.tasks, sub.id);
+                      const nested = progress(project.tasks, sub.id, project);
                       return (
                         <li key={sub.id} className="flex h-10 items-center gap-2.5 px-3">
                           <input
                             type="checkbox"
                             aria-label={`Done: ${sub.title}`}
-                            checked={sub.status === 'done'}
+                            checked={isDone(project, sub.status)}
                             disabled={readOnly}
-                            onChange={(e) => void save({ status: e.target.checked ? 'done' : 'todo' }, sub)}
+                            onChange={(e) =>
+                              void save(
+                                { status: e.target.checked ? doneColumn(project) : firstOf(project, 'todo') },
+                                sub,
+                              )
+                            }
                             className="size-3.5 accent-accent"
                           />
-                          <StatusIcon status={sub.status} className={`size-3.5 ${statusColor(sub.status)}`} />
+                          <ColumnIcon project={project} status={sub.status} className="size-3.5" />
                           <button
                             type="button"
                             onClick={() => onOpen(sub.id)}
-                            className={`min-w-0 flex-1 truncate text-left hover:underline ${sub.status === 'done' ? 'text-muted line-through' : ''}`}
+                            className={`min-w-0 flex-1 truncate text-left hover:underline ${isDone(project, sub.status) ? 'text-muted line-through' : ''}`}
                           >
                             {sub.title}
                           </button>
@@ -260,18 +270,18 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
             {/* Off on a board that takes no change: every select, field and button inside. */}
             <fieldset disabled={readOnly} className="contents">
               <Property label="Status">
-                <StatusIcon status={task.status} className={statusColor(task.status)} />
+                <ColumnIcon project={project} status={task.status} />
                 <PropertySelect
                   label="Status"
                   value={task.status}
                   onChange={(value) => {
-                    const status = STATUSES.find((s) => s.id === value)?.id;
+                    const status = shownColumns(project, task.status).find((s) => s.id === value)?.id;
                     if (status) void save({ status });
                   }}
                 >
-                  {STATUSES.map((s) => (
+                  {shownColumns(project, task.status).map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.label}
+                      {s.name}
                     </option>
                   ))}
                 </PropertySelect>
@@ -347,7 +357,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
               </Property>
               <Property label="Due date">
                 <CalendarDotsIcon
-                  className={`size-3.5 shrink-0 ${dueLabel(task)?.late ? 'text-danger' : 'text-muted'}`}
+                  className={`size-3.5 shrink-0 ${dueLabel(task, project)?.late ? 'text-danger' : 'text-muted'}`}
                 />
                 <input
                   type="date"
@@ -411,7 +421,26 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 </IconButton>
               )}
             </Property>
-            {pull && <CiChecks pull={pull} ready={mergeReady(task, pull)} />}
+            {/* A multi-repo session's task: one pull request per repository, the first above. */}
+            {pulls.slice(1).map((url, i) => (
+              <Property key={url} label={`Pull request ${i + 2}`}>
+                <GitPullRequestIcon className="size-3.5 shrink-0 text-muted" />
+                <LinkField
+                  label={`Pull request ${i + 2}`}
+                  value={url}
+                  readOnly={readOnly}
+                  onSave={(next) =>
+                    save({
+                      pullRequests: pulls.flatMap((u, at) => {
+                        if (at !== i + 1) return [u];
+                        return next ? [next] : [];
+                      }),
+                    })
+                  }
+                />
+              </Property>
+            ))}
+            {pull && <CiChecks pull={pull} ready={mergeReady(task, pull, project)} />}
             <Property label="Issue">
               <RecordIcon className="size-3.5 shrink-0 text-muted" />
               <LinkField label="Issue" value={task.issue} readOnly={readOnly} onSave={(issue) => save({ issue })} />
@@ -706,6 +735,10 @@ function TaskSessions({ project, taskId }: { project: Project; taskId: string })
             <GitBranchIcon className="size-3.5 shrink-0 text-faint" />
             <span className="truncate">{s.name}</span>
             <span className="truncate font-mono text-xs text-muted">{s.branch}</span>
+            {/* A multi-repo session: its repositories. */}
+            {s.members && s.members.length > 0 && (
+              <span className="truncate text-xs text-faint">{s.members.map((m) => m.name).join(', ')}</span>
+            )}
             {s.changes > 0 && <span className="ml-auto text-xs text-warning">{s.changes} changes</span>}
           </li>
         ))}

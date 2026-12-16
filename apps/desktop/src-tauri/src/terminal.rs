@@ -627,7 +627,10 @@ pub fn terminal_open(
         ("TERM_PROGRAM".into(), Some("AVA".into())),
     ];
     // The boards know the branch an agent started on: claims on a shared board are by branch.
-    let branch = agent.and_then(|_| crate::sync::branch_of(&cwd.to_string_lossy()));
+    // A multi-repo session's folder is no repository: its branch is the group's.
+    let branch = agent.and_then(|_| {
+        crate::sync::branch_of(&cwd.to_string_lossy()).or_else(|| crate::session_groups::branch_at(&store, &cwd))
+    });
     if let Some(branch) = &branch {
         changes.push((crate::board::BRANCH_VARIABLE.to_owned(), Some(branch.clone())));
     }

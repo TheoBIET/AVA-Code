@@ -27,7 +27,7 @@ import {
   revealSymbol,
   workspaceSymbols,
 } from '@/lib/symbols';
-import { isStarted } from '@/lib/tasks';
+import { isDone, isStarted } from '@/lib/tasks';
 
 import { FileIcon } from './FileExplorer';
 import { ProjectLogo } from './ProjectLogo';
@@ -160,7 +160,7 @@ export function CommandPalette({
         hint:
           project.id === current?.id
             ? 'Open'
-            : `${project.tasks.filter((t) => t.status !== 'done' && !t.archived).length} open tasks`,
+            : `${project.tasks.filter((t) => !isDone(project, t.status) && !t.archived).length} open tasks`,
         icon: <ProjectLogo project={project} className="size-6 text-[10px]" />,
         run: () => onOpenProject(project.id),
         weight: project.id === current?.id ? 1 : 0,
@@ -207,19 +207,19 @@ export function CommandPalette({
     });
     for (const project of projects) {
       for (const task of project.tasks.filter((t) => !t.archived)) {
-        if (task.status === 'done') continue;
+        if (isDone(project, task.status)) continue;
         all.push({
           key: `t:${task.id}`,
           group: 'tasks',
           label: task.title,
           hint: project.name,
-          icon: isStarted(task.status) ? (
+          icon: isStarted(project, task.status) ? (
             <TileIcon icon={CircleDashedIcon} accent />
           ) : (
             <TileIcon icon={CheckSquareIcon} />
           ),
           run: () => onOpenTask(project.id),
-          weight: isStarted(task.status) ? 1 : 0,
+          weight: isStarted(project, task.status) ? 1 : 0,
         });
       }
     }

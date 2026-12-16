@@ -173,13 +173,13 @@ pub(crate) struct Seen {
 impl Seen {
     fn of(task: &Task) -> Self {
         Self {
-            status: task.status,
-            pull_request: task.pull_request.as_deref().is_some_and(|p| !p.trim().is_empty()),
+            status: task.status.clone(),
+            pull_request: task.pulls().iter().any(|p| !p.trim().is_empty()),
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BoardEvent {
     Created,
     Entered(Status),
@@ -192,7 +192,7 @@ pub(crate) enum BoardEvent {
 pub(crate) fn events_of(before: Option<&Seen>, now: &Seen) -> Vec<BoardEvent> {
     match before {
         None => {
-            let mut events = vec![BoardEvent::Created, BoardEvent::Entered(now.status)];
+            let mut events = vec![BoardEvent::Created, BoardEvent::Entered(now.status.clone())];
             if now.pull_request {
                 events.push(BoardEvent::PullRequest);
             }
@@ -201,7 +201,7 @@ pub(crate) fn events_of(before: Option<&Seen>, now: &Seen) -> Vec<BoardEvent> {
         Some(before) => {
             let mut events = Vec::new();
             if before.status != now.status {
-                events.push(BoardEvent::Entered(now.status));
+                events.push(BoardEvent::Entered(now.status.clone()));
             }
             if now.pull_request && !before.pull_request {
                 events.push(BoardEvent::PullRequest);
@@ -304,7 +304,7 @@ fn values(
             values.push(("task.title", task.title.clone()));
             values.push(("task.key", crate::tasks::key_of(project, task)));
             values.push(("task.description", task.description.clone()));
-            values.push(("task.status", task.status.label().to_owned()));
+            values.push(("task.status", crate::workflow::name(project, &task.status)));
             values.push(("task.pullRequest", task.pull_request.clone().unwrap_or_default()));
             values.push(("task.tags", task.tags.join(", ")));
         }
@@ -524,7 +524,7 @@ fn fire_events(app: &AppHandle, store: &Store, events: &[(String, String, BoardE
                 let queued = starts
                     .iter()
                     .any(|(a, t): &(Automation, String)| a.id == automation.id && t == task_id);
-                if !busy && !queued && matches(&automation.trigger, *event, &task.tags) {
+                if !busy && !queued && matches(&automation.trigger, event.clone(), &task.tags) {
                     starts.push((automation.clone(), task_id.clone()));
                 }
             }
@@ -950,27 +950,27 @@ mod tests {
     #[test]
     fn finds_board_events() {
         let todo = Seen {
-            status: Status::Todo,
+            status: Status::TODO,
             pull_request: false,
         };
         let review = Seen {
-            status: Status::InReview,
+            status: Status::IN_REVIEW,
             pull_request: true,
         };
         assert_eq!(
             events_of(Some(&todo), &review),
-            vec![BoardEvent::Entered(Status::InReview), BoardEvent::PullRequest]
+            vec![BoardEvent::Entered(Status::IN_REVIEW), BoardEvent::PullRequest]
         );
         assert_eq!(events_of(Some(&review), &review), vec![]);
         assert_eq!(
             events_of(None, &todo),
-            vec![BoardEvent::Created, BoardEvent::Entered(Status::Todo)]
+            vec![BoardEvent::Created, BoardEvent::Entered(Status::TODO)]
         );
         let enters = Trigger::TaskEnters {
-            status: Status::InReview,
+            status: Status::IN_REVIEW,
         };
-        assert!(matches(&enters, BoardEvent::Entered(Status::InReview), &[]));
-        assert!(!matches(&enters, BoardEvent::Entered(Status::Done), &[]));
+        assert!(matches(&enters, BoardEvent::Entered(Status::IN_REVIEW), &[]));
+        assert!(!matches(&enters, BoardEvent::Entered(Status::DONE), &[]));
         assert!(matches(&Trigger::PullRequest, BoardEvent::PullRequest, &[]));
         let tagged = Trigger::TaskCreated {
             tag: Some("bug".into()),
@@ -1039,13 +1039,13 @@ mod tests {
         data.projects.push(project.clone());
         let mut boards = Boards::default();
         assert!(boards.look(&data).is_empty());
-        project.tasks[0].status = Status::InReview;
+        project.tasks[0].status = Status::IN_REVIEW;
         project.tasks.push(
             serde_json::from_value(serde_json::json!({"id": "t2", "title": "Two", "createdAt": 0})).expect("a task"),
         );
         data.projects[0] = project;
         let events = boards.look(&data);
-        assert!(events.contains(&("p".into(), "t1".into(), BoardEvent::Entered(Status::InReview))));
+        assert!(events.contains(&("p".into(), "t1".into(), BoardEvent::Entered(Status::IN_REVIEW))));
         assert!(events.contains(&("p".into(), "t2".into(), BoardEvent::Created)));
         assert!(boards.look(&data).is_empty(), "seen now");
     }
@@ -1156,7 +1156,7 @@ mod tests {
         assert!(check(&input(Trigger::PullRequest, Some("p"), Place::Session)).is_ok());
         assert!(check(&input(daily("03:00"), None, Place::Project)).is_err());
         let json = serde_json::to_value(Trigger::TaskEnters {
-            status: Status::InReview,
+            status: Status::IN_REVIEW,
         })
         .expect("json");
         assert_eq!(json, serde_json::json!({"kind": "taskEnters", "status": "inReview"}));

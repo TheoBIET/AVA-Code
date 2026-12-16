@@ -67,6 +67,7 @@ pub fn detect_paths(store: &Store) {
             for service in project.services.iter_mut() {
                 if let Some(s) = done.services.iter().find(|s| s.id == service.id) {
                     service.folder.clone_from(&s.folder);
+                    service.place.clone_from(&s.place);
                 }
             }
         }
@@ -121,9 +122,49 @@ pub async fn open_project_folder(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "Project".to_owned());
+    // A folder of several repositories, in any layout: a project of all of them.
+    let several = {
+        let dir = PathBuf::from(&path);
+        crate::github::blocking(move || Ok(!crate::repos::is_repo(&dir) && !crate::repos::find_clones(&dir).is_empty()))
+            .await?
+    };
     let project = crate::projects::new_project(&store, name, Some(path))?;
     crate::memory::project_added(&settings.0, &project.name);
+    if several {
+        return open_clones(&store, &project.id).await.map(Some);
+    }
     link_repo(&store, &project.id).await.map(Some)
+}
+
+/// Gives the project a service for each clone below its folder (see [`crate::repos::adopt_clones`]), then reads what
+/// each one is from its clone: name, version, stack.
+async fn open_clones(store: &Store, project_id: &str) -> Result<Project> {
+    let project = store.read(|d| d.projects.iter().find(|p| p.id == project_id).cloned());
+    let mut project = project.ok_or_else(crate::projects::not_found)?;
+    let mut project = crate::github::blocking(move || {
+        crate::repos::adopt_clones(&mut project);
+        Ok(project)
+    })
+    .await?;
+    for service in project.services.iter_mut() {
+        let Some(folder) = service.folder.clone() else {
+            continue;
+        };
+        if let Ok((manifest, _)) = crate::manifest::read_folder(Path::new(&folder), "").await {
+            service.manifest = manifest;
+            service.inspected_at = Some(now());
+        }
+    }
+    store.write(|d| {
+        let saved = find(d, project_id)?;
+        saved.parent_folder |= project.parent_folder;
+        for service in &project.services {
+            if !saved.services.iter().any(|s| s.id == service.id) {
+                saved.services.push(service.clone());
+            }
+        }
+        Ok(saved.clone())
+    })
 }
 
 /// Links the project to the repository its folder pushes to (see [`link_repo`]).
@@ -140,7 +181,7 @@ pub fn folder_repo(dir: &Path) -> Option<Repo> {
 }
 
 /// The `url` of the `[remote "origin"]` section.
-fn origin_url(config: &str) -> Option<String> {
+pub(crate) fn origin_url(config: &str) -> Option<String> {
     let mut in_origin = false;
     for line in config.lines().map(str::trim) {
         if line.starts_with('[') {
@@ -169,6 +210,7 @@ pub async fn link_repo(store: &Store, project_id: &str) -> Result<Project> {
     if linked {
         return Ok(project);
     }
+    let repo = crate::repo::resolve(repo).await;
     // Read before writing, so the project gets its services in one step; offline, the service still gets added.
     // GitHub through its API; another host from the folder itself.
     let read = if repo.provider == Provider::Github {
@@ -199,6 +241,8 @@ pub async fn link_repo(store: &Store, project_id: &str) -> Result<Project> {
             inspected_at: inspected,
             icon: None,
             folder: None,
+            place: None,
+            remote: None,
         });
         if !paths.is_empty() {
             crate::manifest::split(project, &service_id, &paths)?;
@@ -442,6 +486,11 @@ pub fn remote_urls(config: &str) -> Vec<String> {
 
 /// `git@github.com:acme/web.git` and `https://github.com/acme/web` are the same repository.
 pub fn same_repo(remote: &str, repo: &Repo) -> bool {
+    if remote.starts_with("ssh://") {
+        // It may carry a port, which is not part of the repository.
+        return repo::parse(remote)
+            .is_ok_and(|r| r.host.eq_ignore_ascii_case(&repo.host) && r.path.eq_ignore_ascii_case(&repo.path));
+    }
     let rest = remote
         .strip_prefix("https://")
         .or_else(|| remote.strip_prefix("http://"))
@@ -491,12 +540,14 @@ mod tests {
             created_at: 0,
             services: vec![],
             tasks: vec![],
+            workflow: Vec::new(),
             website: website.map(Into::into),
             icon: None,
             logo: None,
             path: None,
             banner: None,
             sessions: vec![],
+            session_groups: Vec::new(),
             workspace: None,
             time: Default::default(),
             time_detail: Default::default(),
@@ -534,6 +585,8 @@ mod tests {
         assert!(same_repo("https://github.com/acme/web", &r));
         assert!(same_repo("https://user@github.com/acme/web.git/", &r));
         assert!(same_repo("ssh://git@github.com/acme/web.git", &r));
+        let corp = repo::parse("https://git.acme.lan/team/api").unwrap();
+        assert!(same_repo("ssh://git@git.acme.lan:2222/team/api.git", &corp));
         assert!(!same_repo("git@github.com:acme/web-admin.git", &r));
         assert!(!same_repo("git@gitlab.com:acme/web.git", &r));
     }
@@ -564,6 +617,8 @@ mod tests {
             manifest: None,
             workspace: None,
             inspected_at: None,
+            place: None,
+            remote: None,
             icon: None,
             folder: None,
         });

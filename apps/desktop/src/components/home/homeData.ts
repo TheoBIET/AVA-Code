@@ -38,7 +38,7 @@ export function useGoal(): number {
 export function useTimeStats(projects: Project[]) {
   return useMemo(() => {
     const totals = dailyTotals(projects);
-    const done = projects.flatMap((p) => doneDates(p.tasks));
+    const done = projects.flatMap((p) => doneDates(p.tasks, p));
     const allSeconds = [...totals.values()].reduce((a, b) => a + b, 0);
     return {
       totals,

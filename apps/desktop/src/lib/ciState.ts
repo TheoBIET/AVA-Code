@@ -1,4 +1,5 @@
-import type { CheckState, CiCheck, PullCi, Task, TaskStatus } from './api';
+import type { CheckState, CiCheck, Project, PullCi, Task } from './api';
+import { categoryOf } from './tasks';
 
 /*
  * The CI loop's pure logic, apart from its store (`ci.ts`) so the tests run it without Tauri: which pull request a task
@@ -17,19 +18,36 @@ export function pullOfTask(pulls: readonly PullCi[], task: Pick<Task, 'pullReque
   return url ? (pulls.find((p) => p.url === url) ?? null) : null;
 }
 
-/** The open pull request of a session's branch, else its last one. */
-export function pullOfBranch(pulls: readonly PullCi[], projectId: string, branch: string | null): PullCi | null {
+/**
+ * The open pull request of a session's branch, else its last one. `repo` (`owner/name`) picks a repository's, for a
+ * multi-repo session whose repositories share the branch.
+ */
+export function pullOfBranch(
+  pulls: readonly PullCi[],
+  projectId: string,
+  branch: string | null,
+  repo: string | null = null,
+): PullCi | null {
   if (!branch) return null;
-  const mine = pulls.filter((p) => p.projectId === projectId && p.branch === branch);
+  const prefix = repo ? `https://github.com/${repo.toLowerCase()}/pull/` : null;
+  const mine = pulls.filter(
+    (p) => p.projectId === projectId && p.branch === branch && (!prefix || p.url.toLowerCase().startsWith(prefix)),
+  );
   return mine.find((p) => p.pullState === 'open') ?? mine[0] ?? null;
 }
 
-/** The columns where passing checks mean the work can be merged. */
-const MERGE_COLUMNS: TaskStatus[] = ['inReview', 'waitingForMerge'];
-
-/** Its checks pass and it waits on a review or a merge: the card says so. AVA never merges by itself. */
-export function mergeReady(task: Pick<Task, 'status'>, pull: PullCi | null): boolean {
-  return Boolean(pull && pull.pullState === 'open' && pull.state === 'passing' && MERGE_COLUMNS.includes(task.status));
+/**
+ * Its checks pass and it waits on a review or a merge (a review column: in review or waiting for merge by default):
+ * the card says so. AVA never merges by itself.
+ */
+export function mergeReady(
+  task: Pick<Task, 'status'>,
+  pull: PullCi | null,
+  project?: Pick<Project, 'workflow'>,
+): boolean {
+  return Boolean(
+    pull && pull.pullState === 'open' && pull.state === 'passing' && categoryOf(project, task.status) === 'review',
+  );
 }
 
 export const CHECK_WORDS: Record<CheckState, string> = {

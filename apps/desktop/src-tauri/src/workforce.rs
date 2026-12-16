@@ -16,6 +16,7 @@ use crate::bots::{self, LEAD, MessageKind, ORCHESTRATOR};
 use crate::events::{self, NewEvent};
 use crate::store::{Data, Project, Store};
 use crate::tasks::{self, Status, TaskFields};
+use crate::workflow;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -59,15 +60,18 @@ pub fn tools() -> Vec<Value> {
         tool(
             "whoami",
             "Who you are in AVA: your project, your team member and bot (identity, runtime), your memory folders in \
-             the vault, your open tasks and unread messages. The lead and agents outside a team get what applies.",
+             the vault, your open tasks and unread messages, and your place on the team's org chart: who you report \
+             to (`reportsTo`) and your reports (`reports`), the first ones to hand work to. The lead and agents \
+             outside a team get what applies.",
             json!({}),
             &[],
         ),
         tool(
             "list_team",
             "A project's team: each member with its bot, runtime, state now (working, waiting, blocked, idle, \
-             offline, from what its agents report), what it last did, its open tasks and sessions. Without a \
-             project, and outside one, every project's team.",
+             offline, from what its agents report), what it last did, its open tasks and sessions, and its place on \
+             the team's org chart (reportsTo, reports, department). Your own reports come first (`yourReport`): \
+             hand work to them before the others. Without a project, and outside one, every project's team.",
             json!({ "project": project }),
             &[],
         ),
@@ -207,13 +211,13 @@ pub fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Optio
         "list_team" => store.read(|d| {
             let states = live_states(app);
             match optional_project(d, caller, text("project"))? {
-                Some(p) => Ok(json!(team_json(d, p, &states)).to_string()),
+                Some(p) => Ok(json!(team_json(d, p, &states, caller)).to_string()),
                 None => {
                     let all: Vec<Value> = d
                         .projects
                         .iter()
                         .filter(|p| !p.team.members.is_empty())
-                        .map(|p| json!({ "project": { "id": p.id, "name": p.name }, "team": team_json(d, p, &states) }))
+                        .map(|p| json!({ "project": { "id": p.id, "name": p.name }, "team": team_json(d, p, &states, caller) }))
                         .collect();
                     Ok(json!(all).to_string())
                 }
@@ -407,7 +411,7 @@ fn whoami(app: &AppHandle, store: &Store, caller: &Caller) -> Result<String> {
             let open: Vec<Value> = p
                 .tasks
                 .iter()
-                .filter(|t| t.assignees.contains(&m.id) && t.status != Status::Done && !t.archived)
+                .filter(|t| t.assignees.contains(&m.id) && !workflow::is_done(p, &t.status) && !t.archived)
                 .map(|t| json!({ "id": t.id, "title": t.title, "status": t.status }))
                 .collect();
             out["tasks"] = json!(open);
@@ -433,6 +437,14 @@ fn whoami(app: &AppHandle, store: &Store, caller: &Caller) -> Result<String> {
             out["role"] = json!(ORCHESTRATOR_ROLE);
         } else if member.is_some() {
             out["warning"] = json!("Your member id is not in this project's team anymore.");
+        }
+        if let Some(p) = project {
+            // The team's chart: who the caller reports to, and its reports, the first ones to delegate to.
+            let me = crate::org_chart::caller_node(caller);
+            let chart = &p.team.chart;
+            let node = |id: &str| json!({ "id": id, "name": crate::org_chart::node_name(d, p, id) });
+            out["reportsTo"] = json!(chart.manager_of(&me).map(node));
+            out["reports"] = json!(chart.reports_of(&me).into_iter().map(node).collect::<Vec<_>>());
         }
         if let Some(memory) = &memory {
             out["memory"] = json!(memory);
@@ -460,21 +472,34 @@ fn bot_json(d: &Data, bot: &bots::Bot, scope: &str, full: bool) -> Value {
     out
 }
 
-fn team_json(d: &Data, p: &Project, states: &std::collections::HashMap<String, events::MemberState>) -> Vec<Value> {
-    p.team
-        .members
-        .iter()
+/// A project's team as list_team gives it: the caller's reports on the team's chart first (the ones to delegate to),
+/// each member with its place on the chart.
+fn team_json(
+    d: &Data,
+    p: &Project,
+    states: &std::collections::HashMap<String, events::MemberState>,
+    caller: &Caller,
+) -> Vec<Value> {
+    let chart = &p.team.chart;
+    let me = crate::org_chart::caller_node(caller);
+    let mine = chart.reports_of(&me);
+    let mut members: Vec<&bots::Member> = p.team.members.iter().collect();
+    // Stable: the caller's reports in the chart's order, then the rest as they were.
+    members.sort_by_key(|m| mine.iter().position(|r| *r == m.id).unwrap_or(usize::MAX));
+    let node = |id: &str| json!({ "id": id, "name": crate::org_chart::node_name(d, p, id) });
+    members
+        .into_iter()
         .map(|m| {
             let bot = bots::bot(d, p, &m.bot_id);
             let state = states.get(&m.id);
             let tasks: Vec<Value> = p
                 .tasks
                 .iter()
-                .filter(|t| t.assignees.contains(&m.id) && t.status != Status::Done && !t.archived)
+                .filter(|t| t.assignees.contains(&m.id) && !workflow::is_done(p, &t.status) && !t.archived)
                 .map(|t| json!({ "id": t.id, "title": t.title, "status": t.status }))
                 .collect();
-            let sessions: Vec<Value> = p
-                .sessions
+            // A multi-repo session counts once, at its folder.
+            let sessions: Vec<Value> = crate::session_groups::places(p)
                 .iter()
                 .filter(|s| s.member_id.as_deref() == Some(m.id.as_str()))
                 .map(|s| json!({ "name": s.name, "branch": s.branch, "path": s.path }))
@@ -490,6 +515,10 @@ fn team_json(d: &Data, p: &Project, states: &std::collections::HashMap<String, e
                 "running": state.map_or(0, |s| s.running),
                 "tasks": tasks,
                 "sessions": sessions,
+                "reportsTo": chart.manager_of(&m.id).map(node),
+                "reports": chart.reports_of(&m.id).into_iter().map(node).collect::<Vec<_>>(),
+                "department": chart.department_of(&m.id).map(|x| x.name.clone()),
+                "yourReport": mine.contains(&m.id.as_str()),
             })
         })
         .collect()
@@ -738,7 +767,7 @@ fn claim_in(
     if !waiting.is_empty() {
         return Err(format!("This task waits on {} first.", waiting.join(", ")));
     }
-    let status = matches!(task.status, Status::Backlog | Status::Draft | Status::Todo).then_some(Status::InProgress);
+    let status = workflow::waiting(p, &task.status).then(|| workflow::start(p));
     let title = task.title.clone();
     let project_id = p.id.clone();
     let assignees = given_to(p, task, &me);
@@ -947,7 +976,7 @@ fn member_run(
                     .iter()
                     .find(|t| &t.id == task_id)
                     .ok_or("No task has this id.")?;
-                if task.status == Status::Done || task.archived {
+                if workflow::is_done(p, &task.status) || task.archived {
                     return Err("This task is finished.".into());
                 }
                 format!(
@@ -977,7 +1006,7 @@ fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Re
     let to = text("to")
         .filter(|t| !t.trim().is_empty())
         .unwrap_or_else(|| LEAD.to_owned());
-    let (message, project_id, status) = write_task(app, store, caller, text("project"), |d, index, actor| {
+    let (message, project_id, finished) = write_task(app, store, caller, text("project"), |d, index, actor| {
         let p = &d.projects[index];
         let task = p.tasks.iter().find(|t| t.id == task_id).ok_or("No task has this id.")?;
         if let Some(me) = caller.member_id()
@@ -986,12 +1015,12 @@ fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Re
             return Err("This task is not yours: claim it first (claim_task), or tell its assignee.".into());
         }
         let finish = agents_finish(p);
-        let status = if finish { Status::Done } else { Status::InReview };
+        let status = if finish { workflow::done(p) } else { workflow::review(p) };
         let title = task.title.clone();
         let project_id = p.id.clone();
         let p = &mut d.projects[index];
         tasks::comment(p, &task_id, &summary, actor)?;
-        set_task(p, &task_id, None, Some(status), None, actor)?;
+        set_task(p, &task_id, None, Some(status.clone()), None, actor)?;
         let body = format!("Done: “{title}”.\n\n{}", summary.trim());
         let message = bots::post(
             d,
@@ -1002,7 +1031,7 @@ fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Re
             Some(task_id.clone()),
             &body,
         )?;
-        Ok((message, project_id, status))
+        Ok((message, project_id, finish))
     })?;
     bots::told(app, &message);
     event(
@@ -1013,7 +1042,7 @@ fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Re
         Some(task_id),
         None,
     );
-    Ok(if status == Status::Done {
+    Ok(if finished {
         "Done; the team was told.".into()
     } else {
         "Moved to review: the user checks it. The team was told.".into()
@@ -1154,14 +1183,8 @@ fn request_review(app: &AppHandle, store: &Store, caller: &Caller, args: &Value)
             return Err("Ask another member to review your work.".into());
         }
         let title = task_title(&d.projects[index], &task_id)?;
-        set_task(
-            &mut d.projects[index],
-            &task_id,
-            None,
-            Some(Status::InReview),
-            None,
-            actor,
-        )?;
+        let review = workflow::review(&d.projects[index]);
+        set_task(&mut d.projects[index], &task_id, None, Some(review), None, actor)?;
         let note = text("body").filter(|n| !n.trim().is_empty()).unwrap_or_default();
         let body = format!("Please review “{title}”.\n\n{note}").trim().to_owned();
         let project_id = d.projects[index].id.clone();
@@ -1342,6 +1365,32 @@ mod tests {
     }
 
     #[test]
+    fn list_team_offers_the_caller_s_reports_first() {
+        let (mut d, m1, m2, ..) = data();
+        d.projects[0].team.chart.links = vec![
+            crate::org_chart::ReportLine {
+                report: m2.clone(),
+                manager: ORCHESTRATOR.into(),
+            },
+            crate::org_chart::ReportLine {
+                report: m1.clone(),
+                manager: m2.clone(),
+            },
+        ];
+        let states = std::collections::HashMap::new();
+        let p = &d.projects[0];
+        let team = team_json(&d, p, &states, &member("a", ORCHESTRATOR));
+        assert_eq!(team[0]["id"], m2.as_str());
+        assert_eq!(team[0]["yourReport"], true);
+        assert_eq!(team[0]["reportsTo"]["name"], "Orchestrator");
+        assert_eq!(team[0]["reports"][0]["name"], "Developer");
+        assert_eq!(team[1]["yourReport"], false);
+        // For the Reviewer, its own report, the Developer, comes first.
+        let mine = team_json(&d, p, &states, &member("a", &m2));
+        assert_eq!(mine[0]["id"], m1.as_str());
+    }
+
+    #[test]
     fn the_orchestrator_is_its_project_s_lead_not_a_member() {
         let orchestrator = member("a", ORCHESTRATOR);
         assert!(orchestrator.orchestrator() && !orchestrator.lead());
@@ -1396,7 +1445,7 @@ mod tests {
         });
         assert!(from_b(&d).is_ok());
         // A disabled member, or a finished task, is not started.
-        d.projects[0].tasks[0].status = Status::Done;
+        d.projects[0].tasks[0].status = Status::DONE;
         assert!(
             start(&d, &orchestrator, Some(&t1), RunAction::Start)
                 .unwrap_err()
@@ -1440,7 +1489,7 @@ mod tests {
         assert_eq!((who.as_str(), title.as_str()), (m1.as_str(), "First"));
         let task = &d.projects[0].tasks[0];
         assert_eq!(task.assignees, std::slice::from_ref(&m1));
-        assert_eq!(task.status, Status::InProgress);
+        assert_eq!(task.status, Status::IN_PROGRESS);
         assert!(
             task.activity
                 .iter()

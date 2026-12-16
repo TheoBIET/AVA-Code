@@ -85,6 +85,41 @@
   focusing; the window reloads its spec on `popout-spec` (preview: localStorage + `{type:'spec'}` on the
   BroadcastChannel). Plain shell terminals of the session are included now; the dev server's terminal is not. Attach
   and detach are unchanged. A tab whose process ended keeps its old process id in the window (its last output shows).
+- Multi-repo sessions, phase 1 (2026-12-16, 0.7.0-exp.20): one session over several repositories
+  (`session_groups.rs`): a worktree per repository on one branch in `~/ava/sessions/<project>/<session>/<repo>`, one
+  sidebar tile listing each repository (list look), a repository switcher in Source control, ports per repository
+  (`AVA_<REPO>_PORT` in `.env.ava`), the folder's `.mcp.json` copied in, several pull requests per task (`pullRequests`,
+  the one-link field kept first by `Task::pulls()` / `pullsOfTask`), headless runs, automations and delegations start one
+  on a task over several services. Not done: phases 2-3 (linking a library into its consumers), GitLab MRs in
+  `pullOfBranch`/`ci.rs`, the grid look's repository lines.
+- GitLab level with GitHub, part 1 (2026-12-16, 0.7.0-exp.20): GitLab accounts per host through `glab` (`gitlab.rs`,
+  keyring logins read from `glab auth status --show-token`), a "From GitLab" picker, private manifests, the overview,
+  releases and versions for GitLab (`gitlab_overview.rs`), following a GitLab group, cloning through `glab` by path,
+  GitHub Enterprise told apart. Not done: part 2 (merge requests in `pulls.rs`, pipelines in the CI loop, assignees),
+  sync server sign-in with GitLab, never tried against a live GitLab or GHE.
+- Sidebar grids and project Inbox (2026-12-16, 0.7.0-exp.20): fixed-column grids (projects and sessions 5 a row, views
+  4), a "Views" header (list/grid, ⋯ menu, +) replacing the "Customize views" row, drag to reorder views, a folded
+  "Hidden N" section, and an Inbox view per project (`InboxView` `scoped`, `projectTabs.ts`). Home's conversations default
+  to the list. Not done: the add-ons gallery behind the views' +.
+- Board columns per project (2026-12-16, 0.7.0-exp.20): `workflow.rs` / `lib/workflow.ts`, edited in Settings → Project
+  → Board columns or a column's menu; agents read them from `list_projects`. The sync server keeps older AVAs safe
+  (`x-ava-columns` header; without it a custom column reads as the default column of its kind) and a shared board
+  refuses column changes until its server keeps workflows (`sync::check_columns`). Not done: reordering by drag, a
+  per-column merge, re-pointing a teammate's automations when a column is deleted, the console's stats.
+- Team org chart (2026-12-16, 0.7.0-exp.20): the Team page is a canvas (`components/team/OrgChart.tsx`,
+  `lib/orgChart.ts`, `org_chart.rs`): nodes, departments, reporting lines, a node's detail; `whoami`/`list_team` put
+  your reports first and `delegate_task` adds a note outside your subtree. Not done: asks routed to the manager first,
+  moving nodes from the keyboard, the README's Team screenshot.
+- A folder of many repositories (2026-12-16, 0.7.0-exp.20): "Open an existing folder…" on a folder that is not a repo
+  makes one project with a service per clone (`repos::find_clones`/`adopt_clones`, depth 4, `.code-workspace` read),
+  each service's `place` and `remote` (credentials dropped) kept so a missing clone comes back to its place. Sample:
+  `pnpm sample:workspace <path>`. Not done: "Look again" adding new clones as services, grouping folders as a property.
+- Quota rings (2026-12-16, 0.7.0-exp.19): the sidebar's quota ring (and the folded rail's) draws every limit window of
+  the agent's active account as concentric rings, shortest outside, each with its own heat (amber from 80%, coral from
+  90%); from three windows the tightest window's figure replaces the logo. Shared logic in `lib/quotaWindows.ts`
+  (window length read from its label, a Codex "0 minutes" counting as unknown and keeping Codex's order; sort, tightest,
+  heat, ring geometry; tests in `quotaWindows.test.ts`). The limits panel lists the windows shortest first. No backend
+  change. Not done: tried in dev:web only, not yet with a real weekly-only account.
 - Windows follow-ups (0.7.0-exp.14): distro setting `wsl.distro`, NAT networking (`board/wsl_host.rs`), `windows-wsl` CI workflow with tests against a real distro. `cargo test` on Windows needs the Common Controls manifest (workflow passes it; proper fix in `build.rs`).
 - Windows (2026-12-15, 0.7.0-exp.13, never run on a real Windows machine yet): an NSIS installer from the release
   workflow (`build-windows`, added to latest.json as `windows-x86_64`; a failed Windows build does not hold the release

@@ -10,10 +10,17 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
 
 - `apps/desktop/src/`: React UI. Components in `components/`, Tauri calls and types in `lib/`.
 - `apps/desktop/src-tauri/src/`: Rust backend, one module per concern (`store.rs`: JSON persistence,
-  `projects.rs`: project and service commands, `repo.rs`: GitHub/GitLab URL parsing, `github.rs`: GitHub account
-  through the GitHub CLI, and API, `pulls.rs`: a pull request in AVA (its header, Approve, Request changes, Merge or Add
-  to merge queue, through `gh`), `tasks.rs`: kanban tasks, `website.rs`: project website and favicon, `agents.rs`:
-  Claude Code and Codex detection, accounts and launching, `quota.rs`: usage-limit counter, `cursor_usage.rs`: Cursor's limits from its dashboard, `usage.rs` and
+  `projects.rs`: project and service commands, `repo.rs`: GitHub/GitLab URL parsing (credentials dropped), `repos.rs`: a
+  project's repositories on this Mac (clones found under its folder, `find_clones` up to 4 folders down and
+  `adopt_clones` when a folder of many repositories is opened, each service's `place` and `remote` kept in `ava.json`,
+  missing clones cloned back there; `scripts/sample-workspace.mjs`, `pnpm sample:workspace <path>`, makes a sample
+  folder of 12 repos), `github.rs`: GitHub account
+  through the GitHub CLI, and API, `gitlab.rs`: GitLab accounts through `glab`, one per host (no token stored),
+  `gitlab_overview.rs`: a GitLab project's overview, releases and versions (`repo_overview.rs`'s twin; `lib/useGitLab.ts`), `pulls.rs`: a pull request in AVA (its header, Approve, Request changes, Merge or Add
+  to merge queue, through `gh`), `tasks.rs`: kanban tasks, `workflow.rs`: a project's board columns (name, colour, kind, WIP limit, hidden; none
+  stored means the default eight; `lib/workflow.ts`, `lib/tasks.ts` `columnsOf`/`isDone`; the sync server's
+  `x-ava-columns` header, without which older AVAs see a custom column as the default one of its kind), `website.rs`: project website and favicon, `agents.rs`:
+  Claude Code and Codex detection, accounts and launching, `quota.rs`: usage-limit counter (its windows drawn as concentric rings by `lib/quotaWindows.ts`), `cursor_usage.rs`: Cursor's limits from its dashboard, `usage.rs` and
   `pricing.rs`: usage statistics and estimated API cost from the agents' logs, `status.rs`: the status bar (keep awake,
   CLI updates, agent processes, listening ports), `manifest.rs`: reading a service's repository manifests and monorepo
   packages, `folders.rs`: a project's folder on this Mac (detected at launch or picked), `skills.rs`: the project's
@@ -23,7 +30,9 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   services and the MCP server each offers; `servers.rs`: adding them to a project's `.mcp.json` from its MCP tab, and
   Codex's `-c`), `mcp.rs`: the project's
   `.mcp.json` (checks, MCP Registry search, adding and removing servers), `sessions.rs`: sessions (git worktrees on a
-  branch of their own, where agents work), `isolation.rs`: a session's own ports and database (`.env.ava`, env vars in
+  branch of their own, where agents work), `session_groups.rs`: multi-repo sessions (a worktree per repository on one
+  branch in `~/ava/sessions/<project>/<session>/<repo>`, one tile, `add_session_repo`/`remove_session_repo`, the
+  folder's `.mcp.json` copied in; a task's `pullRequests`, `Task::pulls()` / `pullsOfTask`), `isolation.rs`: a session's own ports and database (`.env.ava`, env vars in
   its terminals, chats and runs), `goals.rs`: a session's goal (Claude Code's `/goal`, else AVA re-prompts at each turn's
   end), `aside.rs`: `/btw`, side questions about a session answered by a read-only run, `mcp_share.rs`: stdio MCP
   servers run once and shared between sessions over Streamable HTTP (`127.0.0.1:<port>/mcp/<token>`),
@@ -48,7 +57,9 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   bearer token (`AVA_PROJECT_ID`, set in AVA's terminals) and writes to that board and the ones linked in Settings;
   the project's orchestrator session runs as `AVA_MEMBER_ID=orchestrator` and starts members (`start_member`, handled
   by the UI through the `member-run` event and `lib/memberRuns.ts`),
-  `bots.rs`: bots (identities) and project teams of members, `launch.rs`: how a member's agent starts (identity,
+  `bots.rs`: bots (identities) and project teams of members, `org_chart.rs`: a team's org chart (`Team.chart`: node
+  places, departments, reporting lines; `save_team_chart`; `OrgChart::under`; `whoami`/`list_team` reports first,
+  `delegate_task`'s note outside your line; UI `lib/orgChart.ts`, `components/team/OrgChart.tsx`), `launch.rs`: how a member's agent starts (identity,
   memory folders, hooks), `events.rs`: what agents report (Claude Code hooks, Codex notify, MCP calls) and the
   members' states, `workforce.rs`: the team tools of the boards' MCP server (claim, assign, messages, handoffs),
   `design/{canvas,edit,layout,open,media,server,proxy,capture,mcp}.rs`: the Design view, a canvas of live frames of the

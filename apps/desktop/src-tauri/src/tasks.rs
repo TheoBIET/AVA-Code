@@ -1,12 +1,15 @@
 //! A project's tasks: a kanban board. A sub-task is a task with a parent, nested at most `MAX_DEPTH` levels below a
 //! board task. The order of `Project::tasks` is the order on the board and in sub-task lists.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use uuid::Uuid;
 
 use crate::projects::{find, not_found, now, required};
 use crate::store::{Project, Store};
+use crate::workflow;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -16,20 +19,47 @@ pub const MAX_ESTIMATE: u32 = 1000 * 60;
 /// How many levels of sub-tasks a board task can have: sub-tasks, and their own sub-tasks.
 pub const MAX_DEPTH: usize = 2;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Status {
-    /// Ideas kept for later.
-    Backlog,
-    /// Being written: not ready to start.
-    Draft,
-    #[default]
-    Todo,
-    InProgress,
-    InTesting,
-    InReview,
-    WaitingForMerge,
-    Done,
+/// A task's column: the id of one of its project's workflow columns (`workflow.rs`). The eight columns of the default
+/// workflow keep the ids the board always had (`backlog` to `done`), so old files, shared boards and agents read the
+/// same.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Status(Cow<'static, str>);
+
+impl Status {
+    pub const TODO: Self = Self(Cow::Borrowed("todo"));
+
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(Cow::Owned(id.into()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The default workflow's other columns, for the tests: the app asks the project's workflow (`workflow::start`, ...).
+#[cfg(test)]
+impl Status {
+    pub const BACKLOG: Self = Self(Cow::Borrowed("backlog"));
+    pub const DRAFT: Self = Self(Cow::Borrowed("draft"));
+    pub const IN_PROGRESS: Self = Self(Cow::Borrowed("inProgress"));
+    pub const IN_TESTING: Self = Self(Cow::Borrowed("inTesting"));
+    pub const IN_REVIEW: Self = Self(Cow::Borrowed("inReview"));
+    pub const WAITING_FOR_MERGE: Self = Self(Cow::Borrowed("waitingForMerge"));
+    pub const DONE: Self = Self(Cow::Borrowed("done"));
+}
+
+impl Default for Status {
+    fn default() -> Self {
+        Self::TODO
+    }
+}
+
+impl std::fmt::Display for Status {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
 }
 
 /// How big a task is, as a T-shirt size. Estimates in time (minutes, and story points before them) become sizes once,
@@ -138,9 +168,14 @@ pub struct Task {
     pub created_at: u64,
     #[serde(default)]
     pub priority: Option<Priority>,
-    /// The pull request that delivers the task, a URL.
+    /// The pull request that delivers the task, a URL: the first of `pull_requests`, kept for files and versions of AVA
+    /// from before tasks had several.
     #[serde(default)]
     pub pull_request: Option<String>,
+    /// Every pull request that delivers it, one per repository of a multi-repo session; empty in older files, where
+    /// `pull_request` alone holds it.
+    #[serde(default)]
+    pub pull_requests: Vec<String>,
     /// The issue the task comes from, a URL.
     #[serde(default)]
     pub issue: Option<String>,
@@ -325,6 +360,9 @@ pub struct TaskFields {
     pub(crate) priority: Option<Priority>,
     #[serde(default)]
     pub(crate) pull_request: Option<String>,
+    /// Every pull request; when left out, the task's, with `pull_request` as the first.
+    #[serde(default)]
+    pub(crate) pull_requests: Option<Vec<String>>,
     #[serde(default)]
     pub(crate) issue: Option<String>,
     #[serde(default)]
@@ -363,12 +401,13 @@ impl TaskFields {
         Self {
             title: task.title.clone(),
             description: task.description.clone(),
-            status: task.status,
+            status: task.status.clone(),
             kind: Some(task.kind),
             service_id: task.service_id.clone(),
             service_ids: Some(task.service_ids.clone()),
             priority: task.priority,
             pull_request: task.pull_request.clone(),
+            pull_requests: None,
             issue: task.issue.clone(),
             version: task.version.clone(),
             due: task.due.clone(),
@@ -507,9 +546,16 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
             tags.clone_from(&parent.tags);
         }
     }
-    let status = task.status.unwrap_or_default();
+    let status = match task.status {
+        Some(status) => workflow::checked(project, status, None)?,
+        None => workflow::first(project, workflow::Category::Todo),
+    };
     let mut assignees = known_assignees(project, task.assignees);
-    staff(status, &mut assignees, &starter(project, task.starter));
+    staff(
+        workflow::is_start(project, &status),
+        &mut assignees,
+        &starter(project, task.starter),
+    );
     project.tasks.push(Task {
         extra: Default::default(),
         id: Uuid::new_v4().to_string(),
@@ -523,6 +569,7 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
         created_at,
         priority: task.priority,
         pull_request: None,
+        pull_requests: Vec::new(),
         issue: None,
         version: task.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()),
         due: None,
@@ -568,9 +615,26 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     }
     let archived = fields.archived;
     let pull_request = link(fields.pull_request)?;
+    let given = match fields.pull_requests {
+        Some(list) => Some(
+            list.into_iter()
+                .map(|u| link(Some(u)))
+                .collect::<Result<Vec<_>>>()?
+                .into_iter()
+                .flatten()
+                .collect(),
+        ),
+        None => None,
+    };
+    let before = project.tasks.iter().find(|t| t.id == id).ok_or_else(not_found)?.pulls();
+    let pull_requests = pull_list(given.unwrap_or(before), pull_request.as_deref());
+    let pull_request = pull_requests.first().cloned();
     let issue = link(fields.issue)?;
+    let current = project.tasks.iter().find(|t| t.id == id).map(|t| t.status.clone());
+    let status = workflow::checked(project, fields.status, current.as_ref())?;
+    let starting = workflow::is_start(project, &status);
     let mut version = fields.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
-    if fields.status == Status::Done {
+    if workflow::is_done(project, &status) {
         version = version.map(|v| stable(&v));
     }
     let due = day(fields.due)?;
@@ -605,7 +669,7 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     let size = fields.size.unwrap_or(task.size);
     let tags = fields.tags.map_or_else(|| task.tags.clone(), clean_tags);
     let mut assignees = assignees.unwrap_or_else(|| task.assignees.clone());
-    staff(fields.status, &mut assignees, &starter);
+    staff(starting, &mut assignees, &starter);
     let kind = fields.kind.unwrap_or(task.kind);
     let archiving = task.archived != archived;
     // What changed, for the activity log; the description and services are left out.
@@ -616,7 +680,7 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
         }
     };
     differs("title", Some(task.title.clone()), Some(title.clone()));
-    differs("status", named(&task.status), named(&fields.status));
+    differs("status", named(&task.status), named(&status));
     differs("type", named(&task.kind), named(&kind));
     differs(
         "priority",
@@ -652,12 +716,13 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     task.archived = archived;
     task.title = title;
     task.description = fields.description.trim().to_owned();
-    task.status = fields.status;
+    task.status = status;
     task.kind = kind;
     task.service_id = service_ids.first().cloned();
     task.service_ids = service_ids;
     task.priority = fields.priority;
     task.pull_request = pull_request;
+    task.pull_requests = pull_requests;
     task.issue = issue;
     task.version = version;
     task.due = due;
@@ -674,10 +739,10 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     Ok(())
 }
 
-/// The rule of the board: a task in progress always has someone on it. One with no one gets `who`; whoever is on it
-/// stays. Whether `who` was added.
-pub(crate) fn staff(status: Status, assignees: &mut Vec<String>, who: &str) -> bool {
-    let empty = status == Status::InProgress && assignees.is_empty();
+/// The rule of the board: a task in the column work starts in (`workflow::start`, in progress by default) always has
+/// someone on it. One with no one gets `who`; whoever is on it stays. Whether `who` was added.
+pub(crate) fn staff(starting: bool, assignees: &mut Vec<String>, who: &str) -> bool {
+    let empty = starting && assignees.is_empty();
     if empty {
         assignees.push(who.to_owned());
     }
@@ -706,6 +771,32 @@ fn known_assignees(project: &Project, list: Vec<String>) -> Vec<String> {
     out
 }
 
+/// The list of pull requests with `first` as its first: the first one changed to it (it is what the one-link field
+/// edits), added when there was none, taken off when `None`. Each link once.
+pub(crate) fn pull_list(mut list: Vec<String>, first: Option<&str>) -> Vec<String> {
+    match first {
+        Some(url) if list.first().map(String::as_str) != Some(url) => {
+            if list.is_empty() {
+                list.push(url.to_owned());
+            } else {
+                list[0] = url.to_owned();
+            }
+        }
+        Some(_) => {}
+        None if !list.is_empty() => {
+            list.remove(0);
+        }
+        None => {}
+    }
+    let mut out: Vec<String> = Vec::new();
+    for url in list {
+        if !out.contains(&url) {
+            out.push(url);
+        }
+    }
+    out
+}
+
 /// A link of a task: a web address, or none when empty.
 fn link(value: Option<String>) -> Result<Option<String>> {
     match value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()) {
@@ -717,12 +808,17 @@ fn link(value: Option<String>) -> Result<Option<String>> {
 
 fn move_to(project: &mut Project, id: &str, status: Status, before: Option<&str>, actor: &str) -> Result<()> {
     let from = project.tasks.iter().position(|t| t.id == id).ok_or_else(not_found)?;
+    let status = workflow::checked(project, status, Some(&project.tasks[from].status))?;
+    let (done, starting) = (
+        workflow::is_done(project, &status),
+        workflow::is_start(project, &status),
+    );
     let mut task = project.tasks.remove(from);
     if task.status != status {
         let was = named(&task.status);
         log(&mut task, actor, "status", was, named(&status));
     }
-    if status == Status::Done
+    if done
         && let Some(version) = task.version.clone()
         && stable(&version) != version
     {
@@ -736,7 +832,7 @@ fn move_to(project: &mut Project, id: &str, status: Status, before: Option<&str>
         task.version = Some(stable(&version));
     }
     task.status = status;
-    if staff(status, &mut task.assignees, YOU) {
+    if staff(starting, &mut task.assignees, YOU) {
         log(&mut task, actor, "assignees", None, Some(YOU.to_owned()));
     }
     let to = match before {
@@ -895,6 +991,12 @@ pub(crate) fn total_points(project: &Project, id: &str) -> Option<u32> {
 }
 
 impl Task {
+    /// Every pull request of the task: its list, or the one link of an older file. The one link wins as the first,
+    /// as it does when edited: a version of AVA from before the list (a teammate's, on a shared board) changes only it.
+    pub(crate) fn pulls(&self) -> Vec<String> {
+        pull_list(self.pull_requests.clone(), self.pull_request.as_deref())
+    }
+
     /// The size of a task from before sizes: its time estimate, or its story points (an hour each), once. Whatever
     /// it had is dropped.
     pub(crate) fn settle_size(&mut self) {
@@ -927,7 +1029,7 @@ pub(crate) fn open_blockers<'a>(project: &'a Project, task: &Task) -> Vec<&'a Ta
     task.blocked_by
         .iter()
         .filter_map(|b| project.tasks.iter().find(|t| &t.id == b))
-        .filter(|t| t.status != Status::Done && !t.archived)
+        .filter(|t| !workflow::is_done(project, &t.status) && !t.archived)
         .collect()
 }
 
@@ -980,12 +1082,19 @@ pub(crate) fn stable(version: &str) -> String {
 }
 
 pub(crate) fn migrate(data: &mut crate::store::Data) {
-    for task in data.projects.iter_mut().flat_map(|p| p.tasks.iter_mut()) {
-        if task.status == Status::Done
-            && let Some(version) = &task.version
-        {
-            task.version = Some(stable(version));
+    for project in &mut data.projects {
+        let done: Vec<Status> = workflow::columns(project)
+            .iter()
+            .filter(|c| c.category == workflow::Category::Done)
+            .map(|c| Status::new(c.id.clone()))
+            .collect();
+        for task in project.tasks.iter_mut().filter(|t| done.contains(&t.status)) {
+            if let Some(version) = &task.version {
+                task.version = Some(stable(version));
+            }
         }
+    }
+    for task in data.projects.iter_mut().flat_map(|p| p.tasks.iter_mut()) {
         if task.service_ids.is_empty()
             && let Some(id) = &task.service_id
         {
@@ -1005,8 +1114,9 @@ pub(crate) fn migrate(data: &mut crate::store::Data) {
         // Files from before the rule: a task in progress with no one on it is the user's. A shared board's assignees
         // are each member's own, and who started those tasks is not known here: they stay as they are.
         if project.shared.is_none() {
+            let start = workflow::start(project);
             for task in &mut project.tasks {
-                staff(task.status, &mut task.assignees, YOU);
+                staff(task.status == start, &mut task.assignees, YOU);
             }
         }
     }
@@ -1089,34 +1199,21 @@ pub(crate) fn checklist(description: &str) -> (u32, u32) {
 }
 
 /// The most tasks a column should hold, when the project sets one (`board.wipLimits` in its settings).
-pub(crate) fn wip_limit(project: &Project, status: Status) -> Option<u32> {
-    let key = serde_json::to_value(status).ok()?;
-    let limit = project.settings.get("board.wipLimits")?.get(key.as_str()?)?.as_u64()?;
+pub(crate) fn wip_limit(project: &Project, status: &Status) -> Option<u32> {
+    let limit = project
+        .settings
+        .get("board.wipLimits")?
+        .get(status.as_str())?
+        .as_u64()?;
     u32::try_from(limit).ok().filter(|n| *n > 0)
 }
 
-impl Status {
-    /// The column's name.
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Backlog => "Backlog",
-            Self::Draft => "Draft",
-            Self::Todo => "Todo",
-            Self::InProgress => "In progress",
-            Self::InTesting => "In testing",
-            Self::InReview => "In review",
-            Self::WaitingForMerge => "Waiting for merge",
-            Self::Done => "Done",
-        }
-    }
-}
-
 /// The board tasks in the column, archived ones and sub-tasks apart.
-pub(crate) fn in_column(project: &Project, status: Status) -> usize {
+pub(crate) fn in_column(project: &Project, status: &Status) -> usize {
     project
         .tasks
         .iter()
-        .filter(|t| !t.archived && t.status == status)
+        .filter(|t| !t.archived && t.status == *status)
         .count()
 }
 
@@ -1132,6 +1229,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keeps_every_pull_request_with_the_first_in_the_old_field() {
+        let (a, b, c) = (
+            "https://github.com/h/core/pull/1",
+            "https://github.com/h/api/pull/2",
+            "https://x/3",
+        );
+        let list = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(pull_list(Vec::new(), Some(a)), list(&[a]));
+        assert_eq!(pull_list(list(&[a, b]), Some(a)), list(&[a, b]));
+        // The one-link field edits the first.
+        assert_eq!(pull_list(list(&[a, b]), Some(c)), list(&[c, b]));
+        assert_eq!(pull_list(list(&[a, b]), None), list(&[b]));
+        assert_eq!(pull_list(list(&[a, b, a]), Some(a)), list(&[a, b]));
+        // An older file: the one link is the list.
+        let mut task: Task = serde_json::from_str(&format!(
+            r#"{{"id":"t","title":"T","status":"todo","createdAt":1,"pullRequest":"{a}"}}"#
+        ))
+        .unwrap();
+        assert_eq!(task.pulls(), list(&[a]));
+        task.pull_requests = list(&[a, b]);
+        assert_eq!(task.pulls(), list(&[a, b]));
+        // An older version changed the one link only: it is the first.
+        task.pull_request = Some(c.to_owned());
+        assert_eq!(task.pulls(), list(&[c, b]));
+        task.pull_request = None;
+        assert_eq!(task.pulls(), list(&[b]));
+    }
+
+    #[test]
     fn done_tasks_take_the_stable_version() {
         assert_eq!(stable("0.4.0-exp.3"), "0.4.0");
         assert_eq!(stable("v1.2.0-rc.1"), "v1.2.0");
@@ -1140,7 +1266,7 @@ mod tests {
         let mut p = project();
         let id = add(&mut p, "Ship it", None, None).unwrap();
         p.tasks[0].version = Some("0.4.0-exp.3".into());
-        move_to(&mut p, &id, Status::Done, None, "user").unwrap();
+        move_to(&mut p, &id, Status::DONE, None, "user").unwrap();
         let task = p.tasks.iter().find(|t| t.id == id).unwrap();
         assert_eq!(task.version.as_deref(), Some("0.4.0"));
     }
@@ -1150,7 +1276,7 @@ mod tests {
         let mut p = project();
         let id = add(&mut p, "Ship it", None, None).unwrap();
         let mut fields = TaskFields::of(&p.tasks[0]);
-        fields.status = Status::InProgress;
+        fields.status = Status::IN_PROGRESS;
         fields.tags = Some(vec![" #bug".into(), "Bug".into(), "ui".into()]);
         update(&mut p, &id, fields, AGENT).unwrap();
         // Saving again without a change logs nothing.
@@ -1241,7 +1367,7 @@ mod tests {
         assert_eq!(total_points(&p, &epic), Some(3));
         set(&mut p, &epic, Size::L);
         // Done sub-tasks still count.
-        p.tasks.iter_mut().find(|t| t.id == deep).unwrap().status = Status::Done;
+        p.tasks.iter_mut().find(|t| t.id == deep).unwrap().status = Status::DONE;
         assert_eq!(total_points(&p, &epic), Some(8));
         assert_eq!(total_points(&p, &sub), Some(3));
     }
@@ -1344,11 +1470,11 @@ mod tests {
         assert_eq!(checklist(text), (2, 3));
         assert_eq!(checklist("nothing"), (0, 0));
         let mut p = project();
-        assert_eq!(wip_limit(&p, Status::InProgress), None);
+        assert_eq!(wip_limit(&p, &Status::IN_PROGRESS), None);
         p.settings
             .insert("board.wipLimits".into(), serde_json::json!({ "inProgress": 3 }));
-        assert_eq!(wip_limit(&p, Status::InProgress), Some(3));
-        assert_eq!(wip_limit(&p, Status::Todo), None);
+        assert_eq!(wip_limit(&p, &Status::IN_PROGRESS), Some(3));
+        assert_eq!(wip_limit(&p, &Status::TODO), None);
     }
 
     #[test]
@@ -1415,7 +1541,7 @@ mod tests {
         .unwrap();
         let start = |p: &mut Project, id: &str, starter: Option<&str>| {
             let mut fields = TaskFields::of(p.tasks.iter().find(|t| t.id == id).unwrap());
-            fields.status = Status::InProgress;
+            fields.status = Status::IN_PROGRESS;
             fields.starter = starter.map(Into::into);
             update(p, id, fields, YOU).unwrap();
             p.tasks.iter().find(|t| t.id == id).unwrap().assignees.clone()
@@ -1446,18 +1572,18 @@ mod tests {
         // Other columns need no one.
         let e = add(&mut p, "E", None, None).unwrap();
         let mut fields = TaskFields::of(p.tasks.last().unwrap());
-        fields.status = Status::InReview;
+        fields.status = Status::IN_REVIEW;
         update(&mut p, &e, fields, YOU).unwrap();
         assert!(p.tasks.last().unwrap().assignees.is_empty());
         // Dragged to the column.
         let f = add(&mut p, "F", None, None).unwrap();
-        move_to(&mut p, &f, Status::InProgress, None, YOU).unwrap();
+        move_to(&mut p, &f, Status::IN_PROGRESS, None, YOU).unwrap();
         assert_eq!(p.tasks.last().unwrap().assignees, [YOU]);
         // Created in progress: the member that made it, or the user when the starter is no one of the project.
         for (starter, expected) in [(Some("m1"), "m1"), (Some("ghost"), YOU), (None, YOU)] {
             let task = NewTask {
                 title: "G".into(),
-                status: Some(Status::InProgress),
+                status: Some(Status::IN_PROGRESS),
                 starter: starter.map(Into::into),
                 ..Default::default()
             };
@@ -1605,10 +1731,10 @@ mod tests {
         let a = add(&mut p, "A", None, None).unwrap();
         add(&mut p, "B", None, None).unwrap();
         let c = add(&mut p, "C", None, None).unwrap();
-        move_to(&mut p, &c, Status::InProgress, Some(&a), YOU).unwrap();
+        move_to(&mut p, &c, Status::IN_PROGRESS, Some(&a), YOU).unwrap();
         assert_eq!(titles(&p), ["C", "A", "B"]);
-        assert_eq!(p.tasks[0].status, Status::InProgress);
-        move_to(&mut p, &c, Status::Done, None, YOU).unwrap();
+        assert_eq!(p.tasks[0].status, Status::IN_PROGRESS);
+        move_to(&mut p, &c, Status::DONE, None, YOU).unwrap();
         assert_eq!(titles(&p), ["A", "B", "C"]);
     }
 

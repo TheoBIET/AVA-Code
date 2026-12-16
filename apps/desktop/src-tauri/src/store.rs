@@ -90,6 +90,9 @@ pub struct Data {
 pub struct Settings {
     #[serde(default)]
     pub github: Option<github::Account>,
+    /// GitLab accounts linked through the GitLab CLI, one per host (gitlab.com, self-hosted instances).
+    #[serde(default)]
+    pub gitlab: Vec<crate::gitlab::Account>,
     /// Coding agent accounts added in Ava; the default ones are not stored.
     #[serde(default)]
     pub agent_accounts: Vec<AgentAccount>,
@@ -126,6 +129,9 @@ pub struct Project {
     pub services: Vec<Service>,
     #[serde(default)]
     pub tasks: Vec<Task>,
+    /// The board's columns, in order (`workflow.rs`); empty for the default eight, and then not written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workflow: Vec<crate::workflow::Column>,
     /// The project's website.
     #[serde(default)]
     pub website: Option<String>,
@@ -144,6 +150,10 @@ pub struct Project {
     /// Its sessions: git worktrees where agents work on a branch of their own.
     #[serde(default)]
     pub sessions: Vec<crate::sessions::Session>,
+    /// Its multi-repo sessions: a worktree per repository, on one branch, in one folder (session_groups.rs). Their
+    /// worktrees are in `sessions`, with the group's id.
+    #[serde(default)]
+    pub session_groups: Vec<crate::session_groups::SessionGroup>,
     /// The worktree the explorer, the Code tab and the terminals work in: the project's folder when `None`.
     #[serde(default)]
     pub workspace: Option<String>,
@@ -221,12 +231,17 @@ pub struct TabLayout {
     pub hidden: Vec<String>,
 }
 
-/// A GitHub organization or user account a project follows. Nothing comes in on its own: its repositories are offered.
+/// A GitHub organization or user account, or a GitLab group, a project follows. Nothing comes in on its own: its
+/// repositories are offered.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrgLink {
-    /// `github`, the only one for now.
+    /// `github` or `gitlab`.
     pub provider: String,
+    /// The GitLab instance (`gitlab.com` or a self-hosted one); `None` for GitHub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// The GitHub account's login, or the GitLab group's full path (`acme/platform`).
     pub login: String,
     /// When it was followed, in milliseconds since the Unix epoch: repositories created after are suggested.
     #[serde(default)]
@@ -265,6 +280,14 @@ pub struct Service {
     /// Its repository's clone on this Mac, found under the project's folder or cloned there.
     #[serde(default)]
     pub folder: Option<String>,
+    /// Where its clone sits below the project's folder when that folder is the parent of its repositories,
+    /// `products/shop/web` say: the grouping folders are kept, and a missing clone is cloned back there.
+    #[serde(default)]
+    pub place: Option<String>,
+    /// The URL its clone fetches from, as git has it: any host, or a path on this Mac. What a missing clone is cloned
+    /// from, also when the repository is on no host AVA reads (`repo` is `None` then).
+    #[serde(default)]
+    pub remote: Option<String>,
     /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
     /// never drops them.
     #[serde(flatten)]
@@ -568,12 +591,14 @@ mod tests {
                     created_at: 1,
                     services: vec![],
                     tasks: vec![],
+                    workflow: Vec::new(),
                     website: None,
                     icon: None,
                     logo: None,
                     path: None,
                     banner: None,
                     sessions: vec![],
+                    session_groups: Vec::new(),
                     workspace: None,
                     time: Default::default(),
                     time_detail: Default::default(),

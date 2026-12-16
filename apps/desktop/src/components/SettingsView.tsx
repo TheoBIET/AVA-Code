@@ -75,6 +75,7 @@ import { connecting, refreshShared, useShared } from '@/lib/shared';
 import { BRANCH_KEY, CHANNEL_KEY, ON_LAUNCH_KEY, updateChannel } from '@/lib/updates';
 import type { Agents } from '@/lib/useAgents';
 import type { GitHub } from '@/lib/useGitHub';
+import { useGitLab } from '@/lib/useGitLab';
 
 import { AgentSettings, SESSION_AGENTS, SessionSettings } from './AgentSettings';
 import { AiSettings } from './AiSettings';
@@ -90,6 +91,7 @@ import { DiscordSettings } from './DiscordSettings';
 import { EditorSettings } from './EditorSettings';
 import { ErrorBoundary } from './ErrorBoundary';
 import { GitHubMark } from './GitHubMark';
+import { GitLabMark } from './GitLabMark';
 import { IntegrationsSettings } from './IntegrationsSettings';
 import { KeyboardSettings } from './KeyboardSettings';
 import { LoginAvatar } from './LoginAvatar';
@@ -106,6 +108,7 @@ import { Tabs } from './Tabs';
 import { TerminalSettings } from './TerminalSettings';
 import { Button, IconButton, Input } from './ui';
 import { UsageStats } from './UsageStats';
+import { WorkflowSettings } from './WorkflowSettings';
 
 export type SettingsSection =
   | 'project'
@@ -817,7 +820,12 @@ export function SettingsModal({
                 {section === 'browser' && <BrowserSettings />}
                 {section === 'simulator' && <SimulatorSettings />}
                 {section === 'dictation' && <DictationSettings />}
-                {section === 'accounts' && <GitHubSettings github={github} />}
+                {section === 'accounts' && (
+                  <>
+                    <GitHubSettings github={github} />
+                    <GitLabSettings />
+                  </>
+                )}
                 {section === 'railway' && <RailwaySettings project={project} projects={projects} />}
                 {section === 'discord' && <DiscordSettings />}
                 {section === 'updates' && <UpdateSettings />}
@@ -946,6 +954,101 @@ function GitHubSettings({ github }: { github: GitHub }) {
       <div className="rounded-lg border border-border">
         <GitHubAccountRow github={github} />
       </div>
+    </Section>
+  );
+}
+
+/** GitLab accounts, one per host (gitlab.com and self-hosted instances), through the GitLab CLI's logins. */
+function GitLabSettings() {
+  const gitlab = useGitLab();
+  const [other, setOther] = useState('');
+  const linked = gitlab.accounts ?? [];
+  const waiting = (gitlab.cli?.hosts ?? []).filter((h) => !linked.some((a) => a.host === h.host));
+  return (
+    <Section
+      title="GitLab accounts"
+      detail="AVA uses the GitLab CLI's login (glab) for each host, gitlab.com or your company's own, and stores no token. Repositories, READMEs, releases and groups come from these accounts."
+    >
+      <div className="rounded-lg border border-border [&>*+*]:border-t [&>*+*]:border-border">
+        {linked.map((account) => (
+          <div key={account.host} className="flex h-16 items-center gap-3 px-4">
+            {account.avatarUrl ? (
+              <img src={account.avatarUrl} alt="" className="size-8 squircle" />
+            ) : (
+              <GitLabMark className="size-8 p-1.5" />
+            )}
+            <div className="flex min-w-0 flex-col">
+              <span className="truncate font-medium">{account.name ?? account.login}</span>
+              <span className="truncate text-muted">
+                @{account.login} · {account.host}
+              </span>
+            </div>
+            <Button className="ml-auto" disabled={gitlab.busy} onClick={() => void gitlab.disconnect(account.host)}>
+              Disconnect
+            </Button>
+          </div>
+        ))}
+        {gitlab.cli === null && (
+          <div className="px-4 py-3">
+            <Skeleton className="h-3 w-48" />
+          </div>
+        )}
+        {gitlab.cli && !gitlab.cli.installed && waiting.every((h) => !h.signedIn) && (
+          <div className="flex items-center gap-3 px-4 py-3">
+            <GitLabMark className="size-5 shrink-0" />
+            <span className="min-w-0 flex-1 text-muted">
+              The GitLab CLI (<code className="font-mono text-xs">glab</code>) is not installed. Install it, sign in
+              with <code className="font-mono text-xs">glab auth login</code>, then check again.
+            </span>
+            <Button onClick={() => void openUrl('https://gitlab.com/gitlab-org/cli#installation')}>Install</Button>
+          </div>
+        )}
+        {gitlab.cli &&
+          (gitlab.cli.installed || waiting.some((h) => h.signedIn)) &&
+          waiting.map((h) => (
+            <div key={h.host} className="flex items-center gap-3 px-4 py-3">
+              <GitLabMark className="size-5 shrink-0" />
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span className="font-medium">{h.host}</span>
+                {h.signedIn ? (
+                  <span className="text-muted">The GitLab CLI is signed in. Connect to use its account in AVA.</span>
+                ) : (
+                  <span className="text-muted">
+                    Signed out. Run <code className="font-mono text-xs">glab auth login --hostname {h.host}</code> in a
+                    terminal, then check again.
+                  </span>
+                )}
+              </div>
+              {h.signedIn && (
+                <Button variant="primary" disabled={gitlab.busy} onClick={() => void gitlab.connect(h.host)}>
+                  Connect
+                </Button>
+              )}
+            </div>
+          ))}
+        <form
+          className="flex items-center gap-2 px-4 py-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (other.trim()) void gitlab.connect(other.trim()).then((ok) => ok && setOther(''));
+          }}
+        >
+          <Input
+            aria-label="Another GitLab instance"
+            placeholder="gitlab.company.com"
+            value={other}
+            onChange={(e) => setOther(e.target.value)}
+            className="max-w-64"
+          />
+          <Button type="submit" disabled={gitlab.busy || !other.trim()}>
+            Connect
+          </Button>
+          <Button variant="ghost" className="ml-auto" disabled={gitlab.busy} onClick={() => void gitlab.checkCli()}>
+            {gitlab.busy ? 'Checking…' : 'Check again'}
+          </Button>
+        </form>
+      </div>
+      {gitlab.error && <p className="text-danger">{gitlab.error}</p>}
     </Section>
   );
 }
@@ -1791,6 +1894,7 @@ function ProjectSettingsPage({
         )}
       </Section>
       <RepositorySettings project={project} onRepos={onRepos} />
+      <WorkflowSettings project={project} />
       <Section
         title="Link a Railway project"
         detail="Pick the Railway project this project deploys to. Its Railway tab then shows environments, services, usage and cost."
@@ -1825,7 +1929,7 @@ function RepositorySettings({
   return (
     <Section
       title="Repositories"
-      detail="A project holds any number of repositories, from anywhere; it can follow a GitHub organization to offer its new ones."
+      detail="A project holds any number of repositories, from anywhere; it can follow a GitHub organization or a GitLab group to offer its new ones."
     >
       <Card>
         <Row
@@ -1839,10 +1943,10 @@ function RepositorySettings({
           <Button onClick={() => onRepos(project.id, 'addRepos')}>Add repositories…</Button>
         </Row>
         <Row
-          label="GitHub organization"
+          label="Organization"
           detail={
             project.org
-              ? `Follows ${project.org.login}: the repositories it makes are suggested on the overview.`
+              ? `Follows ${project.org.provider === 'gitlab' ? `${project.org.host ?? 'gitlab.com'}/` : ''}${project.org.login}: the repositories it makes are suggested on the overview.`
               : 'Follow one to add its repositories in one go.'
           }
         >

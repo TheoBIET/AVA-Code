@@ -1,4 +1,12 @@
-import type { AgentKind, AvaLook, Presence, TaskPriority, TaskStatus, TaskType } from '@ava/ui/types.ts';
+import type {
+  AgentKind,
+  AvaLook,
+  ColumnCategory,
+  Presence,
+  TaskPriority,
+  TaskStatus,
+  TaskType,
+} from '@ava/ui/types.ts';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 
 import { browserBackend } from './browserBackend';
@@ -13,7 +21,7 @@ import type { ProjectProblems } from './projectProblems';
 
 // The agents, presences and task fields the shared components (`@ava/ui`) read, re-exported for the rest of the app.
 export { AGENT_NAMES } from '@ava/ui/types.ts';
-export type { AgentKind, Presence, TaskPriority, TaskStatus, TaskType } from '@ava/ui/types.ts';
+export type { AgentKind, ColumnCategory, Presence, TaskPriority, TaskStatus, TaskType } from '@ava/ui/types.ts';
 
 /** A code repository a service is linked to: GitHub, or GitLab on any host. */
 /** What an AI provider of the Code tab can do (`ai.rs`): the editor offers only these. */
@@ -192,8 +200,11 @@ export type Companion = {
   time: Record<string, Record<string, number>>;
 };
 
+/** Where a repository lives: github.com, a GitLab (gitlab.com or self-hosted), or a GitHub Enterprise on its own host. */
+export type RepoProvider = 'github' | 'gitlab' | 'githubEnterprise';
+
 export type Repo = {
-  provider: 'github' | 'gitlab';
+  provider: RepoProvider;
   /** The repository's web page. */
   url: string;
   host: string;
@@ -210,6 +221,19 @@ export type GitHubAccount = {
 
 /** Whether the GitHub CLI (`gh`) can link an account. */
 export type GitHubCliStatus = 'notInstalled' | 'signedOut' | 'ready';
+
+/** A linked GitLab account, one per host. Its token stays with the GitLab CLI; the backend asks `glab` for it. */
+export type GitLabAccount = {
+  /** `gitlab.com` or a self-hosted instance's host. */
+  host: string;
+  login: string;
+  name: string | null;
+  avatarUrl: string;
+  webUrl: string;
+};
+
+/** The GitLab CLI: installed or not, and the hosts it knows, signed in or not. */
+export type GitLabCliState = { installed: boolean; hosts: { host: string; signedIn: boolean }[] };
 
 /** Whether the Railway CLI is installed and signed in: AVA uses its login and stores no token. */
 export type RailwayCliStatus = 'notInstalled' | 'signedOut' | 'ready';
@@ -327,11 +351,14 @@ export type GitHubRepo = {
 };
 
 /** An account repositories can be listed from: the user's own, or one of their organizations. */
-export type GitHubOwner = { login: string; name: string | null; avatarUrl: string; kind: 'user' | 'org' };
+export type GitHubOwner = { login: string; name: string | null; avatarUrl: string; kind: 'user' | 'org' | 'group' };
 
-/** The GitHub organization (or account) a project follows: its repositories can be brought in as services. */
+/** The GitHub organization (or account), or the GitLab group, a project follows: its repositories can be brought in. */
 export type OrgLink = {
-  provider: 'github';
+  provider: 'github' | 'gitlab';
+  /** The GitLab instance; absent for GitHub. */
+  host?: string | null;
+  /** A GitHub login, or a GitLab group's full path (`acme/platform`). */
   login: string;
   /** When it was followed (ms): repositories created after are suggested. */
   linkedAt: number;
@@ -384,6 +411,10 @@ export type Service = {
   icon: ServiceIcon | null;
   /** Its repository's clone on this Mac, found under the project's folder or cloned there. */
   folder?: string | null;
+  /** Where its clone sits below the project's folder when that folder holds the clones (`products/shop/web`). */
+  place?: string | null;
+  /** The URL its clone fetches from, any host or a path on this Mac; what a missing clone is cloned from. */
+  remote?: string | null;
 };
 
 /**
@@ -509,8 +540,10 @@ export type Task = {
   parentId: string | null;
   createdAt: number;
   priority: TaskPriority | null;
-  /** The pull request that delivers the task. */
+  /** The pull request that delivers the task: the first of `pullRequests`. */
   pullRequest: string | null;
+  /** Every pull request that delivers it, one per repository of a multi-repo session. */
+  pullRequests?: string[];
   /** The issue the task comes from. */
   issue: string | null;
   /** The version that ships the task: `0.2.0`, `v1.4`… */
@@ -665,6 +698,7 @@ export type TaskFields = Pick<
   | 'serviceIds'
   | 'priority'
   | 'pullRequest'
+  | 'pullRequests'
   | 'issue'
   | 'version'
   | 'due'
@@ -674,6 +708,18 @@ export type TaskFields = Pick<
   | 'assignees'
   | 'size'
 >;
+
+/** A column of a project's board (`workflow.rs`). */
+export type WorkflowColumn = {
+  /** What its tasks store as their status. Empty for a new column: the backend makes one from its name. */
+  id: string;
+  name: string;
+  /** A colour of the theme (`COLUMN_COLOURS`); absent or null for its usual one. */
+  colour?: string | null;
+  category: ColumnCategory;
+  /** Kept out of the board and the pickers; its tasks stay in it. */
+  hidden?: boolean;
+};
 
 export type Project = {
   id: string;
@@ -685,6 +731,8 @@ export type Project = {
   services: Service[];
   /** In board order. */
   tasks: Task[];
+  /** The board's columns, in order; absent for the default eight (`columnsOf`). */
+  workflow?: WorkflowColumn[];
   website: string | null;
   /** The linked Railway project: its tab shows the environments, services and usage. */
   railwayProjectId?: string | null;
@@ -726,6 +774,24 @@ export type Project = {
   cloudflareZoneId?: string | null;
   /** How its views are arranged in the sidebar; absent or null is the default. */
   tabLayout?: ViewLayout | null;
+  /** Its multi-repo sessions: a worktree per repository, on one branch, in one folder. */
+  sessionGroups?: SessionGroup[];
+  /** Its sessions as stored (a multi-repo session's members carry its id); the sidebar reads them with git. */
+  sessions?: { path: string; serviceId?: string | null; groupId?: string | null }[];
+};
+
+/** A multi-repo session as stored: its members are worktrees on its branch, in its folder (session_groups.rs). */
+export type SessionGroup = {
+  id: string;
+  name: string;
+  path: string;
+  branch: string;
+  createdAt: number;
+  taskId?: string | null;
+  agent?: AgentKind | null;
+  memberId?: string | null;
+  /** The service of the member Source control and the one-repository views follow; null is the first. */
+  focus?: string | null;
 };
 
 /** The views of a project or of Home as their user arranged them: every id in order, and the ones left out. */
@@ -859,7 +925,29 @@ export type SharedMatch = {
 
 export type MemberFields = Pick<Member, 'id' | 'runtime' | 'model' | 'instructions' | 'autonomy' | 'enabled'>;
 
-export type Team = { bots: Bot[]; members: Member[]; people?: Person[] };
+export type Team = { bots: Bot[]; members: Member[]; people?: Person[]; chart?: OrgChart };
+
+/**
+ * A team's org chart (org_chart.rs): where its nodes sit, its departments and who reports to whom. A node is `you`,
+ * `orchestrator`, a member's id or a person's id; one without a place is laid out until it is moved.
+ */
+export type OrgChart = {
+  nodes: { id: string; x: number; y: number }[];
+  departments: Department[];
+  /** `report` reports to `manager`: one manager each. */
+  links: { report: string; manager: string }[];
+};
+
+/** A named, coloured frame on the chart: the nodes whose centre is inside it are in it. */
+export type Department = {
+  id: string;
+  name: string;
+  color: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
 
 export type MessageKind = 'message' | 'review' | 'handoff' | 'blocker' | 'delegation' | 'result';
 
@@ -912,6 +1000,8 @@ export type InboxWho = {
   memberId: string | null;
   botId: string | null;
   runtime: AgentKind | null;
+  /** Its manager line on the team's org chart, nearest first. */
+  managers?: string[];
 };
 
 /** One option of an ask's question. */
@@ -1275,8 +1365,9 @@ export type GitStatus = {
   ignored: string[];
 };
 
-/** What GitHub knows about a repository, for the overview. */
+/** What GitHub (or GitLab) knows about a repository, for the overview. */
 export type RepoOverview = {
+  provider: RepoProvider;
   path: string;
   url: string;
   description: string | null;
@@ -1321,6 +1412,7 @@ export type ProfileReadme = {
 
 /** A repository in a few numbers, for the overview of all of a project's repositories at once. */
 export type RepoSummary = {
+  provider: RepoProvider;
   path: string;
   url: string;
   private: boolean;
@@ -1461,6 +1553,13 @@ export type Session = {
   serviceId?: string | null;
   /** What its agent works toward (goals.rs). */
   goal?: SessionGoal | null;
+  /**
+   * A multi-repo session's repositories, each a worktree on its branch with its own numbers; absent for a session of
+   * one repository.
+   */
+  members?: Session[];
+  /** A multi-repo session: the service of the member Source control follows. */
+  focus?: string | null;
 };
 
 /** A session's goal: Claude Code's own `/goal` (`native`), or AVA's loop that re-prompts at each turn's end. */
@@ -1553,6 +1652,10 @@ export type NewSession = {
   memberId?: string | null;
   /** The service whose repository it starts in; by default the task's, else the first. */
   serviceId?: string | null;
+  /** Several repositories: a multi-repo session over them. */
+  serviceIds?: string[];
+  /** The branch each repository of a multi-repo session starts from, by service; its default branch when left out. */
+  bases?: Record<string, string>;
 };
 
 /** A file of the project's folder, for the Code tab: `text` is null for a binary or too large one. */
@@ -2683,6 +2786,8 @@ export type Backend = CloudflareBackend & {
   deleteProjectBot: (projectId: string, botId: string) => Promise<Project>;
   addMember: (projectId: string, botId: string, runtime: AgentKind | null) => Promise<Project>;
   saveMember: (projectId: string, member: MemberFields) => Promise<Project>;
+  /** Saves the team's org chart: places, departments, reporting lines. */
+  saveTeamChart: (projectId: string, chart: OrgChart) => Promise<Project>;
   /** Takes a member out of the team; a global bot's is turned off instead. */
   deleteMember: (projectId: string, memberId: string) => Promise<Project>;
   /** A project's messages, oldest first. */
@@ -2733,6 +2838,10 @@ export type Backend = CloudflareBackend & {
   openSession: (projectId: string, path: string, app: 'editor' | 'terminal') => Promise<void>;
   /** Removes the worktree and its uncommitted changes; the branch too when `deleteBranch`. */
   removeSession: (projectId: string, path: string, deleteBranch: boolean) => Promise<void>;
+  /** Adds a repository to a running multi-repo session: a worktree on its branch. */
+  addSessionRepo: (projectId: string, path: string, serviceId: string, base: string | null) => Promise<void>;
+  /** Drops a repository from a multi-repo session: its worktree, and its branch when asked. */
+  removeSessionRepo: (projectId: string, path: string, member: string, deleteBranch: boolean) => Promise<void>;
   /** Takes worktrees made outside AVA into its sessions. */
   importSessions: (projectId: string, paths: string[]) => Promise<void>;
   /** Moves the worktrees outside `~/ava/sessions/<folder>` into it, keeping the sessions. */
@@ -2771,6 +2880,11 @@ export type Backend = CloudflareBackend & {
   updateTask: (projectId: string, taskId: string, fields: TaskFields) => Promise<Project>;
   /** Puts the task in `status`, before `beforeId`, or last. */
   moveTask: (projectId: string, taskId: string, status: TaskStatus, beforeId: string | null) => Promise<Project>;
+  /**
+   * Sets the board's columns. The tasks of a column that goes move to `moves[columnId]`, else to the first column of
+   * the same category.
+   */
+  setWorkflow: (projectId: string, columns: WorkflowColumn[], moves: Record<string, string>) => Promise<Project>;
   /** Deletes the task and its sub-tasks. */
   deleteTask: (projectId: string, taskId: string) => Promise<Project>;
   addTaskComment: (projectId: string, taskId: string, body: string) => Promise<Project>;
@@ -2938,8 +3052,23 @@ export type Backend = CloudflareBackend & {
   /** The user's own account, then their organizations. */
   gitHubOwners: () => Promise<GitHubOwner[]>;
   gitHubOwnerRepos: (login: string) => Promise<GitHubRepo[]>;
-  /** Follows a GitHub organization or account; null stops (the services stay). */
-  linkProjectOrg: (projectId: string, login: string | null) => Promise<Project>;
+  /** GitLab accounts linked in AVA, one per host. */
+  gitLabAccounts: () => Promise<GitLabAccount[]>;
+  gitLabCliStatus: () => Promise<GitLabCliState>;
+  connectGitLab: (host: string) => Promise<GitLabAccount>;
+  disconnectGitLab: (host: string) => Promise<null>;
+  /** Every project the account on `host` is a member of. */
+  gitLabRepos: (host: string) => Promise<GitHubRepo[]>;
+  /** The user's own namespace, then their groups (`kind` `group`, `login` the group's full path). */
+  gitLabGroups: (host: string) => Promise<GitHubOwner[]>;
+  gitLabGroupRepos: (host: string, group: string) => Promise<GitHubRepo[]>;
+  /** Follows a GitHub organization or account, or a GitLab group (`provider` `gitlab` on `host`); null stops. */
+  linkProjectOrg: (
+    projectId: string,
+    login: string | null,
+    provider?: 'github' | 'gitlab',
+    host?: string | null,
+  ) => Promise<Project>;
   dismissOrgRepos: (projectId: string, names: string[]) => Promise<Project>;
   setRepoFocus: (projectId: string, serviceId: string | null) => Promise<Project>;
   locateServiceFolders: (projectId: string) => Promise<Project>;
@@ -3233,6 +3362,7 @@ const tauriBackend: Backend = {
   deleteProjectBot: (projectId, botId) => invoke('delete_project_bot', { projectId, botId }),
   addMember: (projectId, botId, runtime) => invoke('add_member', { projectId, botId, runtime }),
   saveMember: (projectId, member) => invoke('save_member', { projectId, member }),
+  saveTeamChart: (projectId, chart) => invoke('save_team_chart', { projectId, chart }),
   deleteMember: (projectId, memberId) => invoke('delete_member', { projectId, memberId }),
   projectMessages: (projectId) => invoke('project_messages', { projectId }),
   sendMessage: (projectId, to, body, taskId) => invoke('send_message', { projectId, to, body, taskId }),
@@ -3261,6 +3391,10 @@ const tauriBackend: Backend = {
   codexConversation: (cwd, since) => invoke('codex_conversation', { cwd, since }),
   openSession: (projectId, path, app) => invoke('open_session', { projectId, path, app }),
   removeSession: (projectId, path, deleteBranch) => invoke('remove_session', { projectId, path, deleteBranch }),
+  addSessionRepo: (projectId, path, serviceId, base) =>
+    invoke('add_session_repo', { projectId, path, serviceId, base }),
+  removeSessionRepo: (projectId, path, member, deleteBranch) =>
+    invoke('remove_session_repo', { projectId, path, member, deleteBranch }),
   importSessions: (projectId, paths) => invoke('import_sessions', { projectId, paths }),
   moveWorktreesIntoAva: (projectId) => invoke('move_worktrees_into_ava', { projectId }),
   renameSession: (projectId, path, name) => invoke('rename_session', { projectId, path, name }),
@@ -3285,6 +3419,7 @@ const tauriBackend: Backend = {
   createTask: (projectId, task) => invoke('create_task', { projectId, task }),
   updateTask: (projectId, taskId, fields) => invoke('update_task', { projectId, taskId, fields }),
   moveTask: (projectId, taskId, status, beforeId) => invoke('move_task', { projectId, taskId, status, beforeId }),
+  setWorkflow: (projectId, columns, moves) => invoke('set_workflow', { projectId, columns, moves }),
   deleteTask: (projectId, taskId) => invoke('delete_task', { projectId, taskId }),
   addTaskComment: (projectId, taskId, body) => invoke('add_task_comment', { projectId, taskId, body }),
   deleteTaskComment: (projectId, taskId, commentId) => invoke('delete_task_comment', { projectId, taskId, commentId }),
@@ -3419,7 +3554,15 @@ const tauriBackend: Backend = {
   gitHubRepos: () => invoke('github_repos'),
   gitHubOwners: () => invoke('github_owners'),
   gitHubOwnerRepos: (login) => invoke('github_owner_repos', { login }),
-  linkProjectOrg: (projectId, login) => invoke('link_project_org', { projectId, login }),
+  gitLabAccounts: () => invoke('gitlab_accounts'),
+  gitLabCliStatus: () => invoke('gitlab_cli_status'),
+  connectGitLab: (host) => invoke('gitlab_connect', { host }),
+  disconnectGitLab: (host) => invoke('gitlab_disconnect', { host }),
+  gitLabRepos: (host) => invoke('gitlab_repos', { host }),
+  gitLabGroups: (host) => invoke('gitlab_groups', { host }),
+  gitLabGroupRepos: (host, group) => invoke('gitlab_group_repos', { host, group }),
+  linkProjectOrg: (projectId, login, provider, host) =>
+    invoke('link_project_org', { projectId, login, provider: provider ?? null, host: host ?? null }),
   dismissOrgRepos: (projectId, names) => invoke('dismiss_org_repos', { projectId, names }),
   setRepoFocus: (projectId, serviceId) => invoke('set_repo_focus', { projectId, serviceId }),
   locateServiceFolders: (projectId) => invoke('locate_service_folders', { projectId }),

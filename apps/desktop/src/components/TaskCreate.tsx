@@ -13,7 +13,17 @@ import { createPortal } from 'react-dom';
 
 import { MAX_TASK_DEPTH, type NewTask, type Project, type TaskSize, type TaskStatus } from '@/lib/api';
 import { shortcutLabel } from '@/lib/commands';
-import { PRIORITIES, SIZES, STATUSES, TASK_TYPES, ancestors, keyOf, shownServices } from '@/lib/tasks';
+import {
+  PRIORITIES,
+  SIZES,
+  TASK_TYPES,
+  ancestors,
+  firstOf,
+  isDone,
+  keyOf,
+  shownColumns,
+  shownServices,
+} from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import { useBots } from '@/lib/workforce';
 
@@ -21,7 +31,7 @@ import { AssigneeAvatar, assigneeItems, useEveryone } from './Assignees';
 import { MarkdownEditor } from './MarkdownEditor';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
-import { StatusIcon, statusColor } from './StatusIcon';
+import { ColumnIcon } from './StatusIcon';
 import { TagsField, tagsOf } from './TaskActivity';
 import { Property, PropertySelect } from './TaskModal';
 import { TaskTypeIcon } from './TaskTypeIcon';
@@ -48,7 +58,7 @@ export function TaskCreate({ project, actions, defaults, onOpen, onClose }: Prop
   const everyone = useEveryone(project);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [status, setStatus] = useState<TaskStatus>(defaults.status ?? 'todo');
+  const [status, setStatus] = useState<TaskStatus>(defaults.status ?? firstOf(project, 'todo'));
   const [type, setType] = useState(defaults.type ?? 'feature');
   const [priority, setPriority] = useState(defaults.priority ?? null);
   const [assignees, setAssignees] = useState<string[]>(defaults.assignees ?? []);
@@ -102,7 +112,7 @@ export function TaskCreate({ project, actions, defaults, onOpen, onClose }: Prop
 
   function pickParent(event: React.MouseEvent) {
     const candidates = project.tasks.filter(
-      (t) => !t.archived && t.status !== 'done' && ancestors(project.tasks, t).length < MAX_TASK_DEPTH,
+      (t) => !t.archived && !isDone(project, t.status) && ancestors(project.tasks, t).length < MAX_TASK_DEPTH,
     );
     openMenu(event, [
       ...candidates.map((t) => ({
@@ -178,15 +188,15 @@ export function TaskCreate({ project, actions, defaults, onOpen, onClose }: Prop
           <aside aria-label="Properties" className="flex w-64 shrink-0 flex-col gap-1 overflow-y-auto px-1.5 py-2">
             <h3 className="px-2 pb-1 text-xs font-medium text-muted">Properties</h3>
             <Property label="Status">
-              <StatusIcon status={status} className={statusColor(status)} />
+              <ColumnIcon project={project} status={status} />
               <PropertySelect
                 label="Status"
                 value={status}
-                onChange={(v) => setStatus(STATUSES.find((s) => s.id === v)?.id ?? status)}
+                onChange={(v) => setStatus(shownColumns(project, status).find((s) => s.id === v)?.id ?? status)}
               >
-                {STATUSES.map((s) => (
+                {shownColumns(project, status).map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.label}
+                    {s.name}
                   </option>
                 ))}
               </PropertySelect>

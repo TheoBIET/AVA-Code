@@ -15,7 +15,7 @@ import type { AgentEvent, Member, Project } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
 import { ROOMS, ROOM_DOES } from '@/lib/room';
-import { taskFields } from '@/lib/tasks';
+import { taskFields, isDone } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import { describeEvent, PRESENCE_DOT, PRESENCE_LABEL } from '@/lib/workforce';
 
@@ -341,7 +341,7 @@ function AgentCard({
   onStart: (member: Member, taskId: string | null) => void;
 }) {
   const overlay = useOverlay();
-  const open = project.tasks.filter((t) => t.status !== 'done' && !t.archived);
+  const open = project.tasks.filter((t) => !isDone(project, t.status) && !t.archived);
   const mine = member ? open.filter((t) => t.assignees?.includes(member.id)) : [];
   const room = ROOMS.find((r) => r.id === agent.room);
   const idle = agent.memberId ? 'Not started yet.' : 'Nothing yet.';

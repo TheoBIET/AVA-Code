@@ -187,6 +187,7 @@ pub(crate) fn without_moved(index: &str, moved: &[String]) -> String {
 fn folders_of(project: &crate::store::Project) -> Vec<String> {
     let mut folders: Vec<String> = project.path.iter().cloned().collect();
     folders.extend(project.sessions.iter().map(|s| s.path.clone()));
+    folders.extend(project.session_groups.iter().map(|g| g.path.clone()));
     if let Some(path) = &project.path
         && let Ok(entries) = fs::read_dir(crate::sessions::sessions_root(Path::new(path)))
     {

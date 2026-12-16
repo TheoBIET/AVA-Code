@@ -28,7 +28,7 @@ import { native } from '@/lib/native';
 import { openPull, parsePullUrl } from '@/lib/pulls';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { type TaskAgent, type TaskAgentStatus, agentsOn, elapsedLabel, taskAgents } from '@/lib/taskAgents';
-import { PRIORITIES, SIZES, STATUSES, TASK_TYPES, keyOf, subTasks, taskFields, typeOf } from '@/lib/tasks';
+import { PRIORITIES, SIZES, TASK_TYPES, keyOf, shownColumns, subTasks, taskFields, typeOf } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import { useBots, useMemberStates } from '@/lib/workforce';
 
@@ -425,8 +425,8 @@ export function useTaskMenu({
           'separator',
           {
             label: 'Status',
-            submenu: STATUSES.map((s) => ({
-              label: s.label,
+            submenu: shownColumns(project, task.status).map((s) => ({
+              label: s.name,
               checked: task.status === s.id,
               onSelect: () => save({ status: s.id }),
             })),

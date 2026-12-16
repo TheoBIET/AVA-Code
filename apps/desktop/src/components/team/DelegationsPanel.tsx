@@ -1,4 +1,4 @@
-import { ArrowsSplitIcon, CaretRightIcon, WarningIcon } from '@getnothing/icons';
+import { CaretRightIcon, WarningIcon } from '@getnothing/icons';
 import { type ReactNode, useState } from 'react';
 
 import { api, type Delegation, type DelegationStats, type Project } from '@/lib/api';
@@ -38,37 +38,6 @@ export function delegationLine(stats: DelegationStats | null | undefined): strin
   const parts = [stats.live ? `${stats.live} working` : '', stats.needsYou ? `${stats.needsYou} need you` : ''];
   if (stats.doneRate !== null) parts.push(`${Math.round(stats.doneRate * 100)}% passed`);
   return parts.filter(Boolean).join(' · ') || `${stats.total} done`;
-}
-
-/** The team's entry for delegations, above its members. */
-export function DelegationsEntry({
-  project,
-  selected,
-  onSelect,
-}: {
-  project: Project;
-  selected: boolean;
-  onSelect: () => void;
-}) {
-  const data = useDelegations(project.id);
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      aria-pressed={selected}
-      className={`flex w-full items-center gap-3 border-b border-border py-2 pr-4 pl-4 text-left transition-colors duration-100 ${
-        selected ? 'bg-active' : 'hover:bg-hover'
-      }`}
-    >
-      <span className="grid size-7 shrink-0 place-items-center bg-hover squircle text-muted">
-        <ArrowsSplitIcon className="size-4" />
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate font-medium">Delegations</span>
-        <span className="truncate text-xs text-muted">{delegationLine(data?.stats)}</span>
-      </span>
-    </button>
-  );
 }
 
 /**

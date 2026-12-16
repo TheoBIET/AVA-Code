@@ -451,8 +451,19 @@ export function WorkspaceRail({
     if (renaming === session.path) {
       return <RenameItem key={session.path} name={session.name} onDone={(name) => rename(session, name)} />;
     }
-    const repo = repoOf(session);
-    const pull = pullOfBranch(pulls, project.id, session.branch);
+    const members = session.members ?? null;
+    // A multi-repo session: one tile, its repositories listed inside it, each with its numbers and pull request.
+    const repo: Repo | null = members
+      ? { name: `${members.length} ${members.length === 1 ? 'repository' : 'repositories'}`, service: null }
+      : repoOf(session);
+    const repoOfMember = (m: Session) => project.services.find((s) => s.id === m.serviceId)?.repo?.path ?? null;
+    const pull = members ? null : pullOfBranch(pulls, project.id, session.branch);
+    const memberLines = members?.map((m) => ({
+      session: m,
+      service: project.services.find((s) => s.id === m.serviceId) ?? null,
+      pull: pullOfBranch(pulls, project.id, m.branch, repoOfMember(m)),
+      state: sessionState(m, data?.defaultBranch ?? null),
+    }));
     const counts = [
       session.changes > 0 ? `${session.changes} changed` : '',
       session.ahead > 0 ? `↑${session.ahead}` : '',
@@ -480,6 +491,10 @@ export function WorkspaceRail({
           state.title,
           ...counts,
           pull && pullTitle(pull),
+          ...(memberLines ?? []).map(
+            ({ session: m, pull: p }) =>
+              `${m.name}: ${[m.changes ? `${m.changes} changed` : '', m.ahead ? `↑${m.ahead}` : '', m.behind ? `↓${m.behind}` : '', p ? pullTitle(p) : ''].filter(Boolean).join(' ') || 'clean'}`,
+          ),
           session.goal &&
             `Goal: ${session.goal.text} (${session.goal.status === 'met' ? 'met' : `turn ${session.goal.turns}`})`,
         ]
@@ -490,6 +505,7 @@ export function WorkspaceRail({
         subagents={subagents.get(session.path) ?? null}
         delegation={delegation}
         depth={depth}
+        members={memberLines ?? null}
         menu={() => {
           const led = childrenOf(session.branch);
           return [
@@ -518,6 +534,41 @@ export function WorkspaceRail({
 /** The repository a session is on, in a project of several: its service's name and icon. */
 type Repo = { name: string; service: Service | null };
 
+/** A repository of a multi-repo session, as its tile lists it. */
+type MemberLine = {
+  session: Session;
+  service: Service | null;
+  pull: PullCi | null;
+  state: ReturnType<typeof sessionState>;
+};
+
+/** A multi-repo session's repositories under its list row: name, changes, ahead and behind, merge state and PR. */
+function MemberLines({ lines }: { lines: MemberLine[] }) {
+  return (
+    <ul aria-label="Its repositories" className="-mt-0.5 mb-1 ml-[38px] flex flex-col">
+      {lines.map(({ session: m, service, pull, state }) => (
+        <li
+          key={m.path}
+          title={[m.path, state.title].filter(Boolean).join(' · ')}
+          className="flex h-5 min-w-0 items-center gap-1.5 text-[11px] text-faint"
+        >
+          {service && <RepoIcon service={service} />}
+          <span className={`min-w-0 flex-1 truncate ${m.missing ? 'line-through' : ''}`}>{m.name}</span>
+          {m.changes > 0 && <span className="num">{m.changes} changed</span>}
+          {m.ahead > 0 && <span className="num">↑{m.ahead}</span>}
+          {m.behind > 0 && <span className="num">↓{m.behind}</span>}
+          {state.merged && <span className="text-success">Merged</span>}
+          {pull && (
+            <span className="num flex items-center gap-1">
+              <CiDot pull={pull} />#{pull.number}
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function Item({
   roots,
   selected,
@@ -537,7 +588,10 @@ function Item({
   delegation = null,
   depth = 0,
   subagents = null,
+  members = null,
 }: {
+  /** A multi-repo session's repositories, listed under its row. */
+  members?: MemberLine[] | null;
   /**
    * The folders it stands for, where an agent's designs are drawn: a dot while one draws there. The project's folder
    * counts its repositories too, since an agent draws in the focused one.
@@ -665,16 +719,11 @@ function Item({
           <span className={`font-mono ${branchState?.branchTone ?? ''}`}>{branch ?? 'Project folder'}</span>
         </>
       }
-      tag={
-        <>
-          {repo?.service && <RepoIcon service={repo.service} />}
-          {pull && <CiDot pull={pull} className="mr-1 align-[1px]" />}
-        </>
-      }
       said={said}
       title={call ? `${title} · ${call}` : title}
       menu={menu}
       depth={depth}
+      below={members && members.length > 0 ? <MemberLines lines={members} /> : null}
     />
   );
 }
@@ -703,7 +752,7 @@ function RenameItem({ name, onDone }: { name: string; onDone: (name: string) => 
     finish(value);
   };
   return (
-    <form onSubmit={submit} className="col-span-3 px-1 py-1">
+    <form onSubmit={submit} className="col-span-full justify-self-stretch px-1 py-1">
       <Input
         autoFocus
         aria-label="Session name"

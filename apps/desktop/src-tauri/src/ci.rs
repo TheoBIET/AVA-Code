@@ -30,7 +30,6 @@ use crate::logging::LogErr;
 use crate::projects::now;
 use crate::runs::{self, Access, NewRun, Place, RunSpec};
 use crate::store::{Data, Project, Store};
-use crate::tasks::Status;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -515,14 +514,6 @@ pub(crate) struct Watch {
     pub automated: bool,
 }
 
-/// The statuses of tasks at work, whose pull requests are watched.
-fn at_work(status: Status) -> bool {
-    matches!(
-        status,
-        Status::InProgress | Status::InTesting | Status::InReview | Status::WaitingForMerge
-    )
-}
-
 fn inside_of(path: &str, folder: &str) -> bool {
     path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }
@@ -544,35 +535,54 @@ pub(crate) fn watched(data: &Data, live: &HashSet<String>) -> Vec<Watch> {
                 out.push(watch);
             }
         };
-        for task in project.tasks.iter().filter(|t| !t.archived && at_work(t.status)) {
-            let Some(url) = task.pull_request.as_deref().and_then(canonical) else {
-                continue;
-            };
-            if kept(&url).is_some_and(|p| p.pull_state != PullState::Open) {
-                continue;
+        for task in project
+            .tasks
+            .iter()
+            .filter(|t| !t.archived && crate::workflow::at_work(project, &t.status))
+        {
+            // Every pull request of the task: a multi-repo session opens one per repository.
+            for url in task.pulls().iter().filter_map(|u| canonical(u)) {
+                if kept(&url).is_some_and(|p| p.pull_state != PullState::Open) {
+                    continue;
+                }
+                push(Watch {
+                    key: url.clone(),
+                    project_id: project.id.clone(),
+                    task_id: Some(task.id.clone()),
+                    target: Target::Url(url),
+                    automated,
+                });
             }
-            push(Watch {
-                key: url.clone(),
-                project_id: project.id.clone(),
-                task_id: Some(task.id.clone()),
-                target: Target::Url(url),
-                automated,
-            });
         }
         for session in &project.sessions {
-            let task = session
-                .task_id
+            // A member of a multi-repo session: its group's task, and agents at the group's folder.
+            let group = session
+                .group_id
                 .as_deref()
-                .and_then(|id| project.tasks.iter().find(|t| t.id == id && !t.archived));
-            let is_live = live.iter().any(|f| inside_of(f, &session.path)) || task.is_some_and(|t| at_work(t.status));
+                .and_then(|id| project.session_groups.iter().find(|g| g.id == id));
+            let task_id = group.map_or(session.task_id.as_deref(), |g| g.task_id.as_deref());
+            let task = task_id.and_then(|id| project.tasks.iter().find(|t| t.id == id && !t.archived));
+            let folder = group.map_or(session.path.as_str(), |g| g.path.as_str());
+            let is_live = live.iter().any(|f| inside_of(f, folder))
+                || task.is_some_and(|t| crate::workflow::at_work(project, &t.status));
             if !is_live || session.branch.is_empty() {
                 continue;
             }
+            // One branch across a group's repositories: its pull request is the one of this member's repository.
+            let repo = group.and_then(|_| {
+                let id = session.service_id.as_deref()?;
+                let service = project.services.iter().find(|s| s.id == id)?;
+                Some(service.repo.as_ref()?.path.to_ascii_lowercase())
+            });
+            let same_repo = |url: &str| {
+                repo.as_deref()
+                    .is_none_or(|r| repo_of(url).is_some_and(|u| u.eq_ignore_ascii_case(r)))
+            };
             let on_branch = data
                 .ci
                 .pulls
                 .iter()
-                .find(|p| p.project_id == project.id && p.branch == session.branch);
+                .find(|p| p.project_id == project.id && p.branch == session.branch && same_repo(&p.url));
             match on_branch {
                 Some(pull) if pull.pull_state == PullState::Open => push(Watch {
                     key: pull.url.clone(),
@@ -584,7 +594,10 @@ pub(crate) fn watched(data: &Data, live: &HashSet<String>) -> Vec<Watch> {
                 // Merged or closed: a new pull request on the same branch is rare, its task's link brings it.
                 Some(_) => {}
                 None => push(Watch {
-                    key: format!("branch:{}:{}", project.id, session.branch),
+                    key: match group {
+                        Some(_) => format!("branch:{}:{}:{}", project.id, session.path, session.branch),
+                        None => format!("branch:{}:{}", project.id, session.branch),
+                    },
                     project_id: project.id.clone(),
                     task_id: task.map(|t| t.id.clone()),
                     target: Target::Branch {
@@ -604,7 +617,7 @@ fn task_with(project: &Project, url: &str) -> Option<String> {
     project
         .tasks
         .iter()
-        .find(|t| !t.archived && t.pull_request.as_deref().and_then(canonical).as_deref() == Some(url))
+        .find(|t| !t.archived && t.pulls().iter().any(|u| canonical(u).as_deref() == Some(url)))
         .map(|t| t.id.clone())
 }
 
@@ -969,12 +982,13 @@ fn kept(store: &Store, url: &str) -> Result<PullCi> {
 pub async fn ci_fix_plan(store: State<'_, Store>, url: String) -> Result<FixPlan> {
     let pull = kept(&store, &url)?;
     let key = task_key(&store, &pull);
+    let repo = repo_of(&pull.url);
     let folder = store.read(|d| {
         d.projects
             .iter()
             .find(|p| p.id == pull.project_id)
-            .and_then(|p| p.sessions.iter().find(|s| s.branch == pull.branch))
-            .map(|s| s.path.clone())
+            .and_then(|p| crate::session_groups::on_branch(p, &pull.branch, repo.as_deref()))
+            .map(|s| s.folder)
     });
     let logs = {
         let pull = pull.clone();
@@ -1015,11 +1029,12 @@ pub fn ci_fix_sent(app: AppHandle, store: State<'_, Store>, url: String, sha: St
 
 /// The agent a fix runs on: the session's when it runs headless, else Claude Code when installed, else Codex.
 fn fix_agent(store: &Store, pull: &PullCi) -> Result<AgentKind> {
+    let repo = repo_of(&pull.url);
     let session_agent = store.read(|d| {
         d.projects
             .iter()
             .find(|p| p.id == pull.project_id)
-            .and_then(|p| p.sessions.iter().find(|s| s.branch == pull.branch))
+            .and_then(|p| crate::session_groups::on_branch(p, &pull.branch, repo.as_deref()))
             .and_then(|s| s.agent)
     });
     session_agent

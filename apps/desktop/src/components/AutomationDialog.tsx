@@ -40,7 +40,7 @@ import {
 } from '@/lib/automations';
 import type { IconComponent } from '@/lib/icons';
 import { optimistic } from '@/lib/optimistic';
-import { STATUSES } from '@/lib/tasks';
+import { ownColumn, reviewColumn, shownColumns } from '@/lib/tasks';
 import { useAgents } from '@/lib/useAgents';
 
 import { AgentMark } from './AgentMark';
@@ -134,7 +134,10 @@ export function AutomationDialog({
       ? initial.kind
       : 'taskEnters',
   );
-  const [status, setStatus] = useState<TaskStatus>(initial.kind === 'taskEnters' ? initial.status : 'inReview');
+  const [status, setStatus] = useState<TaskStatus>(() =>
+    // A template's default column stands for the first of its kind on a board with columns of its own.
+    initial.kind === 'taskEnters' ? ownColumn(project, initial.status) : reviewColumn(project),
+  );
   const [tag, setTag] = useState(initial.kind === 'taskCreated' ? (initial.tag ?? '') : '');
   const [spec, setSpec] = useState<RunSpec>(automation?.action ?? defaultSpec(home));
   const [precheckKind, setPrecheckKind] = useState<PrecheckKind>(automation?.precheck.kind ?? 'none');
@@ -361,16 +364,16 @@ export function AutomationDialog({
                       onChange={(e) =>
                         setStatus(
                           pick(
-                            STATUSES.map((st) => st.id),
+                            shownColumns(project, status).map((st) => st.id),
                             e.target.value,
-                            'inReview',
+                            reviewColumn(project),
                           ),
                         )
                       }
                     >
-                      {STATUSES.map((s) => (
+                      {shownColumns(project, status).map((s) => (
                         <option key={s.id} value={s.id}>
-                          {s.label}
+                          {s.name}
                         </option>
                       ))}
                     </select>
@@ -387,7 +390,7 @@ export function AutomationDialog({
                 </div>
               )}
               <p className="text-xs text-faint">
-                {describeTrigger(trigger)}
+                {describeTrigger(trigger, project)}
                 {next && ` · next ${whenLabel(next.getTime())}`}
                 {when === 'schedule' && '. Local time; a run the Mac slept through starts once when it wakes.'}
                 {when === 'board' &&

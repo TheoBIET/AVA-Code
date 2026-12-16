@@ -42,6 +42,8 @@ mod files;
 mod folders;
 mod format;
 mod github;
+mod gitlab;
+mod gitlab_overview;
 mod goals;
 mod home_chat;
 mod ide;
@@ -67,6 +69,7 @@ mod mcp_share;
 mod memory;
 mod memory_graph;
 mod memory_import;
+mod org_chart;
 mod popout;
 mod prechecks;
 mod pricing;
@@ -84,6 +87,7 @@ mod scm;
 mod scm_history;
 mod scm_hunks;
 mod scripts;
+mod session_groups;
 mod sessions;
 mod simulator;
 mod skills;
@@ -104,6 +108,7 @@ mod user_settings;
 mod watch;
 mod watchdog;
 mod website;
+mod workflow;
 mod workforce;
 mod wsl;
 
@@ -378,6 +383,7 @@ pub fn run() {
             bots::add_member,
             bots::save_member,
             bots::delete_member,
+            org_chart::save_team_chart,
             bots::project_messages,
             bots::send_message,
             bots::read_messages,
@@ -468,6 +474,7 @@ pub fn run() {
             tasks::create_task,
             tasks::update_task,
             tasks::move_task,
+            workflow::set_workflow,
             tasks::delete_task,
             tasks::add_task_comment,
             tasks::delete_task_comment,
@@ -534,6 +541,8 @@ pub fn run() {
             sessions::import_sessions,
             sessions::move_worktrees_into_ava,
             sessions::rename_session,
+            session_groups::add_session_repo,
+            session_groups::remove_session_repo,
             isolation::session_isolation,
             goals::set_session_goal,
             goals::clear_session_goal,
@@ -728,6 +737,13 @@ pub fn run() {
             github::github_connect,
             github::github_disconnect,
             github::github_repos,
+            gitlab::gitlab_accounts,
+            gitlab::gitlab_cli_status,
+            gitlab::gitlab_connect,
+            gitlab::gitlab_disconnect,
+            gitlab::gitlab_repos,
+            gitlab::gitlab_groups,
+            gitlab::gitlab_group_repos,
             profile::profile,
             profile::save_profile,
             profile::home_layout,
