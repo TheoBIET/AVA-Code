@@ -234,11 +234,7 @@ function TeamRuntimeSettings() {
           <Row
             key={kind}
             label={`${AGENT_NAMES[kind]} model`}
-            detail={
-              kind === 'opencode' || kind === 'kilo'
-                ? 'provider/model, as its CLI lists them: pick one or type a provider of your own config.'
-                : 'For members on it without a model of their own. Empty: the agent’s own.'
-            }
+            detail={MODEL_DETAILS[kind] ?? 'For members on it without a model of their own. Empty: the agent’s own.'}
           >
             <ModelField
               kind={kind}
@@ -376,12 +372,12 @@ function RunSettings() {
   return (
     <Section
       title="Background runs"
-      detail="Automations and the memory’s consolidation run your own Claude Code or Codex headless, on this Mac."
+      detail="Automations and the memory’s consolidation run your own agent headless, on this Mac: Claude Code, Codex, OpenCode or Kilo, as the automation or the team runtime says."
     >
       <Card>
         <Row
           label="Use an API key when one is set"
-          detail="Off: runs drop ANTHROPIC_API_KEY and OPENAI_API_KEY from their environment, so they count against your subscription rather than API credits."
+          detail="Off: Claude Code’s and Codex’s runs drop ANTHROPIC_API_KEY and OPENAI_API_KEY from their environment, so they count against your subscription rather than API credits. OpenCode and Kilo use the providers of their own config."
         >
           <Toggle
             label="Use an API key when one is set"
@@ -412,7 +408,7 @@ function DelegationSettings() {
       <Card>
         <Row
           label="Review by the other family"
-          detail="When the checks pass, Codex reviews Claude Code's work and Claude Code reviews Codex's, read-only; its verdict joins the result."
+          detail="When the checks pass, Codex reviews Claude Code's work and Claude Code reviews Codex's, read-only; its verdict joins the result. OpenCode's and Kilo's work is reviewed by the same CLI and model, so it stays on your provider."
         >
           <Toggle
             label="Review by the other family"
@@ -605,9 +601,31 @@ function PermissionHeading({ kind }: { kind: 'claude' | 'codex' }) {
   );
 }
 
-/** Agents stopped by a usage limit: whether each resumes by itself when it resets (limit_resume.rs). */
+/** What each runtime's default model field says, when not the plain default. */
+const MODEL_DETAILS: Partial<Record<AgentKind, string>> = {
+  opencode:
+    'provider/model, as its CLI lists them: pick one or type a provider of your own config. A project’s own opencode.json shows in its settings.',
+  kilo: 'provider/model, as Kilo lists them: pick one or type a provider of your own config. A project’s own kilo.json shows in its settings; Kilo skips one that reads a key with {env:…}, so put such a provider in ~/.config/kilo/kilo.jsonc or use kilo auth.',
+};
+
+/** The runtimes without accounts of their own a usage limit may also go on with (limits.rs). */
+const FALLBACK_RUNTIMES = [
+  { kind: 'opencode', label: 'Go on with OpenCode' },
+  { kind: 'kilo', label: 'Go on with Kilo' },
+] as const;
+
+/**
+ * Agents stopped by a usage limit: whether each resumes by itself when it resets (limit_resume.rs), and whether
+ * OpenCode or Kilo may take over.
+ */
 function LimitSettings() {
   const automatic = useSettingValue('limits.resumeAutomatically') === true;
+  const saved = useSettingValue('limits.fallbackAgents');
+  const runtimes = Array.isArray(saved) ? saved.filter((k): k is string => typeof k === 'string') : [];
+  const setRuntime = (kind: string, on: boolean) => {
+    const next = on ? [...new Set([...runtimes, kind])] : runtimes.filter((k) => k !== kind);
+    save('limits.fallbackAgents', next.length ? next : null);
+  };
   return (
     <Section
       title="Usage limits"
@@ -624,6 +642,15 @@ function LimitSettings() {
             onChange={(on) => save('limits.resumeAutomatically', on ? true : null)}
           />
         </Row>
+        {FALLBACK_RUNTIMES.map((r) => (
+          <Row
+            key={r.kind}
+            label={r.label}
+            detail="Offered after the other accounts when Claude Code or Codex stops at its limit, on the default model set under Team runtime (else its own config’s). It bills the provider its config names, an internal LLM included."
+          >
+            <Toggle label={r.label} on={runtimes.includes(r.kind)} onChange={(on) => setRuntime(r.kind, on)} />
+          </Row>
+        ))}
       </Card>
     </Section>
   );

@@ -899,8 +899,8 @@ fn carry_out(app: &AppHandle, id: &str, spec: &RunSpec) {
             );
             let from = spec.agent.name();
             if next.agent != spec.agent {
-                // Models and efforts are each agent's own.
-                spec.model = None;
+                // Models and efforts are each agent's own: OpenCode and Kilo go on with their default model in AVA.
+                spec.model.clone_from(&next.model);
                 spec.effort = None;
             }
             spec.agent = next.agent;
@@ -908,11 +908,11 @@ fn carry_out(app: &AppHandle, id: &str, spec: &RunSpec) {
             if !run.prompt.contains(crate::limits::RETRY_NOTE_MARK) {
                 run.prompt = crate::limits::retry_prompt(&run.prompt, from);
             }
-            let (agent, account) = (next.agent, next.account_id);
+            let (agent, account, model) = (next.agent, next.account_id, spec.model.clone());
             update(app, id, |r| {
                 r.agent = agent;
                 r.account = Some(account);
-                r.model = None;
+                r.model = model;
             });
             last = Some(outcome);
             continue;

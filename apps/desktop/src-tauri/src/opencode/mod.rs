@@ -20,7 +20,6 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::agents::{AgentKind, EnvChange};
 use crate::board::{
@@ -53,6 +52,8 @@ pub struct Extras<'a> {
     pub shared: &'a [(String, String)],
     /// The project's `.mcp.json`, read: OpenCode does not read it.
     pub mcp_json: Option<Value>,
+    /// The name of the launch's instructions file ([`instructions_name`]): one per project, member and seat.
+    pub instructions: String,
 }
 
 /// Turns a launch built the Claude Code way into OpenCode's (or Kilo's): its arguments, and the config to set.
@@ -180,7 +181,7 @@ fn config_of(data_dir: &Path, prompts: &[String], dirs: &[String], read_only: bo
         .collect::<Vec<_>>()
         .join("\n\n");
     if !text.is_empty()
-        && let Some(file) = instructions_file(data_dir, &text)
+        && let Some(file) = instructions_file(data_dir, &extras.instructions, &text)
     {
         config.insert("instructions".into(), json!([agent_path(&file)]));
     }
@@ -278,17 +279,118 @@ fn agent_path(path: &Path) -> String {
     crate::wsl::linux_path(path).to_string_lossy().into_owned()
 }
 
-/// The instructions of a launch as a file of the app data dir, named by its content (two launches never write one
-/// file with two texts).
-fn instructions_file(data_dir: &Path, text: &str) -> Option<PathBuf> {
-    let digest = Sha256::digest(text.as_bytes());
-    let name: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
-    let file = data_dir
-        .join("opencode")
-        .join("instructions")
-        .join(format!("{name}.md"));
+/// OpenCode's and Kilo's config files in a project's folder: what they read there besides the user's own.
+const PROJECT_CONFIGS: [&str; 8] = [
+    "opencode.json",
+    "opencode.jsonc",
+    "kilo.json",
+    "kilo.jsonc",
+    ".opencode/opencode.json",
+    ".opencode/opencode.jsonc",
+    ".kilo/kilo.json",
+    ".kilo/kilo.jsonc",
+];
+
+/// A new session's worktree gets the project's OpenCode and Kilo config files git does not carry (untracked or
+/// ignored): without them the session's agent would not know the project's providers.
+pub fn copy_project_config(root: &Path, worktree: &Path) {
+    for name in PROJECT_CONFIGS {
+        let (from, to) = (root.join(name), worktree.join(name));
+        if !from.is_file() || to.exists() {
+            continue;
+        }
+        if let Some(dir) = to.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Err(e) = std::fs::copy(&from, &to) {
+            eprintln!("ava: could not copy {name} to the session: {e}");
+        }
+    }
+}
+
+/// The folder of the launches' instructions, in the app data dir.
+fn instructions_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("opencode").join("instructions")
+}
+
+/// The name of a launch's instructions file: its project (`home` for Home's), who runs (a member, the orchestrator, the
+/// lead, else `agent`) and where (`terminal`, `chat`, `run`). One file each, written again when its text changes, so
+/// the folder holds one per project and member rather than one per text ever given.
+pub fn instructions_name(project_id: &str, member: Option<&str>, seat: crate::asks::Seat) -> String {
+    let clean = |text: &str| -> String {
+        text.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect()
+    };
+    let project = if project_id.is_empty() {
+        "home".to_owned()
+    } else {
+        clean(project_id)
+    };
+    let member = member
+        .filter(|m| !m.is_empty())
+        .map_or_else(|| "agent".to_owned(), clean);
+    let seat = match seat {
+        crate::asks::Seat::Terminal => "terminal",
+        crate::asks::Seat::Chat => "chat",
+        crate::asks::Seat::Run => "run",
+    };
+    format!("{project}.{member}.{seat}")
+}
+
+/// The instructions of a launch as a file of the app data dir, under its stable name (`agent` when none is given).
+fn instructions_file(data_dir: &Path, name: &str, text: &str) -> Option<PathBuf> {
+    let name = if name.is_empty() { "agent" } else { name };
+    let file = instructions_dir(data_dir).join(format!("{name}.md"));
     write_if_changed(&file, text)?;
     Some(file)
+}
+
+/// How long an instructions file named by its text (AVA before stable names) is kept: a session started then may still
+/// read it.
+const OLD_INSTRUCTIONS_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// Takes out the instructions files no launch uses anymore: those of projects AVA no longer has (`known`), and the
+/// ones older AVAs named by their text, once a week old. Run once per launch of AVA.
+pub fn clean_instructions(data_dir: &Path, known: &[String]) {
+    static DONE: std::sync::Once = std::sync::Once::new();
+    DONE.call_once(|| clean_instructions_in(&instructions_dir(data_dir), known, std::time::SystemTime::now()));
+}
+
+fn clean_instructions_in(dir: &Path, known: &[String], now: std::time::SystemTime) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(stem) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".md"))
+        else {
+            continue;
+        };
+        let stale = match stem.split_once('.') {
+            Some((project, _)) => project != "home" && !known.iter().any(|k| k == project),
+            // Named by its text: sixteen hex digits.
+            None if stem.len() == 16 && stem.chars().all(|c| c.is_ascii_hexdigit()) => entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|modified| now.duration_since(modified).ok())
+                .is_some_and(|age| age > OLD_INSTRUCTIONS_KEPT),
+            None => false,
+        };
+        if stale {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 /// AVA's events plugin, written into the app data dir (again when AVA's address changed).
@@ -471,8 +573,10 @@ fn is_own_tool(tool: &str) -> bool {
 
 /// A model list and when it was read.
 type Listed = (Instant, Vec<String>);
+/// Whose list: the CLI, and the project's folder it was listed in (none for the user's config alone).
+type ListedFor = (AgentKind, Option<PathBuf>);
 
-static MODELS: LazyLock<Mutex<HashMap<AgentKind, Listed>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static MODELS: LazyLock<Mutex<HashMap<ListedFor, Listed>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// `provider/model` per line, as `models` prints them.
 pub fn parse_models(text: &str) -> Vec<String> {
@@ -490,12 +594,23 @@ pub fn parse_models(text: &str) -> Vec<String> {
 /// The models OpenCode or Kilo can run (`provider/model`), the custom providers of the user's config included:
 /// kept ten minutes, `refresh` to ask again.
 #[tauri::command]
-pub async fn agent_models(kind: AgentKind, refresh: Option<bool>) -> Result<Vec<String>> {
+pub async fn agent_models(
+    store: tauri::State<'_, crate::store::Store>,
+    kind: AgentKind,
+    refresh: Option<bool>,
+    project_id: Option<String>,
+) -> Result<Vec<String>> {
     if !kind.opencode_family() {
         return Ok(Vec::new());
     }
+    // In the project's folder, its own config's providers are listed too (`opencode.json`, `kilo.json`).
+    let folder = project_id
+        .filter(|id| !id.is_empty())
+        .and_then(|id| crate::files::root(&store, &id).ok())
+        .filter(|dir| dir.is_dir());
+    let key = (kind, folder.clone());
     if refresh != Some(true)
-        && let Some((at, list)) = MODELS.lock().unwrap_or_else(|e| e.into_inner()).get(&kind)
+        && let Some((at, list)) = MODELS.lock().unwrap_or_else(|e| e.into_inner()).get(&key)
         && at.elapsed() < MODELS_KEPT
     {
         return Ok(list.clone());
@@ -504,6 +619,9 @@ pub async fn agent_models(kind: AgentKind, refresh: Option<bool>) -> Result<Vec<
     let output = tauri::async_runtime::spawn_blocking(move || {
         let mut command = crate::wsl::Command::new(program);
         command.arg("models").env("PATH", crate::agents::program_path());
+        if let Some(folder) = &folder {
+            command.current_dir(folder);
+        }
         crate::agents::run(&mut command, Duration::from_secs(60))
     })
     .await
@@ -513,7 +631,7 @@ pub async fn agent_models(kind: AgentKind, refresh: Option<bool>) -> Result<Vec<
     MODELS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(kind, (Instant::now(), list.clone()));
+        .insert(key, (Instant::now(), list.clone()));
     Ok(list)
 }
 
@@ -624,6 +742,42 @@ mod tests {
     }
 
     #[test]
+    fn instructions_have_one_file_per_project_and_member() {
+        use crate::asks::Seat;
+        assert_eq!(
+            instructions_name("p-1", Some("dev/../x"), Seat::Terminal),
+            "p-1.dev____x.terminal"
+        );
+        assert_eq!(instructions_name("", Some("lead"), Seat::Chat), "home.lead.chat");
+        assert_eq!(instructions_name("p-1", None, Seat::Run), "p-1.agent.run");
+        let dir = std::env::temp_dir().join(format!("ava-instructions-{}", uuid::Uuid::new_v4()));
+        let first = instructions_file(&dir, "p-1.agent.terminal", "one").unwrap();
+        let again = instructions_file(&dir, "p-1.agent.terminal", "two").unwrap();
+        assert_eq!(first, again, "one file, its text replaced");
+        assert_eq!(std::fs::read_to_string(&again).unwrap(), "two");
+        let folder = instructions_dir(&dir);
+        for name in [
+            "gone.agent.run.md",
+            "home.lead.chat.md",
+            "0123456789abcdef.md",
+            "notes.md",
+        ] {
+            std::fs::write(folder.join(name), "x").unwrap();
+        }
+        // A week and a day later: the text-named file goes, and the project AVA no longer has.
+        let later = std::time::SystemTime::now() + Duration::from_secs(8 * 24 * 3600);
+        clean_instructions_in(&folder, &["p-1".to_owned()], later);
+        let mut left: Vec<String> = std::fs::read_dir(&folder)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["home.lead.chat.md", "notes.md", "p-1.agent.terminal.md"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_launch_becomes_opencodes_own() {
         let dir = std::env::temp_dir().join(format!("ava-opencode-{}", uuid::Uuid::new_v4()));
         let args: Vec<String> = [
@@ -651,6 +805,7 @@ mod tests {
             servers: &servers,
             shared: &shared,
             mcp_json: Some(mcp_json),
+            instructions: "p-1.dev.terminal".into(),
         };
         let (args, env) = prepare(AgentKind::Opencode, &dir, args, &extras);
         assert_eq!(args, ["--model", "internal/llm-1", "--prompt", "Fix the login"]);

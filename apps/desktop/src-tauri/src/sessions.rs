@@ -326,6 +326,7 @@ fn read_all(
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn create_session(
+    app: tauri::AppHandle,
     store: State<'_, Store>,
     project_id: String,
     name: String,
@@ -387,6 +388,7 @@ pub async fn create_session(
         };
         let prompt = task.map(|(title, description, _, _)| prompt(&title, &description));
         return crate::session_groups::create(
+            &app,
             &store,
             &project_id,
             name,
@@ -451,7 +453,7 @@ pub async fn create_session(
     if let Some(kind) = agent {
         let prompt = task.map(|(title, description)| prompt(&title, &description));
         let args: Vec<&str> = prompt.iter().map(String::as_str).collect();
-        agents::open_with_active(&store, kind, &path, &args)?;
+        agents::open_for_project(&app, &store, &project_id, kind, &path, &args)?;
     }
     Ok(id)
 }
@@ -852,9 +854,15 @@ pub fn rename_session(store: State<'_, Store>, project_id: String, path: String,
 
 /// Starts the agent in the session, in Terminal.
 #[tauri::command]
-pub async fn session_agent(store: State<'_, Store>, project_id: String, path: String, kind: AgentKind) -> Result<()> {
+pub async fn session_agent(
+    app: tauri::AppHandle,
+    store: State<'_, Store>,
+    project_id: String,
+    path: String,
+    kind: AgentKind,
+) -> Result<()> {
     let dir = worktree(&store, &project_id, &path).await?;
-    agents::open_with_active(&store, kind, &dir, &[])?;
+    agents::open_for_project(&app, &store, &project_id, kind, &dir, &[])?;
     store.write(|d| {
         let project = find(d, &project_id)?;
         if let Some(g) = project.session_groups.iter_mut().find(|g| g.path == path) {

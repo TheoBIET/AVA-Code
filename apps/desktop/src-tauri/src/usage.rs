@@ -1,6 +1,9 @@
 //! Usage statistics and estimated API cost, read from the agents' own session logs, as Orca (MIT) does:
 //! Claude Code writes `projects/**/*.jsonl` and Codex `sessions/**/*.jsonl` in each account's folder.
 //!
+//! OpenCode and Kilo keep theirs in a SQLite database, read through their own CLI (`<cli> db … --format json`), with
+//! the cost they computed themselves (their provider's price, an internal LLM's as its config says).
+//!
 //! Logs run to gigabytes, so each file is parsed once and kept in memory with its size and modification time;
 //! later reports only parse new or grown files, in parallel.
 
@@ -48,6 +51,14 @@ struct Entry {
     cwd: Arc<str>,
     session: Arc<str>,
     tokens: Tokens,
+    /// What the agent itself said the request cost (OpenCode, Kilo), in USD: it wins over AVA's price list.
+    cost: Option<f64>,
+}
+
+impl Entry {
+    fn cost(&self, price: Option<Price>) -> f64 {
+        self.cost.or_else(|| price.map(|p| p.cost(&self.tokens))).unwrap_or(0.0)
+    }
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -70,6 +81,8 @@ pub struct Day {
     pub date: String,
     pub claude: f64,
     pub codex: f64,
+    pub opencode: f64,
+    pub kilo: f64,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -186,7 +199,7 @@ impl UsageState {
             let Some(project) = *owned.entry(&entry.cwd).or_insert_with(|| owner(&entry.cwd)) else {
                 continue;
             };
-            let cost = price_of(*kind, &entry.model).map_or(0.0, |p| p.cost(&entry.tokens));
+            let cost = entry.cost(price_of(*kind, &entry.model));
             groups
                 .entry((project, entry.day, *kind, entry.model.clone()))
                 .or_default()
@@ -226,7 +239,7 @@ impl UsageState {
 
         let mut prices: HashMap<(AgentKind, Arc<str>), Option<Price>> = HashMap::new();
         let mut report = UsageReport::default();
-        let mut days_cost: HashMap<NaiveDate, (f64, f64)> = HashMap::new();
+        let mut days_cost: HashMap<NaiveDate, Day> = HashMap::new();
         let mut models: HashMap<(AgentKind, Arc<str>), Group> = HashMap::new();
         let mut folders: HashMap<Arc<str>, Group> = HashMap::new();
         let mut accounts: HashMap<&str, Group> = HashMap::new();
@@ -237,17 +250,19 @@ impl UsageState {
             let price = *prices
                 .entry((*kind, entry.model.clone()))
                 .or_insert_with(|| price_of(*kind, &entry.model));
-            let cost = price.map_or(0.0, |p| p.cost(&entry.tokens));
-            if price.is_none() {
+            let cost = entry.cost(price);
+            if price.is_none() && entry.cost.is_none() {
                 unpriced.insert(entry.model.to_string());
             }
             report.totals.add(&entry.tokens, cost);
             sessions.insert(entry.session.clone());
             let day = days_cost.entry(entry.day).or_default();
             match kind {
-                AgentKind::Claude => day.0 += cost,
-                AgentKind::Codex => day.1 += cost,
-                AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo | AgentKind::Opencode => {}
+                AgentKind::Claude => day.claude += cost,
+                AgentKind::Codex => day.codex += cost,
+                AgentKind::Opencode => day.opencode += cost,
+                AgentKind::Kilo => day.kilo += cost,
+                AgentKind::Cursor | AgentKind::Antigravity => {}
             }
             models
                 .entry((*kind, entry.model.clone()))
@@ -277,13 +292,9 @@ impl UsageState {
         report.days = first
             .iter_days()
             .take_while(|d| *d <= today)
-            .map(|date| {
-                let (claude, codex) = days_cost.get(&date).copied().unwrap_or_default();
-                Day {
-                    date: date.to_string(),
-                    claude,
-                    codex,
-                }
+            .map(|date| Day {
+                date: date.to_string(),
+                ..days_cost.remove(&date).unwrap_or_default()
             })
             .collect();
         report.sessions = sessions.len();
@@ -306,6 +317,9 @@ impl UsageState {
 
     /// The account's log files, parsing those that are new or changed.
     fn scan(&self, kind: AgentKind, home: &Path) -> Vec<Arc<FileScan>> {
+        if kind.opencode_family() {
+            return self.scan_database(kind);
+        }
         let roots: &[&str] = match kind {
             AgentKind::Claude => &["projects"],
             AgentKind::Codex => &["sessions", "archived_sessions"],
@@ -343,6 +357,151 @@ impl UsageState {
         state.retain(|path, _| live.contains(path) || !dirs.iter().any(|dir| path.starts_with(dir)));
         files.iter().filter_map(|(path, ..)| state.get(path).cloned()).collect()
     }
+}
+
+impl UsageState {
+    /// OpenCode's or Kilo's answers, read again when its database changed (the file or its write-ahead log).
+    fn scan_database(&self, kind: AgentKind) -> Vec<Arc<FileScan>> {
+        let Some(program) = agents::find_command(kind) else {
+            return Vec::new();
+        };
+        let database = database_path(kind);
+        let (len, modified) = database_stamp(&database);
+        // No database (the CLI installed, never run): nothing to read, and no CLI started each minute to say so. On
+        // Windows it is inside WSL, out of this path's reach: the CLI is asked.
+        if len == 0 && !cfg!(windows) {
+            return Vec::new();
+        }
+        let known = self.0.lock().unwrap_or_else(|e| e.into_inner()).get(&database).cloned();
+        if let Some(scan) = known
+            .as_ref()
+            .filter(|s| s.len == len && s.modified == modified && len > 0)
+        {
+            return vec![scan.clone()];
+        }
+        let output = crate::wsl::Command::new(&program)
+            .args(["db", DATABASE_QUERY, "--format", "json"])
+            .env("PATH", agents::program_path())
+            .stdin(std::process::Stdio::null())
+            .output();
+        let Some(output) = output.ok().filter(|o| o.status.success()) else {
+            return known.into_iter().collect();
+        };
+        let mut scan = parse_database(&String::from_utf8_lossy(&output.stdout));
+        scan.len = len;
+        scan.modified = modified;
+        let scan = Arc::new(scan);
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(database, scan.clone());
+        vec![scan]
+    }
+}
+
+/// Every answer of the agent, with what it cost and the tokens it took.
+const DATABASE_QUERY: &str = "select id, session_id as session, time_created as at, \
+    json_extract(data, '$.providerID') as provider, json_extract(data, '$.modelID') as model, \
+    json_extract(data, '$.path.cwd') as cwd, json_extract(data, '$.cost') as cost, \
+    json_extract(data, '$.tokens.input') as input, json_extract(data, '$.tokens.output') as output, \
+    json_extract(data, '$.tokens.reasoning') as reasoning, json_extract(data, '$.tokens.cache.read') as cache_read, \
+    json_extract(data, '$.tokens.cache.write') as cache_write \
+    from message where json_extract(data, '$.role') = 'assistant'";
+
+/// Where OpenCode (or Kilo) keeps its database: `$XDG_DATA_HOME/<cli>/<cli>.db`, else under `~/.local/share`.
+fn database_path(kind: AgentKind) -> PathBuf {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .filter(|d| !d.is_empty())
+        .map_or_else(|| agents::home().join(".local").join("share"), PathBuf::from);
+    let name = kind.command();
+    data.join(name).join(format!("{name}.db"))
+}
+
+/// The database's size and last change, its write-ahead log's included: what says it must be read again.
+fn database_stamp(database: &Path) -> (u64, SystemTime) {
+    let mut wal = database.as_os_str().to_owned();
+    wal.push("-wal");
+    [database.to_path_buf(), PathBuf::from(wal)]
+        .iter()
+        .filter_map(|path| fs::metadata(path).ok())
+        .fold((0, SystemTime::UNIX_EPOCH), |(len, modified), meta| {
+            (
+                len + meta.len(),
+                modified.max(meta.modified().unwrap_or(SystemTime::UNIX_EPOCH)),
+            )
+        })
+}
+
+#[derive(Deserialize)]
+struct DatabaseRow {
+    id: String,
+    #[serde(default)]
+    session: Option<String>,
+    #[serde(default)]
+    at: Option<i64>,
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    cost: Option<f64>,
+    #[serde(default)]
+    input: Option<u64>,
+    #[serde(default)]
+    output: Option<u64>,
+    #[serde(default)]
+    reasoning: Option<u64>,
+    #[serde(default)]
+    cache_read: Option<u64>,
+    #[serde(default)]
+    cache_write: Option<u64>,
+}
+
+/// The rows `<cli> db … --format json` printed: one entry per answer that took tokens, its model as `provider/model`.
+fn parse_database(text: &str) -> FileScan {
+    let mut scan = empty_scan();
+    // The JSON array, whatever the CLI printed before it.
+    let start = text.find("\n[").map_or_else(|| text.find('['), |at| Some(at + 1));
+    let Some(rows) = start.and_then(|at| serde_json::from_str::<Vec<DatabaseRow>>(text[at..].trim()).ok()) else {
+        return scan;
+    };
+    let (mut model, mut cwd, mut session): (Arc<str>, Arc<str>, Arc<str>) = ("".into(), "".into(), "".into());
+    for row in rows {
+        let tokens = Tokens {
+            input: row.input.unwrap_or(0),
+            output: row.output.unwrap_or(0) + row.reasoning.unwrap_or(0),
+            cache_read: row.cache_read.unwrap_or(0),
+            cache_write_5m: row.cache_write.unwrap_or(0),
+            cache_write_1h: 0,
+        };
+        let Some(day) = row
+            .at
+            .and_then(DateTime::from_timestamp_millis)
+            .map(|t| t.with_timezone(&Local).date_naive())
+        else {
+            continue;
+        };
+        let name = match (row.provider.as_deref(), row.model.as_deref()) {
+            (Some(provider), Some(id)) if !provider.is_empty() => format!("{provider}/{id}"),
+            (_, Some(id)) => id.to_owned(),
+            _ => continue,
+        };
+        if tokens == Tokens::default() {
+            continue;
+        }
+        scan.entries.push(Entry {
+            key: hash(&row.id),
+            day,
+            model: intern(&mut model, &name),
+            cwd: intern(&mut cwd, row.cwd.as_deref().unwrap_or_default()),
+            session: intern(&mut session, row.session.as_deref().unwrap_or(&row.id)),
+            tokens,
+            cost: row.cost,
+        });
+    }
+    scan
 }
 
 fn sorted(groups: impl Iterator<Item = Group>) -> Vec<Group> {
@@ -515,6 +674,7 @@ fn parse_claude(path: &Path) -> FileScan {
             cwd: intern(&mut cwd, &line.cwd),
             session: intern(&mut session, &session_id),
             tokens,
+            cost: None,
         });
     });
     scan.entries = collapse(std::mem::take(&mut scan.entries));
@@ -614,6 +774,7 @@ fn parse_codex(path: &Path) -> FileScan {
                         cache_read: cached,
                         ..Tokens::default()
                     },
+                    cost: None,
                 });
             }
             _ => {}
@@ -657,6 +818,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reads_opencodes_answers_with_their_own_cost() {
+        let printed = r#"banner
+[
+  {"id": "msg_1", "session": "ses_a", "at": 1797415007424, "provider": "internal", "model": "llm-1",
+   "cwd": "/w/app", "cost": 0.0125, "input": 1000, "output": 20, "reasoning": 12, "cache_read": 300, "cache_write": 0},
+  {"id": "msg_2", "session": "ses_a", "at": 1797415008424, "provider": "opencode", "model": "big-pickle",
+   "cwd": "/w/app", "cost": 0, "input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0},
+  {"id": "msg_3", "session": null, "at": null, "provider": "opencode", "model": "big-pickle"}
+]"#;
+        let scan = parse_database(printed);
+        assert_eq!(scan.entries.len(), 1, "an answer without tokens or time is left out");
+        let entry = &scan.entries[0];
+        assert_eq!(&*entry.model, "internal/llm-1");
+        assert_eq!(&*entry.session, "ses_a");
+        assert_eq!(
+            (entry.tokens.input, entry.tokens.output, entry.tokens.cache_read),
+            (1000, 32, 300)
+        );
+        // OpenCode's own cost wins: AVA has no price for an internal LLM.
+        assert!((entry.cost(None) - 0.0125).abs() < 1e-9);
+        assert!(parse_database("not json").entries.is_empty());
+    }
+
+    #[test]
     fn streamed_lines_of_a_request_are_one_entry_with_the_largest_counts() {
         let entry = |key, output| Entry {
             key,
@@ -668,6 +853,7 @@ mod tests {
                 output,
                 ..Tokens::default()
             },
+            cost: None,
         };
         let out = collapse(vec![entry(1, 5), entry(2, 1), entry(1, 40), entry(1, 12)]);
         assert_eq!(out.len(), 2);

@@ -581,7 +581,13 @@ function MemberDetail({
             </Select>
           </Row>
           <Row label="Model" detail={`On ${AGENT_NAMES[runtime]}; empty, the bot’s or the runtime’s default.`}>
-            <ModelField kind={runtime} label="Model" value={member.model} onSave={(model) => save({ model })} />
+            <ModelField
+              kind={runtime}
+              projectId={project.id}
+              label="Model"
+              value={member.model}
+              onSave={(model) => save({ model })}
+            />
           </Row>
           <Row label="Autonomy" detail={AUTONOMY.find((a) => a.id === member.autonomy)?.detail ?? ''}>
             <Select

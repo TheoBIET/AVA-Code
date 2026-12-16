@@ -10,13 +10,17 @@ import { useUsage } from '@/lib/useAgents';
 import { ProjectLogo } from './ProjectLogo';
 import { ProviderIcon } from './ProviderIcon';
 import { Section } from './SettingsParts';
-import { CumulativeArea, UsageChart } from './UsageChart';
+import { CumulativeArea, UsageChart, dayTotal, usageSeries } from './UsageChart';
 
 const RANGES = [7, 30, 90];
-const PROVIDERS: { kind: 'claude' | 'codex'; name: string; color: string }[] = [
-  { kind: 'claude', name: 'Claude Code', color: 'bg-series-claude' },
-  { kind: 'codex', name: 'Codex', color: 'bg-series-codex' },
-];
+/** The bar of a model's or an account's row: its agent's colour. */
+const BARS: Partial<Record<string, string>> = {
+  claude: 'bg-series-claude',
+  codex: 'bg-series-codex',
+  opencode: 'bg-agent-opencode',
+  kilo: 'bg-agent-kilo',
+};
+const barOf = (kind: string | null | undefined) => BARS[kind ?? 'claude'] ?? 'bg-muted';
 const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 
 /** What the agents did on this Mac and what it would cost on the API: a headline, a timeline, then where it went. */
@@ -27,7 +31,7 @@ export function UsageStats({ agents, projects }: { agents: Agent[]; projects: Pr
   return (
     <Section
       title="Usage"
-      detail={`Claude Code and Codex, read from their logs on this ${MACHINE} and priced at API list rates: what the same work would cost on the API, not what a subscription bills.`}
+      detail={`Claude Code and Codex, read from their logs on this ${MACHINE} and priced at API list rates: what the same work would cost on the API, not what a subscription bills. OpenCode and Kilo at the cost they recorded for their provider.`}
       action={
         <div role="radiogroup" aria-label="Range" className="flex gap-0.5 rounded-md bg-window p-0.5">
           {RANGES.map((range) => (
@@ -54,7 +58,7 @@ export function UsageStats({ agents, projects }: { agents: Agent[]; projects: Pr
           <div className="grid gap-4 @3xl:grid-cols-3">
             <div className="min-w-0 @3xl:col-span-2">
               <Card>
-                <UsageChart days={report.days} />
+                <UsageChart days={report.days} series={usageSeries(report)} />
               </Card>
             </div>
             <TokensCard totals={report.totals} />
@@ -136,13 +140,15 @@ function Card({ title, aside, children }: { title?: string; aside?: ReactNode; c
 /** The cost in large, how it splits between the agents, and the counts behind it. */
 function Headline({ report, days }: { report: UsageReport; days: number }) {
   const { totals } = report;
-  const perProvider = PROVIDERS.map((p) => ({
-    ...p,
-    cost: report.days.reduce((sum, d) => sum + d[p.kind], 0),
+  const perProvider = usageSeries(report).map((p) => ({
+    kind: p.key,
+    name: p.label,
+    color: p.swatch,
+    cost: report.days.reduce((sum, d) => sum + (d[p.key] ?? 0), 0),
   }));
   const total = perProvider.reduce((sum, p) => sum + p.cost, 0);
   const busiest = report.days.reduce<UsageReport['days'][number] | null>(
-    (best, d) => (best === null || d.claude + d.codex > best.claude + best.codex ? d : best),
+    (best, d) => (best === null || dayTotal(d) > dayTotal(best) ? d : best),
     null,
   );
 
@@ -157,10 +163,9 @@ function Headline({ report, days }: { report: UsageReport; days: number }) {
             </span>
             <span className="mt-2 text-muted">
               {formatCost(totals.cost / days)} a day on average
-              {busiest && busiest.claude + busiest.codex > 0 && (
+              {busiest && dayTotal(busiest) > 0 && (
                 <>
-                  {' · '}busiest {day.format(new Date(`${busiest.date}T12:00:00`))},{' '}
-                  {formatCost(busiest.claude + busiest.codex)}
+                  {' · '}busiest {day.format(new Date(`${busiest.date}T12:00:00`))}, {formatCost(dayTotal(busiest))}
                 </>
               )}
             </span>
@@ -301,7 +306,7 @@ function ModelsCard({ groups }: { groups: UsageGroup[] }) {
             name={g.key}
             cost={g.cost}
             share={g.cost / top}
-            bar={g.kind === 'codex' ? 'bg-series-codex' : 'bg-series-claude'}
+            bar={barOf(g.kind)}
           />
         ))}
       </ul>
@@ -352,7 +357,7 @@ function AccountsCard({ groups, agents }: { groups: UsageGroup[]; agents: Agent[
               name={account ? `${account.label}${account.email ? ` · ${account.email}` : ''}` : g.key}
               cost={g.cost}
               share={g.cost / top}
-              bar={g.kind === 'codex' ? 'bg-series-codex' : 'bg-series-claude'}
+              bar={barOf(g.kind)}
             />
           );
         })}

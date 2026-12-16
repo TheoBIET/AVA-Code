@@ -18,8 +18,9 @@ const HINTS: Partial<Record<AgentKind, string>> = {
 
 /**
  * A model for an agent, typed or picked. OpenCode and Kilo suggest what their CLI lists (`provider/model`, the custom
- * providers of the user's config included, so an internal LLM shows up); any other text goes too. Saved when the
- * field is left or on Enter; empty is the agent's own model.
+ * providers of the user's config included, so an internal LLM shows up; in a project, `projectId`, its own
+ * `opencode.json` or `kilo.json` too); any other text goes too. Saved when the field is left or on Enter; empty is the
+ * agent's own model.
  */
 export function ModelField({
   kind,
@@ -28,8 +29,11 @@ export function ModelField({
   label = 'Model',
   placeholder,
   className = 'w-56',
+  projectId = null,
 }: {
   kind: AgentKind;
+  /** The project whose folder the CLI lists its models in: its own config's providers show too. */
+  projectId?: string | null;
   value: string | null | undefined;
   onSave: (model: string | null) => void;
   label?: string;
@@ -46,7 +50,7 @@ export function ModelField({
   function load(refresh: boolean) {
     setLoading(true);
     api
-      .agentModels(kind, refresh)
+      .agentModels(kind, refresh, projectId)
       .then(setModels, logFailure(`Couldn’t list ${kind}’s models`))
       .finally(() => setLoading(false));
   }
@@ -54,14 +58,14 @@ export function ModelField({
     setModels([]);
     if (!lists) return;
     let live = true;
-    api.agentModels(kind).then(
+    api.agentModels(kind, false, projectId).then(
       (list) => live && setModels(list),
       () => {},
     );
     return () => {
       live = false;
     };
-  }, [kind, lists]);
+  }, [kind, lists, projectId]);
   return (
     <span className="flex items-center gap-1">
       <Input

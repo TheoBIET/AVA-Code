@@ -219,12 +219,14 @@ pub(crate) fn forget(store: &Store, project_ids: &[String], id: &str) -> Result<
     Ok(())
 }
 
-/// A new session's worktree gets the project's `.mcp.json` when git does not carry it.
+/// A new session's worktree gets the project's `.mcp.json` when git does not carry it, and OpenCode's and Kilo's
+/// project config (their providers, an internal LLM's included) likewise.
 pub(crate) fn copy_untracked(root: &Path, worktree: &Path) {
     let file = root.join(FILE);
     if file.is_file() && !tracked(root) && !worktree.join(FILE).exists() {
         std::fs::copy(&file, worktree.join(FILE)).log_err(format!("could not copy {FILE} to the session"));
     }
+    crate::opencode::copy_project_config(root, worktree);
 }
 
 /// What Codex is told when AVA launches it in the project: the integration servers added to its `.mcp.json`

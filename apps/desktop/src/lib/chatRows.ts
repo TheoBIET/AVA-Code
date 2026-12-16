@@ -98,6 +98,14 @@ export function foldChat(state: ChatState, event: ChatEvent): ChatState {
         mode: event.mode ?? state.mode,
         effort: event.effort ?? state.effort,
         modes: event.modes?.length ? event.modes : state.modes,
+        model: event.model ?? state.model,
+      };
+    case 'settings':
+      return {
+        ...state,
+        model: event.model ?? state.model,
+        effort: event.effort ?? state.effort,
+        mode: event.mode ?? state.mode,
       };
     case 'usage':
       return {

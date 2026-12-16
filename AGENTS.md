@@ -29,7 +29,8 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   delegations are reviewed by the same CLI and model; fixtures captured from the real CLIs; a member's runtime is its own, else the project's or
   the user's `agents.defaultRuntime`, else its bot's first, its model `agents.<kind>.model` when it has none for that
   runtime: `bots::runtime`/`bots::model`, UI `lib/memberRuntime.ts`, `components/ModelField.tsx`), `quota.rs`: usage-limit counter (its windows drawn as concentric rings by `lib/quotaWindows.ts`), `cursor_usage.rs`: Cursor's limits from its dashboard, `usage.rs` and
-  `pricing.rs`: usage statistics and estimated API cost from the agents' logs, `status.rs`: the status bar (keep awake,
+  `pricing.rs`: usage statistics and estimated API cost from the agents' logs (OpenCode's and Kilo's database through
+  `<cli> db … --format json`, at the cost they recorded), `status.rs`: the status bar (keep awake,
   CLI updates, agent processes, listening ports), `manifest.rs`: reading a service's repository manifests and monorepo
   packages, `projects.rs`'s `save_addons` (`set_project_addons`): a project's add-on views (`lib/viewLayout.ts` `landingView`), `folders.rs`: a project's folder on this Mac (detected at launch or picked), `skills.rs`: the project's
   agent skills (`skills-lock.json`, skills.sh search and audits), `cover.rs`: the project's cover (patterns, Openverse

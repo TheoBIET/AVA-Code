@@ -1,3 +1,5 @@
+import type { AgentKind } from './api';
+
 /**
  * Members started or stopped by an agent (the board's `start_member` and `stop_member`, or a task the orchestrator or
  * the lead gives): the backend asks, the project's view opens or closes the terminals, which are the UI's.
@@ -15,7 +17,8 @@ export type MemberRun = {
   delegation?: {
     id: string;
     workspace: string;
-    agent: 'claude' | 'codex';
+    /** Any runtime a delegation can run on (Claude Code, Codex, OpenCode, Kilo). */
+    agent: AgentKind;
     model: string | null;
     access: 'readOnly' | 'edit' | 'full';
     prompt: string;

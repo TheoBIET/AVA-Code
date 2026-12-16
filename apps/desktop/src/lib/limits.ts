@@ -70,6 +70,8 @@ export type Handover = {
   prompt: string;
   /** The tab's title: "Claude Code · pm@client.io". */
   title: string;
+  /** The model it goes on with (OpenCode's or Kilo's default model in AVA), when one is set. */
+  model?: string | null;
 };
 
 const queue = new Map<string, Handover[]>();
@@ -98,5 +100,13 @@ export function onHandovers(listener: () => void): () => void {
  */
 export async function handOver(hit: LimitHit, to: LimitFallback, projectId: string, taskId: string | null) {
   const prompt = await api.limitHandover(projectId, hit.folder, taskId ?? hit.taskId, hit.agent);
-  queueHandover({ projectId, folder: hit.folder, agent: to.agent, account: to.accountId, prompt, title: to.label });
+  queueHandover({
+    projectId,
+    folder: hit.folder,
+    agent: to.agent,
+    account: to.accountId,
+    prompt,
+    title: to.label,
+    model: to.model ?? null,
+  });
 }

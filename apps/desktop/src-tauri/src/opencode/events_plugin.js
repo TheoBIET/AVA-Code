@@ -47,6 +47,20 @@ function postNow(directory, event) {
   }
 }
 
+/**
+ * What a permission or a question asks, in a line: OpenCode's `permission.asked` carries no title, only the
+ * permission (`bash`, `edit`) and what it is for (`metadata.command`, the patterns).
+ */
+function asked(p) {
+  if (!p) return '';
+  if (p.title || p.message) return p.title || p.message;
+  const question = Array.isArray(p.questions) ? p.questions[0] : null;
+  if (question) return question.question || question.header || '';
+  const meta = p.metadata || {};
+  const what = meta.command || meta.filepath || meta.filePath || (p.patterns || []).join(' ');
+  return [p.permission, what].filter(Boolean).join(': ');
+}
+
 function firstText(parts) {
   for (const part of parts || []) if (part && part.type === 'text' && part.text) return part.text;
   return '';
@@ -59,12 +73,25 @@ export const AvaEvents = async ({ directory }) => {
     post(directory, { event: 'started' });
     process.once('exit', () => postNow(directory, { event: 'ended' }));
   }
+  // The permissions asked, by id: once answered, the agent works again on what it asked for.
+  const pending = new Map();
   return {
     event: async ({ event }) => {
       const type = event && event.type;
+      const p = (event && event.properties) || {};
       if (type === 'session.idle') post(directory, { event: 'idle' });
-      else if (type === 'permission.asked' || type === 'permission.updated' || type === 'question.asked')
-        post(directory, { event: 'waiting', message: event.properties?.title || event.properties?.message || '' });
+      else if (type === 'permission.asked' || type === 'permission.updated' || type === 'question.asked') {
+        if (p.id) pending.set(p.id, p);
+        post(directory, { event: 'waiting', message: asked(p) });
+      } else if (type === 'permission.replied' || type === 'question.replied' || type === 'question.rejected') {
+        const was = pending.get(p.requestID || p.permissionID || p.id);
+        pending.delete(p.requestID || p.permissionID || p.id);
+        post(directory, {
+          event: 'tool',
+          tool: (was && was.permission) || 'question',
+          args: (was && was.metadata) || {},
+        });
+      }
     },
     'chat.message': async (_input, output) => {
       post(directory, { event: 'prompt', prompt: firstText(output && output.parts) });

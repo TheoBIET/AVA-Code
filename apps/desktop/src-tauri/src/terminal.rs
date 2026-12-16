@@ -506,11 +506,19 @@ pub(crate) fn agent_command_as(
             })
             .and_then(|path| std::fs::read_to_string(std::path::Path::new(&path).join(".mcp.json")).ok())
             .and_then(|text| serde_json::from_str(&text).ok());
+        let who = launch
+            .as_ref()
+            .map(|l| l.member.as_str())
+            .or(orchestrator.then_some(crate::bots::ORCHESTRATOR))
+            .or(lead.then_some(crate::bots::LEAD));
         let extras = crate::opencode::Extras {
             servers: &ava_servers,
             shared: &shared,
             mcp_json,
+            instructions: crate::opencode::instructions_name(project_id, who, seat),
         };
+        let known: Vec<String> = store.read(|d| d.projects.iter().map(|p| p.id.clone()).collect());
+        crate::opencode::clean_instructions(&store.dir(), &known);
         let (own, config) = crate::opencode::prepare(kind, &store.dir(), args, &extras);
         args = own;
         env.extend(config);

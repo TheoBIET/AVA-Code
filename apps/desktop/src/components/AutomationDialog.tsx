@@ -549,7 +549,7 @@ export function AutomationDialog({
                   <span>Start an agent too</span>
                   <span className="text-xs text-muted">
                     {runAgent
-                      ? 'A headless run of your Claude Code or Codex, after the board changes.'
+                      ? 'A headless run of your own agent (Claude Code, Codex, OpenCode or Kilo), after the board changes.'
                       : 'Off: a workflow rule, no agent and no tokens.'}
                   </span>
                 </span>
@@ -643,6 +643,7 @@ export function AutomationDialog({
                   <div className="flex flex-wrap items-center gap-2">
                     <ModelField
                       kind={spec.agent}
+                      projectId={projectId}
                       label="Model"
                       placeholder={MODEL_HINTS[spec.agent] ?? 'Model: provider/model'}
                       className="w-60"

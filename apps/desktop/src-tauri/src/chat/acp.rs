@@ -508,6 +508,7 @@ impl Acp {
             mode,
             effort,
             modes,
+            model: self.model(),
         })
     }
 
@@ -1086,6 +1087,7 @@ mod tests {
             mode,
             effort,
             modes,
+            ..
         }) = acp.models_event()
         else {
             panic!("no models");
