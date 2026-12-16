@@ -174,7 +174,7 @@ export function AppearanceSettings() {
             {(isMac || isWindows) && (
               <Row
                 label="Translucency"
-                detail={`Glass behind the sidebar, menus and this sheet.${isMac ? ' Solid when macOS reduces transparency.' : ''}`}
+                detail={`Glass behind the sidebar, menus and this sheet. Solid when ${isMac ? 'macOS reduces transparency' : 'Windows’ transparency effects are off, and over Remote Desktop'}.`}
               >
                 <Tabs
                   label="Translucency"
@@ -186,11 +186,7 @@ export function AppearanceSettings() {
             )}
             <Row
               label="Motion"
-              detail={
-                isMac
-                  ? 'Automatic follows macOS’s Reduce motion. Reduced keeps only colour changes.'
-                  : 'Automatic keeps AVA’s animations, whatever Windows’ animation effects say. Reduced keeps only colour changes.'
-              }
+              detail={`Automatic follows ${isMac ? 'macOS’s Reduce motion' : 'Windows’ animation effects, off over Remote Desktop'}. Reduced keeps only colour changes.`}
             >
               <Tabs label="Motion" value={appearance.motion} options={MOTION} onChange={(motion) => set({ motion })} />
             </Row>

@@ -286,3 +286,23 @@ fn kill_tree_ends_a_program_running_in_wsl() {
         std::thread::sleep(Duration::from_millis(200));
     }
 }
+
+#[test]
+#[ignore = "needs WSL"]
+fn short_commands_share_a_loop_and_keep_their_output() {
+    the_distro();
+    let started = Instant::now();
+    for i in 0..20 {
+        let output = Command::new("sh")
+            .args(["-c", &format!("printf \"{i} $HOME\"; printf e >&2; exit 2")])
+            .current_dir(native_path("/tmp"))
+            .output()
+            .expect("the command did not run");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.starts_with(&format!("{i} /")), "{stdout}");
+        assert_eq!(output.stderr, b"e");
+        assert_eq!(output.status.code(), Some(2));
+    }
+    // A wsl.exe each would take seconds; one loop, well under.
+    eprintln!("20 commands in {:?}", started.elapsed());
+}

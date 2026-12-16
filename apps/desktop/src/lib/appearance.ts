@@ -6,7 +6,6 @@ import type { AppIconChoice } from './appIcon';
 import { appIconOf, applyIcon } from './avaIcon';
 import { loadKeybindings } from './keybindings';
 import { optimistic } from './optimistic';
-import { isWindows } from './platform';
 import { THEME_VARIABLES, isVsCodeTheme, schemeOf, themeTokens } from './vscodeTheme';
 
 /** The themes in `packages/theme/themes.css`; `system` follows macOS between the preferred light and dark themes. */
@@ -276,13 +275,13 @@ export function applyAppearance(appearance: Appearance = state.appearance) {
   root.style.setProperty('--ava-code-size', `${appearance.codeSize}px`);
   root.style.setProperty('--ava-code-ligatures', appearance.ligatures ? 'normal' : 'none');
   applyAccent(ACCENTS.find((a) => a.id === appearance.accent && a.id !== '')?.color ?? null, vars);
-  // Glass needs both the setting and macOS not asking for less transparency (Windows' switch is ignored, as for motion).
+  // Glass needs both the setting and macOS not asking for less transparency (Windows: its Transparency effects, or a remote session).
   root.dataset.translucency = macReducesTransparency ? 'solid' : appearance.translucency;
   root.dataset.projectLight = appearance.projectLight ? 'on' : 'off';
   root.dataset.density = appearance.density;
-  // Windows turns its animation effects off for speed (VMs, remote sessions, the best-performance preset), not as an
-  // accessibility wish as macOS's Reduce motion is: on `auto` AVA keeps its own motion there.
-  setMotion(appearance.motion === 'auto' && isWindows ? 'off' : appearance.motion);
+  // `auto` follows the system: macOS's Reduce motion, Windows' Animation effects (off in a Remote Desktop session, where
+  // nothing is drawn by a GPU and every animation costs the processor).
+  setMotion(appearance.motion);
   void setScale((appearance.textSize / DEFAULTS.textSize) * appearance.zoom);
   void applyIcon(appearance.appIcon);
 }
@@ -308,7 +307,7 @@ function applyAccent(color: string | null, theme: Record<string, string>) {
 }
 
 /** macOS's Accessibility › Display › Reduce transparency, read at launch and when AVA comes to the front. */
-let macReducesTransparency = !isWindows && window.matchMedia('(prefers-reduced-transparency: reduce)').matches;
+let macReducesTransparency = window.matchMedia('(prefers-reduced-transparency: reduce)').matches;
 
 async function readReduceTransparency() {
   try {

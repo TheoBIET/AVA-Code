@@ -651,7 +651,34 @@ mod windows {
         }
 
         pub fn output(&mut self) -> io::Result<Output> {
+            // A program of WSL's whose output is all the caller wants: in one of the loops already running there.
+            if !super::is_native(&self.program)
+                && self.stdin.is_none()
+                && self.stdout.is_none()
+                && self.stderr.is_none()
+                && let Some(output) = super::command_loop::output(&self.wsl_argv())
+            {
+                return output;
+            }
             self.build().output()
+        }
+
+        /// `wsl.exe`'s arguments for a program of WSL's, with the login shell's PATH unless the caller gave one, as a
+        /// program started from a shell has it.
+        fn wsl_argv(&self) -> Vec<OsString> {
+            let mut env = self.env.clone();
+            if !env.iter().any(|(k, _)| k == "PATH")
+                && let Some(path) = login_path()
+            {
+                env.insert(0, ("PATH".into(), Some(path.into())));
+            }
+            super::wsl_args(
+                distro().map(|d| d.name.as_str()),
+                &self.program,
+                &self.args,
+                self.dir.as_deref(),
+                &env,
+            )
         }
 
         pub fn status(&mut self) -> io::Result<ExitStatus> {
@@ -684,21 +711,8 @@ mod windows {
                 }
                 command
             } else {
-                // The login shell's PATH unless the caller gave one, as a program started from a shell has it.
-                let mut env = self.env.clone();
-                if !env.iter().any(|(k, _)| k == "PATH")
-                    && let Some(path) = login_path()
-                {
-                    env.insert(0, ("PATH".into(), Some(path.into())));
-                }
                 let mut command = std::process::Command::new("wsl.exe");
-                command.args(super::wsl_args(
-                    distro().map(|d| d.name.as_str()),
-                    &self.program,
-                    &self.args,
-                    self.dir.as_deref(),
-                    &env,
-                ));
+                command.args(self.wsl_argv());
                 command
             };
             command.creation_flags(CREATE_NO_WINDOW);
@@ -719,6 +733,9 @@ mod windows {
 /// Against a real distro: Windows only.
 #[cfg(all(test, windows))]
 mod windows_tests;
+
+#[cfg(any(windows, test))]
+mod command_loop;
 
 #[cfg(test)]
 mod tests {

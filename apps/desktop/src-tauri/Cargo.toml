@@ -56,7 +56,12 @@ oxc_syntax = { version = "0.110.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # The log file as standard error (logging.rs).
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_System_Console",
+  "Win32_System_Registry",
+  "Win32_UI_WindowsAndMessaging",
+] }
 # The folder and image pickers: Windows' own dialog, which reaches the WSL distros' shares (folders.rs).
 rfd = { version = "0.18", default-features = false }
 

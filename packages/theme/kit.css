@@ -169,6 +169,10 @@
   background: var(--color-panel);
   backdrop-filter: none;
 }
+/* Solid is also for machines with no GPU to spare (Remote Desktop): no blur anywhere, the dialogs' scrims included. */
+:root[data-translucency='solid'] * {
+  backdrop-filter: none !important;
+}
 /* Where nothing sets `data-translucency` (the console), the system's own wish. */
 @media (prefers-reduced-transparency: reduce) {
   :root:not([data-translucency]) .glass {
