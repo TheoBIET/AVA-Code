@@ -328,9 +328,30 @@ pub(crate) fn glab_path() -> Option<PathBuf> {
 }
 
 /// The token glab has for `host`: `glab auth token` (recent versions, the keyring too), else `glab config get token`,
-/// else its config file. `None` when signed out.
+/// else its config file. `None` when signed out, or for a host glab is not signed in to (`may_send_token`).
 pub(crate) fn token(host: &str) -> Option<String> {
-    token_with(glab_path().as_ref(), &config_hosts(), host)
+    let config = config_hosts();
+    let env_host = std::env::var("GITLAB_HOST").ok();
+    if !may_send_token(&config, env_host.as_deref(), host) {
+        return None;
+    }
+    token_with(glab_path().as_ref(), &config, host)
+}
+
+/// Whether a token may be asked for `host` and sent there: gitlab.com, a host glab's config has, or the one
+/// `GITLAB_HOST` names. A link on a shared board (a merge request, a service) can name any host, and glab answers an
+/// unknown one with its global or `GITLAB_TOKEN` token, which must not leave for it.
+fn may_send_token(config: &[(String, Option<String>)], env_host: Option<&str>, host: &str) -> bool {
+    let env_host = env_host.map(|h| {
+        let h = h.trim().trim_end_matches('/');
+        h.strip_prefix("https://")
+            .or_else(|| h.strip_prefix("http://"))
+            .unwrap_or(h)
+            .to_owned()
+    });
+    host.eq_ignore_ascii_case(DEFAULT_HOST)
+        || config.iter().any(|(h, _)| h.eq_ignore_ascii_case(host))
+        || env_host.is_some_and(|h| h.eq_ignore_ascii_case(host))
 }
 
 fn token_with(glab: Option<&PathBuf>, config: &[(String, Option<String>)], host: &str) -> Option<String> {
@@ -707,6 +728,19 @@ aliases:
         assert_eq!(status_token("  x gitlab.acme.dev: not logged in\n"), None);
         let some = vec![("A.org".to_owned(), Some("t".to_owned()))];
         assert_eq!(token_with(None, &some, "a.org").as_deref(), Some("t"));
+    }
+
+    #[test]
+    fn tokens_go_only_to_hosts_glab_knows() {
+        let config = vec![("gitlab.halden.dev".to_owned(), None)];
+        assert!(may_send_token(&config, None, "gitlab.com"));
+        assert!(may_send_token(&config, None, "GitLab.Halden.dev"));
+        assert!(
+            !may_send_token(&config, None, "evil.example"),
+            "a link from a shared board"
+        );
+        assert!(may_send_token(&[], Some("https://git.acme.io/"), "git.acme.io"));
+        assert!(!may_send_token(&[], Some("git.acme.io"), "evil.example"));
     }
 
     #[test]

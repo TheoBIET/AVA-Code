@@ -31,6 +31,7 @@ import { useFallbacks } from '@/lib/limits';
 import { optimistic } from '@/lib/optimistic';
 import { FILE_MANAGER } from '@/lib/platform';
 import { reportActivity } from '@/lib/presence';
+import { pullLabel } from '@/lib/pulls';
 import { clonedServices } from '@/lib/repos';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { linkLabel, linkTitle, linkWords } from '@/lib/sessionLinks';
@@ -738,7 +739,8 @@ function Item({
           )}
           {pull && pull.pullState === 'open' && pull.state !== 'none' && (
             <>
-              <CiDot pull={pull} className="mr-1 align-[1px]" />#{pull.number} ·{' '}
+              <CiDot pull={pull} className="mr-1 align-[1px]" />
+              {pullLabel(pull)} ·{' '}
             </>
           )}
           <span className={`font-mono ${branchState?.branchTone ?? ''}`}>{branch ?? 'Project folder'}</span>

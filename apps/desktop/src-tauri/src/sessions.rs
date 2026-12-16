@@ -582,7 +582,7 @@ fn session_off(
 
 /// The folder where `branch` is checked out, for an agent to fix it (the CI loop): its session, the project's folder
 /// when on it, a worktree git already has on it, else a new session on it (fetched from `origin` when only there).
-/// `repo` (`owner/name`) picks the clone whose `origin` it is, in a project of several. Blocking: git runs here.
+/// `repo` (`owner/name`, or a GitLab project's path) picks the clone whose `origin` it is, in a project of several. Blocking: git runs here.
 pub(crate) fn folder_on_branch(
     store: &Store,
     project_id: &str,
@@ -622,7 +622,13 @@ pub(crate) fn folder_on_branch(
     };
     let root = repo
         .map(str::to_ascii_lowercase)
-        .and_then(|repo| roots.iter().find(|r| origin_of(r).ends_with(&format!("/{repo}"))))
+        .and_then(|repo| {
+            // `https://host/owner/repo` or `git@host:owner/repo` (a GitLab project's full path alike).
+            roots.iter().find(|r| {
+                let origin = origin_of(r);
+                origin.ends_with(&format!("/{repo}")) || origin.ends_with(&format!(":{repo}"))
+            })
+        })
         .or(roots.first())
         .ok_or("Choose the project's folder first.")?;
     if current_branch(&root.path).as_deref() == Some(branch) {

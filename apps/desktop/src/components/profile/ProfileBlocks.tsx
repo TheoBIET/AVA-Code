@@ -30,6 +30,7 @@ import { localDay } from '@/lib/timeTracking';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { HomeBlock } from '../home/HomeWidgets';
 import { ProjectLogo } from '../ProjectLogo';
+import { LANGUAGE_COLORS } from '../RepoOverview';
 import { Skeleton } from '../Skeleton';
 import { Markdown, Title, useOpen } from './ProfileKit';
 import { BookingTile, MapTile, MusicTile, PostTile, StackTile, VideoTile } from './ProfileSocial';
@@ -128,6 +129,9 @@ function BlockContent(props: BlockProps) {
       return <HomeBlock {...props} />;
   }
 }
+
+/** GitLab gives no colours: GitHub's for the common languages, else a quiet one. */
+const languageColor = (name: string | null | undefined) => (name && LANGUAGE_COLORS[name]) ?? 'var(--color-faint)';
 
 function GitHubOnly({
   gh,
@@ -308,7 +312,7 @@ function RepoMeta({ repo }: { repo: GitHubRepoCard }) {
         <span className="flex min-w-0 items-center gap-1">
           <span
             className="size-2 shrink-0 rounded-full"
-            style={{ background: repo.languageColor ?? 'var(--color-faint)' }}
+            style={{ background: repo.languageColor ?? languageColor(repo.language) }}
           />
           <span className="truncate">{repo.language}</span>
         </span>
@@ -335,9 +339,15 @@ function Pinned({ gh, block, editing }: BlockProps & { gh: GitHubProfile }) {
   const rows = Math.max(1, Math.min([1, 1, 3][block.h] ?? 4, Math.ceil(repos.length / cols)));
   return (
     <div className="flex h-full flex-col gap-2.5">
-      <Title aside={gh.pinned.length > 0 ? null : 'most starred'}>{block.title ?? 'Pinned'}</Title>
+      <Title aside={gh.pinned.length > 0 && gh.provider !== 'gitlab' ? null : 'most starred'}>
+        {block.title ?? (gh.provider === 'gitlab' ? 'Projects' : 'Pinned')}
+      </Title>
       {repos.length === 0 ? (
-        <p className="text-xs text-muted">Pin repositories on your GitHub page and they show here.</p>
+        <p className="text-xs text-muted">
+          {gh.provider === 'gitlab'
+            ? 'Your public GitLab projects show here.'
+            : 'Pin repositories on your GitHub page and they show here.'}
+        </p>
       ) : (
         <div
           className="grid min-h-0 flex-1 gap-2"
@@ -405,7 +415,7 @@ function Languages({ gh, block }: { gh: GitHubProfile; block: ProfileBlock }) {
         {gh.languages.map((l) => (
           <span
             key={l.name}
-            style={{ flexGrow: l.bytes, background: l.color ?? 'var(--color-faint)' }}
+            style={{ flexGrow: l.bytes, background: l.color ?? languageColor(l.name) }}
             title={`${l.name} ${((l.bytes / total) * 100).toFixed(1)}%`}
           />
         ))}
@@ -416,7 +426,7 @@ function Languages({ gh, block }: { gh: GitHubProfile; block: ProfileBlock }) {
       >
         {shown.map((l) => (
           <li key={l.name} className="flex min-w-0 items-center gap-1.5">
-            <span className="size-2 shrink-0 rounded-full" style={{ background: l.color ?? 'var(--color-faint)' }} />
+            <span className="size-2 shrink-0 rounded-full" style={{ background: l.color ?? languageColor(l.name) }} />
             <span className="truncate">{l.name}</span>
             <span className="ml-auto text-muted tabular-nums">{((l.bytes / total) * 100).toFixed(0)}%</span>
           </li>
@@ -430,8 +440,14 @@ function Orgs({ gh, block, editing }: BlockProps & { gh: GitHubProfile }) {
   const open = useOpen(editing);
   return (
     <div className="flex h-full flex-col gap-2.5">
-      <Title aside={gh.orgs.length || null}>{block.title ?? 'Organizations'}</Title>
-      {gh.orgs.length === 0 && <p className="text-xs text-muted">You belong to no organization on GitHub.</p>}
+      <Title aside={gh.orgs.length || null}>
+        {block.title ?? (gh.provider === 'gitlab' ? 'Groups' : 'Organizations')}
+      </Title>
+      {gh.orgs.length === 0 && (
+        <p className="text-xs text-muted">
+          {gh.provider === 'gitlab' ? 'You belong to no group on GitLab.' : 'You belong to no organization on GitHub.'}
+        </p>
+      )}
       <div className="flex min-h-0 flex-wrap content-start gap-2 overflow-hidden">
         {gh.orgs.map((o) => (
           <button

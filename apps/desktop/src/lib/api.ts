@@ -938,7 +938,17 @@ export type RefusedChange = {
 export type PendingJoin = { server: string; id: string; at: number };
 
 /** A sign-in to a sync server under way: GitHub's code to enter, where, and the server's handle to follow it. */
-export type SyncDevice = { handle: string; userCode: string; verificationUri: string; interval: number };
+export type SyncDevice = {
+  handle: string;
+  userCode: string;
+  verificationUri: string;
+  interval: number;
+  /** Where the code is entered: GitHub, or the server's GitLab instance. */
+  provider: 'github' | 'gitlab';
+};
+
+/** What a sync server signs people in with: GitHub, and a GitLab instance (its host) when it has an application. */
+export type SyncProviders = { github: boolean; gitlab: string | null };
 
 export type JoinResult = {
   access: 'joined' | 'requested';
@@ -1185,8 +1195,9 @@ export type PullCi = {
   fixes: { sha: string; at: number; auto: boolean }[];
 };
 
-/** A pull request in AVA (`pulls.rs`): its header, its reviews, and what merging it does. */
+/** A pull request in AVA (`pulls.rs`), or a GitLab merge request (`gitlab_mr.rs`): its header, its reviews, and what merging it does. */
 export type PullView = {
+  provider: 'github' | 'gitlab';
   url: string;
   owner: string;
   repo: string;
@@ -1207,11 +1218,16 @@ export type PullView = {
   mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN' | string;
   mergeState: string;
   inMergeQueue: boolean;
-  /** Its base merges through a merge queue: merging adds it to the queue. */
+  /**
+   * Its base merges through a merge queue: merging adds it to the queue. On GitLab: a merge train, or a pipeline still
+   * running (merging then sets it to merge once the pipeline passes).
+   */
   mergeQueue: boolean;
+  /** GitLab: the queue is the project's merge train. */
+  mergeTrain: boolean;
   mergeMethods: ('squash' | 'merge' | 'rebase')[];
   viewer: string;
-  /** The signed-in account opened it: GitHub refuses its author's review. */
+  /** The signed-in account opened it: GitHub refuses its author's review (GitLab leaves it to the project). */
   mine: boolean;
   reviews: { author: string; state: string; submittedAt: string | null }[];
   requested: string[];
@@ -1351,6 +1367,8 @@ export type HomeLayout = {
 
 /** What GitHub knows about the linked account. */
 export type GitHubProfile = {
+  /** `gitlab` for a GitLab account's page (no GitHub linked): the same blocks, GitLab's data. */
+  provider: 'github' | 'gitlab';
   login: string;
   name: string | null;
   avatarUrl: string;
@@ -2481,7 +2499,9 @@ export type Backend = CloudflareBackend & {
   sharedState: (projectId: string) => Promise<SharedState | null>;
   sharingServer: () => Promise<string>;
   /** Starts signing in to a sync server, through GitHub's device flow: the server never sees the GitHub token. */
-  syncSignIn: (server: string) => Promise<SyncDevice>;
+  syncSignIn: (server: string, provider?: 'github' | 'gitlab') => Promise<SyncDevice>;
+  /** What the server signs people in with (an older one: GitHub only). */
+  syncSignInProviders: (server: string) => Promise<SyncProviders>;
   /** One poll of the sign-in: the GitHub login once approved (the session is kept), null while GitHub waits. */
   syncSignInPoll: (server: string, handle: string) => Promise<string | null>;
   /** The GitHub account AVA is signed in to the sync server as, if any. */
@@ -2802,7 +2822,7 @@ export type Backend = CloudflareBackend & {
   ciRefresh: (url: string | null) => Promise<void>;
   /** Fix it: the prompt with the failing step's log, and the session on the branch. */
   ciFixPlan: (url: string) => Promise<CiFixPlan>;
-  /** A GitHub pull request, read now. */
+  /** A GitHub pull request or a GitLab merge request, read now. */
   pullView: (url: string) => Promise<PullView>;
   /** Approves it or requests changes (a comment needed then); the pull request read again. */
   pullReview: (url: string, verdict: 'approve' | 'requestChanges', body: string) => Promise<PullView>;
@@ -3066,6 +3086,8 @@ export type Backend = CloudflareBackend & {
   /** The system's folder picker; null when cancelled. */
   pickFolder: (start: string | null) => Promise<string | null>;
   gitHubProfile: () => Promise<GitHubProfile>;
+  /** The page's data from a GitLab account (the first linked one without a host), for someone without GitHub. */
+  gitLabProfile: (host?: string) => Promise<GitHubProfile>;
   profile: () => Promise<Profile>;
   saveProfile: (profile: Profile) => Promise<Profile>;
   homeLayout: () => Promise<HomeLayout>;
@@ -3140,7 +3162,8 @@ const tauriBackend: Backend = {
   sharedState: (projectId) => invoke('shared_state', { projectId }),
   sharingServer: () => invoke('sharing_server'),
   shareProject: (projectId, server) => invoke('share_project', { projectId, server }),
-  syncSignIn: (server) => invoke('sync_sign_in', { server }),
+  syncSignIn: (server, provider) => invoke('sync_sign_in', { server, provider: provider ?? null }),
+  syncSignInProviders: (server) => invoke('sync_sign_in_providers', { server }),
   syncSignInPoll: (server, handle) => invoke('sync_sign_in_poll', { server, handle }),
   syncSession: (server) => invoke('sync_session', { server }),
   syncSignOut: (server) => invoke('sync_sign_out', { server }),
@@ -3547,6 +3570,7 @@ const tauriBackend: Backend = {
   setProjectFolder: (projectId, path) => invoke('set_project_folder', { projectId, path }),
   pickFolder: (start) => invoke('pick_folder', { start }),
   gitHubProfile: () => invoke('github_profile'),
+  gitLabProfile: (host) => invoke('gitlab_profile', { host: host ?? null }),
   profile: () => invoke('profile'),
   saveProfile: (profile) => invoke('save_profile', { profile }),
   homeLayout: () => invoke('home_layout'),

@@ -98,6 +98,7 @@ import { queueRun } from './memberRuns';
 import { managerLine, withoutNode } from './orgChart';
 import { newBlock } from './profile';
 import { knownValues } from './properties';
+import { pullLabel } from './pulls';
 import { SAMPLE_DRAWN_AVATAR } from './sampleAvatar';
 import { SAMPLE_ZONES, sampleCloudflare, sampleZoneFor } from './sampleCloudflare';
 import {
@@ -339,7 +340,7 @@ const pulls: PullCi[] = samplePulls();
 const pullViews = new Map<string, PullView>();
 function pullView(url: string): PullView {
   const known = samplePullView(url);
-  if (!known) throw new Error('This is not a GitHub pull request link.');
+  if (!known) throw new Error('This is not a GitHub pull request or GitLab merge request link.');
   const pull = pullViews.get(known.url) ?? known;
   pullViews.set(known.url, pull);
   return pull;
@@ -352,7 +353,7 @@ function sampleFixPrompt(pull: PullCi): string {
   const key = task?.number && project?.key ? `${project.key}-${task.number}` : null;
   const failing = pull.checks.filter((c) => c.state === 'failing');
   return [
-    `CI failed on ${pull.url} (#${pull.number} “${pull.title}”, branch \`${pull.branch}\`, commit ${pull.headSha.slice(0, 7)}).`,
+    `CI failed on ${pull.url} (${pullLabel(pull)} “${pull.title}”, branch \`${pull.branch}\`, commit ${pull.headSha.slice(0, 7)}).`,
     '',
     'Failing checks:',
     ...failing.map((c) => `- ${c.workflow ? `${c.workflow} / ` : ''}${c.name}: ${c.url ?? ''}`),
@@ -2192,10 +2193,29 @@ const sampleBackend: Backend = {
   },
   sharingServer: async () => 'https://sync.halden.dev',
   // Signed in to Halden's server already; any other one signs in at the second poll.
-  syncSignIn: async () => {
+  syncSignIn: async (_server, provider) => {
     await delay();
-    return { handle: 'sample', userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', interval: 2 };
+    return provider === 'gitlab'
+      ? {
+          handle: 'sample',
+          userCode: 'KQ7P-M2XD',
+          verificationUri: 'https://gitlab.com/oauth/device?user_code=KQ7P-M2XD',
+          interval: 2,
+          provider: 'gitlab',
+        }
+      : {
+          handle: 'sample',
+          userCode: 'WDJB-MJHT',
+          verificationUri: 'https://github.com/login/device',
+          interval: 2,
+          provider: 'github',
+        };
   },
+  // Halden's server takes GitLab accounts too (its platform team is on gitlab.com).
+  syncSignInProviders: async (server) => ({
+    github: true,
+    gitlab: server.includes('halden') ? 'gitlab.com' : null,
+  }),
   syncSignInPoll: async (server) => {
     await delay();
     if (!samplePolled.has(server)) {
@@ -2773,7 +2793,9 @@ const sampleBackend: Backend = {
   pullView: async (url) => structuredClone(pullView(url)),
   pullReview: async (url, verdict, body) => {
     const pull = pullView(url);
-    if (pull.mine) throw new Error('This is your pull request: GitHub does not let its author review it.');
+    if (pull.mine && pull.provider === 'github') {
+      throw new Error('This is your pull request: GitHub does not let its author review it.');
+    }
     if (verdict === 'requestChanges' && !body.trim()) throw new Error('Say what to change: GitHub needs a comment.');
     await new Promise((r) => setTimeout(r, 400));
     pull.reviews = [
@@ -2787,6 +2809,15 @@ const sampleBackend: Backend = {
     pull.reviewDecision = verdict === 'approve' ? 'APPROVED' : 'CHANGES_REQUESTED';
     pull.requested = pull.requested.filter((r) => r !== pull.viewer);
     if (verdict === 'approve') pull.mergeState = 'CLEAN';
+    // The email worker's project asks for two approvals: the user's is the second.
+    if (
+      pull.provider === 'gitlab' &&
+      verdict === 'approve' &&
+      pull.reviews.filter((r) => r.state === 'APPROVED').length < 2
+    ) {
+      pull.reviewDecision = 'REVIEW_REQUIRED';
+      pull.mergeState = 'BLOCKED';
+    }
     return structuredClone(pull);
   },
   pullMerge: async (url) => {
@@ -2811,7 +2842,7 @@ const sampleBackend: Backend = {
     if (!pull) throw new Error('This pull request is not watched.');
     pull.fixes.push({ sha: pull.headSha, at: Date.now(), auto: false });
     const run = demoRun(
-      { projectId: pull.projectId, taskId: pull.taskId, automationId: null, title: `Fix CI on #${pull.number}` },
+      { projectId: pull.projectId, taskId: pull.taskId, automationId: null, title: `Fix CI on ${pullLabel(pull)}` },
       { ...defaultSpec(false), agent: 'codex', place: 'session', access: 'full', prompt },
     );
     return { ...run, cwd: `${SESSIONS}/halden-store/${pull.branch}`, branch: pull.branch };
@@ -3951,6 +3982,41 @@ const sampleBackend: Backend = {
     if (!account) throw new Error('Connect your GitHub account in Settings first.');
     return sampleGitHubProfile();
   },
+  // The same year, as GitLab tells it: groups for organizations, the most starred projects for pinned ones.
+  gitLabProfile: async (host) => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const linked = gitLabAccounts.find((a) => !host || a.host === host);
+    if (!linked) throw new Error('Connect your GitLab account in Settings first.');
+    const gh = sampleGitHubProfile();
+    const projects = gh.topRepos.map((r) => ({
+      ...r,
+      fullName: `halden/${r.name}`,
+      url: `https://${linked.host}/halden/${r.name}`,
+      languageColor: null,
+    }));
+    return {
+      ...gh,
+      provider: 'gitlab',
+      login: linked.login,
+      avatarUrl: linked.avatarUrl,
+      url: linked.webUrl,
+      gists: 0,
+      hireable: false,
+      status: gh.status && { ...gh.status, emoji: null, emojiUrl: null },
+      orgs: [
+        { login: 'halden', name: 'Halden', avatarUrl: '', url: `https://${linked.host}/halden` },
+        { login: 'halden/platform', name: 'Platform', avatarUrl: '', url: `https://${linked.host}/halden/platform` },
+      ],
+      pinned: projects,
+      topRepos: projects,
+      active: gh.active.map((a) => ({
+        ...a,
+        repo: { ...a.repo, fullName: `halden/${a.repo.name}`, languageColor: null },
+      })),
+      languages: gh.languages.map((l) => ({ ...l, color: null })),
+      contributions: { ...gh.contributions, private: 0 },
+    };
+  },
   profile: async () => structuredClone(profile),
   saveProfile: async (next) => {
     profile = structuredClone(next);
@@ -4283,6 +4349,7 @@ function sampleGitHubProfile(): GitHubProfile {
     repoCard('release-bot', 41, 'Go', '#00ADD8'),
   ];
   return {
+    provider: 'github',
     login: account?.login ?? 'jules-moreau',
     name: account?.name ?? 'Jules Moreau',
     avatarUrl: account?.avatarUrl ?? '',

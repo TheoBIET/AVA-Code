@@ -416,7 +416,7 @@ function rawProjects(): Project[] {
             { at: Date.now() - 50 * 60_000, actor: 'marc/claude', action: 'status', from: 'todo', to: 'inProgress' },
           ],
         }),
-        task('t4', 'Receipt email in the shopper’s language', 'todo', {
+        task('t4', 'Receipt email in the shopper’s language', 'inReview', {
           type: 'bug',
           size: 'S',
           assignees: ['p-kai'],
@@ -424,6 +424,8 @@ function rawProjects(): Project[] {
           version: '2.5.0',
           services: ['s3'],
           due: inDays(6),
+          // The email worker is on GitLab: a merge request, its pipeline watched like GitHub's checks.
+          pullRequest: 'https://gitlab.com/halden/store/email-worker/-/merge_requests/17',
         }),
         task('t5', 'Coupon codes at checkout', 'waitingForMerge', {
           size: 'S',
@@ -2086,7 +2088,8 @@ Error: Process completed with exit code 1.`;
 
 /**
  * The pull requests the CI loop watches in the demo: Stripe Elements' checks still running, idempotency keys' passing
- * in review (ready to merge), partial refunds' failing on a test.
+ * in review (ready to merge), partial refunds' failing on a test, and the email worker's GitLab merge request, its
+ * pipeline green but for a manual deploy.
  */
 export function samplePulls(): PullCi[] {
   const minute = 60_000;
@@ -2169,6 +2172,22 @@ export function samplePulls(): PullCi[] {
       changedAt: Date.now() - 18 * minute,
       failedAt: Date.now() - 18 * minute,
     }),
+    pull({
+      url: 'https://gitlab.com/halden/store/email-worker/-/merge_requests/17',
+      number: 17,
+      taskId: 't4',
+      title: 'Receipts in the shopper’s language',
+      branch: 'receipt-locale',
+      headSha: 'e04b7a19c3d2',
+      state: 'passing',
+      checks: [
+        check('build', 'passing', 'https://gitlab.com/halden/store/email-worker/-/jobs/40211', 'build', 50 * minute),
+        check('go test', 'passing', 'https://gitlab.com/halden/store/email-worker/-/jobs/40212', 'test', 46 * minute),
+        check('mjml lint', 'passing', 'https://gitlab.com/halden/store/email-worker/-/jobs/40213', 'test', 46 * minute),
+        check('deploy:staging', 'skipped', 'https://gitlab.com/halden/store/email-worker/-/jobs/40214', 'deploy'),
+      ],
+      changedAt: Date.now() - 40 * minute,
+    }),
   ];
 }
 
@@ -2177,6 +2196,8 @@ export function samplePulls(): PullCi[] {
  * the signed-in account's own, so its review buttons say why they wait.
  */
 export function samplePullView(url: string): PullView | null {
+  const mr = sampleMergeRequestView(url);
+  if (mr) return mr;
   const found = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/.exec(url);
   if (!found) return null;
   const [, owner = '', repo = '', number = '0'] = found;
@@ -2221,6 +2242,7 @@ export function samplePullView(url: string): PullView | null {
   };
   const fields = known[canonical];
   return {
+    provider: 'github',
     url: canonical,
     owner,
     repo,
@@ -2239,11 +2261,61 @@ export function samplePullView(url: string): PullView | null {
     mergeState: 'BLOCKED',
     inMergeQueue: false,
     mergeQueue: repo === 'store-web',
+    mergeTrain: false,
     mergeMethods: ['squash', 'merge'],
     viewer: 'jules-moreau',
     reviews: [],
     requested: [],
     ...(fields ?? { title: `Pull request #${number}`, author: 'mara-lindqvist', head: `feature-${number}` }),
     mine: fields?.author === 'jules-moreau',
+  };
+}
+
+/**
+ * A GitLab merge request of the demo (gitlab_mr.rs): the email worker's, approved once of the two its project asks
+ * for; any other one on GitLab reads as a plain open merge request.
+ */
+function sampleMergeRequestView(url: string): PullView | null {
+  const found = /^https:\/\/([\w.-]+)\/((?:[\w.-]+\/)+[\w.-]+)\/-\/merge_requests\/(\d+)/.exec(url);
+  if (!found) return null;
+  const [, host = '', path = '', number = '0'] = found;
+  const canonical = `https://${host}/${path}/-/merge_requests/${number}`;
+  const parts = path.split('/');
+  const repo = parts.pop() ?? '';
+  const hour = 3_600_000;
+  const known = canonical === 'https://gitlab.com/halden/store/email-worker/-/merge_requests/17';
+  return {
+    provider: 'gitlab',
+    url: canonical,
+    owner: parts.join('/'),
+    repo,
+    number: Number(number),
+    title: known ? 'Receipts in the shopper’s language' : `Merge request !${number}`,
+    body: known
+      ? 'Receipt emails follow the **order’s locale**, not the store’s default.\n\n- MJML templates per locale (en, de, fr, sv)\n- Falls back to English when a string is missing\n- Snapshot tests for each locale'
+      : '',
+    state: 'open',
+    draft: false,
+    author: known ? 'kai-oduya' : 'mara-lindqvist',
+    authorAvatar: null,
+    createdAt: new Date(Date.now() - 20 * hour).toISOString(),
+    head: known ? 'receipt-locale' : `feature-${number}`,
+    base: 'main',
+    additions: known ? 184 : 12,
+    deletions: known ? 37 : 3,
+    changedFiles: known ? 11 : 2,
+    reviewDecision: 'REVIEW_REQUIRED',
+    mergeable: 'MERGEABLE',
+    mergeState: 'BLOCKED',
+    inMergeQueue: false,
+    mergeQueue: false,
+    mergeTrain: false,
+    mergeMethods: ['squash', 'merge'],
+    viewer: 'jules-moreau',
+    mine: false,
+    reviews: known
+      ? [{ author: 'tomasz-k', state: 'APPROVED', submittedAt: new Date(Date.now() - 2 * hour).toISOString() }]
+      : [],
+    requested: known ? ['jules-moreau'] : [],
   };
 }

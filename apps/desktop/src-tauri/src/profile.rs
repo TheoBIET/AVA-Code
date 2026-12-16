@@ -401,6 +401,8 @@ fn is_repo_path(value: &str) -> bool {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitHubProfile {
+    /// `github`, or `gitlab` for a GitLab account's page (`gitlab_profile.rs`): the page names the site.
+    pub provider: String,
     pub login: String,
     pub name: Option<String>,
     pub avatar_url: String,
@@ -713,6 +715,7 @@ fn build(v: Viewer) -> GitHubProfile {
         .take(6)
         .collect();
     GitHubProfile {
+        provider: "github".into(),
         login: v.login,
         name: trimmed(v.name),
         avatar_url: v.avatar_url,

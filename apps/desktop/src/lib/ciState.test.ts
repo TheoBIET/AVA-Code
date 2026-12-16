@@ -50,7 +50,18 @@ describe('the CI loop in the UI', () => {
     // A multi-repo session's repositories share the branch: each has its own pull request.
     expect(pullOfBranch(pulls, 'store', 'partial-refunds', 'halden/payments-api')).toBe(red);
     expect(pullOfBranch(pulls, 'store', 'partial-refunds', 'halden/store-web')).toBeNull();
+    expect(
+      pullOfBranch(
+        [pull({ url: 'https://gitlab.com/halden/platform/api/-/merge_requests/4', branch: 'partial-refunds' })],
+        'store',
+        'partial-refunds',
+        'halden/platform/api',
+      ),
+    ).not.toBeNull();
     expect(canonicalPull('https://github.com/a/b/pull/3#discussion_r1')).toBe('https://github.com/a/b/pull/3');
+    expect(canonicalPull('https://gitlab.com/halden/x/-/merge_requests/2/pipelines')).toBe(
+      'https://gitlab.com/halden/x/-/merge_requests/2',
+    );
   });
 
   it('says ready to merge only for green checks waiting on a review or a merge', () => {

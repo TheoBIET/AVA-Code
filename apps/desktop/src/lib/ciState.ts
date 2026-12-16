@@ -1,4 +1,5 @@
 import type { CheckState, CiCheck, Project, PullCi, Task } from './api';
+import { parsePullUrl, pullLabel } from './pulls';
 import { categoryOf } from './tasks';
 
 /*
@@ -6,10 +7,12 @@ import { categoryOf } from './tasks';
  * or a session has, the checks in order and in words, and when a task is ready to merge.
  */
 
-/** `https://github.com/owner/repo/pull/12` whatever the link's tail (`/files`, `#…`), or null for another link. */
+/**
+ * `https://github.com/owner/repo/pull/12`, or a GitLab merge request's `https://host/group/project/-/merge_requests/12`,
+ * whatever the link's tail (`/files`, `#…`), as `ci.rs` keeps it; null for another link.
+ */
 export function canonicalPull(url: string | null | undefined): string | null {
-  const match = url ? /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/.exec(url.trim()) : null;
-  return match ? `https://github.com/${match[1]}/${match[2]}/pull/${match[3]}` : null;
+  return url ? (parsePullUrl(url)?.url ?? null) : null;
 }
 
 /** The task's pull request as the CI loop last read it. */
@@ -19,8 +22,8 @@ export function pullOfTask(pulls: readonly PullCi[], task: Pick<Task, 'pullReque
 }
 
 /**
- * The open pull request of a session's branch, else its last one. `repo` (`owner/name`) picks a repository's, for a
- * multi-repo session whose repositories share the branch.
+ * The open pull request of a session's branch, else its last one. `repo` (`owner/name`, a GitLab project's full path)
+ * picks a repository's, for a multi-repo session whose repositories share the branch.
  */
 export function pullOfBranch(
   pulls: readonly PullCi[],
@@ -29,10 +32,12 @@ export function pullOfBranch(
   repo: string | null = null,
 ): PullCi | null {
   if (!branch) return null;
-  const prefix = repo ? `https://github.com/${repo.toLowerCase()}/pull/` : null;
-  const mine = pulls.filter(
-    (p) => p.projectId === projectId && p.branch === branch && (!prefix || p.url.toLowerCase().startsWith(prefix)),
-  );
+  const path = repo?.toLowerCase() ?? null;
+  const ofRepo = (url: string) => {
+    const ref = parsePullUrl(url);
+    return ref !== null && `${ref.owner}/${ref.repo}`.toLowerCase() === path;
+  };
+  const mine = pulls.filter((p) => p.projectId === projectId && p.branch === branch && (!path || ofRepo(p.url)));
   return mine.find((p) => p.pullState === 'open') ?? mine[0] ?? null;
 }
 
@@ -105,7 +110,8 @@ export function checksSummary(checks: readonly CiCheck[]): string {
 
 /** The pull request's state in a line: its tooltip on a card or a session. */
 export function pullTitle(pull: PullCi): string {
-  if (pull.pullState === 'merged') return `#${pull.number} merged`;
-  if (pull.pullState === 'closed') return `#${pull.number} closed`;
-  return `#${pull.number}: ${CHECK_WORDS[pull.state].toLowerCase()} (${checksSummary(pull.checks)})`;
+  const label = pullLabel(pull);
+  if (pull.pullState === 'merged') return `${label} merged`;
+  if (pull.pullState === 'closed') return `${label} closed`;
+  return `${label}: ${CHECK_WORDS[pull.state].toLowerCase()} (${checksSummary(pull.checks)})`;
 }

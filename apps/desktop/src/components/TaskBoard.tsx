@@ -1663,8 +1663,9 @@ type CardProps = {
 
 /** `#214` for a GitHub or GitLab pull request or issue URL, else null. */
 function numberOf(url: string | null | undefined): string | null {
-  const match = url ? /\/(?:pull|issues|merge_requests)\/(\d+)/.exec(url) : null;
-  return match ? `#${match[1]}` : null;
+  const match = url ? /\/(pull|issues|merge_requests)\/(\d+)/.exec(url) : null;
+  // GitLab names a merge request `!12`.
+  return match ? `${match[1] === 'merge_requests' ? '!' : '#'}${match[2]}` : null;
 }
 
 /**

@@ -179,14 +179,20 @@ function PersonRow({ person }: { person: Person }) {
   );
 }
 
+/** An organisation (GitHub) or a group (GitLab): everyone in it. */
+const isGroup = (entry: string) => entry.startsWith('org:') || entry.startsWith('group:');
+
 function allowlistNote(settings: Settings | null, count: number): string {
   if (settings?.dev) return 'In development mode every account may use the server, whatever the list says.';
   if (count === 0)
-    return 'Empty: only the admins may use the server. Add GitHub logins, or org:name for a whole organisation.';
+    return 'Empty: only the admins may use the server. Add GitHub logins or org:name for a whole organisation, GitLab accounts (user@gitlab.com) or group:path for a GitLab group.';
   return 'Only these accounts, and the admins, may share projects and join them.';
 }
 
-/** Who may use the server: GitHub logins, and `org:name` for everyone in an organisation. */
+/**
+ * Who may use the server: GitHub logins, and `org:name` for everyone in an organisation; GitLab accounts
+ * (`user@host`), and `group:path` for everyone in a GitLab group or its subgroups.
+ */
 function Allowlist({
   settings,
   error,
@@ -232,7 +238,7 @@ function Allowlist({
   }
 
   const entries = [...(settings?.allowed ?? [])].sort(
-    (a, b) => Number(b.entry.startsWith('org:')) - Number(a.entry.startsWith('org:')) || a.entry.localeCompare(b.entry),
+    (a, b) => Number(isGroup(b.entry)) - Number(isGroup(a.entry)) || a.entry.localeCompare(b.entry),
   );
 
   return (
@@ -255,8 +261,8 @@ function Allowlist({
               setEntry(e.target.value);
               setInvalid(null);
             }}
-            placeholder="login or org:name"
-            aria-label="GitHub login, or org: and an organisation"
+            placeholder="login, org:name, user@gitlab.com or group:path"
+            aria-label="GitHub login or org: and an organisation, GitLab account or group: and a group"
             aria-invalid={invalid ? true : undefined}
             spellCheck={false}
             autoComplete="off"
@@ -293,12 +299,13 @@ function Allowlist({
         <ul className="flex flex-col shadow-[0_-1px_0_var(--color-border)]">
           {entries.map((allowed) => {
             const org = allowed.entry.startsWith('org:') ? allowed.entry.slice(4) : null;
+            const group = allowed.entry.startsWith('group:') ? allowed.entry.slice(6) : null;
             return (
               <li
                 key={allowed.entry}
                 className="group flex min-h-11 items-center gap-3 px-4 py-2 transition-colors duration-[120ms] hover:bg-hover/60 [&+&]:shadow-[0_-1px_0_var(--color-border)]"
               >
-                {org ? (
+                {org || group ? (
                   <span className="grid size-[26px] shrink-0 place-items-center bg-accent-soft squircle text-accent-text">
                     <Building2 className="size-3.5" aria-hidden="true" />
                   </span>
@@ -307,8 +314,11 @@ function Allowlist({
                 )}
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate font-medium">
-                    {org ?? allowed.entry}
+                    {org ?? group ?? allowed.entry}
                     {org && <span className="ml-1.5 text-xs font-normal text-faint">everyone in the organisation</span>}
+                    {group && (
+                      <span className="ml-1.5 text-xs font-normal text-faint">everyone in the GitLab group</span>
+                    )}
                   </span>
                   <span className="truncate text-xs text-faint">
                     added by {allowed.addedBy} · <Ago ms={allowed.at} />
@@ -335,7 +345,7 @@ function Allowlist({
           onConfirm={() => remove(removing)}
           onClose={() => setRemoving(null)}
         >
-          {removing.startsWith('org:')
+          {isGroup(removing)
             ? 'People allowed only through this organisation lose access to the server and its shared projects at once.'
             : `${removing} loses access to the server and its shared projects at once, unless an organisation on the list lets them in.`}
         </ConfirmDialog>

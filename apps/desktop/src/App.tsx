@@ -390,7 +390,7 @@ export function App() {
   async function addRepoFor(pull: PullRef) {
     const project = await actions.createProject(pull.repo, '', true);
     if (!project) return;
-    await actions.addService(project.id, pull.repo, `https://github.com/${pull.owner}/${pull.repo}`);
+    await actions.addService(project.id, pull.repo, `https://${pull.host}/${pull.owner}/${pull.repo}`);
     openProject(project.id, 'overview');
     openPull(pull.url, project.id);
   }

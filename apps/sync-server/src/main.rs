@@ -9,6 +9,10 @@
 //!   enabled), instead of AVA Code's.
 //! - `AVA_SYNC_ACCEPT_GH_TOKENS`: `1` takes people's own GitHub tokens again, which AVA 0.5 sent with every request;
 //!   newer AVAs sign in to the server instead. Off by default: a server should never see a person's GitHub access.
+//! - `AVA_SYNC_GITLAB_CLIENT_ID`: the application id of a GitLab OAuth application (not confidential, scopes `openid`
+//!   and `read_user`, the device authorization grant on, GitLab 17.2+): people and admins may then sign in with GitLab
+//!   too, as `username@host`, and the allowlist takes `group:<path>`.
+//! - `AVA_SYNC_GITLAB_URL`: the GitLab it is on, `https://gitlab.com` by default, or a self-hosted instance.
 //!
 //! A new server prints a setup code: open the server in a browser, enter it and sign in with GitHub to own it.
 
@@ -92,11 +96,25 @@ fn access(dev: bool) -> Access {
              off once every member's AVA signs in"
         );
     }
+    let gitlab_client_id = std::env::var("AVA_SYNC_GITLAB_CLIENT_ID")
+        .ok()
+        .map(|id| id.trim().to_owned())
+        .unwrap_or_default();
+    let gitlab_web = std::env::var("AVA_SYNC_GITLAB_URL")
+        .ok()
+        .map(|url| url.trim().trim_end_matches('/').to_owned())
+        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+        .unwrap_or_else(|| "https://gitlab.com".to_owned());
+    if !gitlab_client_id.is_empty() {
+        eprintln!("ava-sync: people may sign in with GitLab too, on {gitlab_web}");
+    }
     Access {
         open: dev,
         client_id,
         console,
         accept_github_tokens,
+        gitlab_web,
+        gitlab_client_id,
         ..Access::default()
     }
 }

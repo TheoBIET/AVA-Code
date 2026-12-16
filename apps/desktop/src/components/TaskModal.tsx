@@ -33,7 +33,7 @@ import { keep, peek } from '@/lib/cache';
 import { mergeReady, pullOfTask, usePulls } from '@/lib/ci';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
-import { openPull, parsePullUrl } from '@/lib/pulls';
+import { openPull, parsePullUrl, pullLabel } from '@/lib/pulls';
 import { refreshShared, useClaim, useReadOnly, useSharedContext } from '@/lib/shared';
 import {
   PRIORITIES,
@@ -413,14 +413,14 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
             <Property label="Pull request">
               <GitPullRequestIcon className="size-3.5 shrink-0 text-muted" />
               <LinkField
-                label="Pull request"
+                label="Pull request or merge request"
                 value={task.pullRequest}
                 readOnly={readOnly}
                 onSave={(pullRequest) => save({ pullRequest })}
               />
               {reviewable && (
                 <IconButton
-                  label={`Review #${reviewable.number} in AVA: approve, request changes, merge`}
+                  label={`Review ${pullLabel(reviewable)} in AVA: approve, request changes, merge`}
                   size="sm"
                   onClick={() => openPull(reviewable.url, project.id)}
                 >

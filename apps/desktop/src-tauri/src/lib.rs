@@ -39,7 +39,9 @@ mod folders;
 mod format;
 mod github;
 mod gitlab;
+mod gitlab_mr;
 mod gitlab_overview;
+mod gitlab_profile;
 mod goals;
 mod home_chat;
 mod ide;
@@ -661,6 +663,7 @@ pub fn run() {
             sync::shared_state,
             sync::sharing_server,
             sync::sync_sign_in,
+            sync::sync_sign_in_providers,
             sync::sync_sign_in_poll,
             sync::sync_session,
             sync::sync_sign_out,
@@ -729,6 +732,7 @@ pub fn run() {
             gitlab::gitlab_repos,
             gitlab::gitlab_groups,
             gitlab::gitlab_group_repos,
+            gitlab_profile::gitlab_profile,
             profile::profile,
             profile::save_profile,
             profile::home_layout,

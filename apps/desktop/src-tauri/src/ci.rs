@@ -1,9 +1,10 @@
 //! The CI loop: the checks of the pull requests agents work on, and what happens when they fail.
 //!
-//! What is watched: the GitHub pull request linked to a task at work (in progress, in testing, in review, waiting for
-//! merge), and the open pull request of a live session's branch (an agent reported from its folder in the last day, or
-//! its task is at work). One `gh pr view` per pull request gives its head and its checks (GitHub Actions and the other
-//! statuses); `gh` signs in by itself, AVA keeps no token.
+//! What is watched: the GitHub pull request or GitLab merge request linked to a task at work (in progress, in testing,
+//! in review, waiting for merge), and the open one of a live session's branch (an agent reported from its folder in the
+//! last day, or its task is at work). One `gh pr view` per pull request gives its head and its checks (GitHub Actions
+//! and the other statuses); `gh` signs in by itself, AVA keeps no token. A merge request's checks are its head
+//! pipeline's jobs, read through GitLab's API with the GitLab CLI's token (`gitlab_mr.rs`).
 //!
 //! Polled cheaply: pending checks every 30 seconds, settled ones from 2 minutes doubling to 15 while nothing changes, a
 //! branch without a pull request every 10 minutes. While AVA is not in front, only the projects with a "When CI fails"
@@ -165,10 +166,22 @@ pub(crate) fn pull_parts(url: &str) -> Option<(String, String, u64)> {
     (kind == "pull" && safe(owner) && safe(repo)).then(|| (owner.to_owned(), repo.to_owned(), number))
 }
 
-/// The same pull request whatever the link's tail (`/files`, `#discussion`), or `None` for another link.
+/// The same pull request whatever the link's tail (`/files`, `#discussion`), a GitLab merge request's too, or `None`
+/// for another link.
 pub(crate) fn canonical(url: &str) -> Option<String> {
-    let (owner, repo, number) = pull_parts(url)?;
-    Some(format!("https://github.com/{owner}/{repo}/pull/{number}"))
+    match pull_parts(url) {
+        Some((owner, repo, number)) => Some(format!("https://github.com/{owner}/{repo}/pull/{number}")),
+        None => crate::gitlab_mr::canonical(url),
+    }
+}
+
+/// How a pull request is named: `#12` on GitHub, `!12` for a GitLab merge request.
+pub(crate) fn reference(url: &str, number: u64) -> String {
+    if crate::gitlab_mr::parse(url).is_some() {
+        format!("!{number}")
+    } else {
+        format!("#{number}")
+    }
 }
 
 /// A GitHub Actions job's state from its status and conclusion.
@@ -389,8 +402,11 @@ fn check_name(check: &Check) -> String {
 pub(crate) fn fix_prompt(pull: &PullCi, task_key: Option<&str>, logs: &[(String, String)]) -> String {
     let short: String = pull.head_sha.chars().take(7).collect();
     let mut out = format!(
-        "CI failed on {} (#{} “{}”, branch `{}`, commit {short}).\n\nFailing checks:\n",
-        pull.url, pull.number, pull.title, pull.branch
+        "CI failed on {} ({} “{}”, branch `{}`, commit {short}).\n\nFailing checks:\n",
+        pull.url,
+        reference(&pull.url, pull.number),
+        pull.title,
+        pull.branch
     );
     for check in pull.checks.iter().filter(|c| c.state == CheckState::Failing) {
         match &check.url {
@@ -656,13 +672,39 @@ pub(crate) fn run_gh(args: &[&str], dir: Option<&Path>) -> Result<String> {
     }
 }
 
+/// The GitLab project a folder's `origin` is, `(host, path)`: on gitlab.com, a host the GitLab CLI is signed in to, or
+/// one found to be a GitLab. `None` for GitHub, and for a host not known yet (a GitHub Enterprise reads as a GitLab
+/// until probed): `gh` reads its branch as before.
+fn gitlab_origin(dir: &Path) -> Option<(String, String)> {
+    let url = crate::sessions::git(dir, &["remote", "get-url", "origin"]).ok()?;
+    let repo = crate::repo::parse(url.trim()).ok()?;
+    let gitlab = repo.provider == crate::repo::Provider::Gitlab
+        && (crate::repo::is_known_gitlab(&repo.host)
+            || crate::repo::known_provider(&repo.host) == Some(crate::repo::Provider::Gitlab));
+    gitlab.then_some((repo.host, repo.path))
+}
+
+/// Whether a target is read from GitLab rather than through `gh`.
+fn on_gitlab(target: &Target) -> bool {
+    match target {
+        Target::Url(url) => crate::gitlab_mr::parse(url).is_some(),
+        Target::Branch { dir, .. } => Path::new(dir).is_dir() && gitlab_origin(Path::new(dir)).is_some(),
+    }
+}
+
 /// The pull request a target names; `None` for a branch without one.
 fn fetch(target: &Target) -> Result<Option<Fetched>> {
     let answer = match target {
+        Target::Url(url) if crate::gitlab_mr::parse(url).is_some() => {
+            return tauri::async_runtime::block_on(crate::gitlab_mr::ci_fetch(url)).map(Some);
+        }
         Target::Url(url) => run_gh(&["pr", "view", url, "--json", FIELDS], None),
         Target::Branch { branch, dir } => {
             if !Path::new(dir).is_dir() {
                 return Ok(None);
+            }
+            if let Some((host, path)) = gitlab_origin(Path::new(dir)) {
+                return tauri::async_runtime::block_on(crate::gitlab_mr::ci_fetch_branch(&host, &path, branch));
             }
             run_gh(&["pr", "view", branch, "--json", FIELDS], Some(Path::new(dir)))
         }
@@ -676,8 +718,16 @@ fn fetch(target: &Target) -> Result<Option<Fetched>> {
     Ok(parse_view(&view))
 }
 
-/// The failing checks' logs, the first `LOGS_READ` that GitHub Actions ran: `(check, excerpt)`.
+/// The failing checks' logs, the first `LOGS_READ` that GitHub Actions (or a GitLab pipeline) ran: `(check, excerpt)`.
 fn failing_logs(pull: &PullCi) -> Vec<(String, String)> {
+    if crate::gitlab_mr::parse(&pull.url).is_some() {
+        return tauri::async_runtime::block_on(crate::gitlab_mr::failing_logs(
+            &pull.url,
+            &pull.checks,
+            LOGS_READ,
+            LOG_LINES,
+        ));
+    }
     let Some((owner, repo, _)) = pull_parts(&pull.url) else {
         return Vec::new();
     };
@@ -780,8 +830,9 @@ fn look(app: &AppHandle, schedule: &mut HashMap<String, Due>, asked: &[Option<St
         if !forced && schedule.get(&watch.key).is_some_and(|due| due.at > Instant::now()) {
             continue;
         }
-        if gh_missing {
-            break;
+        // Without `gh`, GitHub's pull requests wait; GitLab's merge requests are read all the same.
+        if gh_missing && !on_gitlab(&watch.target) {
+            continue;
         }
         let previous = schedule.get(&watch.key).map(|d| d.wait);
         let wait = match fetch(&watch.target) {
@@ -803,7 +854,7 @@ fn look(app: &AppHandle, schedule: &mut HashMap<String, Due>, asked: &[Option<St
             }
             Ok(None) => NO_PULL_EVERY,
             Err(error) => {
-                gh_missing = error.contains("not installed");
+                gh_missing = error.contains("(gh) is not installed");
                 eprintln!("ci: could not read {}: {error}", watch.key);
                 ERROR_EVERY
             }
@@ -909,8 +960,11 @@ fn start_automations(app: &AppHandle, store: &Store, pull: &PullCi) {
     }
 }
 
+/// The repository a pull request is in: `owner/repo`, or a GitLab project's full path.
 fn repo_of(url: &str) -> Option<String> {
-    pull_parts(url).map(|(owner, repo, _)| format!("{owner}/{repo}"))
+    pull_parts(url)
+        .map(|(owner, repo, _)| format!("{owner}/{repo}"))
+        .or_else(|| crate::gitlab_mr::parse(url).map(|r| r.path))
 }
 
 fn task_key(store: &Store, pull: &PullCi) -> Option<String> {
@@ -972,7 +1026,7 @@ pub struct FixPlan {
 }
 
 fn kept(store: &Store, url: &str) -> Result<PullCi> {
-    let url = canonical(url).ok_or("Not a GitHub pull request.")?;
+    let url = canonical(url).ok_or("Not a pull request or a merge request.")?;
     store
         .read(|d| d.ci.pulls.iter().find(|p| p.url == url).cloned())
         .ok_or_else(|| "AVA has not read this pull request's checks yet.".to_owned())
@@ -1021,7 +1075,7 @@ fn record_fix(store: &Store, url: &str, sha: &str, auto: bool) -> Result<()> {
 /// Fix it went to the agent's terminal: counted with the others.
 #[tauri::command]
 pub fn ci_fix_sent(app: AppHandle, store: State<'_, Store>, url: String, sha: String) -> Result<()> {
-    let url = canonical(&url).ok_or("Not a GitHub pull request.")?;
+    let url = canonical(&url).ok_or("Not a pull request or a merge request.")?;
     record_fix(&store, &url, &sha, false)?;
     let _ = app.emit(EVENT, ());
     Ok(())
@@ -1072,7 +1126,7 @@ pub async fn ci_fix_run(app: AppHandle, url: String, prompt: String) -> Result<r
             project_id: Some(pull.project_id.clone()),
             automation_id: None,
             task_id: pull.task_id.clone(),
-            title: format!("Fix CI on #{}", pull.number),
+            title: format!("Fix CI on {}", reference(&pull.url, pull.number)),
             spec: RunSpec {
                 agent,
                 account: None,
@@ -1114,6 +1168,35 @@ mod tests {
             started_at: None,
             completed_at: None,
         }
+    }
+
+    #[test]
+    fn merge_requests_are_watched_like_pull_requests() {
+        let mr = "https://gitlab.halden.dev/halden/platform/store/-/merge_requests/42/pipelines";
+        assert_eq!(
+            canonical(mr).as_deref(),
+            Some("https://gitlab.halden.dev/halden/platform/store/-/merge_requests/42")
+        );
+        assert_eq!(reference(mr, 42), "!42");
+        assert_eq!(reference("https://github.com/a/b/pull/3", 3), "#3");
+        assert_eq!(repo_of(mr).as_deref(), Some("halden/platform/store"));
+        assert_eq!(repo_of("https://github.com/a/b/pull/3").as_deref(), Some("a/b"));
+        let pull = PullCi {
+            url: canonical(mr).unwrap(),
+            project_id: "p".into(),
+            task_id: None,
+            number: 42,
+            title: "Cart".into(),
+            branch: "fix/cart".into(),
+            head_sha: "abcdef1234".into(),
+            pull_state: PullState::Open,
+            state: CheckState::Failing,
+            checks: vec![check("unit", CheckState::Failing)],
+            changed_at: 0,
+            failed_at: None,
+            fixes: Vec::new(),
+        };
+        assert!(fix_prompt(&pull, None, &[]).contains("(!42 “Cart”, branch `fix/cart`, commit abcdef1)"));
     }
 
     #[test]
@@ -1173,7 +1256,7 @@ mod tests {
             canonical("https://github.com/halden/payments-api/pull/91/files#r1").as_deref(),
             Some("https://github.com/halden/payments-api/pull/91")
         );
-        assert_eq!(canonical("https://gitlab.com/a/b/-/merge_requests/2"), None);
+        assert_eq!(canonical("https://gitlab.com/a/b/-/issues/2"), None);
         assert_eq!(
             job_of("https://github.com/o/r/actions/runs/111/job/222?pr=9"),
             Some((111, 222))
@@ -1349,11 +1432,13 @@ mod tests {
         .expect("data");
         let live: HashSet<String> = ["/s/refunds/src".to_owned()].into();
         let watches = watched(&data, &live);
-        assert_eq!(watches.len(), 2, "{watches:?}");
+        assert_eq!(watches.len(), 3, "{watches:?}");
         assert_eq!(watches[0].key, "https://github.com/halden/store/pull/42");
         assert_eq!(watches[0].task_id.as_deref(), Some("t1"));
+        assert_eq!(watches[1].key, "https://gitlab.com/halden/store/-/merge_requests/3");
+        assert_eq!(watches[1].task_id.as_deref(), Some("t3"));
         assert_eq!(
-            watches[1].target,
+            watches[2].target,
             Target::Branch {
                 branch: "refunds".into(),
                 dir: "/s/refunds".into()
@@ -1367,9 +1452,9 @@ mod tests {
             ..found
         });
         let watches = watched(&data, &live);
-        assert_eq!(watches[1].key, "https://github.com/halden/payments-api/pull/91");
+        assert_eq!(watches[2].key, "https://github.com/halden/payments-api/pull/91");
         data.ci.pulls[0].pull_state = PullState::Merged;
-        assert_eq!(watched(&data, &live).len(), 1);
+        assert_eq!(watched(&data, &live).len(), 2);
     }
 
     #[test]
