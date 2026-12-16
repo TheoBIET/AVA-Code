@@ -12,7 +12,8 @@ type Layout = Exclude<SessionLook, 'rail'>;
 /** The mark's size in each look: the sidebar's one size, so sessions line up with the projects and the rings. */
 const MARK_SIZE: Record<SessionLook, number> = { grid: MARK.sm, list: MARK.sm, rail: MARK.md };
 const LISTBOX: Record<SessionLook, string> = {
-  grid: 'grid grid-cols-3 gap-0.5 px-0.5',
+  // Five to a row, marks alone: the sidebar's 248 px leave about 44 px a tile, too little for a name.
+  grid: 'grid grid-cols-5 justify-items-center gap-0.5 px-0.5',
   list: 'flex flex-col gap-px px-0.5',
   rail: 'flex flex-col items-center gap-0.5',
 };
@@ -21,10 +22,20 @@ const Look = createContext<SessionLook>('grid');
 /** How the `SessionGrid` around draws its items. */
 export const useSessionLook = () => useContext(Look);
 
-/** The layout as last chosen; until one is, a list once there are more than a grid shows well. */
-function useLayout(key: string, count: number): [Layout, (layout: Layout) => void] {
+/** A sidebar section's layout: a grid of icons or a list of rows. */
+export type SidebarLayout = Layout;
+
+/**
+ * The layout as last chosen; until one is, a list once there are more than a grid shows well (`fallback` says which
+ * when given).
+ */
+export function useSidebarLayout(
+  key: string,
+  count: number,
+  fallback?: SidebarLayout,
+): [SidebarLayout, (layout: SidebarLayout) => void] {
   const [saved, setSaved] = useState(() => localStorage.getItem(key));
-  let layout: Layout = count > 5 ? 'list' : 'grid';
+  let layout: Layout = fallback ?? (count > 5 ? 'list' : 'grid');
   if (saved === 'grid' || saved === 'list') layout = saved;
   return [
     layout,
@@ -36,7 +47,7 @@ function useLayout(key: string, count: number): [Layout, (layout: Layout) => voi
 }
 
 /**
- * Sessions as the sidebar shows them: a titled grid of tiles (a mark over its name, then a New tile) or a list of rows
+ * Sessions as the sidebar shows them: a titled grid of marks, five to a row (names in the tooltip, then a New tile), or a list of rows
  * (mark, name, a detail, a state in a word), chosen in the header and remembered. Folded into the sidebar's rail, the
  * marks alone, their names in the tooltip. The project's sessions and Home's chat conversations both use it.
  */
@@ -50,6 +61,7 @@ export function SessionGrid({
   newLabel,
   children,
   after = null,
+  defaultLayout,
 }: {
   title: string;
   /** The list's accessible name. */
@@ -66,38 +78,20 @@ export function SessionGrid({
   children: ReactNode;
   /** Under the grid: a note, a button. */
   after?: ReactNode;
+  /** The layout until the user picks one, when the count should not decide it. */
+  defaultLayout?: SidebarLayout;
 }) {
   const compact = useSidebarFolded();
-  const [layout, setLayout] = useLayout(layoutKey, count);
+  const [layout, setLayout] = useSidebarLayout(layoutKey, count, defaultLayout);
   const look: SessionLook = compact ? 'rail' : layout;
   return (
     <section aria-label={title} className={compact ? 'flex flex-col items-center' : 'flex flex-col'}>
       {!compact && (
-        <header className="flex items-center gap-1 pt-3.5 pr-0.5 pb-1.5 pl-2 text-[11px] font-medium text-faint">
-          <span className="flex-1">{title}</span>
-          <div role="group" aria-label={`Show the ${title.toLowerCase()} as`} className="flex items-center">
-            {(
-              [
-                ['grid', SquaresFourIcon, 'A grid'],
-                ['list', ListBulletsIcon, 'A list'],
-              ] as const
-            ).map(([id, Icon, name]) => (
-              <IconButton
-                key={id}
-                label={name}
-                size="sm"
-                aria-pressed={layout === id}
-                onClick={() => setLayout(id)}
-                className={layout === id ? 'text-foreground' : 'text-faint'}
-              >
-                <Icon className="size-3.5!" />
-              </IconButton>
-            ))}
-          </div>
+        <SidebarSectionHeader title={title} layout={layout} onLayout={setLayout}>
           <IconButton label={newLabel} size="sm" onClick={onNew}>
             <PlusIcon className="size-3.5!" />
           </IconButton>
-        </header>
+        </SidebarSectionHeader>
       )}
       <div role="listbox" aria-label={label} className={LISTBOX[look]}>
         <Look value={look}>{children}</Look>
@@ -109,22 +103,22 @@ export function SessionGrid({
                 <div className="skeleton h-2 w-24 rounded" />
               </div>
             ) : (
-              <div key={i} className="flex flex-col items-center gap-1.5 py-2" aria-hidden>
+              <div key={i} className="p-1.5" aria-hidden>
                 <div className={`skeleton rounded-[8px] ${compact ? 'size-mark-md' : 'size-mark-sm'}`} />
-                {!compact && <div className="skeleton h-2 w-12 rounded" />}
               </div>
             ),
           )}
         {look === 'grid' && (
           <button
             type="button"
+            aria-label={newLabel}
+            title={newLabel}
             onClick={onNew}
-            className="flex press flex-col items-center gap-1 rounded-[10px] px-0.5 pt-2 pb-1.5 text-[11px] leading-[15px] text-faint hover:bg-hover hover:text-foreground"
+            className="flex press items-center rounded-[10px] p-1.5 text-faint hover:bg-hover hover:text-foreground"
           >
             <span className="grid size-mark-sm place-items-center squircle shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
               <PlusIcon className="size-3.5" />
             </span>
-            <span className="min-h-[30px]">New</span>
           </button>
         )}
       </div>
@@ -134,8 +128,8 @@ export function SessionGrid({
 }
 
 /**
- * One item of a `SessionGrid`: in the grid its mark over its name; in the list a row with a detail under the name
- * and its state in a word; selected, a lifted chip.
+ * One item of a `SessionGrid`: in the grid its mark alone, its name in the tooltip; in the list a row with a detail
+ * under the name and its state in a word; selected, a lifted chip.
  */
 export function SessionTile({
   selected,
@@ -143,7 +137,6 @@ export function SessionTile({
   mark,
   name,
   detail = null,
-  tag = null,
   said = null,
   extra = null,
   title,
@@ -159,8 +152,6 @@ export function SessionTile({
   name: string;
   /** The list row's second line: a branch, a date. */
   detail?: ReactNode;
-  /** A small icon before its name in the grid (a session's repository); the list says it in `detail`. */
-  tag?: ReactNode;
   /** The list row's state in a word, and the colour it says it in. */
   said?: { word: string; tone: string } | null;
   /** A small count before the state in the list row (its subagents). */
@@ -208,25 +199,58 @@ export function SessionTile({
       </button>
     );
   }
-  const compact = look === 'rail';
+  // In the grid as in the rail, the mark alone: its name and what it is in the tooltip.
   return (
-    <button
-      {...shared}
-      title={compact ? title : undefined}
-      className={`flex press flex-col items-center rounded-[10px] text-[11px] leading-[15px] ${
-        compact ? 'p-1.5' : 'gap-1 px-0.5 pt-2 pb-1.5'
-      } ${chip}`}
-    >
+    <button {...shared} title={title} className={`relative flex press items-center rounded-[10px] p-1.5 ${chip}`}>
       {mark(MARK_SIZE[look])}
-      {!compact && (
-        <span title={title} className="line-clamp-2 min-h-[30px] max-w-full text-center break-words">
-          {depth > 0 && (
-            <ArrowElbowDownRightIcon title="Delegated" className="mr-0.5 inline size-3 align-[-2px] text-faint" />
-          )}
-          {tag}
-          {name}
-        </span>
+      {depth > 0 && look === 'grid' && (
+        <ArrowElbowDownRightIcon
+          aria-hidden
+          className="pointer-events-none absolute -top-0.5 -left-0.5 size-3 rounded-full bg-glass-ring text-faint"
+        />
       )}
     </button>
+  );
+}
+
+/**
+ * A sidebar section's header: its title, then whether it shows as a grid or a list, then its own buttons (a +, a
+ * menu). The sessions, Home's conversations and the views share it.
+ */
+export function SidebarSectionHeader({
+  title,
+  layout,
+  onLayout,
+  children,
+}: {
+  title: string;
+  layout: SidebarLayout;
+  onLayout: (layout: SidebarLayout) => void;
+  children?: ReactNode;
+}) {
+  return (
+    <header className="flex items-center gap-1 pt-3.5 pr-0.5 pb-1.5 pl-2 text-[11px] font-medium text-faint">
+      <span className="flex-1">{title}</span>
+      <div role="group" aria-label={`Show the ${title.toLowerCase()} as`} className="flex items-center">
+        {(
+          [
+            ['grid', SquaresFourIcon, 'A grid'],
+            ['list', ListBulletsIcon, 'A list'],
+          ] as const
+        ).map(([id, Icon, name]) => (
+          <IconButton
+            key={id}
+            label={name}
+            size="sm"
+            aria-pressed={layout === id}
+            onClick={() => onLayout(id)}
+            className={layout === id ? 'text-foreground' : 'text-faint'}
+          >
+            <Icon className="size-3.5!" />
+          </IconButton>
+        ))}
+      </div>
+      {children}
+    </header>
   );
 }

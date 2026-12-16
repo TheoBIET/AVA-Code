@@ -664,12 +664,6 @@ function Item({
           <span className={`font-mono ${branchState?.branchTone ?? ''}`}>{branch ?? 'Project folder'}</span>
         </>
       }
-      tag={
-        <>
-          {repo?.service && <RepoIcon service={repo.service} />}
-          {pull && <CiDot pull={pull} className="mr-1 align-[1px]" />}
-        </>
-      }
       said={said}
       title={call ? `${title} · ${call}` : title}
       menu={menu}
@@ -702,7 +696,7 @@ function RenameItem({ name, onDone }: { name: string; onDone: (name: string) => 
     finish(value);
   };
   return (
-    <form onSubmit={submit} className="col-span-3 px-1 py-1">
+    <form onSubmit={submit} className="col-span-full justify-self-stretch px-1 py-1">
       <Input
         autoFocus
         aria-label="Session name"

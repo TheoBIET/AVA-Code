@@ -80,6 +80,7 @@ import { defaultConfiguration } from './DebugPanel';
 import { DesignView } from './design/DesignView';
 import { ErrorBoundary } from './ErrorBoundary';
 import { type ExplorerRequest, type ExplorerView, FileExplorer } from './FileExplorer';
+import { InboxView } from './InboxView';
 import { McpView } from './McpView';
 import { MemoryView } from './MemoryView';
 import { useOverlay } from './Overlay';
@@ -141,6 +142,8 @@ export function ProjectView({
   const [teamPart, setTeamPart] = usePart('team');
   const [teamFocus, setTeamFocus] = useState<string | null>(null);
   const room = tab === 'team' && teamPart === 'room';
+  // The project's Inbox: Home's, for this project alone.
+  const onlyProject = useMemo(() => [project], [project]);
   // Skills & MCP: the agents' skills and the project's MCP servers, the same way.
   const [skillsPart, setSkillsPart] = usePart('skills');
   const editorState = useEditor(project.id, project.workspace, project.path !== null, project.path);
@@ -844,7 +847,7 @@ export function ProjectView({
   // the title bar's place.
   const viewTools = (
     <>
-      {tab !== 'design' && (
+      {tab !== 'design' && tab !== 'inbox' && (
         <IconButton
           label={`${explorer ? 'Hide' : 'Show'} ${tab === 'memory' ? 'notes' : 'files'}`}
           aria-pressed={explorer}
@@ -1036,6 +1039,12 @@ export function ProjectView({
                 />
               </ErrorBoundary>
             )}
+            {/* Only on screen: the inbox answers its keys (j/k, d/f/r) on the whole window. */}
+            {active && tab === 'inbox' && (
+              <ErrorBoundary label="The inbox">
+                <InboxView projects={onlyProject} actions={actions} onOpen={(_, next) => onTab(next)} scoped />
+              </ErrorBoundary>
+            )}
             {tab === 'memory' && (
               <ErrorBoundary label="The memory">
                 <MemoryView project={project} showNotes={explorer} />
@@ -1135,11 +1144,11 @@ function ExplorerIcon({ side, open }: { side: 'left' | 'right'; open: boolean })
 }
 
 /**
- * Where the explorer stands: hidden behind the Memory tab's notes and the Design tab's own panels, else first (left) or
+ * Where the explorer stands: hidden behind the Memory tab's notes, the Design tab's own panels and the Inbox, else first (left) or
  * last (right).
  */
 function explorerPlace(tab: ProjectTab, side: 'left' | 'right'): string {
-  if (tab === 'memory' || tab === 'design') return 'hidden';
+  if (tab === 'memory' || tab === 'design' || tab === 'inbox') return 'hidden';
   return side === 'left' ? 'order-first flex shrink-0' : 'contents';
 }
 
