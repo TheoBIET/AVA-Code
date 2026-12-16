@@ -88,8 +88,8 @@ import { InboxView } from './InboxView';
 import { McpView } from './McpView';
 import { MemoryView } from './MemoryView';
 import { useOverlay } from './Overlay';
+import { ProjectOverviewTabs } from './pages/ProjectPages';
 import { ProjectLogo } from './ProjectLogo';
-import { ProjectOverview } from './ProjectOverview';
 import { PROJECT_TABS, type ProjectTab, SKILLS_PARTS, TEAM_PARTS, usePart, useProjectViews } from './projectTabs';
 import { RailwayView } from './RailwayView';
 import { ReleasesView } from './ReleasesView';
@@ -1141,7 +1141,7 @@ export function ProjectView({
             )}
 
             <ErrorBoundary label="The overview" shown={tab === 'overview'}>
-              <ProjectOverview
+              <ProjectOverviewTabs
                 project={project}
                 actions={actions}
                 github={github}

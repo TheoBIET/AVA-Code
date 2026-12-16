@@ -29,6 +29,7 @@ import { localDay } from '@/lib/timeTracking';
 
 import { ErrorBoundary } from '../ErrorBoundary';
 import { HomeBlock } from '../home/HomeWidgets';
+import { PageBlock } from '../pages/PageBlocks';
 import { ProjectLogo } from '../ProjectLogo';
 import { LANGUAGE_COLORS } from '../RepoOverview';
 import { Skeleton } from '../Skeleton';
@@ -91,6 +92,11 @@ function BlockContent(props: BlockProps) {
       return <Socials {...props} />;
     case 'note':
       return <Note block={props.block} />;
+    case 'taskList':
+    case 'taskChart':
+    case 'taskCount':
+    case 'services':
+      return <PageBlock {...props} />;
     case 'heading':
       return <SectionTitle block={props.block} />;
     case 'image':

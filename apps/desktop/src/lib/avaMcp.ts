@@ -87,9 +87,9 @@ const SERVERS: Omit<AvaMcpServer, 'given' | 'reason'>[] = [
     id: 'pages',
     name: 'ava-pages',
     url: 'http://127.0.0.1:9130/mcp/pages',
-    about: "The project's overview pages. Its tools come later.",
+    about: "The project's Overview pages: list, read, write and delete them as YAML.",
     addon: null,
-    tools: [],
+    tools: ['page_list', 'page_read', 'page_write', 'page_delete', 'page_kinds'],
   },
 ];
 

@@ -75,6 +75,7 @@ mod memory_graph;
 mod memory_import;
 mod memory_mcp;
 mod org_chart;
+mod pages;
 mod popout;
 mod prechecks;
 mod pricing;
@@ -784,6 +785,12 @@ pub fn run() {
             profile::save_profile,
             profile::home_layout,
             profile::save_home_layout,
+            pages::page_templates,
+            pages::page_template,
+            pages::project_pages,
+            pages::create_project_page,
+            pages::save_project_page,
+            pages::delete_project_page,
             set_unsaved,
             watch::watch_folder,
             design::design_capture_done,

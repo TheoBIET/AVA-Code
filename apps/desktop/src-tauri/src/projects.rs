@@ -86,6 +86,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             // A new project starts with its core views; the rest it adds from the gallery.
             addons: Some(Vec::new()),
             design_server: None,
+            pages: Vec::new(),
         };
         let id = project.id.clone();
         d.projects.push(project);

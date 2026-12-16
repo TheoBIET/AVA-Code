@@ -473,18 +473,23 @@ fn read_inputs(root: &Path) -> (Vec<NamedText>, Option<NamedText>) {
     (env, compose)
 }
 
-/// `entry` in `.git/info/exclude` of the repository (shared by its worktrees), once.
-pub(crate) fn exclude_entry(worktree: &Path, entry: &str) {
-    let Ok(common) = crate::sessions::git(worktree, &["rev-parse", "--git-common-dir"]) else {
-        return;
-    };
+/// The repository's `.git/info/exclude` (shared by its worktrees); `None` outside a repository.
+fn exclude_file(worktree: &Path) -> Option<std::path::PathBuf> {
+    let common = crate::sessions::git(worktree, &["rev-parse", "--git-common-dir"]).ok()?;
     let common = crate::wsl::native_path(common.trim());
     let common = if common.is_absolute() {
         common
     } else {
         worktree.join(common)
     };
-    let file = common.join("info").join("exclude");
+    Some(common.join("info").join("exclude"))
+}
+
+/// `entry` in `.git/info/exclude` of the repository (shared by its worktrees), once.
+pub(crate) fn exclude_entry(worktree: &Path, entry: &str) {
+    let Some(file) = exclude_file(worktree) else {
+        return;
+    };
     let text = std::fs::read_to_string(&file).unwrap_or_default();
     if text
         .lines()
@@ -492,13 +497,42 @@ pub(crate) fn exclude_entry(worktree: &Path, entry: &str) {
     {
         return;
     }
-    let _ = std::fs::create_dir_all(common.join("info"));
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
     let joined = if text.is_empty() || text.ends_with('\n') {
         format!("{text}{entry}\n")
     } else {
         format!("{text}\n{entry}\n")
     };
     let _ = std::fs::write(&file, joined);
+}
+
+/// Narrows an entry of `.git/info/exclude` that AVA wrote wider than it now wants (`.ava/` → `.ava/design/`), so what
+/// it no longer means to hide (a project's pages, `.ava/pages/`) shows to git again. Lines the user wrote stay.
+pub(crate) fn narrow_exclude(worktree: &Path, wide: &str, narrow: &str) {
+    let Some(file) = exclude_file(worktree) else {
+        return;
+    };
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return;
+    };
+    let rooted = format!("/{wide}");
+    if !text.lines().any(|l| l.trim() == wide || l.trim() == rooted) {
+        return;
+    }
+    let mut lines: Vec<String> = text
+        .lines()
+        .map(|l| {
+            if l.trim() == wide || l.trim() == rooted {
+                narrow.to_owned()
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect();
+    lines.dedup();
+    let _ = std::fs::write(&file, format!("{}\n", lines.join("\n")));
 }
 
 /// The session at `path` (or above it) in any project: its project, name and slot.

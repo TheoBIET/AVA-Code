@@ -571,6 +571,7 @@ mod tests {
             tab_layout: None,
             addons: None,
             design_server: None,
+            pages: Vec::new(),
         }
     }
 
