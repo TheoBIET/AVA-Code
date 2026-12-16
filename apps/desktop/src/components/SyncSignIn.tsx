@@ -124,19 +124,21 @@ export function SyncSignIn({
     );
   }
   const gitlab = providers?.gitlab ?? null;
+  // A server with a GitLab application only: its one button signs in with GitLab.
+  const gitlabOnly = Boolean(gitlab) && providers?.github === false;
   return (
     <div className="flex min-w-0 items-center gap-2">
       {error && <span className="min-w-0 truncate text-xs text-danger">{error}</span>}
       <Button
         variant={compact ? 'secondary' : 'primary'}
         disabled={busy}
-        onClick={() => void start('github')}
-        title={gitlab ? 'With your GitHub account' : undefined}
+        onClick={() => void start(gitlabOnly ? 'gitlab' : 'github')}
+        title={gitlab ? `With your account on ${gitlabOnly ? gitlab : 'GitHub'}` : undefined}
       >
-        {gitlab && <GitHubMark className="size-3.5" />}
+        {gitlab && (gitlabOnly ? <GitLabMark className="size-3.5" /> : <GitHubMark className="size-3.5" />)}
         {busy ? 'Starting…' : `Sign in to ${serverHost(server)}`}
       </Button>
-      {gitlab && (
+      {gitlab && !gitlabOnly && (
         <Button
           variant="secondary"
           disabled={busy}
