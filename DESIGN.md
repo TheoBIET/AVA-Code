@@ -147,15 +147,18 @@ Short and small, never in the way; all of it off under reduced motion (only colo
   **Home**, a labelled pill with AVA, the character, alone, without a ground (the AVA picked in Appearance; never one
   more squircle among the projects), and Fold (⌥⌘B); the projects as logos on tiles, five to a row (drag to reorder, onto another to make a folder).
   One size scale for every mark of the sidebar and the rail (`styles.css`, `MARK` in `SidebarSlot.tsx`): `mark-sm`,
-  28 px on a 34 px `target-sm`, in the sidebar (Home's logo, the projects' logos, the sessions' marks in grid and
-  list, the rings, the New project tile, you); `mark-md`, 28 px on a 40 px `target-md`, in the rail (the same, plus
-  the + and ⌘K as 28 px squircles). Logos fill their squircle edge to edge; badges are 14 px in the sidebar, 16 in
-  the rail. The current one's tile is filled with its own colour, a soft gradient from the top left and a hairline of
+  28 px on a 34 px `target-sm`, in the sidebar's rows (Home's logo, the sessions' marks in the list, the rings, you);
+  `mark-md`, 28 px on a 40 px `target-md`, in the rail (the same, plus the + and ⌘K as 28 px squircles). The full
+  sidebar's grids (the projects, the views, the sessions, Home's conversations) share one tile (`SIDEBAR_GRID`,
+  `GRID_TILE`): `mark-lg`, 32 px on a 40 px `tile`, five to a row 8 px (`tile-gap`) apart, which fill the pane's
+  232 px exactly, so icons sit the same distance apart in every grid. Logos fill their squircle edge to edge; badges
+  are 16 px. The current one's tile is filled with its own colour, a soft gradient from the top left and a hairline of
   it (Home's in iris); a logo lifts a little on hover, 150 ms. **New session** (New project on Home), the one primary
   action; Search or jump to (⌘K); the views, every one of a project's (its Inbox among them, that project's items alone), or Home's own (Overview, Inbox, Team, Automations, Chat, then
-  Memory), under a Views header like the sessions' (grid or list, a menu with Customize views, a +): a list of rows,
-  or icons four to a row, names in the tooltip; dragged to their place in both; the hidden ones in a folded Hidden
-  section, each shown again in a click; the arrow keys move between them. Then the project's sessions, a grid of agent marks five to a row (names in the tooltip) or a list (a 36 px
+  Memory), under a Views header like the sessions' (grid or list, a + for the add-ons' gallery, whose foot leads to Customize
+  views; Customize views also on a view's right-click): a list of rows, or icons five to a row, names in the tooltip; dragged to their place in both; the hidden ones in a folded Hidden
+  section, each shown again in a click; the arrow keys move between them. A section header's buttons show only while
+  the pointer is over the section or the focus is in it, as VS Code's view headers. Then the project's sessions, a grid of agent marks five to a row (names in the tooltip) or a list (a 36 px
   row: agent mark, name, branch in mono, the state in a word and its colour), chosen in the Sessions header and
   remembered; worktrees made outside AVA are one faint line under them. At the foot, the agents' limits: a 24 px ring per
   provider in its colour (amber from 80 %, coral from 90 %), its logo inside, the figure under it, then today's time as

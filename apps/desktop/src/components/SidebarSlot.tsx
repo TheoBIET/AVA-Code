@@ -40,10 +40,18 @@ function subscribe(listener: () => void) {
 }
 
 /**
- * The sidebar's marks, in pixels: `sm` in the full sidebar, `md` in the rail (the `mark-sm` and `mark-md` tokens of
- * `styles.css`), so a session's mark, a project's logo, a ring and the avatar line up.
+ * The sidebar's marks, in pixels: `sm` in the full sidebar's lists, `md` in the rail, `lg` on a tile of its grids (the
+ * `mark-sm`, `mark-md` and `mark-lg` tokens of `styles.css`), so a session's mark, a project's logo, a ring and the
+ * avatar line up.
  */
-export const MARK = { sm: 28, md: 28 } as const;
+export const MARK = { sm: 28, md: 28, lg: 32 } as const;
+
+/**
+ * The full sidebar's grids (the projects, the views, the sessions, Home's conversations): five tiles to a row, one
+ * gap between them, filling its width; `GRID_TILE` is a tile's box.
+ */
+export const SIDEBAR_GRID = 'grid grid-cols-5 justify-items-center gap-tile-gap';
+export const GRID_TILE = 'size-tile rounded-[12px]';
 
 /** Whether the sidebar is folded into its 56 px rail: what goes in it is icons only. */
 export function useSidebarFolded(): boolean {

@@ -2,7 +2,7 @@ import { ArrowElbowDownRightIcon, ListBulletsIcon, PlusIcon, SquaresFourIcon } f
 import { type ReactNode, createContext, useContext, useState } from 'react';
 
 import { type MenuItem, useOverlay } from './Overlay';
-import { MARK, useSidebarFolded } from './SidebarSlot';
+import { GRID_TILE, MARK, SIDEBAR_GRID, useSidebarFolded } from './SidebarSlot';
 import { IconButton } from './ui';
 
 /** A tile of the grid, a row of the list, or a mark alone in the folded sidebar's rail. */
@@ -10,13 +10,19 @@ export type SessionLook = 'grid' | 'list' | 'rail';
 type Layout = Exclude<SessionLook, 'rail'>;
 
 /** The mark's size in each look: the sidebar's one size, so sessions line up with the projects and the rings. */
-const MARK_SIZE: Record<SessionLook, number> = { grid: MARK.sm, list: MARK.sm, rail: MARK.md };
+const MARK_SIZE: Record<SessionLook, number> = { grid: MARK.lg, list: MARK.sm, rail: MARK.md };
 const LISTBOX: Record<SessionLook, string> = {
-  // Five to a row, marks alone: the sidebar's 248 px leave about 44 px a tile, too little for a name.
-  grid: 'grid grid-cols-5 justify-items-center gap-0.5 px-0.5',
+  // The sidebar's grid, marks alone: five 40 px tiles to a row leave too little for a name.
+  grid: SIDEBAR_GRID,
   list: 'flex flex-col gap-px px-0.5',
   rail: 'flex flex-col items-center gap-0.5',
 };
+
+/**
+ * A sidebar section (the element around its header and items, `SECTION` in its class): its header's buttons show while
+ * the pointer is over it or the focus is inside it.
+ */
+export const SECTION = 'group/section';
 
 const Look = createContext<SessionLook>('grid');
 /** How the `SessionGrid` around draws its items. */
@@ -85,7 +91,7 @@ export function SessionGrid({
   const [layout, setLayout] = useSidebarLayout(layoutKey, count, defaultLayout);
   const look: SessionLook = compact ? 'rail' : layout;
   return (
-    <section aria-label={title} className={compact ? 'flex flex-col items-center' : 'flex flex-col'}>
+    <section aria-label={title} className={`${SECTION} ${compact ? 'flex flex-col items-center' : 'flex flex-col'}`}>
       {!compact && (
         <SidebarSectionHeader title={title} layout={layout} onLayout={setLayout}>
           <IconButton label={newLabel} size="sm" onClick={onNew}>
@@ -103,8 +109,8 @@ export function SessionGrid({
                 <div className="skeleton h-2 w-24 rounded" />
               </div>
             ) : (
-              <div key={i} className="p-1.5" aria-hidden>
-                <div className={`skeleton rounded-[8px] ${compact ? 'size-mark-md' : 'size-mark-sm'}`} />
+              <div key={i} className={`grid place-items-center ${compact ? 'size-target-md' : GRID_TILE}`} aria-hidden>
+                <div className={`skeleton rounded-[8px] ${compact ? 'size-mark-md' : 'size-mark-lg'}`} />
               </div>
             ),
           )}
@@ -114,10 +120,10 @@ export function SessionGrid({
             aria-label={newLabel}
             title={newLabel}
             onClick={onNew}
-            className="flex press items-center rounded-[10px] p-1.5 text-faint hover:bg-hover hover:text-foreground"
+            className={`grid ${GRID_TILE} press place-items-center text-faint hover:bg-hover hover:text-foreground`}
           >
-            <span className="grid size-mark-sm place-items-center squircle shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
-              <PlusIcon className="size-3.5" />
+            <span className="grid size-mark-lg place-items-center squircle shadow-[inset_0_0_0_1px_var(--color-border-strong)]">
+              <PlusIcon className="size-4" />
             </span>
           </button>
         )}
@@ -210,8 +216,9 @@ export function SessionTile({
     );
   }
   // In the grid as in the rail, the mark alone: its name and what it is in the tooltip.
+  const box = look === 'grid' ? `grid ${GRID_TILE} place-items-center` : 'flex items-center rounded-[10px] p-1.5';
   return (
-    <button {...shared} title={title} className={`relative flex press items-center rounded-[10px] p-1.5 ${chip}`}>
+    <button {...shared} title={title} className={`relative ${box} press ${chip}`}>
       {mark(MARK_SIZE[look])}
       {depth > 0 && look === 'grid' && (
         <ArrowElbowDownRightIcon
@@ -224,8 +231,9 @@ export function SessionTile({
 }
 
 /**
- * A sidebar section's header: its title, then whether it shows as a grid or a list, then its own buttons (a +, a
- * menu). The sessions, Home's conversations and the views share it.
+ * A sidebar section's header: its title, then whether it shows as a grid or a list, then its own buttons (a +). The
+ * buttons show only while the pointer is over the section or the focus is in it, as VS Code's view headers; the
+ * keyboard still reaches them. The sessions, Home's conversations and the views share it.
  */
 export function SidebarSectionHeader({
   title,
@@ -241,26 +249,28 @@ export function SidebarSectionHeader({
   return (
     <header className="flex items-center gap-1 pt-3.5 pr-0.5 pb-1.5 pl-2 text-[11px] font-medium text-faint">
       <span className="flex-1">{title}</span>
-      <div role="group" aria-label={`Show the ${title.toLowerCase()} as`} className="flex items-center">
-        {(
-          [
-            ['grid', SquaresFourIcon, 'A grid'],
-            ['list', ListBulletsIcon, 'A list'],
-          ] as const
-        ).map(([id, Icon, name]) => (
-          <IconButton
-            key={id}
-            label={name}
-            size="sm"
-            aria-pressed={layout === id}
-            onClick={() => onLayout(id)}
-            className={layout === id ? 'text-foreground' : 'text-faint'}
-          >
-            <Icon className="size-3.5!" />
-          </IconButton>
-        ))}
+      <div className="flex items-center gap-1 opacity-0 transition-opacity duration-150 group-focus-within/section:opacity-100 group-hover/section:opacity-100 motion-reduce:transition-none">
+        <div role="group" aria-label={`Show the ${title.toLowerCase()} as`} className="flex items-center">
+          {(
+            [
+              ['grid', SquaresFourIcon, 'A grid'],
+              ['list', ListBulletsIcon, 'A list'],
+            ] as const
+          ).map(([id, Icon, name]) => (
+            <IconButton
+              key={id}
+              label={name}
+              size="sm"
+              aria-pressed={layout === id}
+              onClick={() => onLayout(id)}
+              className={layout === id ? 'text-foreground' : 'text-faint'}
+            >
+              <Icon className="size-3.5!" />
+            </IconButton>
+          ))}
+        </div>
+        {children}
       </div>
-      {children}
     </header>
   );
 }

@@ -1,14 +1,11 @@
 import {
   CaretRightIcon,
-  DotsThreeIcon,
   EyeIcon,
   FolderIcon,
   GearIcon,
   MagnifyingGlassIcon,
   PlusIcon,
-  PuzzlePieceIcon,
   SidebarSimpleIcon,
-  SlidersHorizontalIcon,
   UserIcon,
   UsersIcon,
 } from '@getnothing/icons';
@@ -44,8 +41,15 @@ import { type MenuItem, useOverlay } from './Overlay';
 import { projectColor } from './ProjectBanner';
 import { ProjectLogo } from './ProjectLogo';
 import { isProjectAddon, PROJECT_ADDONS, PROJECT_TABS, type ProjectTab, useProjectAddons } from './projectTabs';
-import { SidebarSectionHeader, useSidebarLayout } from './SessionGrid';
-import { setSidebarFolded, sidebarSlotRef, sidebarViewsRef, useSidebarFolded } from './SidebarSlot';
+import { SECTION, SidebarSectionHeader, useSidebarLayout } from './SessionGrid';
+import {
+  GRID_TILE,
+  SIDEBAR_GRID,
+  setSidebarFolded,
+  sidebarSlotRef,
+  sidebarViewsRef,
+  useSidebarFolded,
+} from './SidebarSlot';
 import { IconButton } from './ui';
 import { QuotaRings } from './UsageRings';
 import { AddonsGallery, type Arrange, type ArrangeItem, DropLine, useSlotDrag, ViewsPopover } from './ViewsArrange';
@@ -656,15 +660,18 @@ export type NavEntry = {
 
 /** Where the views' layout (grid or list) is remembered: one choice for a project's and Home's. */
 const VIEWS_LAYOUT_KEY = 'ava.views.layout';
+/** The views' grid: as many to a row as the sidebar's grids hold, for the arrow keys. */
+const GRID_COLUMNS = 5;
 /** Whether the hidden views' section is unfolded. */
 const HIDDEN_OPEN_KEY = 'ava.views.hiddenOpen';
 
 /**
- * A list of views: 30 px rows on glass, their shortcut on hover, or a grid of icons, four to a row, their names in the
- * tooltip; folded into the rail, icons with a tooltip. The arrow keys move between them, Home and End to the ends.
- * With `arrange` it has a header (grid or list, a + that opens the add-ons' gallery, a menu with Customize views…),
- * the user drags a view to its place, or right-clicks it (Hide, or Remove add-on; Move up or down; Customize views…),
- * and the hidden views wait under it in a folded section, each shown again in one click.
+ * A list of views: 30 px rows on glass, their shortcut on hover, or the sidebar's grid of icons, five to a row, their
+ * names in the tooltip; folded into the rail, icons with a tooltip. The arrow keys move between them, Home and End to
+ * the ends. With `arrange` it has a header (grid or list, a + that opens the add-ons' gallery, which leads to Customize
+ * views…), the user drags a view to its place, or right-clicks it (Hide, or Remove add-on; Move up or down; Customize
+ * views…, where Reset to default is), and the hidden views wait under it in a folded section, each shown again in one
+ * click.
  */
 export function SidebarNav({
   entries,
@@ -680,7 +687,7 @@ export function SidebarNav({
   const [layout, setLayout] = useSidebarLayout(VIEWS_LAYOUT_KEY, entries.length, 'list');
   const grid = !folded && Boolean(arrange) && layout === 'grid';
   const { tipProps, setTip, node } = useTips(folded ? 'right' : 'below');
-  const { openMenu, openMenuAt } = useOverlay();
+  const { openMenu, menuKey } = useOverlay();
   const nav = useRef<HTMLElement>(null);
   const [customizing, setCustomizing] = useState<DOMRect | null>(null);
   const [gallery, setGallery] = useState<DOMRect | null>(null);
@@ -734,7 +741,12 @@ export function SidebarNav({
     const at = buttons.findIndex((b) => b === document.activeElement);
     const keys: Record<string, number> = { Home: 0, End: buttons.length - 1 };
     if (grid) {
-      Object.assign(keys, { ArrowRight: at + 1, ArrowLeft: at - 1, ArrowDown: at + 4, ArrowUp: at - 4 });
+      Object.assign(keys, {
+        ArrowRight: at + 1,
+        ArrowLeft: at - 1,
+        ArrowDown: at + GRID_COLUMNS,
+        ArrowUp: at - GRID_COLUMNS,
+      });
     } else {
       Object.assign(keys, { ArrowDown: at + 1, ArrowUp: at - 1 });
     }
@@ -748,31 +760,10 @@ export function SidebarNav({
     <nav
       ref={nav}
       aria-label="Views"
-      className={`flex shrink-0 flex-col ${folded ? 'items-center' : ''} ${arrange && !folded ? 'pb-1' : ''}`}
+      className={`${SECTION} flex shrink-0 flex-col ${folded ? 'items-center' : ''} ${arrange && !folded ? 'pb-1' : ''}`}
     >
       {arrange && !folded && (
         <SidebarSectionHeader title="Views" layout={layout} onLayout={setLayout}>
-          <IconButton
-            label="View options"
-            size="sm"
-            onClick={(e) => {
-              const box = e.currentTarget.getBoundingClientRect();
-              openMenuAt(box.left, box.bottom + 4, [
-                { label: 'Customize views…', icon: SlidersHorizontalIcon, onSelect: customize },
-                ...(addons ? [{ label: 'Add-ons…', icon: PuzzlePieceIcon, onSelect: openGallery }] : []),
-                {
-                  label: hiddenOpen ? 'Fold the hidden views' : 'Show the hidden views',
-                  icon: EyeIcon,
-                  disabled: hidden.length === 0,
-                  onSelect: toggleHidden,
-                },
-                'separator',
-                { label: 'Reset to default', disabled: !arrange.custom, onSelect: arrange.onReset },
-              ]);
-            }}
-          >
-            <DotsThreeIcon className="size-3.5!" />
-          </IconButton>
           <IconButton label={addons ? 'Add-ons' : 'Add a view'} size="sm" onClick={openGallery}>
             <PlusIcon className="size-3.5!" />
           </IconButton>
@@ -782,11 +773,7 @@ export function SidebarNav({
         role="group"
         aria-label="Views listed"
         onKeyDown={onKeyDown}
-        className={
-          grid
-            ? 'grid grid-cols-4 justify-items-center gap-0.5 px-0.5'
-            : `flex flex-col ${folded ? 'items-center' : 'gap-px'}`
-        }
+        className={grid ? SIDEBAR_GRID : `flex flex-col ${folded ? 'items-center' : 'gap-px'}`}
       >
         {entries.map((entry) => {
           const row = grid ? (
@@ -808,6 +795,7 @@ export function SidebarNav({
                 setTip(null);
                 openMenu(e, menuOf(entry.id));
               }}
+              onKeyDown={(e) => menuKey(e, () => menuOf(entry.id)) && setTip(null)}
               className={`relative ${folded || grid ? '' : 'w-full'} ${drag.dragging === entry.id ? 'opacity-40' : ''}`}
             >
               {drag.drop?.id === entry.id && <DropLine at={drag.drop.after ? 'after' : 'before'} vertical={grid} />}
@@ -829,7 +817,7 @@ export function SidebarNav({
             <span className="num font-normal">{hidden.length}</span>
           </button>
           {hiddenOpen && (
-            <div className={grid ? 'grid grid-cols-4 justify-items-center gap-0.5 px-0.5' : 'flex flex-col gap-px'}>
+            <div className={grid ? SIDEBAR_GRID : 'flex flex-col gap-px'}>
               {hidden.map((item) => (
                 <HiddenView key={item.id} item={item} grid={grid} tip={tipProps} onShow={() => show(item.id)} />
               ))}
@@ -841,7 +829,17 @@ export function SidebarNav({
       {arrange && customizing && (
         <ViewsPopover arrange={arrange} anchor={customizing} onClose={() => setCustomizing(null)} />
       )}
-      {addons && gallery && <AddonsGallery addons={addons} anchor={gallery} onClose={() => setGallery(null)} />}
+      {addons && gallery && (
+        <AddonsGallery
+          addons={addons}
+          anchor={gallery}
+          onClose={() => setGallery(null)}
+          onCustomize={() => {
+            setGallery(null);
+            customize();
+          }}
+        />
+      )}
     </nav>
   );
 }
@@ -866,10 +864,10 @@ function HiddenView({
         type="button"
         aria-label={label}
         onClick={onShow}
-        className="grid size-target-md press place-items-center rounded-[12px] text-faint opacity-70 hover:bg-hover hover:text-foreground hover:opacity-100"
+        className={`grid ${GRID_TILE} press place-items-center text-faint opacity-70 hover:bg-hover hover:text-foreground hover:opacity-100`}
         {...tip(label)}
       >
-        <Icon className="size-[18px]" />
+        <Icon className="size-5" />
       </button>
     );
   return (
@@ -890,7 +888,7 @@ function HiddenView({
 }
 
 /**
- * A view in the sidebar's grid: its icon alone on a 40 px tile, a lifted chip when open; its count as a small badge,
+ * A view in the sidebar's grid: its icon alone on the grids' 40 px tile, a lifted chip when open; its count as a small badge,
  * its name and shortcut in the tooltip.
  */
 function NavTile({ entry, tip }: { entry: NavEntry; tip: (label: string) => object }) {
@@ -904,13 +902,13 @@ function NavTile({ entry, tip }: { entry: NavEntry; tip: (label: string) => obje
       aria-current={entry.current ? 'page' : undefined}
       disabled={entry.disabled}
       onClick={(e) => entry.onClick(e.currentTarget)}
-      className={`relative grid size-target-md shrink-0 press place-items-center rounded-[12px] disabled:pointer-events-none disabled:opacity-40 ${
+      className={`relative grid ${GRID_TILE} shrink-0 press place-items-center disabled:pointer-events-none disabled:opacity-40 ${
         entry.current ? SELECTED : 'text-muted hover:bg-hover hover:text-foreground'
       }`}
       {...tip(full)}
     >
       <span className="relative">
-        <Icon className="size-[18px]" />
+        <Icon className="size-5" />
         {entry.dot && !entry.count && <NavDot />}
       </span>
       {entry.count && (
@@ -1128,7 +1126,7 @@ function Projects({
           onKeyDown={(e) => menuKey(e, () => projectMenu(project)) && onTip(null)}
           {...dragProps(project.id, false)}
           style={selected ? selectedTile(color) : undefined}
-          className={`${TILE} ${folded ? RAIL_TILE : ROW_TILE} ${selected ? '' : 'hover:bg-hover'} ${
+          className={`${TILE} ${folded ? RAIL_TILE : GRID_TILE} ${selected ? '' : 'hover:bg-hover'} ${
             dragging === project.id ? 'opacity-40' : ''
           } ${hint === 'onto' ? 'ring-2 ring-accent' : ''}`}
           {...tip(doing ? `${name} · ${doing.label}` : name)}
@@ -1137,10 +1135,10 @@ function Projects({
           <ProjectLogo
             project={project}
             loading={loadingIcons.has(project.id)}
-            className={`pointer-events-none bg-active ${folded ? 'size-mark-md text-[14px]' : 'size-mark-sm text-[12px]'} ${LIFT}`}
+            className={`pointer-events-none bg-active ${folded ? 'size-mark-md text-[14px]' : 'size-mark-lg text-[15px]'} ${LIFT}`}
           />
           {project.shared && <SharedBadge />}
-          <ActivityBadge activity={doing} size={folded ? 16 : 14} />
+          <ActivityBadge activity={doing} size={16} />
         </button>
       </Slot>
     );
@@ -1150,7 +1148,7 @@ function Projects({
     <div
       role="navigation"
       aria-label="Projects"
-      className={`shrink-0 gap-1 ${folded ? 'flex flex-col items-center' : `${ROW_GRID} px-0.5 pt-0.5 pb-2`}`}
+      className={`shrink-0 ${folded ? 'flex flex-col items-center gap-1' : `${SIDEBAR_GRID} pt-0.5 pb-2`}`}
       onDragEnd={() => {
         setDragging(null);
         setDrop(null);
@@ -1218,15 +1216,15 @@ function Projects({
             type="button"
             aria-label="New project"
             onClick={onCreate}
-            className={`${TILE} ${folded ? RAIL_TILE : ROW_TILE} text-faint hover:bg-hover hover:text-foreground`}
+            className={`${TILE} ${folded ? RAIL_TILE : GRID_TILE} text-faint hover:bg-hover hover:text-foreground`}
             {...tip(`New project (${commandShortcut('newProject') ?? ''})`)}
           >
             <span
               className={`grid place-items-center squircle shadow-[inset_0_0_0_1px_var(--color-border-strong)] ${
-                folded ? 'size-mark-md' : 'size-mark-sm'
+                folded ? 'size-mark-md' : 'size-mark-lg'
               }`}
             >
-              <PlusIcon className={folded ? 'size-4' : 'size-3.5'} />
+              <PlusIcon className="size-4" />
             </span>
           </button>
         </Slot>,
@@ -1268,10 +1266,6 @@ function Projects({
 /** A project's (or a folder's) place: a tile around its logo, which fills nearly all of it. */
 const TILE =
   'group relative grid shrink-0 press place-items-center transition-[background-color,box-shadow] duration-150';
-/** In the row atop the sidebar: the sidebar's 30 px target around a 24 px logo. */
-const ROW_TILE = 'size-target-sm rounded-[10px]';
-/** The projects atop the sidebar: five to a row, each centred in its column. */
-const ROW_GRID = 'grid grid-cols-5 justify-items-center';
 /** In the rail: its 40 px target around a 28 px logo. */
 const RAIL_TILE = 'size-target-md rounded-[12px]';
 
@@ -1318,11 +1312,11 @@ function Slot({
 }) {
   let line = '';
   if (drop === 'before')
-    line = folded ? '-top-[4px] left-1/2 h-0.5 w-7 -translate-x-1/2' : '-left-[4px] top-1/2 w-0.5 h-7 -translate-y-1/2';
+    line = folded ? '-top-[4px] left-1/2 h-0.5 w-7 -translate-x-1/2' : '-left-[5px] top-1/2 w-0.5 h-8 -translate-y-1/2';
   if (drop === 'after')
     line = folded
       ? '-bottom-[4px] left-1/2 h-0.5 w-7 -translate-x-1/2'
-      : '-right-[4px] top-1/2 w-0.5 h-7 -translate-y-1/2';
+      : '-right-[5px] top-1/2 w-0.5 h-8 -translate-y-1/2';
   return (
     <div className={`relative shrink-0 ${wide && !folded ? 'col-span-full justify-self-stretch' : ''}`}>
       {line && <span aria-hidden className={`pointer-events-none absolute rounded-full bg-accent ${line}`} />}
@@ -1378,7 +1372,7 @@ function FolderItem({
           {...dragProps}
           {...tip(activity ? `${label} · ${activity.label}` : label)}
           style={selected ? selectedTile(selected) : undefined}
-          className={`${TILE} ${folded ? RAIL_TILE : ROW_TILE} ${selected ? '' : 'bg-hover hover:bg-active'} ${ring}`}
+          className={`${TILE} ${folded ? RAIL_TILE : GRID_TILE} ${selected ? '' : 'bg-hover hover:bg-active'} ${ring}`}
         >
           {folded && <RailPill selected={selected !== null} />}
           {/* A mosaic of its first four projects' logos, each filling its quarter. */}
@@ -1388,18 +1382,20 @@ function FolderItem({
                 key={p.id}
                 project={p}
                 loading={loadingIcons.has(p.id)}
-                className={`bg-active ${folded ? 'size-[13px] rounded-[4.5px] text-[8px]' : 'size-[11px] rounded-[4px] text-[7px]'}`}
+                className={`bg-active ${folded ? 'size-[13px] rounded-[4.5px] text-[8px]' : 'size-[15px] rounded-[5px] text-[9px]'}`}
               />
             ))}
           </span>
-          <ActivityBadge activity={activity} size={folded ? 16 : 14} />
+          <ActivityBadge activity={activity} size={16} />
         </button>
       </Slot>
     );
   }
   return (
     <Slot folded={folded} drop={drop} wide>
-      <div className={`gap-1 rounded-[14px] bg-hover p-0.5 ${folded ? 'flex flex-col items-center' : ROW_GRID}`}>
+      <div
+        className={`rounded-[14px] bg-hover ${folded ? 'flex flex-col items-center gap-1 p-0.5' : `${SIDEBAR_GRID} py-0.5`}`}
+      >
         <button
           type="button"
           aria-label={`Folder: ${label}`}
@@ -1408,13 +1404,9 @@ function FolderItem({
           onContextMenu={onContextMenu}
           {...dragProps}
           {...tip(label)}
-          className={`${TILE} ${folded ? RAIL_TILE : ROW_TILE} text-muted hover:bg-hover hover:text-foreground ${ring}`}
+          className={`${TILE} ${folded ? RAIL_TILE : GRID_TILE} text-muted hover:bg-hover hover:text-foreground ${ring}`}
         >
-          <FolderIcon
-            className={`${folded ? 'size-5' : 'size-4'} ${LIFT}`}
-            variant="duotone"
-            style={{ '--nt-icon-duotone-opacity': 0.25 }}
-          />
+          <FolderIcon className={`size-5 ${LIFT}`} variant="duotone" style={{ '--nt-icon-duotone-opacity': 0.25 }} />
         </button>
         {children}
       </div>
