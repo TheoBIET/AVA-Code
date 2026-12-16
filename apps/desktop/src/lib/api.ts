@@ -845,7 +845,29 @@ export type SharedMatch = {
 
 export type MemberFields = Pick<Member, 'id' | 'runtime' | 'model' | 'instructions' | 'autonomy' | 'enabled'>;
 
-export type Team = { bots: Bot[]; members: Member[]; people?: Person[] };
+export type Team = { bots: Bot[]; members: Member[]; people?: Person[]; chart?: OrgChart };
+
+/**
+ * A team's org chart (org_chart.rs): where its nodes sit, its departments and who reports to whom. A node is `you`,
+ * `orchestrator`, a member's id or a person's id; one without a place is laid out until it is moved.
+ */
+export type OrgChart = {
+  nodes: { id: string; x: number; y: number }[];
+  departments: Department[];
+  /** `report` reports to `manager`: one manager each. */
+  links: { report: string; manager: string }[];
+};
+
+/** A named, coloured frame on the chart: the nodes whose centre is inside it are in it. */
+export type Department = {
+  id: string;
+  name: string;
+  color: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
 
 export type MessageKind = 'message' | 'review' | 'handoff' | 'blocker' | 'delegation' | 'result';
 
@@ -898,6 +920,8 @@ export type InboxWho = {
   memberId: string | null;
   botId: string | null;
   runtime: AgentKind | null;
+  /** Its manager line on the team's org chart, nearest first. */
+  managers?: string[];
 };
 
 /** One option of an ask's question. */
@@ -2594,6 +2618,8 @@ export type Backend = CloudflareBackend & {
   deleteProjectBot: (projectId: string, botId: string) => Promise<Project>;
   addMember: (projectId: string, botId: string, runtime: AgentKind | null) => Promise<Project>;
   saveMember: (projectId: string, member: MemberFields) => Promise<Project>;
+  /** Saves the team's org chart: places, departments, reporting lines. */
+  saveTeamChart: (projectId: string, chart: OrgChart) => Promise<Project>;
   /** Takes a member out of the team; a global bot's is turned off instead. */
   deleteMember: (projectId: string, memberId: string) => Promise<Project>;
   /** A project's messages, oldest first. */
@@ -3128,6 +3154,7 @@ const tauriBackend: Backend = {
   deleteProjectBot: (projectId, botId) => invoke('delete_project_bot', { projectId, botId }),
   addMember: (projectId, botId, runtime) => invoke('add_member', { projectId, botId, runtime }),
   saveMember: (projectId, member) => invoke('save_member', { projectId, member }),
+  saveTeamChart: (projectId, chart) => invoke('save_team_chart', { projectId, chart }),
   deleteMember: (projectId, memberId) => invoke('delete_member', { projectId, memberId }),
   projectMessages: (projectId) => invoke('project_messages', { projectId }),
   sendMessage: (projectId, to, body, taskId) => invoke('send_message', { projectId, to, body, taskId }),

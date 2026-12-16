@@ -90,6 +90,7 @@ import type { Canvas, DesignServerConfig, ServerStatus } from './design/types';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { applyTextEdits } from './lspProtocol';
 import { queueRun } from './memberRuns';
+import { managerLine, withoutNode } from './orgChart';
 import { newBlock } from './profile';
 import { SAMPLE_DRAWN_AVATAR } from './sampleAvatar';
 import { SAMPLE_ZONES, sampleCloudflare, sampleZoneFor } from './sampleCloudflare';
@@ -500,8 +501,12 @@ function sampleInboxNow(): Inbox {
       const project = projects.find((p) => p.id === i.projectId);
       const task = project?.tasks.find((t) => t.id === i.taskId);
       const until = inboxSnoozed.get(i.id) ?? null;
+      // A member's manager line on its team's chart, as inbox.rs gives it.
+      const who =
+        i.who?.memberId && project ? { ...i.who, managers: managerLine(project, bots, i.who.memberId) } : i.who;
       return {
         ...i,
+        who,
         taskKey: task?.number && project?.key ? `${project.key}-${task.number}` : null,
         taskTitle: task?.title ?? null,
         snoozedUntil: until !== null && until > now ? until : null,
@@ -2561,6 +2566,15 @@ const sampleBackend: Backend = {
     const members = team.members.map((m) => (m.id === fields.id ? { ...m, ...fields } : m));
     return save({ ...project, team: { ...team, members } });
   },
+  saveTeamChart: async (projectId, chart) => {
+    const project = find(projectId);
+    const team = project.team ?? { bots: [], members: [] };
+    // One manager each, as the backend keeps it.
+    const links = chart.links.filter(
+      (l, i) => l.report !== l.manager && !chart.links.slice(i + 1).some((x) => x.report === l.report),
+    );
+    return save({ ...project, team: { ...team, chart: { ...chart, links } } });
+  },
   deleteMember: async (projectId, memberId) => {
     const project = find(projectId);
     const team = project.team ?? { bots: [], members: [] };
@@ -2572,7 +2586,11 @@ const sampleBackend: Backend = {
     }
     return save({
       ...project,
-      team: { ...team, members: team.members.filter((m) => m.id !== memberId) },
+      team: {
+        ...team,
+        members: team.members.filter((m) => m.id !== memberId),
+        chart: team.chart && withoutNode(team.chart, memberId),
+      },
       tasks: project.tasks.map((t) => ({ ...t, assignees: t.assignees?.filter((a) => a !== memberId) })),
     });
   },

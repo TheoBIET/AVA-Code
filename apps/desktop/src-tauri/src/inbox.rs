@@ -71,6 +71,9 @@ pub struct Who {
     pub bot_id: Option<String>,
     #[serde(default)]
     pub runtime: Option<AgentKind>,
+    /// Its manager line on the team's org chart, nearest first: who the ask goes up to before the user.
+    #[serde(default)]
+    pub managers: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -260,6 +263,7 @@ fn who(data: &Data, project: &Project, member: Option<&str>, runtime: Option<Age
         Some(ORCHESTRATOR) => Some(Who {
             name: "Orchestrator".into(),
             runtime,
+            managers: crate::org_chart::manager_line(data, project, ORCHESTRATOR),
             ..Default::default()
         }),
         Some(id) if id != YOU => {
@@ -270,6 +274,7 @@ fn who(data: &Data, project: &Project, member: Option<&str>, runtime: Option<Age
                 member_id: Some(id.to_owned()),
                 bot_id: member.map(|m| m.bot_id.clone()),
                 runtime: member.map(|m| crate::bots::runtime(m, bot)).or(runtime),
+                managers: crate::org_chart::manager_line(data, project, id),
             })
         }
         _ => runtime.map(|kind| Who {
@@ -1187,6 +1192,37 @@ mod tests {
         let mut orphan = data_with_an_ask();
         orphan.projects.clear();
         assert!(derived(&orphan, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_members_ask_shows_its_manager_line() {
+        let mut data = data();
+        data.projects[0].team.chart = serde_json::from_value(serde_json::json!({
+            "links": [
+                { "report": "mem-dev", "manager": "orchestrator" },
+                { "report": "orchestrator", "manager": "you" }
+            ]
+        }))
+        .unwrap();
+        data.asks = vec![
+            serde_json::from_value(serde_json::json!({
+                "id": "ask-1", "projectId": "p", "folder": "/s/refunds", "memberId": "mem-dev",
+                "at": NOW - HOUR, "title": "Refund rules",
+                "body": { "kind": "questionnaire", "questions": [
+                    { "id": "q1", "text": "Partial?", "options": [{ "label": "Yes" }, { "label": "No" }] }
+                ] },
+                "status": "open"
+            }))
+            .unwrap(),
+        ];
+        let items = derived(&data, &[]);
+        let who = items
+            .iter()
+            .find(|i| i.kind == Kind::Ask)
+            .and_then(|i| i.who.as_ref())
+            .unwrap();
+        assert_eq!(who.name, "Developer");
+        assert_eq!(who.managers, vec!["Orchestrator", "You"]);
     }
 
     #[test]
