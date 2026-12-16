@@ -17,7 +17,7 @@
   `runs_the_users_panels_on_a_real_postgres` runs every panel of the user's dashboard on a database shaped as theirs.
   Still not done: `$__from`/`$__to` on direct PostgreSQL, four equal Grafana stats share six columns as 2, 1, 2, 1,
   dev:web's import is a simplified copy (renames and hidden columns rougher than the app's), a function in the database
-  that writes can still be called by a read: a read-only role is the real guard.
+  that writes can still be called by a read: a read-only role is the real guard. Shipped in 0.7.0-exp.36.
 - Every agent in the chats (2026-12-16, task/agent-runtimes, AVA-551 step 2): Home's chat and the project chats run
   any agent. Claude Code and Codex keep their bridges; OpenCode, Kilo, Cursor and Antigravity speak ACP (`<cli> acp`,
   `chat/acp.rs`, `AgentKind::chat_protocol`): streamed text and thoughts, tool calls, permission cards (the agent's

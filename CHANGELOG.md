@@ -20,6 +20,21 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.36 (2026-12-16)
+
+### New
+
+- **Several data sources per project for your Overview pages: Prometheus, PostgreSQL and Grafana.** Add, edit, test and remove them in Settings › the project › Data sources, or from a page's Sources button. Your existing Prometheus source moves into the list and keeps its token. Passwords and tokens stay in your Mac's keychain.
+- **Monitoring blocks on PostgreSQL.** Write SQL with Grafana's `$__timeFilter`-style macros and see time series, stats, gauges and tables. AVA only runs statements that read (SELECT, WITH, VALUES, TABLE, SHOW, EXPLAIN), in a read-only transaction with a time limit, and Test warns you when a source signs in as a superuser so you can switch to a read-only role.
+- **Grafana as a source.** A Grafana source runs your panels' queries through Grafana itself, so any database Grafana reaches works, MySQL included. A token with only the Viewer role is enough.
+- **Page variables.** Pickers at the top of a page (single, multiple or All, or a text box) fill `$var` and `${var:sqlstring}`-style placeholders in every block's query, with a page-wide time range and refresh.
+
+### Improved
+
+- **Importing a Grafana dashboard keeps much more of it**: variables, rows, units, thresholds and per-field overrides. You map each of the dashboard's data sources to one of your project's sources once, and importing the same dashboard again updates its page instead of making a new one.
+- Pages use the full width with tighter margins, and monitoring tiles have less padding.
+- A stat that shows a time now reads "12 minutes ago" when its unit says so, instead of a full date.
+
 ## 0.7.0-exp.35 (2026-12-16)
 
 ### Improved
