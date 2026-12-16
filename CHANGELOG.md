@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.1-exp.3 (2026-12-16)
+
+### Fixed
+
+- 0.7.1-exp.2 did not build for Windows: Windows gets its changes (OpenCode's and Kilo's usage, going on with them at a
+  usage limit, chats reopened on their last model and mode) with this one.
+
 ## 0.7.1-exp.2 (2026-12-16)
 
 ### New
