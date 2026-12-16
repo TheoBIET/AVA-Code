@@ -93,9 +93,20 @@
   (`vault_publish` with `gitlabHost`: the project made through `glab api`, `origin` from glab's `git_protocol`) follow
   it; the repository picker lists every account, the primary first; the words follow the forge (`lib/forge.ts`:
   pull/merge request, organization/group, `!17` for a merge request). dev:web: `?accounts=gitlab|github|both|none`.
-  Not done: the vault backup through glab not tried on a real GitLab; committers ("From GitHub"), "New GitHub issues",
-  GitHub Pages and following an organization's new repositories stay GitHub-only; the "CI could not run" inbox item
-  says pull requests on GitLab too.
+  Committers ("From GitHub"), "New GitHub issues", GitHub Pages and following an organization's new repositories stay
+  GitHub-only, labelled so. Finished (2026-12-16, task/forge-finish): the "CI could not run" inbox item says the
+  forge's words (`!7`, "2 merge requests", "1 pull request and 1 merge request"); Home's account blocks without an
+  account open Settings › GitHub & GitLab; a multi-repo session's rows show `!n` for an MR. Tried against a real
+  GitLab CE 18 in Docker (`gitlab/gitlab-ce`, `external_url http://localhost:8929`, SSH on 2224, glab 1.140 signed in
+  with a PAT through `GLAB_CONFIG_DIR`): the vault backup and a self-hosted clone, with glab's `git_protocol` at
+  `https`, at `ssh` with no key on the account (refused, then HTTPS with the token) and at `ssh` with one. What broke
+  and is fixed: `glab api --hostname localhost:8929` is "an invalid hostname" (`GITLAB_HOST` alone now); the vault's
+  push over HTTPS had no credentials (`clone::GlabToken` gives glab's token to that one git command, for the vault's
+  `origin` on a host glab knows by its own key, also for each Sync); SSH refused falls back to HTTPS as a clone does; a
+  second Back up after a failed push takes the project already made; GitLab's error read from its JSON. glab 1.140
+  keeps a new login in the keychain and has no `auth token`: AVA's `config get token` fallback reads it. Ignored tests:
+  `clones_a_private_project_from_a_live_self_hosted_gitlab`, `backs_the_vault_up_on_a_live_gitlab` (`AVA_TEST_GITLAB_HOST`,
+  `gitlab::live`); CE boots in about 4 minutes with 12 GB for Docker, and refuses a common root password.
 - Workflow rules (2026-12-16, 0.7.0-exp.27): automations that move a task to a column, tag, assign or comment, the
   agent run optional, on board events, CI failing or "When the code ships" (PR/MR merged or closed, first tag or release
   holding the merge, its pipeline, a deployment to a named environment) (`automations.rs`, `forge.rs`,

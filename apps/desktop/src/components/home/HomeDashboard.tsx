@@ -11,7 +11,6 @@ import {
   api,
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
-import { runCommand } from '@/lib/commands';
 import { optimistic } from '@/lib/optimistic';
 import { keyLabel } from '@/lib/platform';
 import {
@@ -60,9 +59,12 @@ const GITHUB_KINDS = new Set<ProfileBlockKind>([
 export function HomeDashboard({
   projects,
   onOpen,
+  onOpenAccounts,
 }: {
   projects: Project[];
   onOpen: (projectId: string, tab: ProjectTab) => void;
+  /** Settings › GitHub & GitLab, for the account blocks' connect button when no account is connected. */
+  onOpenAccounts: () => void;
 }) {
   const { confirm, openMenu } = useOverlay();
   const editor = useLayoutEditor<HomeLayout>(
@@ -98,7 +100,7 @@ export function HomeDashboard({
   const shownGh = profileOf(gh, primary) ? gh : null;
   const loadGitHub = () => {
     if (!primary) {
-      runCommand('settings');
+      onOpenAccounts();
       return;
     }
     void accountProfile(primary).then(

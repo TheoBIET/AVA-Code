@@ -1010,3 +1010,44 @@ aliases:
         assert_eq!(url("gitlab.com", "/user"), "https://gitlab.com/api/v4/user");
     }
 }
+
+/// For the tests that run against a live GitLab (ignored): `AVA_TEST_GITLAB_HOST` (`localhost:8929`, a GitLab CE in
+/// Docker) that glab is signed in to (`GLAB_CONFIG_DIR` for a login of its own, glab on the PATH). See
+/// `docs/HANDOFF.md` for how to start one.
+#[cfg(test)]
+pub(crate) mod live {
+    use super::*;
+
+    /// The GitLab the tests run against.
+    pub fn host() -> String {
+        std::env::var("AVA_TEST_GITLAB_HOST").expect("AVA_TEST_GITLAB_HOST: a GitLab glab is signed in to")
+    }
+
+    /// `glab api` on that GitLab: its JSON answer, or what it said.
+    pub fn api(args: &[&str]) -> std::result::Result<serde_json::Value, String> {
+        let glab = glab_path().ok_or("glab is not installed")?;
+        let out = Command::new(glab)
+            .env("GITLAB_HOST", host())
+            .arg("api")
+            .args(args)
+            .output()
+            .map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        if !out.status.success() {
+            return Err(format!("{text} {}", String::from_utf8_lossy(&out.stderr)));
+        }
+        Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::Null))
+    }
+
+    /// A name no project has yet.
+    pub fn fresh_name(prefix: &str) -> String {
+        format!("{prefix}-{}", uuid::Uuid::new_v4().simple())
+    }
+
+    /// Deletes the account's project of that name, when there is one.
+    pub fn delete_project(name: &str) {
+        let Ok(user) = api(&["user"]) else { return };
+        let path = format!("{}/{name}", user["username"].as_str().unwrap_or_default());
+        let _ = api(&["-X", "DELETE", &format!("projects/{}", encode(&path))]);
+    }
+}

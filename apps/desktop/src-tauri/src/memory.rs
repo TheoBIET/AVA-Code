@@ -1035,8 +1035,8 @@ pub async fn write_vault_note(vault: String, path: String, text: String) -> Resu
     write_text(&note_path(Path::new(&vault), &path)?, &path, &text)
 }
 
-/// The vault as a git repository: its GitHub remote, and what is not synced yet.
-#[derive(Serialize)]
+/// The vault as a git repository: its remote (on GitHub or a GitLab), and what is not synced yet.
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultSync {
     /// Whether the vault is a git repository yet.
@@ -1048,23 +1048,37 @@ pub struct VaultSync {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = crate::wsl::Command::new("git")
+    git_with(dir, None, args)
+}
+
+/// git in the vault, glab's token given to it when `origin` is an HTTP(S) remote on a GitLab glab is signed in to: a
+/// vault backed up on a self-hosted GitLab over HTTPS pushes and pulls with no credential helper of the user's.
+fn git_remote(dir: &Path, args: &[&str]) -> Result<String> {
+    let token = git(dir, &["remote", "get-url", "origin"])
+        .ok()
+        .and_then(|remote| crate::clone::GlabToken::for_remote(&remote));
+    git_with(dir, token.as_ref(), args)
+}
+
+fn git_with(dir: &Path, token: Option<&crate::clone::GlabToken>, args: &[&str]) -> Result<String> {
+    let mut command = crate::wsl::Command::new("git");
+    if let Some(token) = token {
+        token.apply(&mut command);
+    }
+    let out = command
         .arg("-C")
         .arg(dir)
         .args(args)
+        // No terminal to ask in: a missing login fails at once rather than waiting for a prompt nobody sees. A
+        // credential manager's own window (Git Credential Manager's sign-in) still opens.
+        .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     } else {
-        let said = String::from_utf8_lossy(&out.stderr);
-        Err(said
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("git failed")
-            .trim()
-            .to_owned())
+        let said = last_line(&out.stderr, "git failed");
+        Err(token.map_or_else(|| said.clone(), |t| t.hide(&said)))
     }
 }
 
@@ -1114,60 +1128,64 @@ pub fn vault_sync_status(vault: String) -> VaultSync {
 /// Commits the notes, takes the other Macs' changes, and pushes.
 #[tauri::command]
 pub async fn vault_sync(vault: String) -> Result<VaultSync> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let vault = Path::new(&vault);
-        commit_all(vault)?;
-        git(vault, &["pull", "-q", "--rebase", "--autostash"])?;
-        git(vault, &["push", "-q"])?;
-        Ok(sync_status(vault))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || sync(Path::new(&vault)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn sync(vault: &Path) -> Result<VaultSync> {
+    commit_all(vault)?;
+    git_remote(vault, &["pull", "-q", "--rebase", "--autostash"])?;
+    git_remote(vault, &["push", "-q"])?;
+    Ok(sync_status(vault))
 }
 
 /// Makes the vault a private repository of the signed-in account: on GitHub through the GitHub CLI, or on the GitLab
 /// `gitlab_host` names through the GitLab CLI (the primary account's, as the UI picks it).
 #[tauri::command]
 pub async fn vault_publish(vault: String, name: String, gitlab_host: Option<String>) -> Result<VaultSync> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let vault = Path::new(&vault);
-        let name = name.trim();
-        if name.is_empty() || name.contains(char::is_whitespace) {
-            return Err("A repository name has no spaces.".into());
-        }
-        if !vault.join(".git").exists() {
-            git(vault, &["init", "-q", "-b", "main"])?;
-        }
-        let ignore = vault.join(".gitignore");
-        if !ignore.exists() {
-            // Obsidian's window layout changes all the time: not worth a commit.
-            fs::write(&ignore, ".obsidian/workspace*.json\n.trash/\n.DS_Store\n").map_err(|e| e.to_string())?;
-        }
-        commit_all(vault)?;
-        match gitlab_host.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
-            Some(host) => publish_on_gitlab(vault, name, host)?,
-            None => {
-                let gh = crate::github::gh_path().ok_or("The GitHub CLI (gh) is not installed.")?;
-                let out = crate::wsl::Command::new(gh)
-                    .args(["repo", "create", name, "--private", "--source"])
-                    .arg(vault)
-                    .args(["--remote", "origin", "--push"])
-                    .output()
-                    .map_err(|e| e.to_string())?;
-                if !out.status.success() {
-                    return Err(last_line(&out.stderr, "gh failed"));
-                }
+    tauri::async_runtime::spawn_blocking(move || publish(Path::new(&vault), &name, gitlab_host.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn publish(vault: &Path, name: &str, gitlab_host: Option<&str>) -> Result<VaultSync> {
+    let name = name.trim();
+    if name.is_empty() || name.contains(char::is_whitespace) {
+        return Err("A repository name has no spaces.".into());
+    }
+    if !vault.join(".git").exists() {
+        git(vault, &["init", "-q", "-b", "main"])?;
+    }
+    let ignore = vault.join(".gitignore");
+    if !ignore.exists() {
+        // Obsidian's window layout changes all the time: not worth a commit.
+        fs::write(&ignore, ".obsidian/workspace*.json\n.trash/\n.DS_Store\n").map_err(|e| e.to_string())?;
+    }
+    commit_all(vault)?;
+    match gitlab_host.map(str::trim).filter(|h| !h.is_empty()) {
+        Some(host) => publish_on_gitlab(vault, name, host)?,
+        None => {
+            let gh = crate::github::gh_path().ok_or("The GitHub CLI (gh) is not installed.")?;
+            let out = crate::wsl::Command::new(gh)
+                .args(["repo", "create", name, "--private", "--source"])
+                .arg(vault)
+                .args(["--remote", "origin", "--push"])
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !out.status.success() {
+                return Err(last_line(&out.stderr, "gh failed"));
             }
         }
-        Ok(sync_status(vault))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    }
+    Ok(sync_status(vault))
 }
 
 /// A private project of the account's on `host`, made through the GitLab CLI's API call (`glab repo create <name>` adds
 /// no remote when it does not run in a TTY), then `origin` set to it with the protocol glab was set up with, and the
-/// first push.
+/// first push. Over SSH refused (no key of this machine's on the account, an unknown host key), it goes on over HTTPS
+/// with glab's token, as a clone does. A project of that name already the account's is the one a failed push left:
+/// it is used again.
 fn publish_on_gitlab(vault: &Path, name: &str, host: &str) -> Result<()> {
     if host.is_empty()
         || !host
@@ -1177,26 +1195,96 @@ fn publish_on_gitlab(vault: &Path, name: &str, host: &str) -> Result<()> {
         return Err(format!("{host} is not a GitLab host."));
     }
     let glab = crate::gitlab::glab_path().ok_or("The GitLab CLI (glab) is not installed.")?;
-    let out = crate::wsl::Command::new(&glab)
-        .env("GITLAB_HOST", host)
-        .args(["api", "--hostname", host, "-X", "POST", "projects", "-f"])
-        .arg(format!("name={name}"))
-        .args(["-f", "visibility=private"])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(last_line(&out.stderr, "glab failed"));
-    }
+    // `GITLAB_HOST` alone: glab's `--hostname` takes no port (`localhost:8929` is "an invalid hostname" to it).
+    let api = |args: &[&str]| {
+        crate::wsl::Command::new(&glab)
+            .env("GITLAB_HOST", host)
+            .arg("api")
+            .args(args)
+            .output()
+            .map_err(|e| e.to_string())
+    };
+    let out = api(&[
+        "-X",
+        "POST",
+        "projects",
+        "-f",
+        &format!("name={name}"),
+        "-f",
+        "visibility=private",
+    ])?;
+    let project = if out.status.success() {
+        out.stdout
+    } else if String::from_utf8_lossy(&out.stdout).contains("has already been taken") {
+        let search = format!("projects?owned=true&simple=true&search={}", crate::gitlab::encode(name));
+        let found = api(&[&search])?;
+        owned_project(&found.stdout, name)
+            .ok_or_else(|| format!("{name} is taken on {host} by a project that is not yours: pick another name."))?
+    } else {
+        return Err(gitlab_said(&out.stdout, &out.stderr));
+    };
     let protocol = crate::wsl::Command::new(&glab)
         .env("GITLAB_HOST", host)
         .args(["config", "get", "git_protocol", "--host", host])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
         .unwrap_or_default();
-    let remote = gitlab_remote(&out.stdout, &protocol)?;
-    git(vault, &["remote", "add", "origin", &remote])?;
-    git(vault, &["push", "-q", "-u", "origin", "HEAD"])?;
+    let remote = gitlab_remote(&project, &protocol)?;
+    let https = gitlab_remote(&project, "https")?;
+    set_origin(vault, &remote)?;
+    let push = |vault: &Path| git_remote(vault, &["push", "-q", "-u", "origin", "HEAD"]);
+    match push(vault) {
+        Err(over_ssh) if remote != https && crate::clone::GlabToken::for_remote(&https).is_some() => {
+            set_origin(vault, &https)?;
+            push(vault).map_err(|e| format!("{over_ssh} Over HTTPS with glab's login: {e}"))?;
+        }
+        done => {
+            done?;
+        }
+    }
     Ok(())
+}
+
+/// `origin` set to `remote`, made when there is none yet.
+fn set_origin(vault: &Path, remote: &str) -> Result<()> {
+    if git(vault, &["remote", "get-url", "origin"]).is_ok() {
+        git(vault, &["remote", "set-url", "origin", remote]).map(drop)
+    } else {
+        git(vault, &["remote", "add", "origin", remote]).map(drop)
+    }
+}
+
+/// The project named `name` in a search of the account's own projects, as JSON.
+fn owned_project(found: &[u8], name: &str) -> Option<Vec<u8>> {
+    let projects: Vec<serde_json::Value> = serde_json::from_slice(found).ok()?;
+    let project = projects
+        .into_iter()
+        .find(|p| p["name"].as_str() == Some(name) || p["path"].as_str() == Some(name))?;
+    serde_json::to_vec(&project).ok()
+}
+
+/// What GitLab said when `glab api` failed: its `message` (`name has already been taken`), else glab's last words.
+fn gitlab_said(stdout: &[u8], stderr: &[u8]) -> String {
+    let answer: serde_json::Value = serde_json::from_slice(stdout).unwrap_or_default();
+    let message = answer.get("message").or_else(|| answer.get("error"));
+    let said = match message {
+        Some(serde_json::Value::String(text)) => Some(text.clone()),
+        Some(serde_json::Value::Object(fields)) => {
+            let parts: Vec<String> = fields
+                .iter()
+                .map(|(field, why)| {
+                    let why = why
+                        .as_array()
+                        .map(|w| w.iter().filter_map(|t| t.as_str()).collect::<Vec<_>>().join(", "))
+                        .unwrap_or_else(|| why.to_string());
+                    format!("{field} {why}")
+                })
+                .collect();
+            (!parts.is_empty()).then(|| parts.join("; "))
+        }
+        _ => None,
+    };
+    said.map_or_else(|| last_line(stderr, "glab failed"), |s| format!("GitLab said: {s}."))
 }
 
 /// The new project's address to push to, as glab picks it: HTTPS when its `git_protocol` says so, else SSH.
@@ -1243,6 +1331,71 @@ mod tests {
         );
         assert!(gitlab_remote(b"{}", "ssh").is_err());
         assert!(gitlab_remote(b"not json", "ssh").is_err());
+    }
+
+    #[test]
+    fn tells_what_gitlab_said_and_finds_a_project_left_by_a_failed_push() {
+        let taken = br#"{"message":{"name":["has already been taken"],"path":["has already been taken"]}}"#;
+        assert_eq!(
+            gitlab_said(taken, b"glab: map[message:map[...]]"),
+            "GitLab said: name has already been taken; path has already been taken."
+        );
+        assert_eq!(
+            gitlab_said(br#"{"message":"401 Unauthorized"}"#, b""),
+            "GitLab said: 401 Unauthorized."
+        );
+        assert_eq!(
+            gitlab_said(b"", b"\nglab: connection refused\n"),
+            "glab: connection refused"
+        );
+
+        let found = br#"[{"name":"obsidian-vault-old","path":"obsidian-vault-old"},
+                         {"name":"obsidian-vault","path":"obsidian-vault","ssh_url_to_repo":"ssh://git@h:2224/jo/obsidian-vault.git"}]"#;
+        let project = owned_project(found, "obsidian-vault").unwrap();
+        assert_eq!(
+            gitlab_remote(&project, "ssh").unwrap(),
+            "ssh://git@h:2224/jo/obsidian-vault.git"
+        );
+        assert!(owned_project(found, "notes").is_none());
+        assert!(owned_project(b"{}", "notes").is_none());
+    }
+
+    /// The vault backed up on a live GitLab through glab (`AVA_TEST_GITLAB_HOST`, see `gitlab::live`), as Memory's
+    /// Back up does: the project made, the first push (over SSH, else HTTPS with glab's token), then a sync that
+    /// pushes a new note. Run with `--ignored`, once with glab's `git_protocol` at `ssh` and once at `https`.
+    #[test]
+    #[ignore = "a live GitLab: AVA_TEST_GITLAB_HOST, glab signed in to it"]
+    fn backs_the_vault_up_on_a_live_gitlab() {
+        use crate::gitlab::live;
+        let host = live::host();
+        let name = live::fresh_name("ava-vault-test");
+        let vault = std::env::temp_dir().join(format!("ava-live-vault-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(vault.join("projects")).unwrap();
+        fs::write(vault.join("projects/MEMORY.md"), "# Memory\n").unwrap();
+        let published = publish(&vault, &name, Some(&host));
+        let synced = published.as_ref().ok().map(|_| {
+            fs::write(vault.join("projects/decision.md"), "Ship on Friday.\n").unwrap();
+            sync(&vault)
+        });
+        let user = live::api(&["user"]).unwrap();
+        let path = crate::gitlab::encode(&format!("{}/{name}", user["username"].as_str().unwrap()));
+        let file = live::api(&[&format!(
+            "projects/{path}/repository/files/projects%2Fdecision.md?ref=main"
+        )]);
+        let project = live::api(&[&format!("projects/{path}")]);
+        // A second Back up of the same name (a push that failed once) goes on with the same project.
+        let again = published.as_ref().ok().map(|_| publish(&vault, &name, Some(&host)));
+        live::delete_project(&name);
+        let status = published.unwrap();
+        assert!(status.remote.is_some(), "{status:?}");
+        let status = synced.unwrap().unwrap();
+        assert_eq!((status.ahead, status.behind, status.changes), (0, 0, 0), "{status:?}");
+        assert_eq!(project.unwrap()["visibility"], "private");
+        assert!(file.is_ok(), "the note reached GitLab: {file:?}");
+        again.unwrap().unwrap();
+        let config = fs::read_to_string(vault.join(".git/config")).unwrap();
+        assert!(!config.contains("glpat-"), "no token kept in the vault's config");
+        let _ = fs::remove_dir_all(&vault);
     }
 
     #[test]

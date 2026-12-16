@@ -516,7 +516,7 @@ pub const KINDS: [KindInfo; 22] = [
     },
     KindInfo {
         kind: "services",
-        about: "The project's services: their repository, open work and the checks of their open pull requests.",
+        about: "The project's services: their repository, open work and the checks of their open pull or merge requests.",
         size: (3, 2),
     },
     KindInfo {
