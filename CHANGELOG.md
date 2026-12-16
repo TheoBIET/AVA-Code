@@ -20,6 +20,38 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.22 (2026-12-16)
+
+### New
+
+- **Design: a page's elements in the layers**: open a frame with its arrow to see what is in its page, by component name, then by text or tag. Point at a row to outline the element in the page, click to select it. Select something in the page and its row shows too.
+- **Design: see your page as an installed app**: pick "Installed app (PWA)" under "Shown as" and the frame shows the page as it opens from a phone's home screen, with the status bar, the home indicator and what your app only shows once installed. "App (PWA)" under Twins adds it beside the browser's versions, so you compare both at once. Agents can do it too.
+- **Design: change an element by hand**: select an element in a page and the right panel changes its text, size, layout, padding, colours and corners. It shows in the page at once and AVA writes it in your component's own code, in Tailwind classes, without touching the rest of the file. On a phone's frame only phones change. ⌘Z takes it back. AVA tells you when the component is used in several places, and when it can't find the code it leaves the change to an agent.
+
+### Improved
+
+- **Design: a new twin gets its own place**: the frames it would have covered move right.
+- **Design: no more white pages while they load**: a frame shows its last capture, or the outline of a page the first time, in your canvas's colour, and your page fades in once it has something to show. If it takes long, the frame says why. When the dev server isn't running, the frame says so, with Start.
+
+### Fixed
+
+- **Design: pages stay sharp when you zoom in**: fixed bars, scrolling areas and everything in them were stretched past 100 % instead of being drawn again (macOS).
+- **Design: no more white frames on a large canvas**: pages load at any zoom (below 10 % none did, so a tall canvas opened all white), and frames that are not live show a capture of their page instead of a blank card.
+- **Design: captures show the page as you see it**: a page that reads its data once open is captured after it shows it, not on its loading skeleton. Images from other sites (a CDN, avatars) are in the capture, each Next.js image is its own, and transparent logos stay transparent.
+- **Design: long pages are captured whole**: a full home page no longer fails with "The page could not be drawn".
+
+## 0.7.0-exp.21 (2026-12-16)
+
+### Improved
+
+- **The last Settings pages use the wide dialog**: Usage and costs shows its figures as tiles and its charts side by
+  side; Gitmoji is a grid of cards; Services (and a project's Integrations) show connected services and the catalog as
+  cards; Updates shows the newest version's notes beside your version; GitHub shows your repositories, stars and
+  organizations beside the account.
+- **The website and README show the 3D AVA**: it breathes, blinks, hops with a happy face on hover and cheers when a
+  demo agent finishes, in the hero, the board, the stack and the download section; a new FAQ answers "What are the
+  AVAs?".
+
 ## 0.7.0-exp.20 (2026-12-16)
 
 ### New
@@ -46,6 +78,8 @@ Two channels, picked in Settings → About → Updates:
   same branch, in one folder where the agent, terminals and chats start. The sidebar shows one tile with each
   repository's changes, pull request and CI under it, Source control switches between them, and you can add or drop a
   repository later. A task can hold one pull request per repository.
+
+- **Design: change an element by hand**: select an element in a page and the right panel changes its text, size, layout, padding, colours and corners. It shows in the page at once and AVA writes it in your component's own code, in Tailwind classes, without touching the rest of the file. On a phone's frame only phones change. ⌘Z takes it back. AVA tells you when the component is used in several places, and when it can't find the code it leaves the change to an agent.
 
 ### Improved
 

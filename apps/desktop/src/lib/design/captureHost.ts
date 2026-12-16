@@ -14,6 +14,8 @@ export type OffscreenSpec = {
   url: string;
   width: number;
   height: number;
+  /** Shown as an installed app. */
+  installed: boolean;
 };
 
 /** An offscreen frame being loaded: its bridge once its page says it is ready, and taking it away. */
@@ -59,7 +61,7 @@ function within<T>(promise: Promise<T>, ms: number, reason: string): Promise<T> 
 export async function serveCapture(
   request: CaptureRequest,
   deps: CaptureHostDeps,
-  { readyMs = 10_000, captureMs = 20_000 }: { readyMs?: number; captureMs?: number } = {},
+  { readyMs = 10_000, captureMs = 28_000 }: { readyMs?: number; captureMs?: number } = {},
 ): Promise<CaptureOutcome> {
   const { root, frameId, path, ratio, frame = null, server = null } = request;
   const target = path === null ? ({ kind: 'frame' } as const) : ({ kind: 'element', path } as const);
@@ -95,7 +97,8 @@ export async function serveCapture(
     const src = frameSrc(server, root, frame.url);
     const origin = frameOrigin(server);
     if (!src || !origin) return { error: NOT_RUNNING };
-    const offscreen = deps.mount({ frameId, src, origin, url: frame.url, width: frame.width, height: frame.height });
+    const { url, width, height, installed = false } = frame;
+    const offscreen = deps.mount({ frameId, src, origin, url, width, height, installed });
     try {
       const bridge = await within(offscreen.ready, readyMs, didntLoad(readyMs));
       return await takeAgain(bridge);

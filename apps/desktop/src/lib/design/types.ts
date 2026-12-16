@@ -34,6 +34,8 @@ export type Frame = {
   variant?: string;
   /** The main frame this one shows at another size (same URL). */
   twinOf?: string;
+  /** Shown as an installed app (a PWA opened from the home screen), not in a browser. */
+  installed?: boolean;
   hidden?: boolean;
   locked?: boolean;
 };
@@ -123,7 +125,7 @@ export type SectionPatch = Partial<Pick<Section, 'name' | 'x' | 'y' | 'width' | 
 
 /** `null` clears `section` or `variant`; an absent field is left alone. */
 export type FramePatch = Partial<
-  Pick<Frame, 'name' | 'url' | 'x' | 'y' | 'width' | 'height' | 'z' | 'hidden' | 'locked'> & {
+  Pick<Frame, 'name' | 'url' | 'x' | 'y' | 'width' | 'height' | 'z' | 'hidden' | 'locked' | 'installed'> & {
     section: string | null;
     variant: string | null;
   }
@@ -212,7 +214,33 @@ export type DesignServerConfig = {
 };
 
 /** The frame a capture asks for, as the backend's canvas has it: the page and the viewport to load it at. */
-export type CaptureFrame = { url: string; width: number; height: number };
+/** An element picked in a page, as finding its code takes: it and those it is in, outwards. */
+export type Picked = { trail: { tag: string; classes: string[] }[]; names: string[]; text: string | null };
+
+/** Where an element's text is written: in its JSX, or in a file of translations. */
+export type TextPlace = { file: string; hash: string; start: number; value: string };
+
+/** Where an element is written in the project's code (`design/source.rs`). */
+export type SourcePlace = {
+  file: string;
+  line: number;
+  start: number;
+  hash: string;
+  name: string;
+  component: string | null;
+  /** How many times the code uses that component. */
+  uses: number;
+  /** The classes it always has. */
+  classes: string[];
+  editable: boolean;
+  text: TextPlace | null;
+};
+
+export type SourceWrite =
+  | { kind: 'classes'; edit: { remove: string[]; add: string[] } }
+  | { kind: 'text'; text: string };
+
+export type CaptureFrame = { url: string; width: number; height: number; installed?: boolean };
 
 /**
  * A screenshot the backend asks for (`ava://design-capture`): of the element at the CSS `path` of a frame (null: the

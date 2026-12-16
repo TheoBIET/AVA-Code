@@ -28,7 +28,7 @@ export async function shoot({ root, frame, server }: ShotFrame, target: CaptureT
     frameId: frame.id,
     path: target.kind === 'element' ? target.path : null,
     ratio,
-    frame: { url: frame.url, width: frame.width, height: frame.height },
+    frame: { url: frame.url, width: frame.width, height: frame.height, installed: frame.installed === true },
     server,
   });
   if ('error' in outcome) throw new Error(outcome.error);

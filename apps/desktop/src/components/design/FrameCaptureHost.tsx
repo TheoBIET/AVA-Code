@@ -31,7 +31,7 @@ function OffscreenFrame({ job }: { job: Job }) {
   return (
     <iframe
       ref={iframe}
-      name={frameName(job.frameId)}
+      name={frameName(job.frameId, job.installed)}
       src={job.src}
       sandbox={FRAME_SANDBOX}
       title=""

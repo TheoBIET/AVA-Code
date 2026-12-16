@@ -53,8 +53,34 @@ struct Entry {
     label: String,
     before: Canvas,
     after: Canvas,
+    /// A change to the project's code instead (`source.rs`): the canvas is the same before and after.
+    code: Option<CodeEdit>,
     /// Milliseconds since the Unix epoch.
     at: u64,
+}
+
+/// A source file's content before and after a change made by hand on the canvas.
+pub struct CodeEdit {
+    /// Below the root.
+    pub file: String,
+    pub before: String,
+    pub after: String,
+}
+
+impl CodeEdit {
+    /// Makes the file what it was before (`back`) or after, unless someone else changed it since.
+    fn write(&self, root: &Path, back: bool) -> Result<()> {
+        let (from, to) = if back {
+            (&self.after, &self.before)
+        } else {
+            (&self.before, &self.after)
+        };
+        let path = root.join(&self.file);
+        if fs::read_to_string(&path).ok().as_ref() != Some(from) {
+            return Err(format!("{} changed since: undo it where it was changed.", self.file));
+        }
+        fs::write(&path, to).map_err(|e| format!("Could not write {}: {e}", self.file))
+    }
 }
 
 /// What the UI shows of an open canvas; also the payload of `ava://design-canvas`.
@@ -170,12 +196,44 @@ impl Canvases {
             label: label.to_owned(),
             before,
             after: next,
+            code: None,
             at: crate::projects::now(),
         });
         let made = Made {
             author: author.to_owned(),
             label: label.to_owned(),
             touched,
+        };
+        Ok(open.changed(app, root, made))
+    }
+
+    /// Writes a change to the project's code and adds it to the history, between the canvas's own.
+    pub fn code(
+        &self,
+        app: Option<&AppHandle>,
+        root: &Path,
+        author: &str,
+        label: &str,
+        edit: CodeEdit,
+    ) -> Result<CanvasState> {
+        let mut map = self.lock();
+        let open = ready(&mut map, app, root)?;
+        if edit.before == edit.after {
+            return Ok(open.state(root, None));
+        }
+        edit.write(root, false)?;
+        open.push(Entry {
+            author: author.to_owned(),
+            label: label.to_owned(),
+            before: open.canvas.clone(),
+            after: open.canvas.clone(),
+            code: Some(edit),
+            at: crate::projects::now(),
+        });
+        let made = Made {
+            author: author.to_owned(),
+            label: label.to_owned(),
+            touched: Vec::new(),
         };
         Ok(open.changed(app, root, made))
     }
@@ -256,8 +314,13 @@ impl Canvases {
             label,
             touched: changed_ids(&open.canvas, &next),
         };
-        open.save(root, &next)?;
-        open.canvas = next;
+        match &entry.code {
+            Some(code) => code.write(root, back)?,
+            None => {
+                open.save(root, &next)?;
+                open.canvas = next;
+            }
+        }
         open.cursor = if back { index } else { index + 1 };
         Ok(open.changed(app, root, made))
     }
@@ -426,6 +489,7 @@ fn sync(map: &mut HashMap<PathBuf, Open>, root: &Path) -> Result<Option<CanvasSt
         label: "Edited the file".into(),
         before,
         after: new,
+        code: None,
         at: crate::projects::now(),
     });
     open.revision += 1;

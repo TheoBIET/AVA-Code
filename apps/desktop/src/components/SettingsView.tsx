@@ -40,6 +40,7 @@ import {
   AGENT_NAMES,
   type AppRelease,
   type BranchBuild,
+  type GitHubProfile,
   type KeepAwakeStatus,
   type MacosPermission,
   type WslDistros,
@@ -947,14 +948,73 @@ function WslSettings() {
 
 function GitHubSettings({ github }: { github: GitHub }) {
   return (
-    <Section
-      title="GitHub account"
-      detail="AVA uses the GitHub CLI's login and stores no token. Repositories, READMEs, releases and activity come from this account."
-    >
-      <div className="rounded-lg border border-border">
-        <GitHubAccountRow github={github} />
-      </div>
-    </Section>
+    <>
+      <Section
+        title="GitHub account"
+        detail="AVA uses the GitHub CLI's login and stores no token. Repositories, READMEs, releases and activity come from this account."
+      >
+        <div className="rounded-lg border border-border">
+          <GitHubAccountRow github={github} />
+        </div>
+      </Section>
+      {github.account && <GitHubAccountDetails />}
+    </>
+  );
+}
+
+/** What the connected account has on GitHub: its numbers and organizations, beside the account itself. */
+function GitHubAccountDetails() {
+  const [profile, setProfile] = useState<GitHubProfile | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    void api.gitHubProfile().then(setProfile, () => setFailed(true));
+  }, []);
+  if (failed) return null;
+  if (!profile) {
+    return (
+      <Section title="On GitHub">
+        <Skeleton className="h-40" />
+      </Section>
+    );
+  }
+  const figures: [string, string][] = [
+    ['Repositories', String(profile.repositories)],
+    ['Stars received', String(profile.stars)],
+    ['Followers', String(profile.followers)],
+    ['Contributions, last year', String(profile.contributions.total)],
+    ['Member since', new Date(profile.createdAt).toLocaleDateString(undefined, { year: 'numeric', month: 'long' })],
+  ];
+  return (
+    <>
+      <Section title="On GitHub" detail="What the account has, as GitHub reports it.">
+        <Card>
+          {figures.map(([label, value]) => (
+            <Row key={label} label={label}>
+              <span className="tabular-nums">{value}</span>
+            </Row>
+          ))}
+        </Card>
+      </Section>
+      {profile.orgs.length > 0 && (
+        <Section title="Organizations" detail="The ones this account belongs to.">
+          <Card>
+            {profile.orgs.map((org) => (
+              <div
+                key={org.login}
+                className="flex min-h-row-setting items-center gap-3 border-b border-border py-2.5 last:border-b-0"
+              >
+                <img src={org.avatarUrl} alt="" className="size-6 squircle" />
+                <span className="min-w-0 flex-1 truncate font-medium">{org.name ?? org.login}</span>
+                <span className="text-muted">@{org.login}</span>
+                <IconButton label={`Open ${org.login} on GitHub`} onClick={() => void openUrl(org.url)}>
+                  <ArrowSquareOutIcon className="size-3.5" />
+                </IconButton>
+              </div>
+            ))}
+          </Card>
+        </Section>
+      )}
+    </>
   );
 }
 
@@ -1391,39 +1451,48 @@ function PatchNotes() {
             {kind === 'stable' ? 'No stable release yet.' : 'No experimental release yet.'}
           </p>
         )}
-        {shown?.map((release) => {
-          const version = release.tag.replace(/^v/, '');
-          const html = DOMPurify.sanitize(
-            marked.parse(release.body || 'Bug fixes and improvements.', { async: false }),
-          );
-          return (
-            <article key={release.tag} className="rounded-lg border border-border">
-              <header className="flex items-center gap-2 border-b border-border px-4 py-2.5">
-                <span className="font-medium">{version}</span>
-                {release.tag === latest && (
-                  <span className="rounded bg-success/15 px-1.5 text-[11px] font-medium text-success">Latest</span>
-                )}
-                {release.prerelease && (
-                  <span className="rounded bg-accent/15 px-1.5 text-[11px] font-medium text-accent">Experimental</span>
-                )}
-                {installed === version && (
-                  <span className="rounded border border-border px-1.5 text-[11px] text-muted">Installed</span>
-                )}
-                <span className="ml-auto text-xs text-muted">
-                  {release.publishedAt
-                    ? new Date(release.publishedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })
-                    : ''}
-                </span>
-                <IconButton label="Open on GitHub" onClick={() => void openUrl(release.url)}>
-                  <ArrowSquareOutIcon className="size-3.5" />
-                </IconButton>
-              </header>
-              <div className="readme px-4 py-3 text-[13px]" dangerouslySetInnerHTML={{ __html: html }} />
-            </article>
-          );
-        })}
+        {shown?.map((release) => (
+          <ReleaseNote key={release.tag} release={release} latest={release.tag === latest} installed={installed} />
+        ))}
       </div>
     </Section>
+  );
+}
+
+/** One release's notes from GitHub, with its badges and a link to it. */
+function ReleaseNote({
+  release,
+  latest,
+  installed,
+}: {
+  release: AppRelease;
+  latest: boolean;
+  installed: string | null;
+}) {
+  const version = release.tag.replace(/^v/, '');
+  const html = DOMPurify.sanitize(marked.parse(release.body || 'Bug fixes and improvements.', { async: false }));
+  return (
+    <article className="rounded-lg border border-border">
+      <header className="flex items-center gap-2 border-b border-border px-4 py-2.5">
+        <span className="font-medium">{version}</span>
+        {latest && <span className="rounded bg-success/15 px-1.5 text-[11px] font-medium text-success">Latest</span>}
+        {release.prerelease && (
+          <span className="rounded bg-accent/15 px-1.5 text-[11px] font-medium text-accent">Experimental</span>
+        )}
+        {installed === version && (
+          <span className="rounded border border-border px-1.5 text-[11px] text-muted">Installed</span>
+        )}
+        <span className="ml-auto text-xs text-muted">
+          {release.publishedAt
+            ? new Date(release.publishedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })
+            : ''}
+        </span>
+        <IconButton label="Open on GitHub" onClick={() => void openUrl(release.url)}>
+          <ArrowSquareOutIcon className="size-3.5" />
+        </IconButton>
+      </header>
+      <div className="readme px-4 py-3 text-[13px]" dangerouslySetInnerHTML={{ __html: html }} />
+    </article>
   );
 }
 
@@ -1602,6 +1671,48 @@ function UpdateSettings() {
           </Row>
           {channel === 'develop' && <BranchPicker />}
         </Card>
+      </Section>
+      <LatestRelease channel={channel} />
+    </>
+  );
+}
+
+/** The newest version on the chosen channel and what it changed, beside the settings that pick the channel. */
+function LatestRelease({ channel }: { channel: ReturnType<typeof updateChannel> }) {
+  const [releases, setReleases] = useState<AppRelease[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [installed, setInstalled] = useState<string | null>(null);
+  useEffect(() => {
+    void api.appReleases().then(setReleases, () => setFailed(true));
+    void getVersion().then(setInstalled, () => setInstalled(null));
+  }, []);
+  if (failed) return null;
+  const stable = channel === 'stable' || channel === 'rc';
+  const release = releases?.find((r) => r.prerelease !== stable);
+  const newest = release?.tag.replace(/^v/, '');
+  return (
+    <>
+      <Section title="Your version">
+        <Card>
+          <Row label="Installed">
+            <span className="tabular-nums">{installed ?? 'Development build'}</span>
+          </Row>
+          <Row label={`Newest ${stable ? 'stable' : 'experimental'}`}>
+            {releases ? (
+              <>
+                <span className="tabular-nums">{newest ?? 'None yet'}</span>
+                {newest && newest === installed && <span className="text-success">Up to date</span>}
+              </>
+            ) : (
+              <Skeleton className="h-3 w-16" />
+            )}
+          </Row>
+        </Card>
+      </Section>
+      <Section title="Latest version" detail="What the newest version on this channel changed.">
+        {!releases && <Skeleton className="h-40" />}
+        {releases && !release && <p className="text-[13px] text-muted">No release on this channel yet.</p>}
+        {release && <ReleaseNote release={release} latest={stable} installed={installed} />}
       </Section>
     </>
   );

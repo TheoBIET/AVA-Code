@@ -66,6 +66,7 @@ function frameOf(v: unknown): Frame | null {
   const frame: Frame = { ...box, url: v.url, z: v.z };
   if (str(v.variant)) frame.variant = v.variant;
   if (str(v.twinOf)) frame.twinOf = v.twinOf;
+  if (v.installed === true) frame.installed = true;
   return frame;
 }
 

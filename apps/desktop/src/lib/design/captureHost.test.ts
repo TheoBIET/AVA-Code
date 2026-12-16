@@ -164,6 +164,7 @@ describe('serveCapture', () => {
         url: '/variants/b',
         width: 390,
         height: 844,
+        installed: false,
       },
     ]);
     expect(dispose).toHaveBeenCalledOnce();
