@@ -60,6 +60,7 @@ export function taskAgents({
   states,
   terminals,
   processes,
+  runtime = null,
   now = Date.now(),
 }: {
   project: Project;
@@ -69,6 +70,8 @@ export function taskAgents({
   states: Record<string, MemberState>;
   terminals: ReadonlyMap<string, SessionState>;
   processes: AgentProcess[];
+  /** The project's (else the user's) default runtime, for members without one of their own. */
+  runtime?: AgentKind | null;
   now?: number;
 }): Map<string, TaskAgent[]> {
   const out = new Map<string, TaskAgent[]>();
@@ -100,7 +103,7 @@ export function taskAgents({
     const task = project.tasks.find((t) => t.id === session.taskId);
     if (status === 'done' && member && task?.status === startColumn(project) && last?.kind === 'ended' && !process)
       status = 'stopped';
-    const kind = session.agent ?? (member ? runtimeOf(member, bot) : (process?.kind ?? null));
+    const kind = session.agent ?? (member ? runtimeOf(member, bot, runtime) : (process?.kind ?? null));
     if (member) covered.add(`${member.id}|${session.taskId}`);
     add({
       key: `session:${session.path}`,
@@ -152,7 +155,7 @@ export function taskAgents({
       key: `member:${member.id}`,
       taskId,
       name: bot?.name ?? 'An agent',
-      kind: runtimeOf(member, bot),
+      kind: runtimeOf(member, bot, runtime),
       bot,
       detail: member.model,
       status,

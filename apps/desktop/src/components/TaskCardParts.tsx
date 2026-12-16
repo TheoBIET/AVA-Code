@@ -21,6 +21,7 @@ import {
   type TaskSize,
   api,
 } from '@/lib/api';
+import { useUserSettingValue } from '@/lib/appearance';
 import { foregroundInterval } from '@/lib/interval';
 import { cancelResume } from '@/lib/limitResume';
 import { limitLabel, resumesLabel } from '@/lib/limits';
@@ -31,7 +32,7 @@ import { openSprints, sprintDates, sprintsOn } from '@/lib/sprints';
 import { type TaskAgent, type TaskAgentStatus, agentsOn, elapsedLabel, taskAgents } from '@/lib/taskAgents';
 import { PRIORITIES, SIZES, TASK_TYPES, keyOf, shownColumns, subTasks, taskFields, typeOf } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
-import { useBots, useMemberStates } from '@/lib/workforce';
+import { DEFAULT_RUNTIME_KEY, defaultRuntime, useBots, useMemberStates } from '@/lib/workforce';
 
 import { AgentMark } from './AgentMark';
 import { assigneeItems, useEveryone } from './Assignees';
@@ -118,9 +119,10 @@ export function useTaskAgents(project: Project): (taskId: string) => TaskAgent[]
   const sessions = useSessionsWithAgent(project.id);
   const terminals = useSessionStates();
   const processes = useAgentProcesses();
+  const runtime = defaultRuntime(project, useUserSettingValue(DEFAULT_RUNTIME_KEY));
   const agents = useMemo(
-    () => taskAgents({ project, bots: bots ?? [], sessions, events, states, terminals, processes }),
-    [project, bots, sessions, events, states, terminals, processes],
+    () => taskAgents({ project, bots: bots ?? [], sessions, events, states, terminals, processes, runtime }),
+    [project, bots, sessions, events, states, terminals, processes, runtime],
   );
   const tasks = project.tasks;
   return useCallback((taskId: string) => agentsOn(agents, tasks, taskId), [agents, tasks]);
