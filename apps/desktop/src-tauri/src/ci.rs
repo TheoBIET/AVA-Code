@@ -3,7 +3,12 @@
 //! What is watched: the GitHub pull request linked to a task at work (in progress, in testing, in review, waiting for
 //! merge), and the open pull request of a live session's branch (an agent reported from its folder in the last day, or
 //! its task is at work). One `gh pr view` per pull request gives its head and its checks (GitHub Actions and the other
-//! statuses); `gh` signs in by itself, AVA keeps no token.
+//! statuses); `gh` signs in by itself, AVA keeps no token. A GitLab merge request linked to a task is read through
+//! `glab api` (the merge request, then its head pipeline's jobs).
+//!
+//! A failing check is read once (its annotations on GitHub, its `failure_reason` on GitLab) to tell the code failing
+//! from the CI that could not run (billing, spending limit, account locked, no runner, cancelled): a pull request red
+//! only for those (`PullCi::infra`) starts no automation and is never sent to an agent to fix.
 //!
 //! Polled cheaply: pending checks every 30 seconds, settled ones from 2 minutes doubling to 15 while nothing changes, a
 //! branch without a pull request every 10 minutes. While AVA is not in front, only the projects with a "When CI fails"
@@ -89,6 +94,44 @@ pub struct Check {
     pub started_at: Option<String>,
     #[serde(default)]
     pub completed_at: Option<String>,
+    /// What was read of it once it failed: its annotation (GitHub) or its failure reason (GitLab). `None` until read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnosis: Option<Diagnosis>,
+}
+
+/// Why a check failed when it is not the code's fault: the CI itself could not run it. No agent can fix that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Infra {
+    /// Billing, a spending limit, CI minutes used up, the account locked or blocked.
+    Billing,
+    /// No runner took the job, or it lost its runner.
+    Runner,
+    /// The run was cancelled under it.
+    Cancelled,
+}
+
+impl Infra {
+    /// In words, for the inbox.
+    pub fn label(self) -> &'static str {
+        match self {
+            Infra::Billing => "Billing or spending limit",
+            Infra::Runner => "No runner",
+            Infra::Cancelled => "Cancelled",
+        }
+    }
+}
+
+/// What a failing check's provider says of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Diagnosis {
+    /// Set when it is not the code's fault.
+    #[serde(default)]
+    pub infra: Option<Infra>,
+    /// The annotation or the failure reason, in one line.
+    #[serde(default)]
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +187,23 @@ pub struct PullCi {
     pub fixes: Vec<Fix>,
 }
 
+impl PullCi {
+    /// Why its checks are red when none of the failures is the code's: every failing check was read and the CI could
+    /// not run it (billing first, then runners, then cancellations). `None` while one failure may be the code's.
+    pub(crate) fn infra(&self) -> Option<Infra> {
+        if self.state != CheckState::Failing {
+            return None;
+        }
+        let causes: Option<Vec<Infra>> = self
+            .checks
+            .iter()
+            .filter(|c| c.state == CheckState::Failing)
+            .map(|c| c.diagnosis.as_ref().and_then(|d| d.infra))
+            .collect();
+        causes?.into_iter().min()
+    }
+}
+
 /// Every pull request watched, in `ava.json`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -165,10 +225,14 @@ pub(crate) fn pull_parts(url: &str) -> Option<(String, String, u64)> {
     (kind == "pull" && safe(owner) && safe(repo)).then(|| (owner.to_owned(), repo.to_owned(), number))
 }
 
-/// The same pull request whatever the link's tail (`/files`, `#discussion`), or `None` for another link.
+/// The same pull request (a GitHub pull request, or a GitLab merge request) whatever the link's tail (`/files`,
+/// `#discussion`), or `None` for another link.
 pub(crate) fn canonical(url: &str) -> Option<String> {
-    let (owner, repo, number) = pull_parts(url)?;
-    Some(format!("https://github.com/{owner}/{repo}/pull/{number}"))
+    if let Some((owner, repo, number)) = pull_parts(url) {
+        return Some(format!("https://github.com/{owner}/{repo}/pull/{number}"));
+    }
+    let (host, path, iid) = merge_request_parts(url)?;
+    Some(format!("https://{host}/{path}/-/merge_requests/{iid}"))
 }
 
 /// A GitHub Actions job's state from its status and conclusion.
@@ -238,6 +302,7 @@ fn checks_of(rollup: &Value) -> Vec<Check> {
                 url: text(item, "targetUrl"),
                 started_at: text(item, "startedAt"),
                 completed_at: None,
+                diagnosis: None,
             }
         } else {
             let conclusion = item["conclusion"].as_str().unwrap_or_default();
@@ -249,6 +314,7 @@ fn checks_of(rollup: &Value) -> Vec<Check> {
                 url: text(item, "detailsUrl"),
                 started_at: text(item, "startedAt"),
                 completed_at: text(item, "completedAt"),
+                diagnosis: None,
             }
         };
         let key = (check.workflow.clone(), check.name.clone());
@@ -292,6 +358,176 @@ pub(crate) fn job_of(url: &str) -> Option<(u64, u64)> {
     (parts.next()? == "job").then_some(())?;
     let job = parts.next()?.parse().ok()?;
     Some((run, job))
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Failures that are not the code's
+
+/// Words GitHub's annotations and GitLab's failure reasons use when the CI could not run the job, by cause.
+const INFRA_WORDS: &[(Infra, &[&str])] = &[
+    (
+        Infra::Billing,
+        &[
+            "billing",
+            "spending limit",
+            "account is locked",
+            "account payments have failed",
+            "ci_quota_exceeded",
+            "quota exceeded",
+            "compute minutes",
+            "ci/cd minutes",
+            "user_blocked",
+        ],
+    ),
+    (
+        Infra::Runner,
+        &[
+            "not acquired by runner",
+            "no runner",
+            "no_matching_runner",
+            "lost communication with the server",
+            "runner has received a shutdown signal",
+            "hosted runner encountered an error",
+            "runner_system_failure",
+            "runner_unsupported",
+            "stuck_or_timeout_failure",
+            "scheduler_failure",
+            "api_failure",
+            "data_integrity_failure",
+        ],
+    ),
+    (
+        Infra::Cancelled,
+        &[
+            "the operation was canceled",
+            "the operation was cancelled",
+            "the run was canceled",
+            "the run was cancelled",
+        ],
+    ),
+];
+
+/// The cause a provider's message names when the CI could not run a job; `None` when it reads as the code's fault.
+pub(crate) fn infra_of(text: &str) -> Option<Infra> {
+    let lower = text.to_ascii_lowercase();
+    INFRA_WORDS
+        .iter()
+        .find(|(_, words)| words.iter().any(|w| lower.contains(w)))
+        .map(|(cause, _)| *cause)
+}
+
+/// What a check run's annotations say (`gh api …/check-runs/<id>/annotations`): the first that names a cause that is not
+/// the code's, else the first failure.
+pub(crate) fn diagnosis_of(annotations: &Value) -> Diagnosis {
+    let messages: Vec<&str> = annotations
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["annotation_level"].as_str().is_none_or(|l| l == "failure"))
+        .filter_map(|a| a["message"].as_str().map(str::trim).filter(|m| !m.is_empty()))
+        .collect();
+    let found = messages.iter().find_map(|m| infra_of(m).map(|cause| (cause, *m)));
+    let message = found.map(|(_, m)| m).or_else(|| messages.first().copied());
+    Diagnosis {
+        infra: found.map(|(cause, _)| cause),
+        message: message.map(|m| m.lines().next().unwrap_or(m).chars().take(240).collect()),
+    }
+}
+
+/// Keeps what was read of the checks before (same job, same link) on a new look, so each failure is read once.
+pub(crate) fn carry_diagnoses(kept: Option<&PullCi>, checks: &mut [Check]) {
+    let Some(kept) = kept else { return };
+    for check in checks.iter_mut().filter(|c| c.diagnosis.is_none()) {
+        check.diagnosis = kept
+            .checks
+            .iter()
+            .find(|k| {
+                k.name == check.name
+                    && k.workflow == check.workflow
+                    && k.url == check.url
+                    && k.started_at == check.started_at
+            })
+            .and_then(|k| k.diagnosis.clone());
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// GitLab's answers
+
+/// `https://gitlab.example.com/group/sub/repo/-/merge_requests/12` as `(host, group/sub/repo, 12)`.
+pub(crate) fn merge_request_parts(url: &str) -> Option<(String, String, u64)> {
+    let rest = url.trim().strip_prefix("https://")?;
+    let (host, rest) = rest.split_once('/')?;
+    let (path, tail) = rest.split_once("/-/merge_requests/")?;
+    let number = tail.split(['/', '#', '?']).next()?.parse().ok()?;
+    let safe = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    let host_ok = safe(host) && host != "github.com";
+    (host_ok && path.split('/').all(safe)).then(|| (host.to_ascii_lowercase(), path.to_owned(), number))
+}
+
+/// A GitLab job's state: a failure allowed to fail counts neither way, as a cancelled or manual one.
+fn job_state(status: &str, allow_failure: bool) -> CheckState {
+    match status {
+        "success" => CheckState::Passing,
+        "failed" if allow_failure => CheckState::Skipped,
+        "failed" => CheckState::Failing,
+        "canceled" | "canceling" | "skipped" | "manual" => CheckState::Skipped,
+        _ => CheckState::Pending,
+    }
+}
+
+/// A merge request (`GET projects/:id/merge_requests/:iid`) and its head pipeline's jobs, as the loop keeps a pull
+/// request. A failed job's `failure_reason` says whether the code failed (`script_failure`) or the CI could not run it.
+pub(crate) fn parse_merge_request(url: &str, mr: &Value, jobs: &Value) -> Option<Fetched> {
+    let (host, path, iid) = merge_request_parts(url)?;
+    let text = |v: &Value, key: &str| v[key].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+    let pull_state = match mr["state"].as_str().unwrap_or_default() {
+        "merged" => PullState::Merged,
+        "closed" | "locked" => PullState::Closed,
+        _ => PullState::Open,
+    };
+    let mut latest: HashMap<String, Check> = HashMap::new();
+    let mut order = Vec::new();
+    for job in jobs.as_array().into_iter().flatten() {
+        let status = job["status"].as_str().unwrap_or_default();
+        let state = job_state(status, job["allow_failure"].as_bool().unwrap_or(false));
+        let reason = text(job, "failure_reason");
+        let check = Check {
+            name: text(job, "name").unwrap_or_else(|| "Job".into()),
+            workflow: text(job, "stage"),
+            state,
+            conclusion: reason
+                .clone()
+                .or_else(|| Some(status.to_owned()).filter(|s| !s.is_empty())),
+            url: text(job, "web_url"),
+            started_at: text(job, "started_at"),
+            completed_at: text(job, "finished_at"),
+            diagnosis: (state == CheckState::Failing).then(|| Diagnosis {
+                infra: reason.as_deref().and_then(infra_of),
+                message: reason.map(|r| r.replace('_', " ")),
+            }),
+        };
+        let key = check.name.clone();
+        match latest.get(&key) {
+            Some(seen) if seen.started_at >= check.started_at => {}
+            Some(_) => {
+                latest.insert(key, check);
+            }
+            None => {
+                order.push(key.clone());
+                latest.insert(key, check);
+            }
+        }
+    }
+    Some(Fetched {
+        url: format!("https://{host}/{path}/-/merge_requests/{iid}"),
+        number: mr["iid"].as_u64().unwrap_or(iid),
+        title: mr["title"].as_str().unwrap_or_default().to_owned(),
+        branch: mr["source_branch"].as_str().unwrap_or_default().to_owned(),
+        head_sha: mr["sha"].as_str().unwrap_or_default().to_owned(),
+        pull_state,
+        checks: order.into_iter().filter_map(|key| latest.remove(&key)).collect(),
+    })
 }
 
 /// A log line without its timestamp, colours and GitHub's markers.
@@ -656,9 +892,42 @@ pub(crate) fn run_gh(args: &[&str], dir: Option<&Path>) -> Result<String> {
     }
 }
 
+/// `glab api` on a GitLab host: glab signs in by itself, as gh does.
+fn run_glab_api(host: &str, endpoint: &str) -> Result<Value> {
+    static GLAB: OnceLock<Option<PathBuf>> = OnceLock::new();
+    let glab = GLAB
+        .get_or_init(crate::gitlab::glab_path)
+        .as_deref()
+        .ok_or_else(|| "The GitLab CLI (glab) is missing: merge requests' pipelines are not read.".to_owned())?;
+    let output = Command::new(glab)
+        .args(["api", "--hostname", host, endpoint])
+        .env("NO_COLOR", "1")
+        .output()
+        .map_err(|e| format!("glab did not run: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    serde_json::from_slice(&output.stdout).map_err(|e| format!("glab answered something else: {e}"))
+}
+
+/// A GitLab merge request and the jobs of its head pipeline.
+fn fetch_merge_request(url: &str) -> Result<Option<Fetched>> {
+    let Some((host, path, iid)) = merge_request_parts(url) else {
+        return Ok(None);
+    };
+    let project = format!("projects/{}", crate::gitlab::encode(&path));
+    let mr = run_glab_api(&host, &format!("{project}/merge_requests/{iid}"))?;
+    let jobs = match mr["head_pipeline"]["id"].as_u64() {
+        Some(pipeline) => run_glab_api(&host, &format!("{project}/pipelines/{pipeline}/jobs?per_page=100"))?,
+        None => Value::Array(Vec::new()),
+    };
+    Ok(parse_merge_request(url, &mr, &jobs))
+}
+
 /// The pull request a target names; `None` for a branch without one.
 fn fetch(target: &Target) -> Result<Option<Fetched>> {
     let answer = match target {
+        Target::Url(url) if merge_request_parts(url).is_some() => return fetch_merge_request(url),
         Target::Url(url) => run_gh(&["pr", "view", url, "--json", FIELDS], None),
         Target::Branch { branch, dir } => {
             if !Path::new(dir).is_dir() {
@@ -696,6 +965,37 @@ fn failing_logs(pull: &PullCi) -> Vec<(String, String)> {
             (!excerpt.is_empty()).then(|| (check_name(check), excerpt))
         })
         .collect()
+}
+
+/// The failing checks read at most per look: one call each.
+const DIAGNOSED_PER_LOOK: usize = 6;
+
+/// Reads why GitHub Actions jobs failed, from their annotations, for the failing checks not read yet. A job GitHub could
+/// not start (billing, no runner) says so there. GitLab's jobs come read (`failure_reason`).
+fn diagnose(fetched: &mut Fetched) {
+    let Some((owner, repo, _)) = pull_parts(&fetched.url) else {
+        return;
+    };
+    let unread = fetched
+        .checks
+        .iter_mut()
+        .filter(|c| c.state == CheckState::Failing && c.diagnosis.is_none())
+        .take(DIAGNOSED_PER_LOOK);
+    for check in unread {
+        let Some((_, job)) = check.url.as_deref().and_then(job_of) else {
+            // A commit status: nothing more to read.
+            check.diagnosis = Some(Diagnosis::default());
+            continue;
+        };
+        let endpoint = format!("repos/{owner}/{repo}/check-runs/{job}/annotations");
+        match run_gh(&["api", &endpoint], None).and_then(|text| {
+            serde_json::from_str::<Value>(&text).map_err(|e| format!("gh answered something else: {e}"))
+        }) {
+            Ok(annotations) => check.diagnosis = Some(diagnosis_of(&annotations)),
+            // Read again on the next look.
+            Err(e) => eprintln!("ci: could not read the annotations of {}: {e}", check.name),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -785,8 +1085,11 @@ fn look(app: &AppHandle, schedule: &mut HashMap<String, Due>, asked: &[Option<St
         }
         let previous = schedule.get(&watch.key).map(|d| d.wait);
         let wait = match fetch(&watch.target) {
-            Ok(Some(fetched)) => {
+            Ok(Some(mut fetched)) => {
                 let url = fetched.url.clone();
+                let kept = store.read(|d| d.ci.pulls.iter().find(|p| p.url == url).cloned());
+                carry_diagnoses(kept.as_ref(), &mut fetched.checks);
+                diagnose(&mut fetched);
                 let state = save(app, &store, &watch, fetched);
                 let wait = next_wait(previous, state.0, state.1);
                 if url != watch.key {
@@ -853,7 +1156,8 @@ fn save(app: &AppHandle, store: &Store, watch: &Watch, fetched: Fetched) -> (Che
     };
     let _ = app.emit(EVENT, ());
     let _ = app.emit("inbox-changed", ());
-    if change.failed_now {
+    // Red because the CI could not run (billing, no runner): nothing for an agent to fix.
+    if change.failed_now && pull.infra().is_none() {
         start_automations(app, store, &pull);
     }
     (pull.state, true)
@@ -972,15 +1276,26 @@ pub struct FixPlan {
 }
 
 fn kept(store: &Store, url: &str) -> Result<PullCi> {
-    let url = canonical(url).ok_or("Not a GitHub pull request.")?;
+    let url = canonical(url).ok_or("Not a pull request AVA watches.")?;
     store
         .read(|d| d.ci.pulls.iter().find(|p| p.url == url).cloned())
         .ok_or_else(|| "AVA has not read this pull request's checks yet.".to_owned())
 }
 
+/// A pull request an agent may be sent to fix: not one whose CI could not run at all.
+fn fixable(pull: PullCi) -> Result<PullCi> {
+    match pull.infra() {
+        Some(cause) => Err(format!(
+            "Not the code's fault ({}): the CI could not run, so there is nothing for an agent to fix.",
+            cause.label().to_lowercase()
+        )),
+        None => Ok(pull),
+    }
+}
+
 #[tauri::command]
 pub async fn ci_fix_plan(store: State<'_, Store>, url: String) -> Result<FixPlan> {
-    let pull = kept(&store, &url)?;
+    let pull = fixable(kept(&store, &url)?)?;
     let key = task_key(&store, &pull);
     let repo = repo_of(&pull.url);
     let folder = store.read(|d| {
@@ -1021,7 +1336,7 @@ fn record_fix(store: &Store, url: &str, sha: &str, auto: bool) -> Result<()> {
 /// Fix it went to the agent's terminal: counted with the others.
 #[tauri::command]
 pub fn ci_fix_sent(app: AppHandle, store: State<'_, Store>, url: String, sha: String) -> Result<()> {
-    let url = canonical(&url).ok_or("Not a GitHub pull request.")?;
+    let url = canonical(&url).ok_or("Not a pull request AVA watches.")?;
     record_fix(&store, &url, &sha, false)?;
     let _ = app.emit(EVENT, ());
     Ok(())
@@ -1050,7 +1365,7 @@ fn fix_agent(store: &Store, pull: &PullCi) -> Result<AgentKind> {
 #[tauri::command]
 pub async fn ci_fix_run(app: AppHandle, url: String, prompt: String) -> Result<runs::Run> {
     let store = app.state::<Store>();
-    let pull = kept(&store, &url)?;
+    let pull = fixable(kept(&store, &url)?)?;
     let agent = fix_agent(&store, &pull)?;
     let folder = {
         let (app, pull) = (app.clone(), pull.clone());
@@ -1113,6 +1428,7 @@ mod tests {
             url: None,
             started_at: None,
             completed_at: None,
+            diagnosis: None,
         }
     }
 
@@ -1173,7 +1489,12 @@ mod tests {
             canonical("https://github.com/halden/payments-api/pull/91/files#r1").as_deref(),
             Some("https://github.com/halden/payments-api/pull/91")
         );
-        assert_eq!(canonical("https://gitlab.com/a/b/-/merge_requests/2"), None);
+        assert_eq!(
+            canonical("https://gitlab.com/a/sub/b/-/merge_requests/2/diffs#note_1").as_deref(),
+            Some("https://gitlab.com/a/sub/b/-/merge_requests/2")
+        );
+        assert_eq!(canonical("https://github.com/a/b/-/merge_requests/2"), None);
+        assert_eq!(canonical("https://gitlab.com/a/b/-/issues/2"), None);
         assert_eq!(
             job_of("https://github.com/o/r/actions/runs/111/job/222?pr=9"),
             Some((111, 222))
@@ -1349,11 +1670,13 @@ mod tests {
         .expect("data");
         let live: HashSet<String> = ["/s/refunds/src".to_owned()].into();
         let watches = watched(&data, &live);
-        assert_eq!(watches.len(), 2, "{watches:?}");
+        assert_eq!(watches.len(), 3, "{watches:?}");
         assert_eq!(watches[0].key, "https://github.com/halden/store/pull/42");
         assert_eq!(watches[0].task_id.as_deref(), Some("t1"));
+        // A GitLab merge request is watched too, through glab.
+        assert_eq!(watches[1].key, "https://gitlab.com/halden/store/-/merge_requests/3");
         assert_eq!(
-            watches[1].target,
+            watches[2].target,
             Target::Branch {
                 branch: "refunds".into(),
                 dir: "/s/refunds".into()
@@ -1367,9 +1690,149 @@ mod tests {
             ..found
         });
         let watches = watched(&data, &live);
-        assert_eq!(watches[1].key, "https://github.com/halden/payments-api/pull/91");
+        assert_eq!(watches[2].key, "https://github.com/halden/payments-api/pull/91");
         data.ci.pulls[0].pull_state = PullState::Merged;
-        assert_eq!(watched(&data, &live).len(), 1);
+        assert_eq!(watched(&data, &live).len(), 2);
+    }
+
+    #[test]
+    fn tells_the_ci_failing_from_the_code_failing() {
+        // GitHub's annotations.
+        let billing = "The job was not started because recent account payments have failed or your spending limit \
+                       needs to be increased. Please check the 'Billing & plans' section in your settings.";
+        assert_eq!(infra_of(billing), Some(Infra::Billing));
+        assert_eq!(
+            infra_of("The job was not started because your account is locked due to a billing issue."),
+            Some(Infra::Billing)
+        );
+        assert_eq!(
+            infra_of("The job was not acquired by Runner of type hosted even after multiple attempts"),
+            Some(Infra::Runner)
+        );
+        assert_eq!(infra_of("The operation was canceled."), Some(Infra::Cancelled));
+        assert_eq!(infra_of("Process completed with exit code 1."), None);
+        // GitLab's failure reasons.
+        assert_eq!(infra_of("ci_quota_exceeded"), Some(Infra::Billing));
+        assert_eq!(infra_of("runner_system_failure"), Some(Infra::Runner));
+        assert_eq!(infra_of("script_failure"), None);
+
+        let annotations = json!([
+            { "annotation_level": "warning", "message": "Node 16 is deprecated" },
+            { "annotation_level": "failure", "message": "Process completed with exit code 1." },
+            { "annotation_level": "failure", "message": billing }
+        ]);
+        let found = diagnosis_of(&annotations);
+        assert_eq!(found.infra, Some(Infra::Billing));
+        assert!(found.message.unwrap().starts_with("The job was not started"));
+        let code =
+            diagnosis_of(&json!([{ "annotation_level": "failure", "message": "Process completed with exit code 1." }]));
+        assert_eq!(
+            code,
+            Diagnosis {
+                infra: None,
+                message: Some("Process completed with exit code 1.".into())
+            }
+        );
+        assert_eq!(diagnosis_of(&json!([])), Diagnosis::default());
+    }
+
+    #[test]
+    fn a_pull_red_only_from_the_ci_is_not_the_codes_fault() {
+        let read = |infra| Diagnosis { infra, message: None };
+        let mut red = pull(CheckState::Failing, "a1");
+        red.checks = vec![
+            Check {
+                diagnosis: Some(read(Some(Infra::Runner))),
+                ..check("test", CheckState::Failing)
+            },
+            Check {
+                diagnosis: Some(read(Some(Infra::Billing))),
+                ..check("lint", CheckState::Failing)
+            },
+            check("build", CheckState::Passing),
+        ];
+        assert_eq!(red.infra(), Some(Infra::Billing), "billing says the most");
+        // One failure not read yet, or the code's: an agent may fix it.
+        red.checks[1].diagnosis = None;
+        assert_eq!(red.infra(), None);
+        red.checks[1].diagnosis = Some(read(None));
+        assert_eq!(red.infra(), None);
+        assert!(fixable(red.clone()).is_ok());
+        red.checks.truncate(1);
+        assert!(
+            fixable(red.clone())
+                .unwrap_err()
+                .starts_with("Not the code's fault (no runner)")
+        );
+        red.state = CheckState::Passing;
+        assert_eq!(red.infra(), None);
+    }
+
+    #[test]
+    fn what_was_read_stays_with_its_job() {
+        let mut kept = pull(CheckState::Failing, "a1");
+        kept.checks = vec![Check {
+            url: Some("https://github.com/o/r/actions/runs/1/job/2".into()),
+            diagnosis: Some(Diagnosis {
+                infra: Some(Infra::Billing),
+                message: None,
+            }),
+            ..check("test", CheckState::Failing)
+        }];
+        let mut same = vec![Check {
+            url: Some("https://github.com/o/r/actions/runs/1/job/2".into()),
+            ..check("test", CheckState::Failing)
+        }];
+        carry_diagnoses(Some(&kept), &mut same);
+        assert_eq!(same[0].diagnosis.as_ref().and_then(|d| d.infra), Some(Infra::Billing));
+        // A re-run is a new job: read again.
+        let mut rerun = vec![Check {
+            url: Some("https://github.com/o/r/actions/runs/1/job/9".into()),
+            ..check("test", CheckState::Failing)
+        }];
+        carry_diagnoses(Some(&kept), &mut rerun);
+        assert_eq!(rerun[0].diagnosis, None);
+    }
+
+    #[test]
+    fn reads_a_gitlab_merge_request() {
+        let url = "https://gitlab.halden.dev/payments/api/-/merge_requests/7";
+        let mr = json!({ "iid": 7, "title": "Refunds", "state": "opened", "source_branch": "refunds",
+                         "sha": "9e8d", "head_pipeline": { "id": 55 } });
+        let jobs = json!([
+            { "name": "test", "stage": "test", "status": "failed", "failure_reason": "ci_quota_exceeded",
+              "web_url": "https://gitlab.halden.dev/payments/api/-/jobs/1", "started_at": "2026-12-12T09:00:00Z" },
+            { "name": "lint", "stage": "test", "status": "failed", "allow_failure": true,
+              "failure_reason": "script_failure" },
+            { "name": "build", "stage": "build", "status": "success" },
+            { "name": "deploy", "stage": "deploy", "status": "manual" }
+        ]);
+        let fetched = parse_merge_request(url, &mr, &jobs).expect("a merge request");
+        assert_eq!((fetched.number, fetched.branch.as_str()), (7, "refunds"));
+        assert_eq!(fetched.url, url);
+        let states: Vec<CheckState> = fetched.checks.iter().map(|c| c.state).collect();
+        assert_eq!(
+            states,
+            [
+                CheckState::Failing,
+                CheckState::Skipped,
+                CheckState::Passing,
+                CheckState::Skipped
+            ]
+        );
+        let test = &fetched.checks[0];
+        assert_eq!(test.workflow.as_deref(), Some("test"));
+        assert_eq!(
+            test.diagnosis,
+            Some(Diagnosis {
+                infra: Some(Infra::Billing),
+                message: Some("ci quota exceeded".into())
+            })
+        );
+        let (pull, change) = apply(None, fetched, "p", None, 1);
+        assert!(change.failed_now);
+        assert_eq!(pull.infra(), Some(Infra::Billing));
+        assert_eq!(merge_request_parts("https://github.com/a/b/pull/1"), None);
     }
 
     #[test]

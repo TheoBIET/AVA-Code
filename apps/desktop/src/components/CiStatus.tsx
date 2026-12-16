@@ -17,6 +17,8 @@ import {
   CHECK_WORDS,
   checkName,
   checksSummary,
+  INFRA_WORDS,
+  pullInfra,
   pullTitle,
   refreshCi,
   sortChecks,
@@ -86,6 +88,7 @@ export function CiChecks({ pull, ready }: { pull: PullCi; ready: boolean }) {
   }, [pull.url, pull.pullState]);
   const checks = sortChecks(pull.checks);
   const failing = pull.state === 'failing' && pull.pullState === 'open';
+  const infra = pullInfra(pull);
   const Icon = CHECK_ICONS[pull.state];
   return (
     <section aria-label="Checks" className="flex flex-col gap-1.5 px-2 py-1.5">
@@ -111,7 +114,12 @@ export function CiChecks({ pull, ready }: { pull: PullCi; ready: boolean }) {
           Ready to merge
         </span>
       )}
-      {failing && (
+      {failing && infra && (
+        <span className="rounded-chip bg-hover px-1.5 py-1 text-xs text-muted">
+          {INFRA_WORDS[infra]}: not the code’s fault, nothing for an agent to fix.
+        </span>
+      )}
+      {failing && !infra && (
         <Button
           className="mt-0.5 h-7 justify-center text-xs"
           disabled={fixing}

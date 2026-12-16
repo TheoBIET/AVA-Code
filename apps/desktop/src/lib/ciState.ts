@@ -1,4 +1,4 @@
-import type { CheckState, CiCheck, Project, PullCi, Task } from './api';
+import type { CheckState, CiCheck, CiInfra, Project, PullCi, Task } from './api';
 import { categoryOf } from './tasks';
 
 /*
@@ -6,11 +6,32 @@ import { categoryOf } from './tasks';
  * or a session has, the checks in order and in words, and when a task is ready to merge.
  */
 
-/** `https://github.com/owner/repo/pull/12` whatever the link's tail (`/files`, `#…`), or null for another link. */
+/**
+ * `https://github.com/owner/repo/pull/12`, or a GitLab merge request (`https://host/group/repo/-/merge_requests/3`),
+ * whatever the link's tail (`/files`, `#…`), or null for another link: as `ci.rs` keeps it.
+ */
 export function canonicalPull(url: string | null | undefined): string | null {
-  const match = url ? /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/.exec(url.trim()) : null;
-  return match ? `https://github.com/${match[1]}/${match[2]}/pull/${match[3]}` : null;
+  const text = url?.trim() ?? '';
+  const pull = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/.exec(text);
+  if (pull) return `https://github.com/${pull[1]}/${pull[2]}/pull/${pull[3]}`;
+  const mr = /^https:\/\/([\w.-]+)\/((?:[\w.-]+\/)*[\w.-]+)\/-\/merge_requests\/(\d+)/.exec(text);
+  const host = mr?.[1]?.toLowerCase();
+  return mr && host && host !== 'github.com' ? `https://${host}/${mr[2]}/-/merge_requests/${mr[3]}` : null;
 }
+
+/** Why its checks are red when none of the failures is the code's (`PullCi::infra` in `ci.rs`), else null. */
+export function pullInfra(pull: Pick<PullCi, 'state' | 'checks'>): CiInfra | null {
+  if (pull.state !== 'failing') return null;
+  const causes = pull.checks.filter((c) => c.state === 'failing').map((c) => c.diagnosis?.infra ?? null);
+  if (causes.length === 0 || causes.some((c) => c === null)) return null;
+  return (['billing', 'runner', 'cancelled'] as const).find((c) => causes.includes(c)) ?? null;
+}
+
+export const INFRA_WORDS: Record<CiInfra, string> = {
+  billing: 'Billing or spending limit',
+  runner: 'No runner took the jobs',
+  cancelled: 'The run was cancelled',
+};
 
 /** The task's pull request as the CI loop last read it. */
 export function pullOfTask(pulls: readonly PullCi[], task: Pick<Task, 'pullRequest'>): PullCi | null {
