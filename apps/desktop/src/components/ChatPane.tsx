@@ -561,7 +561,11 @@ export function ChatPane({
   const models = chat.models ?? [];
   const model = currentModel(models, picks.model, chat.model);
   const effort = picks.effort ?? chat.effort ?? model?.defaultEffort ?? null;
-  const shownMode = picks.mode ?? chat.mode ?? mode ?? (agent === 'codex' ? 'on-request' : 'default');
+  // An ACP agent's own modes (OpenCode's build and plan) replace Claude Code's permission modes.
+  const ownModes = chat.modes?.map((m) => ({ id: m.id, label: m.label, detail: m.detail || undefined })) ?? null;
+  const permissioned = agent === 'claude' || agent === 'codex';
+  let shownMode = picks.mode ?? chat.mode ?? mode ?? (agent === 'codex' ? 'on-request' : 'default');
+  if (!permissioned) shownMode = (ownModes?.some((m) => m.id === picks.mode) ? picks.mode : chat.mode) ?? '';
 
   return (
     <div className="relative flex min-h-0 flex-1">
@@ -685,7 +689,14 @@ export function ChatPane({
               quotes={{ list: quotes, remove: (quote) => removeQuote(chatId, quote) }}
               usage={chat.usage}
               controls={
-                <ModePicker modes={permissionModes(agent)} value={shownMode} onChange={(m) => pick({ mode: m })} />
+                permissioned || ownModes ? (
+                  <ModePicker
+                    modes={ownModes ?? permissionModes(agent)}
+                    own={ownModes !== null}
+                    value={shownMode}
+                    onChange={(m) => pick({ mode: m })}
+                  />
+                ) : null
               }
               model={
                 <ModelPicker

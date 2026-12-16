@@ -3,7 +3,7 @@
  * looks as it does in the app (screenshots, the website's GIFs). Never used in the app itself.
  */
 
-import type { ChatEvent, ChatModel, SlashCommand } from './api';
+import type { ChatEvent, ChatMode, ChatModel, SlashCommand } from './api';
 
 export type DemoChat = {
   stop: () => void;
@@ -16,7 +16,29 @@ export type DemoChat = {
 
 const ASK = 'Wire Stripe Elements into the checkout form, as the task on the board says. Keep the coupon field.';
 
-const reply = (agent: string) => (agent === 'codex' ? 'gpt-5.2-codex' : 'claude-opus-5-5');
+/** The model each agent runs in the demo: OpenCode and Kilo on the made-up company's own LLM, served in-house. */
+const RUNS: Record<string, string> = {
+  codex: 'gpt-5.2-codex',
+  opencode: 'halden/qwen3-coder-32b',
+  kilo: 'halden/qwen3-coder-32b',
+};
+const reply = (agent: string) => RUNS[agent] ?? 'claude-opus-5-5';
+
+/** OpenCode's and Kilo's own modes, as their ACP sessions offer them. */
+const MODES: Record<string, ChatMode[]> = {
+  opencode: [
+    { id: 'build', label: 'build', detail: 'The default agent. Executes tools based on configured permissions.' },
+    { id: 'plan', label: 'plan', detail: 'Plan mode. Disallows all edit tools.' },
+  ],
+};
+
+/** OpenCode's models: the in-house provider of Halden's opencode.json first, then the ones it pays for. */
+const OPENCODE_MODELS: ChatModel[] = [
+  { value: 'halden/qwen3-coder-32b', name: 'Halden LLM/Qwen3 Coder 32B', description: '', efforts: [] },
+  { value: 'halden/llama-4-scout', name: 'Halden LLM/Llama 4 Scout', description: '', efforts: [] },
+  { value: 'anthropic/claude-sonnet-5-5', name: 'Anthropic/Claude Sonnet 5.5', description: '', efforts: [] },
+  { value: 'openai/gpt-5.2', name: 'OpenAI/GPT-5.2', description: '', efforts: [] },
+];
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -52,6 +74,8 @@ const MODELS: Record<string, ChatModel[]> = {
       resolved: 'claude-haiku-5-5',
     },
   ],
+  opencode: OPENCODE_MODELS,
+  kilo: OPENCODE_MODELS,
   codex: [
     {
       value: 'gpt-5.2-codex',
@@ -71,6 +95,20 @@ const MODELS: Record<string, ChatModel[]> = {
     },
   ],
 };
+
+/** The composer's pickers in the demo: the agent's models, and its own modes when it has some (OpenCode, Kilo). */
+export function demoModels(agent: string): ChatEvent {
+  const modes = MODES[agent === 'kilo' ? 'opencode' : agent];
+  let mode: string | null = agent === 'codex' ? null : 'acceptEdits';
+  if (modes) mode = 'build';
+  return {
+    type: 'models',
+    models: MODELS[agent] ?? MODELS.claude ?? [],
+    mode,
+    effort: agent === 'codex' ? 'medium' : 'high',
+    modes,
+  };
+}
 
 const command = (name: string, description: string, source = '', hint = ''): SlashCommand => ({
   name,
@@ -253,12 +291,7 @@ export function playDemoChat(agent: string, emit: (event: ChatEvent) => void): D
 
   emit({ type: 'ready', conversation: 'demo-conversation', model: reply(agent) });
   emit({ type: 'commands', commands: COMMANDS[agent] ?? COMMANDS.claude ?? [] });
-  emit({
-    type: 'models',
-    models: MODELS[agent] ?? MODELS.claude ?? [],
-    mode: agent === 'codex' ? null : 'acceptEdits',
-    effort: agent === 'codex' ? 'medium' : 'high',
-  });
+  emit(demoModels(agent));
   void pause(600).then(() => (stopped ? undefined : turn()));
 
   return {

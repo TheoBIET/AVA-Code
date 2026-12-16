@@ -42,7 +42,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import { CHAT_AGENTS, useAgentInterface } from '@/lib/agentInterface';
+import { CHAT_AGENTS, SWITCH_AGENTS, useAgentInterface } from '@/lib/agentInterface';
 import { type AiChoice, ghostSource, useAiProviders, useAiSettings } from '@/lib/ai';
 import {
   AGENT_NAMES,
@@ -658,6 +658,13 @@ export function CodeView({
   const claudeMode = own(CLAUDE_PERMISSIONS_KEY, useSettingValue(CLAUDE_PERMISSIONS_KEY));
   const codexMode = own(CODEX_APPROVAL_KEY, useSettingValue(CODEX_APPROVAL_KEY));
 
+  /** The permission setting a chat starts with: Claude Code's mode or Codex's approval; the others have their own modes. */
+  const chatMode = (kind: AgentKind) => {
+    if (kind === 'claude') return String(claudeMode ?? '') || null;
+    if (kind === 'codex') return String(codexMode ?? '') || null;
+    return null;
+  };
+
   const interfaceOf = useAgentInterface();
   /** An agent in a new chat or terminal tab (as its interface setting says) of the focused group, in the current folder. */
   function openAgent(kind: AgentKind) {
@@ -676,7 +683,7 @@ export function CodeView({
    * never runs twice. A Codex terminal learns its conversation from Codex's own files.
    */
   async function switchInterface(tab: EditorTab, to: 'chat' | 'terminal') {
-    if (!tab.agent || !CHAT_AGENTS.includes(tab.agent as AgentKind)) return;
+    if (!tab.agent || !SWITCH_AGENTS.includes(tab.agent as AgentKind)) return;
     const kind = tab.agent as AgentKind;
     let conversation = tab.conversation ?? null;
     if (!conversation && kind === 'codex' && tab.started) {
@@ -737,7 +744,10 @@ export function CodeView({
     if (!target) {
       const kind = installedAgents.find((k) => CHAT_AGENTS.includes(k)) ?? null;
       if (!kind) {
-        notify.info('No agent to talk to', 'Install Claude Code or Codex, then add the lines again.');
+        notify.info(
+          'No agent to talk to',
+          'Install an agent (Claude Code, Codex, OpenCode…), then add the lines again.',
+        );
         return;
       }
       const name = (root ?? '').split('/').pop() ?? '';
@@ -895,7 +905,7 @@ export function CodeView({
     };
     if (tab && !isFilePath(path)) {
       const switching =
-        (tab.kind === 'chat' || tab.kind === 'terminal') && tab.agent && CHAT_AGENTS.includes(tab.agent as AgentKind)
+        (tab.kind === 'chat' || tab.kind === 'terminal') && tab.agent && SWITCH_AGENTS.includes(tab.agent as AgentKind)
           ? [
               {
                 label: tab.kind === 'chat' ? 'Open as terminal' : 'Open as chat',
@@ -1389,11 +1399,15 @@ export function CodeView({
                 resume={tab.resume ?? false}
                 prompt={tab.prompt ?? null}
                 notice={tab.notice ?? null}
-                mode={String((tab.agent === 'claude' ? claudeMode : codexMode) ?? '') || null}
+                mode={chatMode(tab.agent as AgentKind)}
                 visible={shown}
                 onConversation={(id) => editor.setConversation(tab.path, id)}
                 onOpenFile={(file) => openFromTerminal(file, 1, tab.path.slice('chat:'.length))}
-                onSwitch={() => void switchInterface(tab, 'terminal')}
+                onSwitch={
+                  SWITCH_AGENTS.includes(tab.agent as AgentKind)
+                    ? () => void switchInterface(tab, 'terminal')
+                    : undefined
+                }
               />
             );
           } else if (tab.kind === 'terminal') {
@@ -1443,7 +1457,7 @@ export function CodeView({
               {shown &&
                 (tab.kind === 'terminal' || tab.kind === 'chat') &&
                 tab.agent &&
-                CHAT_AGENTS.includes(tab.agent as AgentKind) && (
+                SWITCH_AGENTS.includes(tab.agent as AgentKind) && (
                   <SubagentsPanel folder={tab.workspace ?? project.path ?? null} tab={tab.path} />
                 )}
               {pane}

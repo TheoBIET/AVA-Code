@@ -1,4 +1,4 @@
-import type { ChatEvent, ChatModel, SlashCommand } from './api';
+import type { ChatEvent, ChatMode, ChatModel, SlashCommand } from './api';
 
 /** What a chat shows, one row at a time, built from the agent's events. `at` is when it began (ms), when known. */
 export type ChatRow =
@@ -35,6 +35,8 @@ export type ChatState = {
   /** The permission mode and reasoning effort the agent runs with, when it says. */
   mode: string | null;
   effort: string | null;
+  /** The agent's own modes (an ACP agent's `build` and `plan`), when it has some: offered instead of permission modes. */
+  modes: ChatMode[] | null;
   /** How full the context is, in tokens, when the agent says. */
   usage: { used: number | null; window: number | null } | null;
 };
@@ -48,6 +50,7 @@ export const emptyChat: ChatState = {
   models: null,
   mode: null,
   effort: null,
+  modes: null,
   usage: null,
 };
 
@@ -94,6 +97,7 @@ export function foldChat(state: ChatState, event: ChatEvent): ChatState {
         models: event.models,
         mode: event.mode ?? state.mode,
         effort: event.effort ?? state.effort,
+        modes: event.modes?.length ? event.modes : state.modes,
       };
     case 'usage':
       return {

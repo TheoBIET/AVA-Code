@@ -1,7 +1,7 @@
 import { ChatIcon, GitBranchIcon, TerminalWindowIcon } from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
-import { CHAT_AGENTS } from '@/lib/agentInterface';
+import { SWITCH_AGENTS } from '@/lib/agentInterface';
 import { type AgentKind, type Project, api } from '@/lib/api';
 import { native } from '@/lib/native';
 import { isMac } from '@/lib/platform';
@@ -91,7 +91,7 @@ export function PopoutWindow({ label }: { label: string }) {
     icon: t.kind === 'chat' ? ChatIcon : TerminalWindowIcon,
   }));
   const folder = spec.session ?? spec.tabs[0]?.workspace ?? null;
-  const subagentsShown = spec.tabs.some((t) => t.agent && CHAT_AGENTS.includes(t.agent as AgentKind));
+  const subagentsShown = spec.tabs.some((t) => t.agent && SWITCH_AGENTS.includes(t.agent as AgentKind));
 
   return (
     <div className="flex h-screen flex-col bg-window text-ui text-foreground">

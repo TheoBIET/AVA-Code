@@ -2207,9 +2207,12 @@ export type ChatEvent = { at?: number } & (
   | { type: 'notice'; text: string }
   | { type: 'exit'; code?: number | null; error?: string | null }
   | { type: 'commands'; commands: SlashCommand[] }
-  | { type: 'models'; models: ChatModel[]; mode?: string | null; effort?: string | null }
+  | { type: 'models'; models: ChatModel[]; mode?: string | null; effort?: string | null; modes?: ChatMode[] }
   | { type: 'usage'; used?: number | null; window?: number | null }
 );
+
+/** A mode an ACP agent offers (OpenCode's `build` and `plan`, Cursor's `agent`, `plan` and `ask`; chat/acp.rs). */
+export type ChatMode = { id: string; label: string; detail: string };
 
 /** A model the chat's composer offers (chat.rs): `value` is what the agent takes (`opus`, `gpt-5-codex`). */
 export type ChatModel = {
