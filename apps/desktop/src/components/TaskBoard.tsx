@@ -178,6 +178,10 @@ function groupsFor(project: Project): { id: TaskGroupBy; label: string }[] {
   ];
 }
 
+/** The filter as the board applies it: a saved view's sprints are ignored while the project's sprints are off. */
+const shownFilter = (project: Project, filter: TaskFilter): TaskFilter =>
+  sprintsOn(project) ? filter : { ...filter, sprints: undefined };
+
 /** The sprint a new task starts in: the one the board is filtered to, when it is one open sprint. */
 function sprintDefault(project: Project, filter: TaskFilter): Pick<NewTask, 'sprintId'> {
   const wanted = sprintsOn(project) ? (filter.sprints ?? []) : [];
@@ -960,7 +964,7 @@ function Toolbar({
         checked: Boolean(filter.archived),
         onSelect: () => onChange({ filter: { ...filter, archived: !filter.archived } }),
       },
-      ...(filterCount(filter) > 0
+      ...(filterCount(shownFilter(project, filter)) > 0
         ? [
             'separator' as const,
             { label: 'Clear filters', onSelect: () => onChange({ filter: { text: filter.text } }) },
@@ -1056,7 +1060,7 @@ function Toolbar({
     (archived) => onChange({ filter: { ...filter, archived } }),
     toggleProperty,
   );
-  const filters = filterCount(filter);
+  const filters = filterCount(shownFilter(project, filter));
   const quiet =
     'flex h-7 press shrink-0 items-center gap-1.5 rounded-control px-2 text-[13px] font-medium text-muted hover:bg-hover hover:text-foreground [&_svg]:size-4 [&_svg]:shrink-0';
 

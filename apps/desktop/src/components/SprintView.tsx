@@ -276,9 +276,21 @@ function SprintHeader({
           <NameField key={`${sprint.id}:${sprint.name}`} name={sprint.name} onSave={(name) => save({ name })} />
         )}
         <div className="flex items-center gap-1.5 text-[13px] text-muted">
-          <DateField label="First day" value={sprint.start} readOnly={readOnly} onSave={(start) => save({ start })} />
+          <DateField
+            key={`${sprint.id}:${sprint.start}`}
+            label="First day"
+            value={sprint.start}
+            readOnly={readOnly}
+            onSave={(start) => save({ start })}
+          />
           <span>–</span>
-          <DateField label="Last day" value={sprint.end} readOnly={readOnly} onSave={(end) => save({ end })} />
+          <DateField
+            key={`${sprint.id}:${sprint.end}`}
+            label="Last day"
+            value={sprint.end}
+            readOnly={readOnly}
+            onSave={(end) => save({ end })}
+          />
         </div>
       </div>
       <div className={`${PLATE} px-3 py-1.5`}>
@@ -326,13 +338,20 @@ function DateField({
   readOnly: boolean;
   onSave: (day: string) => void;
 }) {
+  // Saved when it loses focus: a date typed a digit at a time is a valid day at each step (`0002-12-01`).
+  const [day, setDay] = useState(value);
   if (readOnly) return <span className="num">{formatDay(value)}</span>;
   return (
     <input
       type="date"
       aria-label={label}
-      value={value}
-      onChange={(e) => e.target.value && e.target.value !== value && onSave(e.target.value)}
+      value={day}
+      onChange={(e) => setDay(e.target.value)}
+      onBlur={() => {
+        if (day && day !== value) onSave(day);
+        else setDay(value);
+      }}
+      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
       className="num h-7 rounded-control bg-transparent px-1.5 text-[13px] text-foreground outline-none hover:bg-hover focus:bg-hover"
     />
   );
