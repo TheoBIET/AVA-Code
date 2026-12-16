@@ -74,25 +74,33 @@ function Row({
 }
 
 /**
- * What the frame agent says of the selected element, read only (phase 3 makes the layout editable): its component and
- * the ones it sits in, its source when the page says, its selector, size, text, classes and computed layout. A page
- * that names no component (not React, or a plain element) shows its tag instead.
+ * The selected element's name: its component and the ones it sits in. A page that names no component (not React, or a
+ * plain element) shows its tag instead.
+ */
+export function ElementName({ facts }: { facts: Facts }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <p className="truncate text-[14px] font-semibold" title={facts.component ?? facts.tag}>
+        {facts.component ?? <span className="font-mono text-[13px]">&lt;{facts.tag}&gt;</span>}
+      </p>
+      {facts.owners.length > 0 && (
+        <p className="truncate text-[12px] text-muted" title={facts.owners.join(' › ')}>
+          in {facts.owners.join(' › ')}
+        </p>
+      )}
+      {!facts.component && <p className="text-[12px] text-faint">The page doesn’t name a component here.</p>}
+    </div>
+  );
+}
+
+/**
+ * What the frame agent says of the selected element, read only: its source when the page says, its selector, size,
+ * text, classes and computed layout.
  */
 export function ElementFacts({ facts }: { facts: Facts }) {
   const rows = layoutRows(facts);
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-0.5">
-        <p className="truncate text-[14px] font-semibold" title={facts.component ?? facts.tag}>
-          {facts.component ?? <span className="font-mono text-[13px]">&lt;{facts.tag}&gt;</span>}
-        </p>
-        {facts.owners.length > 0 && (
-          <p className="truncate text-[12px] text-muted" title={facts.owners.join(' › ')}>
-            in {facts.owners.join(' › ')}
-          </p>
-        )}
-        {!facts.component && <p className="text-[12px] text-faint">The page doesn’t name a component here.</p>}
-      </div>
       <dl className="flex flex-col">
         {facts.source && <Row label="Source" value={facts.source} mono copy />}
         <Row label="Selector" value={facts.path} mono copy />

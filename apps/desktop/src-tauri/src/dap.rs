@@ -1372,7 +1372,7 @@ mod tests {
 
     #[test]
     fn round_trip_with_a_fake_adapter() {
-        // The login shell's PATH, read once (seconds on a busy Mac), before the waits below.
+        // Read once from the login shell, which can take longer than `wait_for` on a busy machine.
         program_path();
         let log = Arc::new(Mutex::new(vec![]));
         let address = fake_adapter(log.clone());

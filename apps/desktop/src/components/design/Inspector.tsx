@@ -4,6 +4,7 @@ import {
   CameraIcon,
   CameraPlusIcon,
   CaretLeftIcon,
+  CaretRightIcon,
   ChatCircleIcon,
   ClipboardIcon,
   DownloadSimpleIcon,
@@ -12,12 +13,12 @@ import {
   StarIcon,
   XIcon,
 } from '@getnothing/icons';
-import { memo, type ReactNode, useEffect, useRef, useState } from 'react';
+import { memo, type ReactNode, useState } from 'react';
 
 import type { RunEdit } from '@/lib/design/editQueue';
 import { framePath } from '@/lib/design/frameUrl';
 import type { AlignEdge } from '@/lib/design/geometry';
-import { draftAfter, renameChange, renameValue } from '@/lib/design/layers';
+import { renameChange, renameValue } from '@/lib/design/layers';
 import { pickChange, pickTarget } from '@/lib/design/picks';
 import { openProof } from '@/lib/design/proofs';
 import type { ElementFacts as Facts } from '@/lib/design/protocol';
@@ -36,10 +37,12 @@ import {
 import { timeAgo } from '@/lib/time';
 
 import { MarkdownEditor } from '../MarkdownEditor';
-import { Button, IconButton, Input, Select } from '../ui';
-import { ElementFacts } from './ElementFacts';
+import { Button, IconButton, Select } from '../ui';
+import { ElementFacts, ElementName } from './ElementFacts';
+import { Block, CommitField, Field, NumberField } from './fields';
 import { AlignButtons } from './SelectionView';
 import { copyPng, exportPng } from './shots';
+import { StylePanel } from './StylePanel';
 
 const PRESET_IDS: PresetId[] = ['desktop', 'laptop', 'tablet', 'phone'];
 const MAX_VARIANT = 24;
@@ -53,107 +56,6 @@ function presetOf(frame: Frame): PresetId | null {
         (p.width === frame.width && p.height === frame.height) || (p.width === frame.height && p.height === frame.width)
       );
     }) ?? null
-  );
-}
-
-/** A titled block of the panel, under a hairline. */
-function Block({ title, children, action }: { title?: string; children: ReactNode; action?: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-2 border-t border-border px-3 py-3 first:border-t-0">
-      {(title || action) && (
-        <div className="flex min-h-5 items-center justify-between gap-2">
-          {title && <h3 className="text-[11px] font-medium text-faint">{title}</h3>}
-          {action}
-        </div>
-      )}
-      {children}
-    </section>
-  );
-}
-
-/** A label left, its field right, on one 30 px line. */
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="flex min-h-[30px] items-center gap-2">
-      <span className="w-14 shrink-0 text-[12px] text-muted">{label}</span>
-      <div className="flex min-w-0 flex-1 items-center gap-1">{children}</div>
-    </label>
-  );
-}
-
-/** A text field kept on Enter or blur (Escape puts the value back); `check` says why a value is refused. */
-function CommitField({
-  value,
-  label,
-  onCommit,
-  check,
-  mono = false,
-  maxLength,
-  placeholder,
-}: {
-  value: string;
-  label: string;
-  onCommit: (value: string) => void;
-  check?: (value: string) => string | null;
-  mono?: boolean;
-  maxLength?: number;
-  placeholder?: string;
-}) {
-  const [text, setText] = useState(value);
-  const [error, setError] = useState<string | null>(null);
-  // A new value (an agent's batch) shows unless the user is typing: their text is not replaced under them.
-  const shown = useRef(value);
-  useEffect(() => {
-    const before = shown.current;
-    shown.current = value;
-    setText((t) => draftAfter(t, before, value));
-    setError(null);
-  }, [value]);
-  const commit = () => {
-    if (text === value) return;
-    const why = check?.(text) ?? null;
-    setError(why);
-    if (!why) onCommit(text);
-  };
-  return (
-    <div className="flex min-w-0 flex-1 flex-col gap-1">
-      <Input
-        aria-label={label}
-        aria-invalid={error ? true : undefined}
-        value={text}
-        maxLength={maxLength}
-        placeholder={placeholder}
-        onChange={(e) => {
-          setText(e.target.value);
-          setError(null);
-        }}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur();
-          else if (e.key === 'Escape') {
-            setText(value);
-            setError(null);
-            e.currentTarget.blur();
-          }
-          e.stopPropagation();
-        }}
-        className={`h-7 w-full ${mono ? 'font-mono text-[12px]' : ''}`}
-      />
-      {error && <p className="text-[11px] text-danger">{error}</p>}
-    </div>
-  );
-}
-
-/** A number field kept on Enter or blur. */
-function NumberField({ value, label, onCommit }: { value: number; label: string; onCommit: (n: number) => void }) {
-  return (
-    <CommitField
-      value={String(Math.round(value))}
-      label={label}
-      mono
-      check={(t) => (/^\d{1,5}$/.test(t.trim()) ? null : 'A whole number')}
-      onCommit={(t) => onCommit(Number(t.trim()))}
-    />
   );
 }
 
@@ -186,7 +88,7 @@ export type InspectorProps = {
 /**
  * The Design view's right panel, a plate beside the canvas: what is selected. A frame: its name, URL path, size (preset,
  * orientation, width and height), twins, section, variant, the pick star and Export PNG. Several items: align and
- * distribute. An element of a frame's page: its facts (read only), its comments, Comment, Capture, Export PNG, Capture
+ * distribute. An element of a frame's page: its facts, its look to change (`StylePanel`), its comments, Comment, Capture, Export PNG, Capture
  * before and after (a proof), and Ask an agent.
  */
 function InspectorView(props: InspectorProps) {
@@ -225,7 +127,8 @@ function InspectorView(props: InspectorProps) {
     <aside
       aria-label="Selection"
       data-command-scope="design"
-      className="flex w-64 shrink-0 flex-col overflow-x-hidden overflow-y-auto rounded-plate bg-panel text-[13px] shadow-[inset_0_0_0_1px_var(--color-border)] max-xl:w-56"
+      tabIndex={-1}
+      className="flex w-64 shrink-0 flex-col overflow-x-hidden overflow-y-auto rounded-plate bg-panel text-[13px] shadow-[inset_0_0_0_1px_var(--color-border)] outline-none max-xl:w-56"
     >
       {body}
     </aside>
@@ -346,11 +249,28 @@ function FramePanel(props: InspectorProps & { frame: Frame }) {
             <NumberField label="Height" value={frame.height} onCommit={(h) => resize(frame.width, h)} />
           </label>
         </div>
+        <Field label="Shown as">
+          <Select
+            aria-label="Shown as"
+            value={frame.installed ? 'app' : 'browser'}
+            className="min-w-0 flex-1"
+            onChange={(e) => {
+              const installed = e.target.value === 'app';
+              edit(installed ? `Show ${frame.name} as an app` : `Show ${frame.name} in a browser`, () => [
+                { op: 'updateFrame', id: frame.id, set: { installed } },
+              ]);
+            }}
+          >
+            <option value="browser">Browser</option>
+            <option value="app">Installed app (PWA)</option>
+          </Select>
+        </Field>
       </Block>
       <Block title="Twins">
         {frame.twinOf ? (
           <p className="text-[12px] text-muted">
-            Shows the page of <span className="font-medium text-foreground">{main.name}</span> at another size.
+            Shows the page of <span className="font-medium text-foreground">{main.name}</span>{' '}
+            {frame.installed ? 'as an installed app.' : 'at another size.'}
           </p>
         ) : (
           <>
@@ -376,7 +296,7 @@ function FramePanel(props: InspectorProps & { frame: Frame }) {
             </ul>
             <div className="flex flex-wrap gap-1">
               {(['phone', 'tablet', 'desktop'] as const)
-                .filter((id) => presetOf(main) !== id && !twins.some((t) => presetOf(t) === id))
+                .filter((id) => presetOf(main) !== id && !twins.some((t) => !t.installed && presetOf(t) === id))
                 .map((id) => (
                   <Button
                     key={id}
@@ -388,6 +308,16 @@ function FramePanel(props: InspectorProps & { frame: Frame }) {
                     {PRESETS[id].name}
                   </Button>
                 ))}
+              {!main.installed && !twins.some((t) => t.installed) && (
+                <Button
+                  variant="ghost"
+                  className="h-6 px-1.5 text-[12px]"
+                  onClick={() => edit('Add an app twin', (p) => addTwinChanges(p, main.id, 'phone', newId, true))}
+                >
+                  <PlusIcon />
+                  App (PWA)
+                </Button>
+              )}
             </div>
           </>
         )}
@@ -480,7 +410,25 @@ function ElementPanel(props: InspectorProps & { element: ElementSelection; frame
         </span>
       </div>
       <Block>
-        <ElementFacts facts={facts} />
+        <ElementName facts={facts} />
+      </Block>
+      <StylePanel
+        key={`${frame.id} ${facts.path}`}
+        projectId={props.projectId}
+        root={root}
+        frame={frame}
+        facts={facts}
+      />
+      <Block>
+        <details className="group/facts">
+          <summary className="flex min-h-5 cursor-pointer list-none items-center gap-1 rounded-control text-[11px] font-medium text-faint outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent">
+            <CaretRightIcon className="size-3 transition-transform duration-100 group-open/facts:rotate-90" />
+            Details
+          </summary>
+          <div className="pt-2">
+            <ElementFacts facts={facts} />
+          </div>
+        </details>
       </Block>
       <Block
         title={mine.length ? `Comments · ${mine.length}` : 'Comments'}

@@ -73,7 +73,7 @@ fn payload(
 ) -> Value {
     let found = canvas
         .and_then(|c| c.find_frame(frame))
-        .map(|(_, f)| json!({ "url": f.url, "width": f.width, "height": f.height }));
+        .map(|(_, f)| json!({ "url": f.url, "width": f.width, "height": f.height, "installed": f.installed }));
     json!({
         "requestId": id,
         "root": root.to_string_lossy(),
@@ -171,7 +171,7 @@ mod tests {
         assert_eq!(p["path"], "button.pay");
         assert_eq!(
             p["frame"],
-            json!({ "url": "/checkout", "width": 390.0, "height": 844.0 })
+            json!({ "url": "/checkout", "width": 390.0, "height": 844.0, "installed": false })
         );
         assert_eq!(p["server"]["proxy"], "http://127.0.0.1:5555");
         assert_eq!(p["server"]["state"], "running");

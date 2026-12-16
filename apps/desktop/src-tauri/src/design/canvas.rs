@@ -145,6 +145,9 @@ pub struct Frame {
     pub variant: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub twin_of: Option<String>,
+    /// Shown as an installed app (a PWA opened from the home screen), not in a browser.
+    #[serde(skip_serializing_if = "is_false")]
+    pub installed: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub hidden: bool,
     #[serde(skip_serializing_if = "is_false")]

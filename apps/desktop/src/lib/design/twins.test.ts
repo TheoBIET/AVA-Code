@@ -109,6 +109,35 @@ describe('addTwinChanges', () => {
     ]);
   });
 
+  test('a twin can show the page as an installed app', () => {
+    const [add] = addTwinChanges(page, 'a', 'phone', () => 'new', true);
+    expect(add).toMatchObject({ op: 'addFrame', frame: { name: 'a · App', installed: true, width: 390, height: 844 } });
+  });
+
+  test('what a twin would cover moves right with what follows, and so does the next section', () => {
+    const crowded: Page = {
+      ...page,
+      sections: [
+        { id: 's1', name: 'Variants', x: 0, y: 0, width: 3900, height: 1100 },
+        { id: 's2', name: 'Next', x: 4000, y: 0, width: 600, height: 1100 },
+      ],
+      frames: [
+        ...page.frames,
+        frame('b', { section: 's1', x: 2000 }),
+        frame('b-phone', { section: 's1', twinOf: 'b', width: 390, height: 844, x: 3500 }),
+        frame('n', { section: 's2', x: 4100, width: 390 }),
+      ],
+    };
+    const changes = addTwinChanges(crowded, 'a', 'phone', () => 'new', true).slice(1);
+    expect(changes).toEqual([
+      { op: 'updateFrame', id: 'b', set: { x: 2000 + 470 } },
+      { op: 'updateFrame', id: 'b-phone', set: { x: 3500 + 470 } },
+      { op: 'updateSection', id: 's1', set: { width: 3890 + 470 + 64 } },
+      { op: 'updateSection', id: 's2', set: { x: 4000 + 524 } },
+      { op: 'updateFrame', id: 'n', set: { x: 4100 + 524 } },
+    ]);
+  });
+
   test('a loose main’s twin is loose; a twin cannot have twins', () => {
     const [add] = addTwinChanges(page, 'live', 'desktop', () => 'new');
     expect(add).toMatchObject({ op: 'addFrame', frame: { twinOf: 'live', x: 1520, width: 1440, height: 900 } });

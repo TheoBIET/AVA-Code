@@ -307,6 +307,7 @@ describe('elementFacts', () => {
       type: 'selected',
       facts,
       additive: false,
+      trail: [],
     });
     expect(message).not.toBeNull();
   });

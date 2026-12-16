@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { frameIdFromName, frameName, parseCanvasMessage, parseFrameMessage } from './protocol';
+import { frameIdFromName, frameName, installedFromName, parseCanvasMessage, parseFrameMessage } from './protocol';
 
 const base = { protocol: 'ava-frame/1', frameId: 'f1' };
 const facts = {
@@ -54,8 +54,18 @@ describe('parseFrameMessage', () => {
     expect(parseFrameMessage({ ...base, type: 'hovered', facts: { ...facts, rect: { x: 0 } } })).toBeNull();
     expect(parseFrameMessage({ ...base, type: 'hovered', facts: { ...facts, owners: [1] } })).toBeNull();
     expect(parseFrameMessage({ ...base, type: 'hovered', facts: { ...facts, layout: {} } })).toBeNull();
-    expect(parseFrameMessage({ ...base, type: 'selected', facts, additive: true })).not.toBeNull();
-    expect(parseFrameMessage({ ...base, type: 'selected', facts })).toBeNull();
+    expect(parseFrameMessage({ ...base, type: 'selected', facts, additive: true, trail: ['main'] })).not.toBeNull();
+    expect(parseFrameMessage({ ...base, type: 'selected', facts, trail: [] })).toBeNull();
+    expect(parseFrameMessage({ ...base, type: 'selected', facts, additive: true })).toBeNull();
+    const row = { path: 'main', tag: 'main', component: null, text: null, depth: 0, parent: true, open: false };
+    expect(parseFrameMessage({ ...base, type: 'tree', rows: [{ ...row, extra: 1 }], cut: false })).toEqual({
+      ...base,
+      type: 'tree',
+      rows: [row],
+      cut: false,
+    });
+    expect(parseFrameMessage({ ...base, type: 'tree', rows: [{ ...row, depth: -1 }], cut: false })).toBeNull();
+    expect(parseFrameMessage({ ...base, type: 'tree', rows: [row] })).toBeNull();
     expect(parseFrameMessage({ ...base, type: 'anchors', rects: { a: null, b: facts.rect } })).not.toBeNull();
     expect(parseFrameMessage({ ...base, type: 'anchors', rects: { a: 3 } })).toBeNull();
     expect(parseFrameMessage({ ...base, type: 'navigated', url: '/x' })).not.toBeNull();
@@ -78,6 +88,10 @@ describe('parseCanvasMessage', () => {
     expect(parseCanvasMessage({ ...base, type: 'select', x: 1, y: 2 })).toBeNull();
     expect(parseCanvasMessage({ ...base, type: 'selectPath', path: 'a > b' })).not.toBeNull();
     expect(parseCanvasMessage({ ...base, type: 'clearSelection' })).not.toBeNull();
+    expect(parseCanvasMessage({ ...base, type: 'hoverPath', path: 'a > b' })).not.toBeNull();
+    expect(parseCanvasMessage({ ...base, type: 'tree', open: ['main'] })).not.toBeNull();
+    expect(parseCanvasMessage({ ...base, type: 'tree', open: null })).not.toBeNull();
+    expect(parseCanvasMessage({ ...base, type: 'tree' })).toBeNull();
     expect(parseCanvasMessage({ ...base, type: 'zoom', zoom: 0.5 })).not.toBeNull();
     expect(parseCanvasMessage({ ...base, type: 'zoom', zoom: 0 })).toBeNull();
     expect(parseCanvasMessage({ ...base, type: 'mode', mode: 'comment' })).not.toBeNull();
@@ -104,6 +118,9 @@ describe('parseCanvasMessage', () => {
 describe('frame names', () => {
   it('carry the frame id', () => {
     expect(frameIdFromName(frameName('f1'))).toBe('f1');
+    expect(frameIdFromName(frameName('f1', true))).toBe('f1');
+    expect(installedFromName(frameName('f1', true))).toBe(true);
+    expect(installedFromName(frameName('f1'))).toBe(false);
     expect(frameIdFromName('stripe-iframe')).toBeNull();
     expect(frameIdFromName('ava-frame:')).toBeNull();
   });
@@ -155,6 +172,32 @@ describe('parsers copy only what they know', () => {
       parseFrameMessage({ ...base, type: 'captured', requestId: 'r', png, width: 1, height: 1 });
     expect(captured('x'.repeat(25_000_000))).not.toBeNull();
     expect(captured('x'.repeat(25_000_001))).toBeNull();
+  });
+
+  it('reads how an element looks, only as it should be', () => {
+    const theme = { spacing: 4, text: { sm: 14 }, radius: {}, colors: { surface: 'rgb(0, 0, 0)' } };
+    const look = {
+      style: { 'font-size': '14px' },
+      classes: ['p-4', 'md:p-8'],
+      active: ['p-4'],
+      trail: [{ tag: 'h1', classes: ['p-4'] }],
+      text: null,
+      theme,
+    };
+    const inspected = (patch: object) =>
+      parseFrameMessage({ ...base, type: 'inspected', path: 'h1', look: { ...look, ...patch } });
+    expect(inspected({ evil: 1 })).toEqual({ ...base, type: 'inspected', path: 'h1', look });
+    expect(parseFrameMessage({ ...base, type: 'inspected', path: 'h1', look: null })).not.toBeNull();
+    expect(inspected({ theme: { ...theme, text: { sm: 'x' } } })).toBeNull();
+    expect(inspected({ theme: null })).toBeNull();
+    expect(inspected({ trail: [{ tag: 'h1' }] })).toBeNull();
+    expect(inspected({ text: 'x'.repeat(2001) })).toBeNull();
+    expect(parseFrameMessage({ ...base, type: 'kept', took: 'yes' })).toBeNull();
+    expect(parseFrameMessage({ ...base, type: 'shown', evil: 1 })).toEqual({ ...base, type: 'shown' });
+    expect(parseCanvasMessage({ ...base, type: 'preview', style: { width: '10px' } })).not.toBeNull();
+    expect(parseCanvasMessage({ ...base, type: 'preview', style: { width: 10 } })).toBeNull();
+    expect(parseCanvasMessage({ ...base, type: 'preview', style: null })).not.toBeNull();
+    expect(parseCanvasMessage({ ...base, type: 'keep', classes: [1] })).toBeNull();
   });
 
   it('never throws on hostile shapes', () => {
