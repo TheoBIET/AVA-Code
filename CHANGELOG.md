@@ -20,6 +20,17 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.1-exp.5 (2026-12-16)
+
+### Fixed
+
+- **Importing a dashboard from Grafana 13**: Export › Export as JSON now gives a file AVA imports as it is. Grafana 13's
+  default export (its newer dashboard format) was refused with "This is not a Grafana dashboard: it has no panels";
+  its rows, tabs and auto grids, panels mixing data sources, transformations and variables now come in as from the
+  classic export.
+- **The demo's Archive dashboard** shows believable answers: its stats read their real value, months, missions and
+  chains read as names, start times as times.
+
 ## 0.7.1-exp.4 (2026-12-16)
 
 ### Improved
