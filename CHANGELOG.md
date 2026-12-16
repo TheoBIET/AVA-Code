@@ -20,6 +20,18 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.21 (2026-12-16)
+
+### Improved
+
+- **The last Settings pages use the wide dialog**: Usage and costs shows its figures as tiles and its charts side by
+  side; Gitmoji is a grid of cards; Services (and a project's Integrations) show connected services and the catalog as
+  cards; Updates shows the newest version's notes beside your version; GitHub shows your repositories, stars and
+  organizations beside the account.
+- **The website and README show the 3D AVA**: it breathes, blinks, hops with a happy face on hover and cheers when a
+  demo agent finishes, in the hero, the board, the stack and the download section; a new FAQ answers "What are the
+  AVAs?".
+
 ## 0.7.0-exp.20 (2026-12-16)
 
 ### New
