@@ -9,9 +9,19 @@ import {
   decisionOf,
   DECIDE,
   dismissAction,
+  COUNT_FYI_KEY,
+  countOf,
+  DEFAULT_LEVELS,
+  filterKey,
+  filterKinds,
   KINDS,
   KIND_LABELS,
   groupItems,
+  kindCounts,
+  levelsOf,
+  parseFilter,
+  tiersOf,
+  withLevel,
   headline,
   mergeItems,
   nextStatus,
@@ -281,5 +291,69 @@ describe('itemAfter', () => {
     expect(itemAfter([item('a')], 'a')).toBeNull();
     expect(itemAfter(rows, 'gone')).toBe('a');
     expect(itemAfter([], 'gone')).toBeNull();
+  });
+});
+
+describe('tiers, filters and levels', () => {
+  const items = [
+    item('a', { kind: 'ask' }),
+    item('c1', { kind: 'ciFailed' }),
+    item('q', { kind: 'question' }),
+    item('i', { kind: 'ciInfra' }),
+    item('c2', { kind: 'ciFailed' }),
+    item('m', { kind: 'mention' }),
+  ];
+
+  it('puts what needs you on top and the news below', () => {
+    const { needs, fyi } = tiersOf(items, DEFAULT_LEVELS);
+    expect(needs.map((i) => i.id)).toEqual(['a', 'q', 'm']);
+    expect(fyi.map((i) => i.id)).toEqual(['c1', 'i', 'c2']);
+    // The counts leave the FYI out unless chosen.
+    expect(countOf(items, DEFAULT_LEVELS, false)).toBe(3);
+    expect(countOf(items, DEFAULT_LEVELS, true)).toBe(6);
+    expect(COUNT_FYI_KEY).toBe('inbox.countFyi');
+  });
+
+  it('reads the levels from settings.json and saves only what differs', () => {
+    const levels = levelsOf({ ciFailed: 'shown', mention: 'hidden', review: 'loud', nope: 'quiet' });
+    expect(levels.ciFailed).toBe('shown');
+    expect(levels.mention).toBe('hidden');
+    expect(levels.review).toBe('shown');
+    expect(levelsOf('junk')).toEqual(DEFAULT_LEVELS);
+    const { needs, fyi } = tiersOf(items, levels);
+    expect(needs.map((i) => i.id)).toEqual(['a', 'c1', 'q', 'c2']);
+    expect(fyi.map((i) => i.id)).toEqual(['i']);
+    expect(countOf(items, levels, true)).toBe(5);
+    expect(withLevel({ mention: 'hidden' }, 'ciFailed', 'shown')).toEqual({ mention: 'hidden', ciFailed: 'shown' });
+    expect(withLevel({ ciFailed: 'shown' }, 'ciFailed', 'quiet')).toBeNull();
+    // Every kind has a default level, a label and a decision.
+    for (const kind of KINDS) {
+      expect(DEFAULT_LEVELS[kind]).toBeDefined();
+      expect(KIND_LABELS[kind]).toBeTruthy();
+      expect(DECIDE[kind].label).toBeTruthy();
+    }
+  });
+
+  it('counts the kinds for the chips and filters by them', () => {
+    expect(kindCounts(items)).toEqual([
+      { kind: 'ask', count: 1 },
+      { kind: 'question', count: 1 },
+      { kind: 'mention', count: 1 },
+      { kind: 'ciFailed', count: 2 },
+      { kind: 'ciInfra', count: 1 },
+    ]);
+    expect(filterKinds(items, []).length).toBe(6);
+    expect(filterKinds(items, ['ciFailed', 'ask']).map((i) => i.id)).toEqual(['a', 'c1', 'c2']);
+    expect(filterKey(null)).toBe('ava.inbox.filter.home');
+    expect(filterKey('p1')).toBe('ava.inbox.filter.p1');
+    expect(parseFilter('["ciFailed","gone","ask"]')).toEqual(['ask', 'ciFailed']);
+    expect(parseFilter('{')).toEqual([]);
+    expect(parseFilter(null)).toEqual([]);
+  });
+
+  it('never offers an agent a fix for CI that could not run', () => {
+    const outage = item('ci-infra:p:billing:1', { kind: 'ciInfra', taskTitle: 'CI could not run on 2 pull requests' });
+    expect(decisionOf(outage).label).toBe('Seen');
+    expect(headline(outage)).toBe('CI could not run on 2 pull requests');
   });
 });

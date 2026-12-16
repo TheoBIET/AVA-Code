@@ -1079,6 +1079,8 @@ export type InboxKind =
   | 'blocker'
   | 'mention'
   | 'ciFailed'
+  /** Pull requests red only because the CI could not run (billing, no runner, cancelled): one item per project. */
+  | 'ciInfra'
   | 'delegation'
   | 'limitHit'
   | 'ask';
@@ -1217,7 +1219,12 @@ export type CiCheck = {
   url: string | null;
   startedAt: string | null;
   completedAt: string | null;
+  /** What was read of it once it failed; `infra` set when the CI could not run it (not the code's fault). */
+  diagnosis?: { infra: CiInfra | null; message: string | null };
 };
+
+/** Why a check failed when it is not the code's fault (`ci.rs`). */
+export type CiInfra = 'billing' | 'runner' | 'cancelled';
 
 /** A pull request the CI loop watches (`ci.rs`): a task's, or a live session's branch's. */
 export type PullCi = {

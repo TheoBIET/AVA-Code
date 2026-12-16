@@ -11,17 +11,18 @@ import { categoryOf, doneColumn, nextColumn, reviewColumn } from './tasks';
  * what a notification says, what Decide does to a task, and the chats' questions as items.
  */
 
-/** The kinds in the order the inbox groups them: what blocks an agent first. */
+/** The kinds in the order the inbox groups them: what blocks an agent first, then the rest, then what is only news. */
 export const KINDS: InboxKind[] = [
   'ask',
   'question',
   'blocker',
   'delegation',
-  'limitHit',
-  'ciFailed',
-  'stopped',
   'review',
   'mention',
+  'limitHit',
+  'ciFailed',
+  'ciInfra',
+  'stopped',
 ];
 
 export const KIND_LABELS: Record<InboxKind, string> = {
@@ -31,10 +32,106 @@ export const KIND_LABELS: Record<InboxKind, string> = {
   review: 'Ready for review',
   mention: 'Mentions',
   ciFailed: 'CI failed',
+  ciInfra: 'CI couldn’t run',
   delegation: 'Delegations',
   limitHit: 'Usage limits',
   ask: 'Asks',
 };
+
+/**
+ * How a kind shows (settings.json `inbox.levels`, per kind): `shown` needs the user (on top, in the counts), `quiet` is
+ * for their information (FYI: below, folded, counted only if `inbox.countFyi`), `hidden` is never shown.
+ */
+export type InboxLevel = 'shown' | 'quiet' | 'hidden';
+export const LEVELS_KEY = 'inbox.levels';
+export const COUNT_FYI_KEY = 'inbox.countFyi';
+
+/**
+ * Out of the box: what only the user can settle (questions, asks and design reviews, blockers, reviews, mentions, a
+ * delegation at its cap) needs them; what tells them something happened (CI red, CI that could not run, an agent
+ * stopped or out of its limit) is FYI.
+ */
+export const DEFAULT_LEVELS: Record<InboxKind, InboxLevel> = {
+  ask: 'shown',
+  question: 'shown',
+  blocker: 'shown',
+  delegation: 'shown',
+  review: 'shown',
+  mention: 'shown',
+  limitHit: 'quiet',
+  ciFailed: 'quiet',
+  ciInfra: 'quiet',
+  stopped: 'quiet',
+};
+
+export const LEVEL_LABELS: Record<InboxLevel, string> = { shown: 'Needs you', quiet: 'FYI', hidden: 'Hidden' };
+
+/** The levels as settings.json holds them (`{ "ciFailed": "shown" }`, the rest by default). */
+export function levelsOf(value: unknown): Record<InboxKind, InboxLevel> {
+  const levels = { ...DEFAULT_LEVELS };
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const own = new Map<string, unknown>(Object.entries(value));
+    for (const kind of KINDS) {
+      const level = own.get(kind);
+      if (level === 'shown' || level === 'quiet' || level === 'hidden') levels[kind] = level;
+    }
+  }
+  return levels;
+}
+
+/** The overrides to save once `kind` is set to `level`: only what differs from the defaults, `null` for none. */
+export function withLevel(
+  value: unknown,
+  kind: InboxKind,
+  level: InboxLevel,
+): Partial<Record<InboxKind, InboxLevel>> | null {
+  const levels = { ...levelsOf(value), [kind]: level };
+  const own = Object.fromEntries(KINDS.filter((k) => levels[k] !== DEFAULT_LEVELS[k]).map((k) => [k, levels[k]]));
+  return Object.keys(own).length ? own : null;
+}
+
+/** The items in their two tiers: what needs the user, and what is for their information; hidden kinds left out. */
+export function tiersOf<T extends Pick<InboxItem, 'kind'>>(
+  items: T[],
+  levels: Record<InboxKind, InboxLevel>,
+): { needs: T[]; fyi: T[] } {
+  return {
+    needs: items.filter((i) => levels[i.kind] === 'shown'),
+    fyi: items.filter((i) => levels[i.kind] === 'quiet'),
+  };
+}
+
+/** What the counts say (the Dock, Home, a project's Inbox): what needs the user, and the FYI too when chosen. */
+export function countOf(
+  items: Pick<InboxItem, 'kind'>[],
+  levels: Record<InboxKind, InboxLevel>,
+  countFyi: boolean,
+): number {
+  return items.filter((i) => levels[i.kind] === 'shown' || (countFyi && levels[i.kind] === 'quiet')).length;
+}
+
+/** Each kind there is, in `KINDS` order, with how many: the filter's chips. */
+export function kindCounts(items: Pick<InboxItem, 'kind'>[]): { kind: InboxKind; count: number }[] {
+  return KINDS.map((kind) => ({ kind, count: items.filter((i) => i.kind === kind).length })).filter((k) => k.count > 0);
+}
+
+/** The items of the kinds chosen; all of them when none is. */
+export function filterKinds<T extends Pick<InboxItem, 'kind'>>(items: T[], kinds: readonly InboxKind[]): T[] {
+  return kinds.length ? items.filter((i) => kinds.includes(i.kind)) : items;
+}
+
+/** Where a view's filter is remembered (localStorage): Home's, or a project's. */
+export const filterKey = (projectId: string | null) => `ava.inbox.filter.${projectId ?? 'home'}`;
+
+/** A remembered filter, the kinds that still exist. */
+export function parseFilter(text: string | null): InboxKind[] {
+  try {
+    const value: unknown = JSON.parse(text ?? '[]');
+    return Array.isArray(value) ? KINDS.filter((k) => value.includes(k)) : [];
+  } catch {
+    return [];
+  }
+}
 
 export type Grouping = 'project' | 'kind';
 export const GROUPING_KEY = 'ava.inbox.group';
@@ -189,6 +286,8 @@ export function headline(item: InboxItem): string {
       return item.messageId ? `${who} wrote to you` : `${who} mentioned you`;
     case 'ciFailed':
       return item.taskKey ? `CI failed on ${item.taskKey}` : 'CI failed on a pull request';
+    case 'ciInfra':
+      return item.taskTitle ?? 'CI could not run';
     case 'delegation':
       return `${who} waits for you`;
     case 'limitHit':
@@ -224,6 +323,7 @@ export const DECIDE: Record<InboxKind, { label: string; detail: string }> = {
   blocker: { label: 'Resolved', detail: 'Tell the bot it can go on' },
   mention: { label: 'Done', detail: 'Mark it handled' },
   ciFailed: { label: 'Fix it', detail: 'Send the failing log to the agent: its terminal, else a headless run' },
+  ciInfra: { label: 'Seen', detail: 'Not the code’s fault: nothing for an agent to fix. It leaves the inbox' },
   delegation: { label: 'Go on', detail: 'Let the delegation go on past its cap, or accept its work as it is' },
   limitHit: { label: 'Continue', detail: 'Hand the work over to another account or agent, in the same folder' },
   ask: { label: 'Answer', detail: 'Answer the agent’s questions' },

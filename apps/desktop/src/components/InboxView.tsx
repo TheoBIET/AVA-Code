@@ -7,7 +7,9 @@ import {
   ChatCircleDotsIcon,
   CheckIcon,
   ClockIcon,
+  CloudWarningIcon,
   GaugeIcon,
+  InfoIcon,
   GitPullRequestIcon,
   ListChecksIcon,
   StopCircleIcon,
@@ -27,9 +29,14 @@ import {
   askIdOf,
   decisionOf,
   dismissAction,
+  filterKey,
+  filterKinds,
   GROUPING_KEY,
   type Grouping,
   KIND_LABELS,
+  kindCounts,
+  parseFilter,
+  tiersOf,
   type SnoozeChoice,
   backLabel,
   groupItems,
@@ -42,6 +49,7 @@ import {
   snoozeUntil,
   stepTo,
   useInbox,
+  useInboxLevels,
   whoName,
 } from '@/lib/inbox';
 import { cancelResume } from '@/lib/limitResume';
@@ -73,6 +81,7 @@ const KIND_ICONS: Record<InboxKind, IconComponent> = {
   review: GitPullRequestIcon,
   mention: AtIcon,
   ciFailed: XCircleIcon,
+  ciInfra: CloudWarningIcon,
   delegation: ArrowsSplitIcon,
   limitHit: GaugeIcon,
   ask: ListChecksIcon,
@@ -86,6 +95,7 @@ const KIND_TONE: Record<InboxKind, string> = {
   review: 'text-muted',
   mention: 'text-muted',
   ciFailed: 'text-danger',
+  ciInfra: 'text-muted',
   delegation: 'text-warning',
   limitHit: 'text-warning',
   ask: 'text-danger',
@@ -99,6 +109,7 @@ const MARK_STATE: Record<InboxKind, AgentState> = {
   review: 'done',
   mention: 'idle',
   ciFailed: 'stopped',
+  ciInfra: 'idle',
   delegation: 'waiting',
   limitHit: 'stopped',
   ask: 'waiting',
@@ -121,14 +132,20 @@ type Props = {
  */
 type Target = 'session' | 'member' | 'comment' | 'ask';
 
+/** Where the FYI tier's fold is remembered. */
+const FYI_OPEN_KEY = 'ava.inbox.fyiOpen';
+
 /**
  * Home › Inbox: everything that waits on the user across the projects, newest first, grouped by project or by kind;
- * a project's Inbox view is the same, for that project alone (`scoped`).
+ * a project's Inbox view is the same, for that project alone (`scoped`). Two tiers: what needs the user on top, what is
+ * only for their information (FYI, per kind in Settings) folded below; chips filter both by kind, remembered per view.
  * Three actions per item, after T3 Code's software factory: Decide does the natural thing, Defer snoozes it, Redirect
  * re-briefs the agent. j/k move, d/f/r act, Enter opens.
  */
 export function InboxView({ projects, actions, onOpen, scoped = false }: Props) {
-  const { items, snoozed, loaded } = useInbox(projects);
+  const { items: all, snoozed: allSnoozed, loaded } = useInbox(projects);
+  const { levels } = useInboxLevels();
+  const snoozed = allSnoozed.filter((i) => levels[i.kind] !== 'hidden');
   const limits = useLimitHits();
   const { bots } = useBots();
   const { openMenuAt } = useOverlay();
@@ -141,10 +158,27 @@ export function InboxView({ projects, actions, onOpen, scoped = false }: Props) 
   const [redirecting, setRedirecting] = useState<InboxItem | null>(null);
   const [picking, setPicking] = useState<InboxItem | null>(null);
   const [showSnoozed, setShowSnoozed] = useState(false);
+  // The kinds the chips keep, per view: Home's, or this project's.
+  const viewKey = filterKey(scoped ? (projects[0]?.id ?? null) : null);
+  // The FYI fold as left, open when the remembered filter keeps an FYI kind (else its items would not show).
+  const [fyiOpen, setFyiOpen] = useState(
+    () =>
+      localStorage.getItem(FYI_OPEN_KEY) === '1' ||
+      parseFilter(localStorage.getItem(viewKey)).some((k) => levels[k] === 'quiet'),
+  );
+  const [filters, setFilters] = useState<Record<string, InboxKind[]>>({});
+  const filter = useMemo(() => filters[viewKey] ?? parseFilter(localStorage.getItem(viewKey)), [filters, viewKey]);
   const list = useRef<HTMLDivElement>(null);
 
+  // Hidden kinds never show; the chips count what is left, then keep their kinds.
+  const visible = useMemo(() => all.filter((i) => levels[i.kind] !== 'hidden'), [all, levels]);
+  const chips = useMemo(() => kindCounts(visible), [visible]);
+  const kept = useMemo(() => filter.filter((k) => chips.some((c) => c.kind === k)), [filter, chips]);
+  const { needs: items, fyi } = useMemo(() => tiersOf(filterKinds(visible, kept), levels), [visible, kept, levels]);
+  const needsCount = useMemo(() => tiersOf(visible, levels).needs.length, [visible, levels]);
+
   const groups = useMemo(() => groupItems(items, grouping, projects), [items, grouping, projects]);
-  const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
+  const flat = useMemo(() => [...groups.flatMap((g) => g.items), ...(fyiOpen ? fyi : [])], [groups, fyi, fyiOpen]);
   const at = flat.findIndex((i) => i.id === selected);
   const current = at === -1 ? null : flat[at];
   const projectOf = (item: InboxItem) => projects.find((p) => p.id === item.projectId);
@@ -157,6 +191,22 @@ export function InboxView({ projects, actions, onOpen, scoped = false }: Props) 
   const group = (next: Grouping) => {
     localStorage.setItem(GROUPING_KEY, next);
     setGrouping(next);
+  };
+
+  /** A chip pressed: its kind joins the filter or leaves it; All clears it. */
+  const choose = (kind: InboxKind | null) => {
+    let next: InboxKind[] = [];
+    if (kind !== null) next = kept.includes(kind) ? kept.filter((k) => k !== kind) : [...kept, kind];
+    if (next.length) localStorage.setItem(viewKey, JSON.stringify(next));
+    else localStorage.removeItem(viewKey);
+    setFilters((all) => ({ ...all, [viewKey]: next }));
+    // A chip of an FYI kind pressed: its items show, the fold opened for them.
+    if (kind !== null && next.includes(kind) && levels[kind] === 'quiet') setFyiOpen(true);
+  };
+
+  const foldFyi = () => {
+    localStorage.setItem(FYI_OPEN_KEY, fyiOpen ? '0' : '1');
+    setFyiOpen(!fyiOpen);
   };
 
   async function dismiss(item: InboxItem) {
@@ -234,7 +284,8 @@ export function InboxView({ projects, actions, onOpen, scoped = false }: Props) 
 
   /** Enter: what the item is about. A pull request opens in the browser, an agent's session in the Code tab. */
   function open(item: InboxItem) {
-    if (item.url && (item.kind === 'review' || item.kind === 'ciFailed')) openExternal(item.url);
+    if (item.url && (item.kind === 'review' || item.kind === 'ciFailed' || item.kind === 'ciInfra'))
+      openExternal(item.url);
     else if (item.folder) void openSession(item);
     else onOpen(item.projectId, 'tasks');
   }
@@ -283,6 +334,10 @@ export function InboxView({ projects, actions, onOpen, scoped = false }: Props) 
       case 'ciFailed':
         // A new failure, on the agent's next commit, is a new item.
         if (item.url && (await fixCi(item.url))) await dismiss(item);
+        return;
+      case 'ciInfra':
+        // Billing, runners: the user's to settle, never an agent's fix. The same outage stays away once seen.
+        await dismiss(item);
         return;
       case 'delegation':
         if (!item.delegationId) return;
@@ -410,7 +465,7 @@ export function InboxView({ projects, actions, onOpen, scoped = false }: Props) 
             item,
             list.current?.querySelector(`[data-item="${CSS.escape(item.id)}"] [data-defer]`) ?? null,
           );
-        keys.r = () => setRedirecting(item);
+        if (redirectable(item)) keys.r = () => setRedirecting(item);
         keys.Enter = () => latest.current.open(item);
       }
       const run = keys[event.key];
@@ -437,12 +492,12 @@ export function InboxView({ projects, actions, onOpen, scoped = false }: Props) 
         <header className="flex flex-wrap items-end gap-x-6 gap-y-3">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <h1 className="text-title font-semibold">
-              Needs you {items.length > 0 && <span className="num font-normal text-faint">{items.length}</span>}
+              Needs you {needsCount > 0 && <span className="num font-normal text-faint">{needsCount}</span>}
             </h1>
             <p className="text-muted">
               {scoped
-                ? `Agents asking, failing checks, work to review, blockers and mentions, in ${projects[0]?.name ?? 'this project'}. Newest first.`
-                : 'Agents asking, failing checks, work to review, blockers and mentions, across your projects. Newest first.'}
+                ? `Agents asking, work to review, blockers and mentions, in ${projects[0]?.name ?? 'this project'}; failing checks and stops below. Newest first.`
+                : 'Agents asking, work to review, blockers and mentions, across your projects; failing checks and stops below. Newest first.'}
             </p>
           </div>
           {!scoped && (
@@ -458,12 +513,31 @@ export function InboxView({ projects, actions, onOpen, scoped = false }: Props) 
           )}
         </header>
 
-        {loaded && items.length === 0 && (
-          <div className="flex flex-col items-center gap-3 py-16 text-center text-muted">
+        {chips.length > 1 && (
+          <div role="group" aria-label="Filter by kind" className="-mt-2 flex flex-wrap items-center gap-1.5">
+            <KindChip on={kept.length === 0} count={visible.length} onClick={() => choose(null)}>
+              All
+            </KindChip>
+            {chips.map(({ kind, count }) => {
+              const Icon = KIND_ICONS[kind];
+              return (
+                <KindChip key={kind} on={kept.includes(kind)} count={count} onClick={() => choose(kind)}>
+                  <Icon className={`size-3.5 ${KIND_TONE[kind]}`} aria-hidden />
+                  {KIND_LABELS[kind]}
+                </KindChip>
+              );
+            })}
+          </div>
+        )}
+
+        {loaded && items.length === 0 && !(kept.length > 0 && fyi.length > 0) && (
+          <div className="flex flex-col items-center gap-3 py-12 text-center text-muted">
             <AvaRig size={64} />
             <p className="font-medium text-foreground">Nothing needs you</p>
             <p className="max-w-sm">
-              When an agent asks something, stops before finishing or has work to review, it shows here.
+              {kept.length > 0
+                ? 'Nothing of these kinds waits on you. All shows the rest.'
+                : 'When an agent asks something, is blocked or has work to review, it shows here.'}
             </p>
           </div>
         )}
@@ -493,7 +567,7 @@ export function InboxView({ projects, actions, onOpen, scoped = false }: Props) 
                     onOpen={() => open(item)}
                     onDecide={() => void decide(item)}
                     onDefer={(el) => deferFrom(item, el)}
-                    onRedirect={() => setRedirecting(item)}
+                    onRedirect={redirectable(item) ? () => setRedirecting(item) : null}
                   >
                     {item.id === selected && item.ask?.body.kind === 'questionnaire' && (
                       <AskCard key={item.ask.id} ask={item.ask} who={whoName(item)} onDone={() => afterAnswer(item)} />
@@ -505,7 +579,43 @@ export function InboxView({ projects, actions, onOpen, scoped = false }: Props) 
           );
         })}
 
-        {items.length > 0 && (
+        {fyi.length > 0 && (
+          <section aria-label="For your information" className="flex flex-col gap-2.5">
+            <button
+              type="button"
+              aria-expanded={fyiOpen}
+              onClick={foldFyi}
+              title="Failing checks, CI that could not run, agents stopped or out of their limit: not counted unless you choose to, in Settings › Sessions › Inbox"
+              className="ml-0.5 flex items-center gap-2 self-start text-[13px] font-semibold text-muted hover:text-foreground"
+            >
+              <CaretRightIcon className={`size-3.5 transition-transform ${fyiOpen ? 'rotate-90' : ''}`} />
+              <InfoIcon className="size-4" />
+              FYI <span className="num text-xs font-normal text-faint">{fyi.length}</span>
+            </button>
+            {fyiOpen && (
+              <ul className={PLATE_ROWS}>
+                {fyi.map((item) => (
+                  <Row
+                    key={item.id}
+                    item={item}
+                    project={projectOf(item)}
+                    bot={botOf(item)}
+                    showProject={!scoped}
+                    selected={item.id === selected}
+                    resumesAt={item.kind === 'limitHit' ? (limits.get(item.folder ?? '')?.resumesAt ?? null) : null}
+                    onSelect={() => setSelected(item.id)}
+                    onOpen={() => open(item)}
+                    onDecide={() => void decide(item)}
+                    onDefer={(el) => deferFrom(item, el)}
+                    onRedirect={redirectable(item) ? () => setRedirecting(item) : null}
+                  />
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {flat.length > 0 && (
           <p className="text-center text-xs text-faint">
             <Kbd>j</Kbd> <Kbd>k</Kbd> to move · <Kbd>d</Kbd> decide · <Kbd>f</Kbd> defer · <Kbd>r</Kbd> redirect ·{' '}
             <Kbd>↵</Kbd> open
@@ -574,6 +684,45 @@ export function InboxView({ projects, actions, onOpen, scoped = false }: Props) 
   );
 }
 
+/** Redirect's tooltip: what it does for the item, or why it cannot. */
+function redirectTitle(item: InboxItem, possible: boolean): string {
+  if (!possible) return 'Not the code’s fault: nothing for an agent to fix';
+  if (item.kind === 'ask') return 'Skip the ask with a note the agent goes on with (R)';
+  return 'Re-brief the agent: a message to its session or a comment on its task (R)';
+}
+
+/** Whether an item may be re-briefed: CI that could not run is the user's to settle (billing, runners). */
+const redirectable = (item: InboxItem) => item.kind !== 'ciInfra';
+
+/** A kind in the filter: its name and how many wait. */
+function KindChip({
+  on,
+  count,
+  onClick,
+  children,
+}: {
+  on: boolean;
+  count: number;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={`inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors duration-[120ms] ${
+        on
+          ? 'bg-selected text-foreground shadow-[inset_0_0_0_1px_var(--color-border-strong)]'
+          : 'bg-hover text-muted hover:text-foreground'
+      }`}
+    >
+      {children}
+      <span className="num font-normal text-faint">{count}</span>
+    </button>
+  );
+}
+
 function Kbd({ children }: { children: string }) {
   return (
     <kbd className="rounded-chip bg-hover px-1 py-px font-sans text-[11px] text-muted shadow-[inset_0_0_0_1px_var(--color-border)]">
@@ -633,7 +782,8 @@ function Row({
   onOpen: () => void;
   onDecide: () => void;
   onDefer: (element: Element) => void;
-  onRedirect: () => void;
+  /** `null` when nothing may be re-briefed: CI that could not run is no agent's to fix. */
+  onRedirect: (() => void) | null;
   /** What opens under the row: an ask's card. Its Send is then the view's primary action, not Decide. */
   children?: ReactNode;
 }) {
@@ -723,14 +873,11 @@ function Row({
           </Button>
           <Button
             className="h-6 px-2 text-xs"
-            title={
-              item.kind === 'ask'
-                ? 'Skip the ask with a note the agent goes on with (R)'
-                : 'Re-brief the agent: a message to its session or a comment on its task (R)'
-            }
+            disabled={!onRedirect}
+            title={redirectTitle(item, Boolean(onRedirect))}
             onClick={(e) => {
               e.stopPropagation();
-              onRedirect();
+              onRedirect?.();
             }}
           >
             <ArrowElbowUpRightIcon /> Redirect

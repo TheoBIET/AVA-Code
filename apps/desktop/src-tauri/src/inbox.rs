@@ -1,7 +1,10 @@
 //! The "needs you" inbox: everything across the projects that waits on the user, newest first. An agent asking a
 //! permission or a question, an agent that stopped before its task was done, work ready for review, a blocker a bot
-//! reported, a message or a comment that names the user, a pull request whose checks failed, an agent stopped by a
-//! usage limit.
+//! reported, a message or a comment that names the user, a pull request whose checks failed, pull requests whose CI
+//! could not run at all (billing, no runner: one item per project), an agent stopped by a usage limit.
+//!
+//! Which of them need the user and which are only for their information is the UI's call (`lib/inboxItems.ts`, per
+//! kind in `settings.json`).
 //!
 //! Items are derived, never stored: each source reads what AVA already keeps (the agents' events, the tasks, the team's
 //! messages) and says what waits. Only what the user did about them persists, in `Data::inbox`: the items snoozed
@@ -53,6 +56,9 @@ pub enum Kind {
     Mention,
     /// The checks of an agent's pull request failed (ci.rs).
     CiFailed,
+    /// Pull requests red only because the CI could not run (billing, spending limit, no runner, cancelled): one item
+    /// per project, for the user, never an agent's fix.
+    CiInfra,
     /// A delegation hit a cap (review rounds, handoffs between agents): the user decides (delegations.rs).
     Delegation,
     /// An agent hit a usage limit (limits.rs): it can go on with another account or agent.
@@ -155,6 +161,7 @@ const SOURCES: &[Source] = &[
     messages,
     mentions,
     ci_failures,
+    ci_infra,
     delegations,
     limits,
     asks,
@@ -678,7 +685,7 @@ fn ci_failures(ctx: &Context) -> Vec<Item> {
         .ci
         .pulls
         .iter()
-        .filter(|p| p.state == CheckState::Failing && p.pull_state == PullState::Open)
+        .filter(|p| p.state == CheckState::Failing && p.pull_state == PullState::Open && p.infra().is_none())
         .filter_map(|pull| {
             let project = ctx.data.projects.iter().find(|p| p.id == pull.project_id)?;
             let task = pull
@@ -725,6 +732,67 @@ fn ci_failures(ctx: &Context) -> Vec<Item> {
             if task.is_none() {
                 out.task_title = Some(pull.title.clone()).filter(|t| !t.is_empty());
             }
+            Some(out)
+        })
+        .collect()
+}
+
+/// Open pull requests red only because the CI could not run them, one item per project: what the provider said,
+/// the causes and the pull requests. Its id holds the causes and when the first of them failed, so the same outage
+/// stays one item (dismissed, it stays away) and a new one comes back.
+fn ci_infra(ctx: &Context) -> Vec<Item> {
+    use crate::ci::{CheckState, Infra, PullCi, PullState};
+    let mut by_project: Vec<(&str, Vec<(&PullCi, Infra)>)> = Vec::new();
+    for pull in ctx.data.ci.pulls.iter().filter(|p| p.pull_state == PullState::Open) {
+        let Some(cause) = pull.infra() else { continue };
+        match by_project.iter_mut().find(|(id, _)| *id == pull.project_id) {
+            Some((_, pulls)) => pulls.push((pull, cause)),
+            None => by_project.push((pull.project_id.as_str(), vec![(pull, cause)])),
+        }
+    }
+    by_project
+        .into_iter()
+        .filter_map(|(project_id, mut pulls)| {
+            let project = ctx.data.projects.iter().find(|p| p.id == project_id)?;
+            pulls.sort_by_key(|(p, cause)| (*cause, p.failed_at.unwrap_or(p.changed_at), p.number));
+            let mut causes: Vec<Infra> = pulls.iter().map(|(_, c)| *c).collect();
+            causes.dedup();
+            let first = pulls.iter().map(|(p, _)| p.failed_at.unwrap_or(p.changed_at)).min()?;
+            let last = pulls.iter().map(|(p, _)| p.failed_at.unwrap_or(p.changed_at)).max()?;
+            let numbers: Vec<String> = pulls.iter().map(|(p, _)| format!("#{}", p.number)).collect();
+            let said = pulls.iter().find_map(|(p, _)| {
+                p.checks
+                    .iter()
+                    .filter(|c| c.state == CheckState::Failing)
+                    .find_map(|c| c.diagnosis.as_ref()?.message.clone())
+            });
+            let words: Vec<&str> = causes.iter().map(|c| c.label()).collect();
+            let mut summary = format!("{} on {}", words.join(", "), numbers.join(", "));
+            if let Some(said) = said {
+                summary.push_str(&format!(": {said}"));
+            }
+            let key: Vec<&str> = causes
+                .iter()
+                .map(|c| match c {
+                    Infra::Billing => "billing",
+                    Infra::Runner => "runner",
+                    Infra::Cancelled => "cancelled",
+                })
+                .collect();
+            let (lead, _) = pulls[0];
+            let mut out = item(
+                Kind::CiInfra,
+                format!("ci-infra:{project_id}:{}:{first}", key.join("+")),
+                project,
+                None,
+                last,
+                line(&summary, 200),
+            );
+            out.url = Some(lead.url.clone());
+            out.task_title = Some(match pulls.len() {
+                1 => "CI could not run on 1 pull request".to_owned(),
+                n => format!("CI could not run on {n} pull requests"),
+            });
             Some(out)
         })
         .collect()
@@ -1134,6 +1202,47 @@ mod tests {
         // Green again, or merged: gone.
         data.ci.pulls[0].state = crate::ci::CheckState::Passing;
         assert!(derived(&data, &[]).iter().all(|i| i.kind != Kind::CiFailed));
+    }
+
+    #[test]
+    fn ci_that_could_not_run_is_one_item_apart() {
+        let mut data = data();
+        let pull = |n: u64, sha: &str, message: &str, at: u64| {
+            serde_json::json!({
+                "url": format!("https://github.com/halden/store/pull/{n}"), "projectId": "p", "number": n,
+                "branch": format!("b{n}"), "headSha": sha, "state": "failing", "failedAt": at, "changedAt": at,
+                "checks": [{ "name": "test", "workflow": "CI", "state": "failing",
+                             "diagnosis": { "infra": crate::ci::infra_of(message), "message": message } }]
+            })
+        };
+        let billing = "The job was not started because your account is locked due to a billing issue.";
+        data.ci = serde_json::from_value(serde_json::json!({ "pulls": [
+            pull(41, "a", billing, NOW - 2 * HOUR),
+            pull(43, "b", billing, NOW - HOUR),
+            pull(44, "c", "Process completed with exit code 1.", NOW - HOUR),
+        ] }))
+        .unwrap();
+        let items = derived(&data, &[]);
+        let red: Vec<&Item> = items.iter().filter(|i| i.kind == Kind::CiFailed).collect();
+        assert_eq!(red.len(), 1, "only the code's failure goes to an agent");
+        assert!(red[0].id.contains("/pull/44"));
+        let infra: Vec<&Item> = items.iter().filter(|i| i.kind == Kind::CiInfra).collect();
+        assert_eq!(infra.len(), 1, "grouped into one item");
+        let item = infra[0];
+        assert_eq!(item.id, format!("ci-infra:p:billing:{}", NOW - 2 * HOUR));
+        assert_eq!(item.at, NOW - HOUR);
+        assert_eq!(
+            item.summary,
+            format!("Billing or spending limit on #41, #43: {billing}")
+        );
+        assert_eq!(item.task_title.as_deref(), Some("CI could not run on 2 pull requests"));
+        assert_eq!(item.folder, None, "no session to send a fix to");
+        // The same outage on one more pull request stays the same item.
+        data.ci
+            .pulls
+            .push(serde_json::from_value(pull(45, "d", billing, NOW)).unwrap());
+        let again = derived(&data, &[]);
+        assert!(again.iter().any(|i| i.id == item.id));
     }
 
     /// An open questionnaire of three questions, from Codex in p1's session folder.

@@ -2042,6 +2042,18 @@ export function sampleInbox(): InboxItem[] {
         who: agent('claude'),
       },
     ),
+    item(
+      'ci-infra:sample-relay:billing:1',
+      'ciInfra',
+      'sample-relay',
+      null,
+      95 * minute,
+      'Billing or spending limit on #209, #212: The job was not started because recent account payments have failed or your spending limit needs to be increased.',
+      {
+        taskTitle: 'CI could not run on 2 pull requests',
+        url: 'https://github.com/halden/relay/pull/212',
+      },
+    ),
     item('pr:r-t1', 'review', 'sample-relay', 'r-t1', 7 * 60 * minute, 'Opened pull request #214', {
       who: agent('codex'),
       url: 'https://github.com/halden/relay/pull/214',

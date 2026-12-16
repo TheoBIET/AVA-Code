@@ -54,7 +54,7 @@ pub(crate) fn parse(url: &str) -> Option<MrRef> {
         .or_else(|| text.strip_prefix("http://"))
         .unwrap_or(text);
     let (host, rest) = rest.split_once('/')?;
-    let host = gitlab::clean_host(host).ok()?;
+    let host = gitlab::clean_host(host).ok().filter(|h| h != "github.com")?;
     let (path, tail) = rest.split_once("/-/merge_requests/")?;
     let iid: u64 = tail.split(['/', '#', '?']).next()?.parse().ok()?;
     let segments: Vec<&str> = path.split('/').collect();
@@ -189,6 +189,10 @@ pub(crate) struct ApiJob {
     pub started_at: Option<String>,
     #[serde(default)]
     pub finished_at: Option<String>,
+    /// Why it failed: `script_failure` is the code's, the others (`ci_quota_exceeded`, `runner_system_failure`…) say
+    /// the CI could not run it (`ci::infra_of`).
+    #[serde(default)]
+    pub failure_reason: Option<String>,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -605,6 +609,13 @@ pub(crate) fn checks_of(jobs: &[ApiJob]) -> Vec<Check> {
                 url: job.web_url.clone(),
                 started_at: job.started_at.clone(),
                 completed_at: job.finished_at.clone(),
+                diagnosis: (state == CheckState::Failing).then(|| {
+                    let reason = job.failure_reason.as_deref().filter(|r| !r.is_empty());
+                    crate::ci::Diagnosis {
+                        infra: reason.and_then(crate::ci::infra_of),
+                        message: reason.map(|r| r.replace('_', " ")),
+                    }
+                }),
             }
         })
         .collect()
@@ -992,6 +1003,22 @@ mod tests {
         assert_eq!(checks[3].conclusion, None);
         assert_eq!(crate::ci::aggregate(&checks), CheckState::Failing);
         assert_eq!(job_id(checks[0].url.as_deref().unwrap()), Some(1));
+    }
+
+    #[test]
+    fn a_failed_jobs_reason_says_whose_fault() {
+        let jobs: Vec<ApiJob> = serde_json::from_value(json!([
+            { "id": 1, "name": "test", "stage": "test", "status": "failed", "failure_reason": "ci_quota_exceeded" },
+            { "id": 2, "name": "lint", "stage": "test", "status": "failed", "failure_reason": "script_failure" },
+            { "id": 3, "name": "build", "stage": "build", "status": "success" }
+        ]))
+        .unwrap();
+        let checks = checks_of(&jobs);
+        let test = checks[0].diagnosis.as_ref().unwrap();
+        assert_eq!(test.infra, Some(crate::ci::Infra::Billing));
+        assert_eq!(test.message.as_deref(), Some("ci quota exceeded"));
+        assert_eq!(checks[1].diagnosis.as_ref().unwrap().infra, None);
+        assert_eq!(checks[2].diagnosis, None);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import type { CheckState, CiCheck, Project, PullCi, Task } from './api';
+import type { CheckState, CiCheck, CiInfra, Project, PullCi, Task } from './api';
 import { parsePullUrl, pullLabel } from './pulls';
 import { categoryOf } from './tasks';
 
@@ -14,6 +14,20 @@ import { categoryOf } from './tasks';
 export function canonicalPull(url: string | null | undefined): string | null {
   return url ? (parsePullUrl(url)?.url ?? null) : null;
 }
+
+/** Why its checks are red when none of the failures is the code's (`PullCi::infra` in `ci.rs`), else null. */
+export function pullInfra(pull: Pick<PullCi, 'state' | 'checks'>): CiInfra | null {
+  if (pull.state !== 'failing') return null;
+  const causes = pull.checks.filter((c) => c.state === 'failing').map((c) => c.diagnosis?.infra ?? null);
+  if (causes.length === 0 || causes.some((c) => c === null)) return null;
+  return (['billing', 'runner', 'cancelled'] as const).find((c) => causes.includes(c)) ?? null;
+}
+
+export const INFRA_WORDS: Record<CiInfra, string> = {
+  billing: 'Billing or spending limit',
+  runner: 'No runner took the jobs',
+  cancelled: 'The run was cancelled',
+};
 
 /** The task's pull request as the CI loop last read it. */
 export function pullOfTask(pulls: readonly PullCi[], task: Pick<Task, 'pullRequest'>): PullCi | null {

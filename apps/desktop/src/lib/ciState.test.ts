@@ -6,6 +6,7 @@ import {
   checkName,
   checksSummary,
   mergeReady,
+  pullInfra,
   pullOfBranch,
   pullOfTask,
   pullTitle,
@@ -62,6 +63,17 @@ describe('the CI loop in the UI', () => {
     expect(canonicalPull('https://gitlab.com/halden/x/-/merge_requests/2/pipelines')).toBe(
       'https://gitlab.com/halden/x/-/merge_requests/2',
     );
+    expect(canonicalPull('https://github.com/a/b/-/merge_requests/2')).toBeNull();
+  });
+
+  it('tells a CI that could not run from code that fails', () => {
+    const read = (infra: 'billing' | 'runner' | null) => ({ infra, message: null });
+    const billing = { ...check('test', 'failing'), diagnosis: read('billing') };
+    const runner = { ...check('lint', 'failing'), diagnosis: read('runner') };
+    expect(pullInfra(pull({ checks: [runner, billing, check('build', 'passing')] }))).toBe('billing');
+    expect(pullInfra(pull({ checks: [runner, check('e2e', 'failing')] }))).toBeNull();
+    expect(pullInfra(pull({ checks: [runner, { ...check('e2e', 'failing'), diagnosis: read(null) }] }))).toBeNull();
+    expect(pullInfra(pull({ state: 'passing', checks: [runner] }))).toBeNull();
   });
 
   it('says ready to merge only for green checks waiting on a review or a merge', () => {
