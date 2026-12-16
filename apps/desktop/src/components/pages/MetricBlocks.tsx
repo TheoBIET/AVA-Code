@@ -24,7 +24,7 @@ import {
   thresholdColor,
   parseDuration,
 } from '@/lib/metrics';
-import { fillText, usedBy } from '@/lib/pageVariables';
+import { ALL, fillText, usedBy } from '@/lib/pageVariables';
 
 import { Title } from '../profile/ProfileKit';
 import { Button } from '../ui';
@@ -186,7 +186,10 @@ function useMetrics(
     range,
     instant,
     block.w,
-    variables.filter((v) => used.includes(v.name)).map((v) => [v.name, v.current]),
+    // All without a value of its own stands for every choice: read again once a query variable's choices load.
+    variables
+      .filter((v) => used.includes(v.name))
+      .map((v) => [v.name, v.current, v.current.includes(ALL) && !v.allValue ? v.options.map((o) => o.value) : null]),
     monitoring?.tick ?? 0,
   ]);
   const own = block.refresh ? parseDuration(block.refresh) : null;
@@ -554,7 +557,11 @@ function cellText(
   const field = block.fields?.find((f) => f.name === column.name);
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (typeof value === 'string') return value;
-  if (column.kind === 'time') return formatValue(value, field?.unit ?? 'dateTimeAsLocal', null);
+  if (column.kind === 'time') {
+    // A stat of a time takes the block's date unit (`dateTimeFromNow`: 5 minutes ago).
+    const blockUnit = block.unit?.startsWith('dateTime') ? block.unit : null;
+    return formatValue(value, field?.unit ?? blockUnit ?? 'dateTimeAsLocal', null);
+  }
   return formatValue(
     value,
     field?.unit ?? (column.kind === 'number' ? block.unit : null),
