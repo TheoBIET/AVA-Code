@@ -1,5 +1,5 @@
 <div align="center">
-  <a href="https://meetava.dev"><img src="site/icon.png" width="104" alt="AVA Code" /></a>
+  <a href="https://meetava.dev"><img src="site/icon.png" width="128" alt="AVA Code: AVA, a soft violet 3D creature with big eyes" /></a>
   <h1>AVA Code</h1>
   <p><strong>The collaborative agentic OS.</strong></p>
   <p>Any agent, one board, one memory. Put a task on the board: Claude Code, Codex, Cursor or Kilo picks it up in a<br />worktree of its own and comes back for your review. Chat with your own agent across every project.</p>
@@ -25,6 +25,8 @@
   already knows.
 - **Your own agent across every project.** Home's chat runs your Claude Code or Codex over every board and the
   memory; automations run it headless on a schedule or when a board moves. No Docker, no API key: your subscription.
+- **An AVA for every agent.** AVA is a 3D creature: each agent of a team has its own, dressed from a kit, and yours
+  walks along the bottom of the window and follows their mood.
 - **Built with itself.** AVA Code's own backlog is a board in AVA Code; its agents ship an experimental build every few
   hours.
 
@@ -38,7 +40,7 @@ Each picture opens its clip, recorded end to end in the app on the demo projects
     <td><a href="docs/media/demo-board-to-agents.mp4"><img src="docs/media/demo-board-to-agents.webp" alt="A product owner writes a task, gives it to agents, and the agent's session brings it back for review" /></a></td>
   </tr>
   <tr>
-    <td><h3>An orchestrator per project, or one for all.</h3>Each project gets an Orchestrator session on main. It creates and gives tasks, and starts, stops and restarts the team members who work them.</td>
+    <td><h3>An orchestrator per project, or one for all.</h3>Start an Orchestrator session on main for a project. It creates and gives tasks, and starts, stops and restarts the team members who work them.</td>
     <td><a href="docs/media/demo-orchestrator.mp4"><img src="docs/media/demo-orchestrator.webp" alt="A project's orchestrator starting team members on several tasks at once" /></a></td>
   </tr>
   <tr>
