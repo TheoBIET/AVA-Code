@@ -56,8 +56,11 @@ export function MetricBlockSettings({
   block: ProfileBlock;
   onUpdate: (patch: Partial<ProfileBlock>) => void;
 }) {
+  // A new query is a field of its own until it has text: the backend drops an empty query from the block.
+  const [adding, setAdding] = useState(false);
   if (!isMetric(block.kind)) return null;
   const queries = block.queries ?? [];
+  const draft = adding || queries.length === 0;
   const thresholds = block.thresholds ?? [];
   const setQuery = (i: number, patch: Partial<MetricQuery>) =>
     onUpdate({ queries: queries.map((q, at) => (at === i ? { ...q, ...patch } : q)) });
@@ -76,11 +79,11 @@ export function MetricBlockSettings({
       <Section
         title="Queries"
         aside={
-          queries.length < 8 ? (
+          queries.length < 8 && !draft ? (
             <button
               type="button"
               className="flex items-center gap-1 hover:text-foreground"
-              onClick={() => onUpdate({ queries: [...queries, { expr: '' }] })}
+              onClick={() => setAdding(true)}
             >
               <PlusIcon className="size-3.5" /> Add
             </button>
@@ -92,7 +95,6 @@ export function MetricBlockSettings({
             The project has no metrics source yet: set it in Settings › {project.name} › Metrics source.
           </p>
         )}
-        {queries.length === 0 && <p className="text-xs text-muted">PromQL, as in Grafana or Prometheus.</p>}
         {queries.map((q, i) => (
           <div key={i} className="flex flex-col gap-1.5 rounded-control bg-well p-2">
             <div className="flex items-center gap-1.5">
@@ -120,8 +122,31 @@ export function MetricBlockSettings({
             />
           </div>
         ))}
+        {draft && queries.length < 8 && (
+          <div className="flex items-center gap-1.5 rounded-control bg-well p-2">
+            <Field
+              key={queries.length}
+              aria-label={`Query ${queries.length + 1}`}
+              placeholder='sum(rate(http_requests_total{job="api"}[5m]))'
+              className="min-w-0 flex-1 font-mono text-xs"
+              spellCheck={false}
+              autoFocus={adding}
+              value=""
+              onCommit={(expr) => {
+                setAdding(false);
+                if (expr.trim()) onUpdate({ queries: [...queries, { expr: expr.trim() }] });
+              }}
+            />
+            {adding && (
+              <IconButton label="Cancel the query" onClick={() => setAdding(false)}>
+                <XIcon className="size-3.5" />
+              </IconButton>
+            )}
+          </div>
+        )}
         <p className="text-xs text-faint">
-          $__rate_interval, $__interval and $__range are filled as Grafana fills them.
+          PromQL, as in Grafana or Prometheus. $__rate_interval, $__interval and $__range are filled as Grafana fills
+          them.
         </p>
       </Section>
 
