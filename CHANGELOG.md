@@ -20,6 +20,67 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0 (2026-12-16)
+
+### Breaking
+
+- **Hermes is gone.** Its pages are now your own Claude Code or Codex: Home › Chat talks to the agent you pick and keeps
+  its conversations; that agent is the team's lead. Hermes jobs and Logs are Automations and their runs, Configuration
+  is in Settings, and the Telegram and Discord connectors went with it. Stop the old container with
+  `docker stop ava-hermes`. The memory's writer is now `curator` and the lead `lead`.
+- **Design is now a canvas of your real app**: the mock-up editor (`design/*.design.json`) is gone. Old files stay in
+  your repository but no longer open.
+
+### New
+
+- **Inbox**: everything waiting on you across your projects (⇧⌘I), and an Inbox per project. Decide, Defer or Redirect
+  with the keyboard; "Needs you" on top, "FYI" folded below. Agents ask you their questions there, with options and the
+  one they recommend, and your answer reaches them where they wait.
+- **Automations and workflow rules**: AVA starts your own Claude Code or Codex headless, on your subscription, on a
+  schedule or a board event, from templates, and skips a run when there is nothing to do. Rules can move a task, tag,
+  assign or comment when the code ships: a pull request or merge request merged, a tag, a pipeline, a deployment.
+- **More agents**: OpenCode, Kilo, Cursor and Antigravity in chats, with their own models and modes; OpenCode and Kilo
+  run sessions, team members, delegations and automations too, and a Team runtime picks what members run on.
+- **Agents delegate** to a child agent in its own worktree with a brief AVA checks, then reviews with the other model
+  family. **Usage limits don't stop the work**: continue on another account or agent, or resume when the limit resets.
+- **Sessions**: a goal per session, `/btw` side questions, their own ports and database, pop-out windows, live
+  subagents, and one session over several repositories with libraries linked in.
+- **GitLab, like GitHub**: accounts through the GitLab CLI (gitlab.com or your own instance), projects, groups,
+  overviews, clones, merge requests with approvals, pipelines and merge trains, a primary account, and vault backups.
+- **Review a pull request or merge request in AVA**: files, threads, commits, pipelines, merge options; CI checks on
+  task cards, and failing CI handed back to the agent with Fix it.
+- **Boards**: your own columns, sub-tasks on the board, sprints with burndown and velocity, your own properties on
+  tasks and services, and a Team page drawn as an org chart.
+- **Overview pages**: tabs with templates and blocks, stored in `.ava/pages/`, with monitoring from Prometheus,
+  PostgreSQL or Grafana, page variables, and Grafana dashboards imported.
+- **Add-ons**: core views for every project, the rest picked from a gallery.
+- **Design**: live frames of your app from its dev server, sections with three variants, comments on any element,
+  before and after proofs, installed-app (PWA) frames, and elements changed by hand (text, size, spacing, colours,
+  resize by dragging), written back into your code as Tailwind classes.
+- **Code tab**: a debugger (Node, Rust, C/C++, Python), language servers installed for you, quick fixes, merge
+  conflicts and a merge editor, git in the gutter, Timeline, blame and a commit graph, tests, VS Code keybindings,
+  themes and snippets, Emmet, side-by-side diffs, Problems, sticky scroll, minimap, breadcrumbs and peek.
+- **A folder of many repositories opens as one project**, each clone a service.
+- **AVA Code on Windows (preview)**: a self-updating installer; the work runs in WSL through AVA's own server there,
+  with your choice of distro.
+
+### Improved
+
+- **Settings**: every page uses the wide dialog, including Usage and costs, Gitmoji, Services, Updates and GitHub.
+- **Every usage limit at a glance**: one ring per limit window at the foot of the sidebar.
+- **New icons** throughout the app, tidier sidebar grids, sessions sorted by activity, and thin scrollbars.
+- **Less memory**: projects and browser tabs out of sight unload what they can, and idle helpers stop.
+- **Shared boards never drop your edits**: a conflicting field asks Keep mine or Take the server's.
+- **The website and README** show the 3D AVA and the agents AVA supports.
+
+### Fixed
+
+- Tooltips, menus and dialogs stay inside the window and above the built-in browser.
+- Closing a chat stops everything its agent started.
+- Clones on a self-hosted GitLab fall back to HTTPS with your glab login, and a failed clone explains what was tried.
+- No token is stored in AVA's data, even from a remote URL that carries one.
+- Windows: no frozen window, no firewall prompt, faster terminals.
+
 ## 0.7.0-exp.36 (2026-12-16)
 
 ### New
