@@ -8,10 +8,12 @@
   `lib/useAccounts.ts`: GitHub through gh, each GitLab host through glab) and a primary account (settings.json
   `accounts.primary`, `github` or `gitlab:<host>`; Settings › GitHub & GitLab, "Make primary"). The sidebar's foot,
   `you` on the boards, Home's account blocks, the Profile page, the sync server's sign-in and the vault's backup
-  (`vault_publish` with `gitlabHost`, through `glab repo create`) follow it; the repository picker lists every account,
-  the primary first; the words follow the forge (`lib/forge.ts`: pull/merge request, organization/group). dev:web:
-  `?accounts=gitlab|github|both|none`. Not done: the vault backup through glab not tried on a real GitLab; committers
-  ("From GitHub") and "New GitHub issues" stay GitHub-only.
+  (`vault_publish` with `gitlabHost`: the project made through `glab api`, `origin` from glab's `git_protocol`) follow
+  it; the repository picker lists every account, the primary first; the words follow the forge (`lib/forge.ts`:
+  pull/merge request, organization/group, `!17` for a merge request). dev:web: `?accounts=gitlab|github|both|none`.
+  Not done: the vault backup through glab not tried on a real GitLab; committers ("From GitHub"), "New GitHub issues",
+  GitHub Pages and following an organization's new repositories stay GitHub-only; the "CI could not run" inbox item
+  says pull requests on GitLab too.
 - Workflow rules (2026-12-16, 0.7.0-exp.27): automations that move a task to a column, tag, assign or comment, the
   agent run optional, on board events, CI failing or "When the code ships" (PR/MR merged or closed, first tag or release
   holding the merge, its pipeline, a deployment to a named environment) (`automations.rs`, `forge.rs`,
