@@ -40,6 +40,7 @@ mod events;
 mod file_ops;
 mod files;
 mod folders;
+mod forge;
 mod format;
 mod github;
 mod gitlab;
@@ -362,6 +363,7 @@ pub fn run() {
             limit_resume::start(app.handle().clone());
             // The checks of the pull requests agents work on.
             ci::start(app.handle().clone());
+            forge::start(app.handle().clone());
             // Finding Claude Code reads the login shell's PATH: off the main thread.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
