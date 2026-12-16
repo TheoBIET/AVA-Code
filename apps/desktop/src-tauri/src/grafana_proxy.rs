@@ -94,11 +94,42 @@ impl Api {
     }
 }
 
-/// Grafana's data sources.
+/// Grafana's data sources: `/api/datasources` takes an admin's (or `datasources:read`) token, so a Viewer's reads
+/// them from the settings Grafana gives its own pages.
 pub async fn datasources(resolved: &Resolved) -> Result<Vec<GrafanaDatasource>> {
     let api = Api::new(resolved)?;
-    let list = api.get("/api/datasources").await?;
-    Ok(read_datasources(&list))
+    match api.get("/api/datasources").await {
+        Ok(list) => Ok(read_datasources(&list)),
+        Err(e) => match api.get("/api/frontend/settings").await {
+            Ok(settings) => Ok(read_frontend_datasources(&settings)),
+            Err(_) => Err(e),
+        },
+    }
+}
+
+/// The data sources of `/api/frontend/settings`: an object by name, Grafana's own (`-- Grafana --`…) left out.
+pub fn read_frontend_datasources(settings: &Value) -> Vec<GrafanaDatasource> {
+    let mut list: Vec<GrafanaDatasource> = settings
+        .get("datasources")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, d)| {
+            let uid = d.get("uid")?.as_str()?.to_owned();
+            let kind = d.get("type").and_then(Value::as_str).unwrap_or_default().to_owned();
+            if kind == "datasource" || kind == "__expr__" || name.starts_with("-- ") {
+                return None;
+            }
+            Some(GrafanaDatasource {
+                uid,
+                name: d.get("name").and_then(Value::as_str).unwrap_or(name).to_owned(),
+                kind,
+                is_default: d.get("isDefault").and_then(Value::as_bool).unwrap_or(false),
+            })
+        })
+        .collect();
+    list.sort_by(|a, b| a.name.cmp(&b.name));
+    list
 }
 
 pub fn read_datasources(list: &Value) -> Vec<GrafanaDatasource> {
@@ -448,5 +479,17 @@ mod tests {
         ]));
         assert_eq!(list.len(), 1);
         assert!(list[0].is_default);
+        // A Viewer's token: the data sources of Grafana's frontend settings.
+        let list = read_frontend_datasources(&json!({ "datasources": {
+            "-- Grafana --": { "uid": "grafana", "type": "datasource", "name": "-- Grafana --" },
+            "Archive": { "uid": "P1809F7CD0C75ACF3", "type": "grafana-postgresql-datasource", "name": "Archive" },
+            "Prometheus": { "uid": "prom", "type": "prometheus", "name": "Prometheus", "isDefault": true },
+            "Expression": { "uid": "__expr__", "type": "__expr__", "name": "Expression" }
+        }}));
+        assert_eq!(
+            list.iter().map(|d| d.uid.as_str()).collect::<Vec<_>>(),
+            ["P1809F7CD0C75ACF3", "prom"]
+        );
+        assert!(list[1].is_default);
     }
 }
