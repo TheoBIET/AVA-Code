@@ -3777,7 +3777,10 @@ const sampleBackend: Backend = {
       .map(automationView),
   saveAutomation: async (input) => {
     if (!input.name.trim()) throw new Error('Name the automation.');
-    if (!input.action.prompt.trim()) throw new Error('Say what the agent should do.');
+    const runs = input.runAgent ?? true;
+    if (runs && !input.action.prompt.trim()) throw new Error('Say what the agent should do.');
+    if (!runs && !input.boardActions?.length)
+      throw new Error('Pick what it does: a change on the board, an agent’s run, or both.');
     const existing = input.id ? demoAutomations.find((a) => a.id === input.id) : undefined;
     const saved: AutomationRecord = existing
       ? { ...existing, ...input, id: existing.id, name: input.name.trim() }
@@ -3798,6 +3801,8 @@ const sampleBackend: Backend = {
   runAutomationNow: async (id, taskId) => {
     const automation = demoAutomations.find((a) => a.id === id);
     if (!automation) throw new Error('This automation is gone.');
+    if (automation.runAgent === false)
+      throw new Error('A workflow rule answers the board’s and the forge’s events: it has no run to start by hand.');
     return demoRun(
       { projectId: automation.projectId, automationId: id, taskId, title: automation.name },
       automation.action,

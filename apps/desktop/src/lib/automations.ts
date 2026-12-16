@@ -3,6 +3,7 @@ import { AGENT_NAMES } from '@ava/ui/types.ts';
 import type {
   AutomationTemplate,
   AutomationTrigger,
+  BoardAction,
   Project,
   Precheck,
   Run,
@@ -68,7 +69,59 @@ export function describeTrigger(trigger: AutomationTrigger, project?: Pick<Proje
       return 'When CI fails on a task’s pull request';
     case 'manual':
       return 'When started by hand';
+    case 'pullMerged':
+      return 'When a task’s pull request is merged';
+    case 'pullClosed':
+      return 'When a task’s pull request is closed without a merge';
+    case 'tagged':
+      return 'When a tag holds a task’s merge';
+    case 'released':
+      return 'When a release holds a task’s merge';
+    case 'pipeline':
+      return `When the merge’s pipeline ${trigger.outcome === 'succeeded' ? 'passes' : 'fails'}`;
+    case 'deployed':
+      return `When a deployment to ${trigger.environment || '…'} ${trigger.outcome === 'succeeded' ? 'succeeds' : 'fails'}`;
   }
+}
+
+/** The triggers the forge says (forge.rs): about a task's pull request, during its review and after its merge. */
+export const isForge = (trigger: AutomationTrigger) =>
+  trigger.kind === 'pullMerged' ||
+  trigger.kind === 'pullClosed' ||
+  trigger.kind === 'tagged' ||
+  trigger.kind === 'released' ||
+  trigger.kind === 'pipeline' ||
+  trigger.kind === 'deployed';
+
+/** Whether the trigger is about a task, which board actions then change (automations.rs `has_task`). */
+export const hasTask = (trigger: AutomationTrigger) =>
+  isForge(trigger) ||
+  trigger.kind === 'taskEnters' ||
+  trigger.kind === 'pullRequest' ||
+  trigger.kind === 'taskCreated' ||
+  trigger.kind === 'ciFailed';
+
+/** "moves it to Waiting for tag, tags it “shipped”, comments": the board actions in words; `who` names an assignee. */
+export function describeActions(
+  actions: BoardAction[] | undefined,
+  project: Pick<Project, 'workflow'> | null | undefined,
+  who: (id: string) => string = (id) => (id === 'you' ? 'you' : 'someone'),
+): string | null {
+  const words = (actions ?? []).map((action) => {
+    switch (action.kind) {
+      case 'move':
+        return `moves it to ${statusLabel(project, action.status)}`;
+      case 'addTag':
+        return `tags it “${action.tag}”`;
+      case 'removeTag':
+        return `removes “${action.tag}”`;
+      case 'assign':
+        return `assigns ${who(action.assignee)}`;
+      case 'comment':
+        return 'comments';
+    }
+  });
+  return words.length ? words.join(', ') : null;
 }
 
 export const isScheduled = (trigger: AutomationTrigger) =>
@@ -141,7 +194,14 @@ export function agentLabel(spec: Pick<RunSpec, 'agent' | 'model'>): string {
 }
 
 /** The placeholders a prompt can use, for the dialog's hints. */
-export const PLACEHOLDERS: { name: string; detail: string; task?: boolean; ci?: boolean; precheck?: boolean }[] = [
+export const PLACEHOLDERS: {
+  name: string;
+  detail: string;
+  task?: boolean;
+  ci?: boolean;
+  precheck?: boolean;
+  forge?: boolean;
+}[] = [
   { name: 'project.name', detail: 'The project' },
   { name: 'date', detail: 'Today, YYYY-MM-DD' },
   { name: 'vault', detail: 'The memory vault' },
@@ -155,6 +215,11 @@ export const PLACEHOLDERS: { name: string; detail: string; task?: boolean; ci?: 
   { name: 'ci.branch', detail: 'Its branch, where the run works', ci: true },
   { name: 'ci.checks', detail: 'The failing checks’ names', ci: true },
   { name: 'ci.log', detail: 'The failing steps’ last 150 lines', ci: true },
+  { name: 'forge.pullRequest', detail: 'The task’s pull request or merge request', forge: true },
+  { name: 'forge.commit', detail: 'Its merge commit', forge: true },
+  { name: 'forge.tag', detail: 'The tag that holds it', forge: true },
+  { name: 'forge.release', detail: 'The release that holds it', forge: true },
+  { name: 'forge.environment', detail: 'The environment it was deployed to', forge: true },
 ];
 
 /** A "When CI fails" automation's prompt, to start from. */
@@ -260,6 +325,12 @@ const TRIGGER_KINDS: AutomationTrigger['kind'][] = [
   'taskCreated',
   'ciFailed',
   'manual',
+  'pullMerged',
+  'pullClosed',
+  'tagged',
+  'released',
+  'pipeline',
+  'deployed',
 ];
 
 const kindOf = (value: unknown): unknown =>

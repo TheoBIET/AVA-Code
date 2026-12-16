@@ -119,7 +119,7 @@ impl Trigger {
     }
 
     /// Whether the forge says it (forge.rs watches for it).
-    pub(crate) fn from_forge(&self) -> bool {
+    pub(crate) fn is_forge(&self) -> bool {
         matches!(
             self,
             Self::PullMerged
@@ -133,7 +133,7 @@ impl Trigger {
 
     /// Whether it is about a task, which board actions then change.
     pub(crate) fn has_task(&self) -> bool {
-        self.from_forge()
+        self.is_forge()
             || matches!(
                 self,
                 Self::TaskEnters { .. } | Self::PullRequest | Self::TaskCreated { .. } | Self::CiFailed

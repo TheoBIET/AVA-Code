@@ -127,7 +127,7 @@ pub(crate) fn wants(data: &Data, project_id: &str) -> Wants {
     for automation in data
         .automations
         .iter()
-        .filter(|a| a.enabled && a.project_id.as_deref() == Some(project_id) && a.trigger.from_forge())
+        .filter(|a| a.enabled && a.project_id.as_deref() == Some(project_id) && a.trigger.is_forge())
     {
         wants.any = true;
         match &automation.trigger {
