@@ -838,7 +838,17 @@ export type RefusedChange = {
 export type PendingJoin = { server: string; id: string; at: number };
 
 /** A sign-in to a sync server under way: GitHub's code to enter, where, and the server's handle to follow it. */
-export type SyncDevice = { handle: string; userCode: string; verificationUri: string; interval: number };
+export type SyncDevice = {
+  handle: string;
+  userCode: string;
+  verificationUri: string;
+  interval: number;
+  /** Where the code is entered: GitHub, or the server's GitLab instance. */
+  provider: 'github' | 'gitlab';
+};
+
+/** What a sync server signs people in with: GitHub, and a GitLab instance (its host) when it has an application. */
+export type SyncProviders = { github: boolean; gitlab: string | null };
 
 export type JoinResult = {
   access: 'joined' | 'requested';
@@ -2326,7 +2336,9 @@ export type Backend = CloudflareBackend & {
   sharedState: (projectId: string) => Promise<SharedState | null>;
   sharingServer: () => Promise<string>;
   /** Starts signing in to a sync server, through GitHub's device flow: the server never sees the GitHub token. */
-  syncSignIn: (server: string) => Promise<SyncDevice>;
+  syncSignIn: (server: string, provider?: 'github' | 'gitlab') => Promise<SyncDevice>;
+  /** What the server signs people in with (an older one: GitHub only). */
+  syncSignInProviders: (server: string) => Promise<SyncProviders>;
   /** One poll of the sign-in: the GitHub login once approved (the session is kept), null while GitHub waits. */
   syncSignInPoll: (server: string, handle: string) => Promise<string | null>;
   /** The GitHub account AVA is signed in to the sync server as, if any. */
@@ -2967,7 +2979,8 @@ const tauriBackend: Backend = {
   sharedState: (projectId) => invoke('shared_state', { projectId }),
   sharingServer: () => invoke('sharing_server'),
   shareProject: (projectId, server) => invoke('share_project', { projectId, server }),
-  syncSignIn: (server) => invoke('sync_sign_in', { server }),
+  syncSignIn: (server, provider) => invoke('sync_sign_in', { server, provider: provider ?? null }),
+  syncSignInProviders: (server) => invoke('sync_sign_in_providers', { server }),
   syncSignInPoll: (server, handle) => invoke('sync_sign_in_poll', { server, handle }),
   syncSession: (server) => invoke('sync_session', { server }),
   syncSignOut: (server) => invoke('sync_sign_out', { server }),

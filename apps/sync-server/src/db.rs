@@ -747,7 +747,7 @@ pub struct AdminSession {
 pub struct MemberSession {
     pub login: String,
     /// The token their sign-in through AVA Code's OAuth App left (`read:org` only): the server checks organisations
-    /// with it.
+    /// with it. For a GitLab account, the grant its sign-in left (`gitlab:{json}`, gitlab.rs), for its groups.
     pub github: String,
     pub expires: u64,
 }
@@ -863,6 +863,15 @@ impl Db {
             .allowed()?
             .into_iter()
             .filter_map(|a| a.entry.strip_prefix("org:").map(str::to_owned))
+            .collect())
+    }
+
+    /// The GitLab groups on the allowlist, without their `group:` prefix.
+    pub fn allowed_groups(&self) -> Result<Vec<String>> {
+        Ok(self
+            .allowed()?
+            .into_iter()
+            .filter_map(|a| a.entry.strip_prefix("group:").map(str::to_owned))
             .collect())
     }
 
@@ -997,6 +1006,17 @@ impl Db {
             .execute(
                 "UPDATE member_sessions SET expires = ?2 WHERE token_hash = ?1",
                 params![token_hash, expires as i64],
+            )
+            .map(|_| ())
+            .map_err(sql)
+    }
+
+    /// Keeps a session's refreshed GitLab grant, in the place of the one it replaces.
+    pub fn set_member_grant(&self, token_hash: &str, grant: &str) -> Result<()> {
+        self.conn()
+            .execute(
+                "UPDATE member_sessions SET github = ?2 WHERE token_hash = ?1",
+                params![token_hash, grant],
             )
             .map(|_| ())
             .map_err(sql)

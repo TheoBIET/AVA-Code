@@ -647,6 +647,7 @@ pub fn run() {
             sync::shared_state,
             sync::sharing_server,
             sync::sync_sign_in,
+            sync::sync_sign_in_providers,
             sync::sync_sign_in_poll,
             sync::sync_session,
             sync::sync_sign_out,

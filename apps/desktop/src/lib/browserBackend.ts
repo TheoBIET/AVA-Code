@@ -2125,10 +2125,29 @@ const sampleBackend: Backend = {
   },
   sharingServer: async () => 'https://sync.halden.dev',
   // Signed in to Halden's server already; any other one signs in at the second poll.
-  syncSignIn: async () => {
+  syncSignIn: async (_server, provider) => {
     await delay();
-    return { handle: 'sample', userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', interval: 2 };
+    return provider === 'gitlab'
+      ? {
+          handle: 'sample',
+          userCode: 'KQ7P-M2XD',
+          verificationUri: 'https://gitlab.com/oauth/device?user_code=KQ7P-M2XD',
+          interval: 2,
+          provider: 'gitlab',
+        }
+      : {
+          handle: 'sample',
+          userCode: 'WDJB-MJHT',
+          verificationUri: 'https://github.com/login/device',
+          interval: 2,
+          provider: 'github',
+        };
   },
+  // Halden's server takes GitLab accounts too (its platform team is on gitlab.com).
+  syncSignInProviders: async (server) => ({
+    github: true,
+    gitlab: server.includes('halden') ? 'gitlab.com' : null,
+  }),
   syncSignInPoll: async (server) => {
     await delay();
     if (!samplePolled.has(server)) {

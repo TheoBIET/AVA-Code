@@ -1,8 +1,8 @@
-import { Button, GitHubMark, Input } from '@ava/ui';
+import { Button, GitHubMark, GitLabMark, Input } from '@ava/ui';
 import { ArrowUpRight, Check, Copy, KeyRound, ShieldCheck } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 
-import { api, ApiError, type DeviceStep, type ServerState } from '../api';
+import { api, ApiError, type DeviceStep, type Provider, type ServerState } from '../api';
 import { Logo } from '../parts/Logo';
 
 /** The screens before the console: a server to claim with its setup code, or an admin to sign in with GitHub. */
@@ -24,7 +24,15 @@ function Frame({ children, version }: { children: ReactNode; version: string }) 
   );
 }
 
-/** GitHub's device flow: the code to type on GitHub, opened in a new tab, then a poll every 3 s until it is done. */
+/** The provider's name and mark. */
+function site(provider: Provider | undefined) {
+  return provider === 'gitlab' ? { name: 'GitLab', Mark: GitLabMark } : { name: 'GitHub', Mark: GitHubMark };
+}
+
+/**
+ * GitHub's (or GitLab's) device flow: the code to type there, opened in a new tab, then a poll every 3 s until it is
+ * done.
+ */
 function DeviceCode({
   step,
   onDone,
@@ -66,11 +74,12 @@ function DeviceCode({
     setTimeout(() => setCopied(false), 1600);
   }
 
+  const { name, Mark } = site(step.provider);
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-1.5">
-        <h1 className="text-[17px] font-semibold tracking-[-0.01em]">Enter this code on GitHub</h1>
-        <p className="text-muted">GitHub asks for it to confirm it is you. Come back here once you have approved.</p>
+        <h1 className="text-[17px] font-semibold tracking-[-0.01em]">Enter this code on {name}</h1>
+        <p className="text-muted">{name} asks for it to confirm it is you. Come back here once you have approved.</p>
       </div>
       <button
         type="button"
@@ -89,13 +98,13 @@ function DeviceCode({
         rel="noreferrer"
         className="inline-flex h-9 press items-center justify-center gap-2 rounded-control bg-accent px-3 text-[13px] font-medium text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_color-mix(in_oklab,var(--color-accent)_40%,transparent)] hover:bg-accent-hover"
       >
-        <GitHubMark className="size-4" />
-        Open GitHub
+        <Mark className="size-4" />
+        Open {name}
         <ArrowUpRight className="size-4 opacity-70" />
       </a>
       <div className="flex items-center gap-2.5 text-xs text-muted" role="status">
         <span className="waiting-bar relative h-1 w-10 overflow-hidden rounded-full bg-hover" aria-hidden="true" />
-        Waiting for GitHub…
+        Waiting for {name}…
       </div>
     </div>
   );
@@ -119,12 +128,12 @@ export function Setup({ state, onSignedIn }: { state: ServerState; onSignedIn: (
   const [error, setError] = useState<string | null>(null);
   const [step, setStep] = useState<Extract<DeviceStep, { status: 'waiting' }> | null>(null);
 
-  async function submit(event: FormEvent) {
+  async function submit(event: FormEvent, provider: Provider = 'github') {
     event.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      const next = await api.setup(code.trim());
+      const next = await api.setup(code.trim(), provider);
       if (next.status === 'waiting') setStep(next);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -175,6 +184,17 @@ export function Setup({ state, onSignedIn }: { state: ServerState; onSignedIn: (
             <GitHubMark />
             Continue with GitHub
           </Button>
+          {state.gitlab && (
+            <Button
+              type="button"
+              disabled={busy || code.trim() === ''}
+              onClick={(e) => void submit(e, 'gitlab')}
+              className="h-9 justify-center"
+            >
+              <GitLabMark />
+              Continue with GitLab
+            </Button>
+          )}
           <p className="text-[11px] leading-4 text-faint">
             Anyone who sees the logs could claim it: claim it right after you deploy it.
           </p>
@@ -190,11 +210,11 @@ export function SignIn({ state, onSignedIn }: { state: ServerState; onSignedIn: 
   const [error, setError] = useState<string | null>(null);
   const [step, setStep] = useState<Extract<DeviceStep, { status: 'waiting' }> | null>(null);
 
-  async function start() {
+  async function start(provider: Provider = 'github') {
     setBusy(true);
     setError(null);
     try {
-      const next = await api.login();
+      const next = await api.login(provider);
       if (next.status === 'waiting') setStep(next);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -231,6 +251,12 @@ export function SignIn({ state, onSignedIn }: { state: ServerState; onSignedIn: 
             <GitHubMark />
             Sign in with GitHub
           </Button>
+          {state.gitlab && (
+            <Button disabled={busy} onClick={() => void start('gitlab')} className="h-9 justify-center">
+              <GitLabMark />
+              Sign in with GitLab
+            </Button>
+          )}
         </div>
       )}
     </Frame>

@@ -21,7 +21,8 @@ export const SELECTED =
 export function Avatar({ login, size = 24, className = '' }: { login: string; size?: number; className?: string }) {
   const [failed, setFailed] = useState(false);
   const style = { width: size, height: size };
-  if (failed || login === '' || login === '-' || login === 'dev') {
+  // A GitLab account (`dana@gitlab.com`) has no GitHub avatar: its initial.
+  if (failed || login === '' || login === '-' || login === 'dev' || login.includes('@')) {
     const ink = inkFor('auto', login);
     return (
       <span
