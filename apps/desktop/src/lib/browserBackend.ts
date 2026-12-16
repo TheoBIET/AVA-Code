@@ -73,6 +73,11 @@ import {
   type AutomationRecord,
   type PullCi,
   type PullView,
+  type PullComment,
+  type CiCheck,
+  type PullDiscussion,
+  type Pipeline,
+  type PipelineJob,
   type Run,
   type Delegation,
   DELEGATIONS_CHANGED,
@@ -104,6 +109,10 @@ import {
   sampleTranscript,
   sampleInbox,
   samplePulls,
+  samplePullCommits,
+  samplePullDiscussion,
+  samplePullFiles,
+  samplePullFileTexts,
   samplePullView,
   SAMPLE_CI_LOG,
   sampleRailwayUsage,
@@ -327,6 +336,121 @@ function pullView(url: string): PullView {
   const pull = pullViews.get(known.url) ?? known;
   pullViews.set(known.url, pull);
   return pull;
+}
+
+// The threads and comments of the pull requests opened in this preview, as written in it.
+const pullDiscussions = new Map<string, PullDiscussion>();
+function discussionOf(url: string): PullDiscussion {
+  const pull = pullView(url);
+  const known = pullDiscussions.get(pull.url) ?? samplePullDiscussion(pull);
+  pullDiscussions.set(pull.url, known);
+  return known;
+}
+
+function myComment(pull: PullView, body: string): PullComment {
+  return {
+    id: crypto.randomUUID(),
+    author: pull.viewer,
+    avatar: null,
+    body: body.trim(),
+    createdAt: new Date().toISOString(),
+    mine: true,
+    review: null,
+  };
+}
+
+// The pipelines of the pull requests, as their checks in the CI loop say, retried and cancelled in this preview.
+const pipelineRuns = new Map<string, Pipeline[]>();
+function pipelinesOf(url: string): Pipeline[] {
+  const pull = pullView(url);
+  const known = pipelineRuns.get(pull.url);
+  if (known) return known;
+  const ci = pulls.find((p) => p.url === pull.url);
+  const gitlab = pull.provider === 'gitlab';
+  const jobOf = (check: CiCheck, i: number): PipelineJob => {
+    const id = /\/(?:job|jobs)\/(\d+)/.exec(check.url ?? '')?.[1] ?? String(9000 + i);
+    const status = {
+      passing: 'success',
+      failing: gitlab ? 'failed' : 'failure',
+      pending: gitlab ? 'running' : 'in_progress',
+      skipped: gitlab ? 'manual' : 'skipped',
+      none: 'created',
+    }[check.state];
+    return {
+      id,
+      name: check.name,
+      stage: gitlab ? check.workflow : null,
+      state: check.state,
+      status,
+      url: check.url,
+      startedAt: check.startedAt,
+      completedAt: check.completedAt,
+      canRetry: check.state === 'passing' || check.state === 'failing',
+      canCancel: gitlab && check.state === 'pending',
+      canPlay: gitlab && check.state === 'skipped',
+    };
+  };
+  const checks = (ci?.checks ?? []).filter((c) => gitlab || c.workflow);
+  const run = (name: string, id: string, list: CiCheck[]): Pipeline => {
+    const jobs = list.map(jobOf);
+    let state: 'failing' | 'pending' | 'passing' = 'passing';
+    if (jobs.some((j) => j.state === 'failing')) state = 'failing';
+    else if (jobs.some((j) => j.state === 'pending')) state = 'pending';
+    return {
+      id,
+      name,
+      state,
+      status: { failing: gitlab ? 'failed' : 'failure', pending: 'running', passing: 'success' }[state],
+      url: gitlab
+        ? `${pull.url.replace(/\/-\/merge_requests\/.*/, '')}/-/pipelines/${id}`
+        : `https://github.com/${pull.owner}/${pull.repo}/actions/runs/${id}`,
+      createdAt: list[0]?.startedAt ?? new Date(Date.now() - 3_600_000).toISOString(),
+      event: gitlab ? 'merge_request_event' : 'pull_request',
+      jobs,
+      canRetry: state !== 'pending',
+      canCancel: state === 'pending',
+    };
+  };
+  const list = gitlab
+    ? [run(`Pipeline #${18_400 + pull.number}`, String(18_400 + pull.number), checks)]
+    : [...new Set(checks.map((c) => c.workflow ?? 'CI'))].map((workflow) =>
+        run(
+          workflow,
+          /\/runs\/(\d+)/.exec(checks.find((c) => c.workflow === workflow)?.url ?? '')?.[1] ?? '1',
+          checks.filter((c) => c.workflow === workflow),
+        ),
+      );
+  pipelineRuns.set(pull.url, list);
+  return list;
+}
+
+/** A job's log in this preview: the steps it ran, the failure at the end of a failing one. */
+function sampleJobLog(pull: PullView, job: PipelineJob): string {
+  const lines = [
+    `Running ${job.name} on ${pull.head}`,
+    pull.provider === 'gitlab' ? 'Using docker image golang:1.23 ...' : 'Run actions/checkout@v4',
+    'Restoring cache ... done',
+    pull.provider === 'gitlab' ? '$ go test ./...' : '$ pnpm install --frozen-lockfile',
+    ...(pull.provider === 'gitlab'
+      ? [
+          'ok  \tgithub.com/halden/email-worker/internal/receipt\t0.412s',
+          'ok  \tgithub.com/halden/email-worker/internal/mjml\t0.128s',
+        ]
+      : ['Packages: +812', 'Done in 14.2s', `$ pnpm ${job.name}`]),
+  ];
+  if (job.state === 'failing') {
+    lines.push(
+      ' FAIL  src/refunds/partial.test.ts > partial refund > caps the amount at what was paid',
+      'AssertionError: expected 12000 to be 9900',
+      ' ❯ src/refunds/partial.test.ts:41:28',
+      'Error: Process completed with exit code 1.',
+    );
+  } else if (job.state === 'pending') {
+    lines.push('…');
+  } else {
+    lines.push('Job succeeded');
+  }
+  return lines.join('\n');
 }
 
 /** The request Fix it sends, as ci.rs writes it. */
@@ -2731,12 +2855,147 @@ const sampleBackend: Backend = {
     }
     return structuredClone(pull);
   },
-  pullMerge: async (url) => {
+  pullMerge: async (url, _method, options) => {
     const pull = pullView(url);
     await new Promise((r) => setTimeout(r, 400));
-    if (pull.mergeQueue) pull.inMergeQueue = true;
-    else pull.state = 'merged';
+    if (options?.auto) {
+      if (!pull.autoMergeAllowed)
+        throw new Error('This repository does not allow auto-merge: turn it on in its settings on GitHub.');
+      pull.autoMerge = true;
+    } else if (pull.mergeQueue) pull.inMergeQueue = true;
+    else {
+      pull.state = 'merged';
+      pull.headExists = !options?.deleteBranch;
+    }
     return structuredClone(pull);
+  },
+  pullAutoMergeOff: async (url) => {
+    const pull = pullView(url);
+    await delay(300);
+    pull.autoMerge = false;
+    return structuredClone(pull);
+  },
+  pullSetDraft: async (url, draft) => {
+    const pull = pullView(url);
+    await delay(300);
+    pull.draft = draft;
+    return structuredClone(pull);
+  },
+  pullDeleteBranch: async (url) => {
+    const pull = pullView(url);
+    if (pull.state === 'open') throw new Error('It is still open: merge or close it first.');
+    await delay(300);
+    pull.headExists = false;
+    return structuredClone(pull);
+  },
+  pullFiles: async (url) => {
+    const pull = pullView(url);
+    await delay(350);
+    return {
+      baseSha: '5f0c2a9d1e7b3c4a8f6e2d0b9a7c5e3f1d8b6a4c',
+      headSha: '2be81f4c90d1a7e3b5c9d2f4e6a8c0b1d3f5e7a9',
+      startSha: '5f0c2a9d1e7b3c4a8f6e2d0b9a7c5e3f1d8b6a4c',
+      files: samplePullFiles(pull),
+    };
+  },
+  pullFileTexts: async (url, file) => {
+    await delay(200);
+    return { ...samplePullFileTexts(pullView(url), file.path), binary: false, tooLarge: false };
+  },
+  pullCommits: async (url) => {
+    await delay(250);
+    return samplePullCommits(pullView(url));
+  },
+  pullDiscussion: async (url) => {
+    await delay(250);
+    return structuredClone(discussionOf(url));
+  },
+  pullComment: async (url, body) => {
+    const pull = pullView(url);
+    if (!body.trim()) throw new Error('Write something first.');
+    await delay(300);
+    discussionOf(url).comments.push(myComment(pull, body));
+    return structuredClone(discussionOf(url));
+  },
+  pullThreadStart: async (url, place, body) => {
+    const pull = pullView(url);
+    if (!body.trim()) throw new Error('Write something first.');
+    await delay(300);
+    discussionOf(url).threads.push({
+      id: crypto.randomUUID(),
+      path: place.path,
+      line: place.line,
+      oldLine: place.line === null ? place.oldLine : null,
+      resolved: false,
+      resolvable: true,
+      outdated: false,
+      comments: [myComment(pull, body)],
+    });
+    return structuredClone(discussionOf(url));
+  },
+  pullThreadReply: async (url, threadId, body) => {
+    const pull = pullView(url);
+    if (!body.trim()) throw new Error('Write something first.');
+    await delay(300);
+    discussionOf(url)
+      .threads.find((t) => t.id === threadId)
+      ?.comments.push(myComment(pull, body));
+    return structuredClone(discussionOf(url));
+  },
+  pullThreadResolve: async (url, threadId, resolved) => {
+    await delay(250);
+    const thread = discussionOf(url).threads.find((t) => t.id === threadId);
+    if (thread) thread.resolved = resolved;
+    return structuredClone(discussionOf(url));
+  },
+  pullPipelines: async (url) => {
+    await delay(400);
+    return structuredClone(pipelinesOf(url));
+  },
+  pullJobLog: async (url, jobId) => {
+    await delay(300);
+    const job = pipelinesOf(url)
+      .flatMap((p) => p.jobs)
+      .find((j) => j.id === jobId);
+    if (!job) throw new Error('This is not a job of this pull request.');
+    return sampleJobLog(pullView(url), job);
+  },
+  pullPipelineAction: async (url, pipelineId, action) => {
+    await delay(300);
+    const pipeline = pipelinesOf(url).find((p) => p.id === pipelineId);
+    if (pipeline) {
+      const running = action === 'retry';
+      pipeline.state = running ? 'pending' : 'skipped';
+      const cancelled = pullView(url).provider === 'gitlab' ? 'canceled' : 'cancelled';
+      pipeline.status = running ? 'running' : cancelled;
+      pipeline.canRetry = !running;
+      pipeline.canCancel = running;
+      for (const job of pipeline.jobs) {
+        if (running ? job.state === 'failing' : job.state === 'pending') {
+          job.state = running ? 'pending' : 'skipped';
+          job.status = pipeline.status;
+          job.canRetry = !running;
+        }
+      }
+    }
+    return structuredClone(pipelinesOf(url));
+  },
+  pullJobAction: async (url, jobId, action) => {
+    await delay(300);
+    const job = pipelinesOf(url)
+      .flatMap((p) => p.jobs)
+      .find((j) => j.id === jobId);
+    if (job) {
+      const running = action !== 'cancel';
+      job.state = running ? 'pending' : 'skipped';
+      job.status = running ? 'running' : 'canceled';
+      job.canRetry = !running;
+      job.canPlay = false;
+      job.canCancel = running && pullView(url).provider === 'gitlab';
+      job.startedAt = new Date().toISOString();
+      job.completedAt = null;
+    }
+    return structuredClone(pipelinesOf(url));
   },
   ciFixPlan: async (url) => {
     await delay(700);
