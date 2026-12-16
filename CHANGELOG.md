@@ -20,6 +20,15 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.27 (2026-12-16)
+
+### New
+
+- **Workflow rules**: an automation can now move a task to a column, add or remove a tag, assign someone or comment, with or without an agent run. Besides board events and CI failing, it can start "When the code ships": a task's pull request or merge request merged or closed, the first tag or release that holds the merge, the merge's pipeline passing or failing, or a deployment to a named environment. New automation → Workflow rules offers templates for your board's own columns, such as Merged → Waiting for tag or Released → Done. GitHub is read through the GitHub CLI; GitLab when its account is connected in Settings. A rule only acts on what happens after it is made or turned back on.
+- **Monitoring on a project's pages**: set a Prometheus-compatible metrics source in Settings › the project › Metrics source (no sign-in, a bearer token or a user and password; the secret stays in the keychain and goes only to that server). Add time series, stat, gauge and table blocks from the gallery's Monitoring group, each with its PromQL queries, unit, thresholds and time range.
+- **Import a Grafana dashboard**: from the Overview's "+" menu, paste its JSON or pick its file, check the preview, and it becomes a page. Panels AVA can't draw become notes saying what they were. The page's "…" menu exports its monitoring blocks as YAML.
+- **Sub-tasks on the board**: the toolbar's Sub-tasks button hides them, shows them as their own cards with their parent's name, or nests them in their parent's card, where each one can be opened or dragged to another column. The list has the same three choices. Focus the board on one or several parents from a card's menu or Filter → Parent; views remember the focus, and with one parent focused, a new task starts as its sub-task.
+
 ## 0.7.0-exp.26 (2026-12-16)
 
 ### New
