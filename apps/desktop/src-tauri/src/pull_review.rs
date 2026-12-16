@@ -318,7 +318,7 @@ fn discussion_query(owner: &str, repo: &str, number: u64) -> String {
         id isResolved isOutdated path line originalLine diffSide
         comments(first: 50) {{ nodes {{ id body createdAt author {{ login avatarUrl }} }} }}
       }} }}
-      comments(first: 100) {{ nodes {{ id body createdAt author {{ login avatarUrl }} }} }}
+      comments(last: 100) {{ nodes {{ id body createdAt author {{ login avatarUrl }} }} }}
       reviews(first: 50) {{ nodes {{ id body state submittedAt author {{ login avatarUrl }} }} }}
     }}
   }}

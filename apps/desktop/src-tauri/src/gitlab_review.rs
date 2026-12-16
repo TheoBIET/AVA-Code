@@ -112,8 +112,10 @@ fn note(n: &Value, viewer: &str) -> PullComment {
 }
 
 /// GitLab's discussions: those on a line, or not individual, are threads; a single note on the merge request is a
-/// comment. GitLab's own notes ("added 2 commits") are left out.
-pub(crate) fn discussion_of(list: &[Value], viewer: &str) -> PullDiscussion {
+/// comment. GitLab's own notes ("added 2 commits") are left out. A thread whose position is on another diff than the
+/// one at `head` (GitLab moves a note along while its line stays the same) is outdated: its line numbers are that
+/// older diff's.
+pub(crate) fn discussion_of(list: &[Value], viewer: &str, head: &str) -> PullDiscussion {
     let mut out = PullDiscussion::default();
     for d in list {
         let notes: Vec<&Value> = d
@@ -143,7 +145,9 @@ pub(crate) fn discussion_of(list: &[Value], viewer: &str) -> PullDiscussion {
             old_line: position.and_then(|p| line(p, "/old_line")),
             resolved,
             resolvable,
-            outdated: false,
+            outdated: position
+                .and_then(|p| some_text(p, "/head_sha"))
+                .is_some_and(|sha| !head.is_empty() && sha != head),
             comments: notes.iter().map(|n| note(n, viewer)).collect(),
         });
     }
@@ -258,7 +262,12 @@ pub(crate) async fn discussion(url: &str) -> Result<PullDiscussion> {
     let client = gitlab::client()?;
     let list = pages(&client, &r, token, "/discussions").await?;
     let viewer = viewer(&client, &r.host, token).await;
-    Ok(discussion_of(&list, &viewer))
+    let head = gitlab::get::<ApiMr>(&client, &r.host, token, &r.api(""))
+        .await
+        .ok()
+        .and_then(|mr| mr.diff_refs.and_then(|d| d.head_sha).or(mr.sha))
+        .unwrap_or_default();
+    Ok(discussion_of(&list, &viewer, &head))
 }
 
 async fn post(url: &str, method: &str, tail: &str, body: Value) -> Result<()> {
@@ -340,7 +349,7 @@ mod tests {
             json!({ "id": "d1", "individual_note": false, "notes": [
                 { "id": 1, "body": "Why here?", "author": { "username": "maya" }, "created_at": "2026-12-12T10:00:00Z",
                   "system": false, "resolvable": true, "resolved": true,
-                  "position": { "new_path": "src/mail.ts", "old_path": "src/mail.ts", "new_line": 4, "old_line": null } },
+                  "position": { "new_path": "src/mail.ts", "old_path": "src/mail.ts", "new_line": 4, "old_line": null, "head_sha": "h2" } },
                 { "id": 2, "body": "Moved", "author": { "username": "jules" }, "system": false, "resolvable": true, "resolved": true }
             ] }),
             json!({ "id": "d2", "individual_note": true, "notes": [
@@ -350,8 +359,10 @@ mod tests {
                 { "id": 4, "body": "added 1 commit", "author": { "username": "jules" }, "system": true }
             ] }),
         ];
-        let d = discussion_of(&list, "maya");
+        let d = discussion_of(&list, "maya", "h2");
         assert_eq!(d.threads.len(), 1);
+        assert!(!d.threads[0].outdated);
+        assert!(discussion_of(&list, "maya", "h3").threads[0].outdated);
         assert!(d.threads[0].resolved && d.threads[0].comments[0].mine);
         assert_eq!(d.threads[0].line, Some(4));
         assert_eq!(d.comments.len(), 1);
