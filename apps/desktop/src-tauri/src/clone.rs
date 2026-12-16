@@ -14,6 +14,49 @@ type Result<T> = std::result::Result<T, String>;
 /// so nothing is stored or erased. Run by git through `sh` with the operation after it.
 const TOKEN_HELPER: &str = r#"!f() { test "$1" = get || exit 0; h=; while read -r l; do case "$l" in host=*) h="${l#host=}";; esac; done; test -n "$AVA_GIT_HOST" && test "$h" = "$AVA_GIT_HOST" || exit 0; echo username=oauth2; echo "password=$AVA_GIT_TOKEN"; }; f"#;
 
+/// glab's token for an HTTP(S) remote on a host glab is signed in to (by its own key, the port included: never sent
+/// to a host it only looks like), given to one git command at a time: the vault's pushes and pulls on a GitLab.
+pub(crate) struct GlabToken {
+    /// `host[:port]`, as git asks its credential helper for it.
+    host: String,
+    token: String,
+}
+
+impl GlabToken {
+    /// For `remote`; `None` for an SSH remote, or a host glab has no login for (git then uses the user's own setup).
+    pub(crate) fn for_remote(remote: &str) -> Option<Self> {
+        let remote = remote.trim();
+        if !is_http(remote) {
+            return None;
+        }
+        let host = authority(remote)?.to_owned();
+        let config = crate::gitlab::config();
+        let login = crate::gitlab::match_host(&config.hosts, &host)?;
+        let token = crate::gitlab::token_of(login)?;
+        Some(Self { host, token })
+    }
+
+    /// The options that go before git's subcommand, and the environment that goes with them: the user's helpers
+    /// dropped for this command, so that none stores the token.
+    pub(crate) fn apply<'a>(&self, command: &'a mut Command) -> &'a mut Command {
+        command
+            .args(["-c", "credential.helper=", "-c"])
+            .arg(format!("credential.helper={TOKEN_HELPER}"))
+            .env("AVA_GIT_HOST", &self.host)
+            .env("AVA_GIT_TOKEN", &self.token)
+            .env("GIT_ASKPASS", "")
+    }
+
+    /// `text` with the token blanked out.
+    pub(crate) fn hide(&self, text: &str) -> String {
+        if self.token.is_empty() {
+            text.to_owned()
+        } else {
+            text.replace(&self.token, "***")
+        }
+    }
+}
+
 /// A way to clone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Method {
@@ -748,6 +791,45 @@ mod tests {
         assert!(error.starts_with("Could not clone"), "{error}");
         assert!(error.contains("$ git clone file://"), "{error}");
         assert!(!gone.exists(), "a failed clone leaves no folder");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A private project on a live self-hosted GitLab, saved with its SSH URL and its port (`ssh://git@host:2224/…`)
+    /// as a clone of it would be: cloned over SSH when this machine's key is let in, else over HTTPS with glab's
+    /// token, on the host with its port. Run with `--ignored` and `AVA_TEST_GITLAB_HOST` (see `gitlab::live`), once
+    /// with glab's `git_protocol` at `ssh` and once at `https`.
+    #[test]
+    #[ignore = "a live GitLab: AVA_TEST_GITLAB_HOST, glab signed in to it"]
+    fn clones_a_private_project_from_a_live_self_hosted_gitlab() {
+        use crate::gitlab::live;
+        let name = live::fresh_name("ava-clone-test");
+        let created = live::api(&[
+            "-X",
+            "POST",
+            "projects",
+            "-f",
+            &format!("name={name}"),
+            "-f",
+            "visibility=private",
+            "-f",
+            "initialize_with_readme=true",
+        ])
+        .unwrap();
+        let web = created["web_url"].as_str().unwrap().to_owned();
+        let ssh = created["ssh_url_to_repo"].as_str().unwrap().to_owned();
+        let repo = crate::repo::parse(&ssh).unwrap();
+        let root = std::env::temp_dir().join(format!("ava-live-clone-{}", uuid::Uuid::new_v4()));
+        let by_ssh = clone_into(&root.join("from-ssh"), Some(&repo), Some(&ssh));
+        // Its web page as the service's repository, no remote saved.
+        let by_page = clone_into(&root.join("from-page"), Some(&crate::repo::parse(&web).unwrap()), None);
+        live::delete_project(&name);
+        by_ssh.unwrap();
+        by_page.unwrap();
+        for clone in ["from-ssh", "from-page"] {
+            assert!(root.join(clone).join("README.md").exists(), "{clone}");
+            let config = std::fs::read_to_string(root.join(clone).join(".git/config")).unwrap();
+            assert!(!config.contains("glpat-"), "no token kept in the clone's config");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }
