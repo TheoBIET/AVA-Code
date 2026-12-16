@@ -65,6 +65,7 @@ import { CiChecks } from './CiStatus';
 import { MarkdownEditor } from './MarkdownEditor';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
+import { TaskPropertyRows } from './PropertyFields';
 import { ColumnIcon } from './StatusIcon';
 import { TagsField, TaskActivityFeed, tagsOf } from './TaskActivity';
 import { ClaimChip, NewTaskInput } from './TaskBoard';
@@ -401,6 +402,12 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                   </span>
                 </button>
               </Property>
+              <TaskPropertyRows
+                project={project}
+                task={task}
+                readOnly={readOnly}
+                onSave={(properties) => void save({ properties })}
+              />
             </fieldset>
             <div className="mx-2 my-2 border-t border-border" />
             <Property label="Pull request">

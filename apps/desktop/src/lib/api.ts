@@ -397,7 +397,33 @@ export type Service = {
   place?: string | null;
   /** The URL its clone fetches from, any host or a path on this Mac; what a missing clone is cloned from. */
   remote?: string | null;
+  /** Its values of the project's properties, which its tasks read as their rollup; absent for none. */
+  properties?: PropertyValues;
 };
+
+/** One of a property's options. */
+export type PropertyOption = {
+  /** What values store. Empty for a new option: the backend makes one. */
+  id: string;
+  name: string;
+  /** A colour of the theme (`COLUMN_COLOURS`); absent or null for the muted one. */
+  colour?: string | null;
+};
+
+/**
+ * A project's own property of its tasks and services, Notion-style (`properties.rs`): a single select (one option at
+ * most) or a multi-select.
+ */
+export type Property = {
+  /** What values are keyed by. Empty for a new property: the backend makes one. */
+  id: string;
+  name: string;
+  type: 'select' | 'multiSelect';
+  options: PropertyOption[];
+};
+
+/** Property id → the ids of the options picked, in the options' order. */
+export type PropertyValues = Record<string, string[]>;
 
 /**
  * An icon picked in the icon picker, for a service or a project: a technology's logo (a Simple Icons slug), an emoji, a
@@ -546,6 +572,8 @@ export type Task = {
   size?: TaskSize | null;
   /** Its number in the project, for its key (`STO-12`). */
   number?: number;
+  /** Its values of the project's properties; its services' show beside them, read-only (`rollupOf`). */
+  properties?: PropertyValues;
   comments?: TaskComment[];
   /** What happened to the task, oldest first. */
   activity?: TaskActivity[];
@@ -600,9 +628,20 @@ export type CardField =
   | 'links'
   | 'comments'
   | 'checklist'
-  | 'agents';
+  | 'agents'
+  | 'properties';
 
-export type TaskGroupBy = 'status' | 'type' | 'priority' | 'version' | 'service' | 'tag' | 'member';
+/** `property:<id>` groups by a property's value, `via:<id>` by its services' (the rollup). */
+export type TaskGroupBy =
+  | 'status'
+  | 'type'
+  | 'priority'
+  | 'version'
+  | 'service'
+  | 'tag'
+  | 'member'
+  | `property:${string}`
+  | `via:${string}`;
 
 /** Empty lists match everything; `none` matches a task without the field. */
 export type TaskFilter = {
@@ -617,6 +656,11 @@ export type TaskFilter = {
   tags?: string[];
   /** Assignee ids (`you`, people, members). */
   members?: string[];
+  /**
+   * The project's properties: property id → option ids (`none` for no value), any of them; a key `via:<id>` reads the
+   * property through the task's services (the rollup).
+   */
+  properties?: Record<string, string[]>;
   /** The archived tasks only, in place of the others. */
   archived?: boolean;
 };
@@ -668,6 +712,7 @@ export type NewTask = {
   tags?: string[];
   assignees?: string[];
   size?: TaskSize;
+  properties?: PropertyValues;
 };
 
 export type TaskFields = Pick<
@@ -689,6 +734,7 @@ export type TaskFields = Pick<
   | 'blockedBy'
   | 'assignees'
   | 'size'
+  | 'properties'
 >;
 
 /** A column of a project's board (`workflow.rs`). */
@@ -715,6 +761,8 @@ export type Project = {
   tasks: Task[];
   /** The board's columns, in order; absent for the default eight (`columnsOf`). */
   workflow?: WorkflowColumn[];
+  /** Its own properties of tasks and services; absent for none. */
+  properties?: Property[];
   website: string | null;
   /** The linked Railway project: its tab shows the environments, services and usage. */
   railwayProjectId?: string | null;
@@ -2792,6 +2840,10 @@ export type Backend = CloudflareBackend & {
    * the same category.
    */
   setWorkflow: (projectId: string, columns: WorkflowColumn[], moves: Record<string, string>) => Promise<Project>;
+  /** Sets the project's properties; the values of a property or an option that goes are dropped. */
+  setProperties: (projectId: string, properties: Property[]) => Promise<Project>;
+  /** Sets a service's values of the project's properties. */
+  setServiceProperties: (projectId: string, serviceId: string, values: PropertyValues) => Promise<Project>;
   /** Deletes the task and its sub-tasks. */
   deleteTask: (projectId: string, taskId: string) => Promise<Project>;
   addTaskComment: (projectId: string, taskId: string, body: string) => Promise<Project>;
@@ -3311,6 +3363,9 @@ const tauriBackend: Backend = {
   updateTask: (projectId, taskId, fields) => invoke('update_task', { projectId, taskId, fields }),
   moveTask: (projectId, taskId, status, beforeId) => invoke('move_task', { projectId, taskId, status, beforeId }),
   setWorkflow: (projectId, columns, moves) => invoke('set_workflow', { projectId, columns, moves }),
+  setProperties: (projectId, properties) => invoke('set_properties', { projectId, properties }),
+  setServiceProperties: (projectId, serviceId, values) =>
+    invoke('set_service_properties', { projectId, serviceId, values }),
   deleteTask: (projectId, taskId) => invoke('delete_task', { projectId, taskId }),
   addTaskComment: (projectId, taskId, body) => invoke('add_task_comment', { projectId, taskId, body }),
   deleteTaskComment: (projectId, taskId, commentId) => invoke('delete_task_comment', { projectId, taskId, commentId }),

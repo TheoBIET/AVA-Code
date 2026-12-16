@@ -49,6 +49,7 @@ export const CARD_FIELDS: { id: CardField; label: string; on: boolean }[] = [
   { id: 'due', label: 'Due date', on: true },
   { id: 'estimate', label: 'Size', on: true },
   { id: 'tags', label: 'Tags', on: true },
+  { id: 'properties', label: 'Properties', on: true },
   { id: 'links', label: 'Pull request and issue', on: true },
   { id: 'checklist', label: 'Checklist progress', on: false },
   { id: 'services', label: 'Services', on: false },

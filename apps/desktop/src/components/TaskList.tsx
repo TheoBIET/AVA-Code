@@ -20,9 +20,10 @@ import {
 } from '@getnothing/icons';
 import { type CSSProperties, type MouseEvent, type ReactNode, useState } from 'react';
 
-import type { NewTask, Project, Task, TaskFields, TaskGroupBy } from '@/lib/api';
+import type { NewTask, Project, PropertyOption, Task, TaskFields, TaskGroupBy } from '@/lib/api';
 import { TASK_LIST_COLUMNS_KEY, setSetting, useSettingValue } from '@/lib/appearance';
 import { pullOfTask, usePulls } from '@/lib/ci';
+import { VIA, optionColour, propertyOfKey, rollupOf, valuesOf } from '@/lib/properties';
 import { useClaim, useReadOnly } from '@/lib/shared';
 import {
   PRIORITIES,
@@ -90,6 +91,8 @@ export type Group = {
   add: Omit<NewTask, 'title'>;
   /** What a task dropped in the group takes on, for the fields the grouping reads. */
   set?: Partial<TaskFields>;
+  /** A property's group: the option a task dropped in it takes first (null: none). */
+  property?: { id: string; option: string | null };
 };
 
 type ColumnId = 'priority' | 'estimate' | 'version' | 'service' | 'tags' | 'assignees' | 'links' | 'due';
@@ -206,7 +209,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }
       return next;
     });
   const nameOf = useAssigneeOf(project);
-  const groups = groupsOf(project, tasks, groupBy, nameOf);
+  const groups = groupsOf(project, tasks, groupingOf(project, groupBy), nameOf);
   // Tasks ticked for a change to all of them at once.
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const select = (id: string) =>
@@ -757,6 +760,12 @@ function Rows({
   );
 }
 
+/** The grouping as the board can make it: one by a property the project no longer has is by status. */
+export function groupingOf(project: Project, by: TaskGroupBy): TaskGroupBy {
+  if (!by.startsWith('property:') && !by.startsWith(VIA)) return by;
+  return propertyOfKey(project, by.replace(/^property:/, '')) ? by : 'status';
+}
+
 /** The groups a grouping makes of the tasks: the board's lanes, and the list's sections. */
 export function groupsOf(
   project: Project,
@@ -766,6 +775,40 @@ export function groupsOf(
 ): Group[] {
   const none = (label: string, list: Task[], add: Group['add'], set?: Group['set']): Group[] =>
     list.length ? [{ id: 'none', label, icon: null, tasks: list, add, set }] : [];
+  const byProperty =
+    by.startsWith('property:') || by.startsWith(VIA) ? propertyOfKey(project, by.replace(/^property:/, '')) : null;
+  if (byProperty) {
+    // A task goes in the group of its first option (as a tag's or an assignee's); the rollup's groups are read-only.
+    const { property, via } = byProperty;
+    const first = (t: Task) => (via ? rollupOf(project, t) : valuesOf(project, t))[property.id]?.[0];
+    const mark = (o: PropertyOption) => (
+      <span aria-hidden className={`size-2.5 shrink-0 rounded-full bg-current ${optionColour(o)}`} />
+    );
+    return [
+      ...property.options
+        .map((o) => ({
+          id: o.id,
+          label: o.name,
+          icon: mark(o),
+          tasks: tasks.filter((t) => first(t) === o.id),
+          add: via ? {} : { properties: { [property.id]: [o.id] } },
+          ...(via ? {} : { property: { id: property.id, option: o.id } }),
+        }))
+        .filter((g) => g.tasks.length > 0),
+      ...(tasks.some((t) => !first(t))
+        ? [
+            {
+              id: 'none',
+              label: via ? `No ${property.name} from its services` : `No ${property.name}`,
+              icon: null,
+              tasks: tasks.filter((t) => !first(t)),
+              add: {},
+              ...(via ? {} : { property: { id: property.id, option: null } }),
+            },
+          ]
+        : []),
+    ];
+  }
   if (by === 'tag') {
     const first = (t: Task) => t.tags?.[0];
     return [

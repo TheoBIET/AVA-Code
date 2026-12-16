@@ -418,6 +418,10 @@ export function ProjectOverview({
                         onRemove={() => void actions.removeService(project.id, s.id)}
                         onInspect={() => void actions.inspectService(project.id, s.parentId ?? s.id)}
                         onIcon={(icon) => void actions.setServiceIcon(project.id, s.id, icon)}
+                        properties={{
+                          project,
+                          onChange: (values) => void actions.setServiceProperties(project.id, s.id, values),
+                        }}
                         clone={
                           missing.some((m) => m.id === s.id)
                             ? { busy: cloning.has(s.id), onClone: () => void clone([s.id]) }

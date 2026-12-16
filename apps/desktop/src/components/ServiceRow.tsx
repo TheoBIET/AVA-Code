@@ -2,10 +2,12 @@ import { ArrowClockwiseIcon, GitBranchIcon, PackageIcon, PencilSimpleIcon, Trash
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { useState } from 'react';
 
-import type { Repo, Service, ServiceIcon } from '@/lib/api';
+import type { Project, PropertyValues, Repo, Service, ServiceIcon } from '@/lib/api';
+import { propertiesOf } from '@/lib/properties';
 
 import { ProviderMark } from './GitLabMark';
 import { useOverlay } from './Overlay';
+import { ServicePropertyChips } from './PropertyFields';
 import { CloneButton } from './RepoTools';
 import { ServiceForm } from './ServiceForm';
 import { ServiceIconButton } from './ServiceIcon';
@@ -22,10 +24,12 @@ type Props = {
   onIcon: (icon: ServiceIcon | null) => void;
   /** Its repository is not on this Mac yet, in a project whose folder holds the clones: it can be cloned there. */
   clone?: { busy: boolean; onClone: () => void };
+  /** The project's properties: the service's values show under it, each opens its options. */
+  properties?: { project: Pick<Project, 'properties'>; onChange: (values: PropertyValues) => void };
 };
 
 /** A service: its name and version, what its manifest says, and its repository (with its folder, for a package). */
-export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect, onIcon, clone }: Props) {
+export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect, onIcon, clone, properties }: Props) {
   const [editing, setEditing] = useState(false);
   const { openMenu, confirm } = useOverlay();
 
@@ -106,6 +110,11 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
           {what.length > 0 && !inspecting && <span className="shrink-0 text-faint">·</span>}
           <Location service={service} />
         </span>
+        {properties && propertiesOf(properties.project).length > 0 && (
+          <span className="mt-1 flex min-w-0">
+            <ServicePropertyChips project={properties.project} service={service} onChange={properties.onChange} />
+          </span>
+        )}
       </div>
 
       <div className="flex shrink-0 items-center gap-1">

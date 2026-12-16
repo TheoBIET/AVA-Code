@@ -11,6 +11,7 @@ import type {
   TaskType,
   WorkflowColumn,
 } from './api';
+import { propertiesMatch, propertyFilterCount } from './properties';
 
 /** The default workflow: the board's columns when the project has none of its own (`workflow.rs`). */
 export const DEFAULT_WORKFLOW: WorkflowColumn[] = [
@@ -165,6 +166,7 @@ export function taskFields(task: Task): TaskFields {
     blockedBy: task.blockedBy ?? [],
     assignees: task.assignees ?? [],
     size: task.size ?? null,
+    properties: task.properties ?? {},
   };
 }
 
@@ -307,7 +309,8 @@ export function matches(project: Project, task: Task, filter: TaskFilter): boole
     any(filter.links, (l) => (l === 'none' ? !task.pullRequest && !task.issue : Boolean(task[l]))) &&
     any(filter.dues, (d) => dueIs(project, task, d)) &&
     any(filter.tags, (t) => (t === 'none' ? !task.tags?.length : Boolean(task.tags?.includes(t)))) &&
-    any(filter.members, (m) => (m === 'none' ? people().length === 0 : people().includes(m)))
+    any(filter.members, (m) => (m === 'none' ? people().length === 0 : people().includes(m))) &&
+    propertiesMatch(project, task, filter.properties)
   );
 }
 
@@ -355,7 +358,7 @@ export function filterCount(filter: TaskFilter): number {
     filter.dues,
     filter.tags,
     filter.members,
-  ].reduce((n, list) => n + (list?.length ? 1 : 0), filter.archived ? 1 : 0);
+  ].reduce((n, list) => n + (list?.length ? 1 : 0), (filter.archived ? 1 : 0) + propertyFilterCount(filter.properties));
 }
 
 /** Started or in review: the work under way, from in progress to waiting for merge on the default board. */

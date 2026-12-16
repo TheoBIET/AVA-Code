@@ -68,6 +68,7 @@ mod prechecks;
 mod pricing;
 mod profile;
 mod projects;
+mod properties;
 mod pulls;
 mod quota;
 mod rail;
@@ -460,6 +461,8 @@ pub fn run() {
             tasks::update_task,
             tasks::move_task,
             workflow::set_workflow,
+            properties::set_properties,
+            properties::set_service_properties,
             tasks::delete_task,
             tasks::add_task_comment,
             tasks::delete_task_comment,

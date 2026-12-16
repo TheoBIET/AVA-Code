@@ -102,6 +102,8 @@ export function TaskCreate({ project, actions, defaults, onOpen, onClose }: Prop
       ...(serviceId ? { serviceId } : {}),
       ...(parentId ? { parentId } : {}),
       ...(defaults.version ? { version: defaults.version } : {}),
+      // A property's group starts its tasks with its option.
+      ...(defaults.properties ? { properties: defaults.properties } : {}),
     });
     if (!another) return onClose();
     setCreated({ title: name, after: lastNumber });

@@ -861,6 +861,16 @@ fn tools() -> Vec<Value> {
         "description": "What kind of work it is; feature by default, so say it when it is not one. An epic is a \
             large task split into sub-tasks.",
     });
+    let properties = json!({
+        "type": "object",
+        "description": "The project's own properties (list_properties gives them), by name: each an option's name, or a \
+            list of them for a multi-select; null or [] clears one. Properties left out stay as they are.",
+        "additionalProperties": { "anyOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" } },
+            { "type": "null" },
+        ] },
+    });
     let assignees = json!({
         "type": "array",
         "items": { "type": "string" },
@@ -873,16 +883,18 @@ fn tools() -> Vec<Value> {
         json!({
             "name": "list_projects",
             "description": "The projects in AVA Code: id, name, folder on this Mac, services, tasks per status, the people \
-                and bots tasks can be assigned to (`people`), whether it is the project you were launched in (`yours`) \
-                and whether you may write to its board (`writable`).",
+                and bots tasks can be assigned to (`people`), its own properties of tasks and services (`properties`, \
+                by name: list_properties gives their options), whether it is the project you were launched in \
+                (`yours`) and whether you may write to its board (`writable`).",
             "inputSchema": { "type": "object", "properties": {} },
         }),
         json!({
             "name": "list_tasks",
             "description": "A project's board: every task with its id, key (STO-12), type, status, priority, size \
                 (XS to XL; and `points`, its size with its sub-tasks' as points, for a parent), version, parent, links, \
-                services, tags, assignees (by name), description, checklist progress and comments. Archived tasks are \
-                left out unless `archived` is true, which lists only them.",
+                services, tags, assignees (by name), the project's own properties (`properties`, by name, and \
+                `propertiesViaServices`: what its services have, read-only), description, checklist progress and \
+                comments. Archived tasks are left out unless `archived` is true, which lists only them.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -911,6 +923,7 @@ fn tools() -> Vec<Value> {
                     "tags": tags,
                     "assignees": assignees,
                     "size": size,
+                    "properties": properties,
                     "parent_id": { "type": "string" },
                 },
                 "required": ["project", "title"],
@@ -948,6 +961,7 @@ fn tools() -> Vec<Value> {
                             all of them, empty for none.",
                     },
                     "assignees": assignees,
+                    "properties": properties,
                     "parent_id": {
                         "type": "string",
                         "description": "Moves the task under this one, with its sub-tasks; empty puts it back on the \
@@ -955,6 +969,19 @@ fn tools() -> Vec<Value> {
                     },
                 },
                 "required": ["project", "task_id"],
+            },
+        }),
+        json!({
+            "name": "list_properties",
+            "description": "A project's own properties of tasks and services, Notion-style: each one's name, type \
+                (select: one option; multiSelect: several) and options, and the values each service has. A task \
+                reads its services' values too, read-only (`propertiesViaServices` in list_tasks): the task's own \
+                value says who it is for, its services' who is impacted. Set a task's with create_task or \
+                update_task (`properties`).",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
+                "required": ["project"],
             },
         }),
         json!({
@@ -1044,6 +1071,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                         "people": crate::assignees::everyone(d, p),
                         "wipLimits": p.settings.get("board.wipLimits"),
                         "columns": columns_of(p),
+                        "properties": p.properties.iter().map(|q| q.name.as_str()).collect::<Vec<_>>(),
                     })
                 })
                 .collect();
@@ -1072,6 +1100,17 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                                 t.assignees.iter().map(|a| crate::assignees::name_of(d, p, a)).collect();
                             task.insert("assignees".into(), json!(names));
                             task.insert("key".into(), json!(tasks::key_of(p, t)));
+                            // By name, as agents write them; none when the task has none.
+                            let own = crate::properties::by_name(p, &t.properties);
+                            if own.is_empty() {
+                                task.remove("properties");
+                            } else {
+                                task.insert("properties".into(), Value::Object(own));
+                            }
+                            let via = crate::properties::rollup_by_name(p, t);
+                            if !via.is_empty() {
+                                task.insert("propertiesViaServices".into(), Value::Object(via));
+                            }
                             let (done, total) = tasks::checklist(&t.description);
                             if total > 0 {
                                 task.insert("checklist".into(), json!({ "done": done, "total": total }));
@@ -1086,6 +1125,13 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     })
                     .collect();
                 Ok(json!(tasks).to_string())
+            })
+        }
+        "list_properties" => {
+            let project = text("project").unwrap_or_default();
+            store.read(|d| {
+                let p = resolve(&d.projects, &project)?;
+                Ok(crate::properties::describe(p).to_string())
             })
         }
         "create_task" => {
@@ -1115,12 +1161,20 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 let version = text("version");
                 let services = services_of(p, args.get("services"))?;
                 let size = size_of(args)?;
+                let properties = match args.get("properties") {
+                    Some(given) if !given.is_null() => {
+                        let current = p.tasks.last().map(|t| t.properties.clone()).unwrap_or_default();
+                        Some(crate::properties::from_words(p, given, &current)?)
+                    }
+                    _ => None,
+                };
                 if description.is_some()
                     || priority.is_some()
                     || version.is_some()
                     || services.is_some()
                     || assignees.is_some()
                     || size.is_some()
+                    || properties.is_some()
                 {
                     let task = p.tasks.last().ok_or("The task was not created.")?;
                     let mut fields = TaskFields::of(task);
@@ -1136,6 +1190,9 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     }
                     if let Some(size) = size {
                         fields.size = Some(size);
+                    }
+                    if properties.is_some() {
+                        fields.properties = properties;
                     }
                     tasks::update(p, &created, fields, &actor)?;
                 }
@@ -1222,6 +1279,9 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 }
                 if let Some(size) = size_of(args)? {
                     fields.size = Some(size);
+                }
+                if let Some(given) = args.get("properties").filter(|v| !v.is_null()) {
+                    fields.properties = Some(crate::properties::from_words(p, given, &task.properties)?);
                 }
                 if let Some(kind) = text("type") {
                     fields.kind = Some(parse(&kind)?);
