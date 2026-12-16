@@ -134,6 +134,18 @@ pub(crate) struct ApiMr {
     /// Its source branch goes once merged.
     #[serde(default)]
     pub force_remove_source_branch: Option<bool>,
+    /// The project its source branch is in: another one than the target's for a merge request from a fork.
+    #[serde(default)]
+    pub source_project_id: Option<u64>,
+    #[serde(default)]
+    pub target_project_id: Option<u64>,
+}
+
+impl ApiMr {
+    /// Its source branch is in a fork, not in the project its link names.
+    pub(crate) fn is_fork(&self) -> bool {
+        matches!((self.source_project_id, self.target_project_id), (Some(s), Some(t)) if s != t)
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -506,7 +518,10 @@ pub(crate) async fn view(url: &str) -> Result<PullView> {
     };
     let size = size(&client, &r, token).await;
     let mut view = to_view(&r, &mr, &approvals, &reviewers, &project, &viewer, size);
-    if view.state != "open" {
+    // A fork's branch is not in this project: one of the same name here is someone else's.
+    if mr.is_fork() {
+        view.head_exists = false;
+    } else if view.state != "open" {
         let branch = format!("{}/repository/branches/{}", r.project(), encode(&mr.source_branch));
         view.head_exists = gitlab::get::<Value>(&client, &r.host, token, &branch).await.is_ok();
     }
@@ -596,8 +611,9 @@ fn merge_body(view: &PullView, method: &str, sha: Option<&str>, options: &MergeO
         };
         body[key] = json!(message);
     }
-    if options.delete_branch {
-        body["should_remove_source_branch"] = json!(true);
+    // Sent either way: left out, GitLab goes by the merge request's own "delete the source branch".
+    if let Some(delete) = options.delete_branch {
+        body["should_remove_source_branch"] = json!(delete);
     }
     Ok(body)
 }
@@ -663,12 +679,16 @@ pub(crate) async fn set_draft(url: &str, draft: bool) -> Result<()> {
     Ok(())
 }
 
-/// Deletes the merge request's source branch.
-pub(crate) async fn delete_branch(url: &str, branch: &str) -> Result<()> {
+/// Deletes the merge request's source branch; never a fork's (a branch of the same name here is another one).
+pub(crate) async fn delete_branch(url: &str) -> Result<()> {
     let r = parse(url).ok_or("This is not a GitLab merge request link.")?;
     let token = gitlab::token_for(&r.host).await?;
     let client = gitlab::client()?;
-    let path = format!("{}/repository/branches/{}", r.project(), encode(branch));
+    let mr: ApiMr = gitlab::get(&client, &r.host, Some(&token), &r.api("")).await?;
+    if mr.is_fork() {
+        return Err("Its branch is in a fork: delete it there.".into());
+    }
+    let path = format!("{}/repository/branches/{}", r.project(), encode(&mr.source_branch));
     write(&client, &r.host, &token, "DELETE", &path, json!({})).await?;
     Ok(())
 }
@@ -1051,7 +1071,7 @@ mod tests {
         let options = MergeOptions {
             subject: Some("Receipts in the shopper's language".into()),
             body: Some("See !17".into()),
-            delete_branch: true,
+            delete_branch: Some(true),
             auto: false,
         };
         let body = merge_body(&view, "squash", None, &options).unwrap();
@@ -1079,6 +1099,32 @@ mod tests {
         );
         let body = merge_body(&view, "squash", None, &options).unwrap();
         assert!(body.get("squash_commit_message").is_some());
+        // Unticked, it says so: GitLab would go by the merge request's own setting otherwise.
+        let keep = MergeOptions {
+            delete_branch: Some(false),
+            ..MergeOptions::default()
+        };
+        assert_eq!(
+            merge_body(&view, "squash", None, &keep).unwrap()["should_remove_source_branch"],
+            json!(false)
+        );
+        assert!(
+            merge_body(&view, "squash", None, &none)
+                .unwrap()
+                .get("should_remove_source_branch")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn tells_a_fork() {
+        let mut value = sample();
+        assert!(!mr(value.clone()).is_fork());
+        value["source_project_id"] = json!(7);
+        value["target_project_id"] = json!(7);
+        assert!(!mr(value.clone()).is_fork());
+        value["source_project_id"] = json!(9);
+        assert!(mr(value).is_fork());
     }
 
     #[test]

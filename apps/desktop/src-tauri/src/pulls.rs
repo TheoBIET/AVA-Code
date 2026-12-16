@@ -81,7 +81,8 @@ pub struct MergeOptions {
     pub subject: Option<String>,
     /// The rest of its message.
     pub body: Option<String>,
-    pub delete_branch: bool,
+    /// Delete its head branch once merged; `None` leaves it to the provider (GitLab: the merge request's own setting).
+    pub delete_branch: Option<bool>,
     /// Merge once the checks pass instead of now.
     pub auto: bool,
 }
@@ -248,7 +249,9 @@ fn review_args(url: &str, verdict: &str, body: &str) -> Result<Vec<String>> {
 }
 
 /// `gh pr merge`'s arguments: into the merge queue (GitHub picks the method; it waits for the checks), set to merge once
-/// the checks pass (`--auto`), or merged now with `method`; the message and the branch's deletion as the options say.
+/// the checks pass (`--auto`), or merged now with `method`; the message as the options say. The branch is deleted by
+/// AVA after (`delete_head`), not by `--delete-branch`: gh would also delete a local branch of that name, or switch
+/// branches, in whatever repository AVA runs from, and call the merge a failure when that branch is a session's.
 fn merge_args(url: &str, queue: bool, method: &str, options: &MergeOptions) -> Result<Vec<String>> {
     let mut args = vec!["pr".to_owned(), "merge".to_owned(), url.to_owned()];
     if queue {
@@ -271,10 +274,34 @@ fn merge_args(url: &str, queue: bool, method: &str, options: &MergeOptions) -> R
             options.body.as_deref().map(str::trim).unwrap_or_default().to_owned(),
         ]);
     }
-    if options.delete_branch {
-        args.push("--delete-branch".to_owned());
-    }
     Ok(args)
+}
+
+/// The repository a pull request's head branch is in (`owner/name`): a fork's for a pull request from one, `None` when
+/// that fork is gone.
+fn head_repo(owner: &str, repo: &str, number: u64) -> Result<Option<String>> {
+    let out = run_gh(
+        &[
+            "api",
+            &format!("repos/{owner}/{repo}/pulls/{number}"),
+            "--jq",
+            ".head.repo.full_name // \"\"",
+        ],
+        None,
+    )?;
+    Ok(Some(out.trim().to_owned()).filter(|s| !s.is_empty()))
+}
+
+/// Deletes the pull request's head branch, in the repository it is in (a fork's own, never one of the same name in the
+/// base repository).
+async fn delete_head(pull: &PullView) -> Result<()> {
+    let (owner, repo, number, head) = (pull.owner.clone(), pull.repo.clone(), pull.number, pull.head.clone());
+    github::blocking(move || {
+        let full = head_repo(&owner, &repo, number)?.ok_or("Its head repository is gone.")?;
+        let path = format!("repos/{full}/git/refs/heads/{}", branch_path(&head));
+        run_gh(&["api", "-X", "DELETE", &path], None).map(|_| ())
+    })
+    .await
 }
 
 /// A branch's name in a REST path: its slashes kept, anything else outside `[A-Za-z0-9._-]` escaped.
@@ -337,7 +364,15 @@ pub async fn pull_merge(url: String, method: String, options: Option<MergeOption
     }
     gh(merge_args(&current.url, current.merge_queue, &method, &options)?).await?;
     crate::ci::ci_refresh(Some(current.url.clone()));
-    view(&url).await
+    let next = view(&url).await?;
+    // Merged now: its branch goes as asked. Best effort: one left shows "Delete the branch" in the dialog.
+    if options.delete_branch == Some(true) && next.state == "merged" && next.head_exists {
+        if delete_head(&next).await.is_err() {
+            return Ok(next);
+        }
+        return view(&url).await;
+    }
+    Ok(next)
 }
 
 /// Takes back auto-merge: it waits for someone to merge it again.
@@ -382,20 +417,14 @@ pub async fn pull_delete_branch(url: String) -> Result<PullView> {
         if current.state == "open" {
             return Err("It is still open: merge or close it first.".into());
         }
-        gitlab_mr::delete_branch(&url, &current.head).await?;
+        gitlab_mr::delete_branch(&url).await?;
         return gitlab_mr::view(&url).await;
     }
     let current = view(&url).await?;
     if current.state == "open" {
         return Err("It is still open: merge or close it first.".into());
     }
-    let path = format!(
-        "repos/{}/{}/git/refs/heads/{}",
-        current.owner,
-        current.repo,
-        branch_path(&current.head)
-    );
-    gh(vec!["api".into(), "-X".into(), "DELETE".into(), path]).await?;
+    delete_head(&current).await?;
     view(&url).await
 }
 
@@ -498,7 +527,7 @@ mod tests {
         let options = MergeOptions {
             subject: Some("Cart: totals in cents (#214)".into()),
             body: Some("- Rounds once\n".into()),
-            delete_branch: true,
+            delete_branch: Some(true),
             auto: true,
         };
         assert_eq!(
@@ -512,8 +541,7 @@ mod tests {
                 "--subject",
                 "Cart: totals in cents (#214)",
                 "--body",
-                "- Rounds once",
-                "--delete-branch"
+                "- Rounds once"
             ]
         );
         // A rebase has no commit message of its own.
