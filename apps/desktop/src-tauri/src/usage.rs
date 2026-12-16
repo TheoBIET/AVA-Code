@@ -367,6 +367,11 @@ impl UsageState {
         };
         let database = database_path(kind);
         let (len, modified) = database_stamp(&database);
+        // No database (the CLI installed, never run): nothing to read, and no CLI started each minute to say so. On
+        // Windows it is inside WSL, out of this path's reach: the CLI is asked.
+        if len == 0 && !cfg!(windows) {
+            return Vec::new();
+        }
         let known = self.0.lock().unwrap_or_else(|e| e.into_inner()).get(&database).cloned();
         if let Some(scan) = known
             .as_ref()
