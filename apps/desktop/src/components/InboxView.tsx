@@ -155,9 +155,14 @@ export function InboxView({ projects, actions, onOpen, scoped = false }: Props) 
   const [redirecting, setRedirecting] = useState<InboxItem | null>(null);
   const [picking, setPicking] = useState<InboxItem | null>(null);
   const [showSnoozed, setShowSnoozed] = useState(false);
-  const [fyiOpen, setFyiOpen] = useState(() => localStorage.getItem(FYI_OPEN_KEY) === '1');
   // The kinds the chips keep, per view: Home's, or this project's.
   const viewKey = filterKey(scoped ? (projects[0]?.id ?? null) : null);
+  // The FYI fold as left, open when the remembered filter keeps an FYI kind (else its items would not show).
+  const [fyiOpen, setFyiOpen] = useState(
+    () =>
+      localStorage.getItem(FYI_OPEN_KEY) === '1' ||
+      parseFilter(localStorage.getItem(viewKey)).some((k) => levels[k] === 'quiet'),
+  );
   const [filters, setFilters] = useState<Record<string, InboxKind[]>>({});
   const filter = useMemo(() => filters[viewKey] ?? parseFilter(localStorage.getItem(viewKey)), [filters, viewKey]);
   const list = useRef<HTMLDivElement>(null);
@@ -192,6 +197,8 @@ export function InboxView({ projects, actions, onOpen, scoped = false }: Props) 
     if (next.length) localStorage.setItem(viewKey, JSON.stringify(next));
     else localStorage.removeItem(viewKey);
     setFilters((all) => ({ ...all, [viewKey]: next }));
+    // A chip of an FYI kind pressed: its items show, the fold opened for them.
+    if (kind !== null && next.includes(kind) && levels[kind] === 'quiet') setFyiOpen(true);
   };
 
   const foldFyi = () => {
