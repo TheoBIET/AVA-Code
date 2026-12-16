@@ -4,6 +4,26 @@
 
 ### Latest (December 2026)
 
+- OpenCode and Kilo finished (2026-12-16, task/agents-finish, AVA-551): a chat opened again goes on with the model,
+  effort and mode it last ran with (`ChatEvent::Settings` kept in its transcript each time one changes, read by
+  `chat::last_settings` when the composer picked none; ACP's `models` event carries the model it runs); OpenCode's and
+  Kilo's usage and cost in the Usage view (`usage.rs`: their database through `<cli> db … --format json`, re-read when
+  the `.db`/`-wal` change, at the cost they recorded; OpenCode and Kilo series show once they have work), no quota ring
+  for them (neither CLI exposes a limit; Kilo's balance stays where it was); Settings → Agents → Usage limits: "Go on
+  with OpenCode/Kilo" (`limits.fallbackAgents`), offered after the accounts with a known quota, on the runtime's default
+  model (`Fallback.model`, runs and handovers); "Background runs", automations and delegations' texts name every
+  runtime, `MemberRun.delegation.agent` is any `AgentKind`. The Sessions view's external Open OpenCode/Kilo starts as
+  AVA's terminals do (`agents::open_for_project`: `agent_command_as`'s env and config written into the `.command`
+  script, the session's ports, `--prompt`). OpenCode's instruction files are one per project, member and seat
+  (`<project>.<member>.<seat>.md`), those of deleted projects and the old text-named ones (a week old) taken out once
+  per launch of AVA. Kilo's project provider: `agent_models` ran `<cli> models` outside any project, so a project's
+  `kilo.json`/`opencode.json` providers never showed in the pickers (now listed in the project's folder: project
+  settings, members, automations), and a session's worktree lacked an untracked one (copied now, with `.mcp.json`);
+  Kilo still skips a project `kilo.json` that reads `{env:…}`, said where the model is picked. Tried for real: the
+  OpenCode 1.19 and Kilo 7.8 TUIs in a PTY against a fake OpenAI-compatible server with `bash: ask`: `waiting` was
+  posted with an empty message and stayed until idle; the plugin now says what is asked (`bash: touch …`) and posts the
+  tool again when the permission is answered. Not done: no limits for OpenCode/Kilo (none exposed), `opencode stats`
+  unused (the database has more), the external launch of Claude Code and Codex still bare.
 - Monitoring data sources (2026-12-16, task/monitoring-sources, AVA-552): several sources per project (`datasources.rs`:
   Prometheus, PostgreSQL read directly through `metrics_sql.rs`, a Grafana instance through `grafana_proxy.rs`), the old
   single source migrated; SQL with Grafana's macros, page variables with pickers, a page-wide range and refresh, imports
