@@ -443,7 +443,8 @@ export function Carousel({ block, gh, editing }: BlockProps) {
       <div className="flex h-full flex-col gap-2">
         <Title>{block.title ?? 'Carousel'}</Title>
         <p className="my-auto text-xs text-muted">
-          Pin repositories on GitHub, or add pictures in the widget’s settings, and they turn here.
+          Pin repositories on GitHub (or star projects on GitLab), or add pictures in the widget’s settings, and they
+          turn here.
         </p>
       </div>
     );

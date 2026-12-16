@@ -400,10 +400,10 @@ const KIND_DETAILS: Record<(typeof KINDS)[number], string> = {
   question: 'An agent asks a permission or a question in its session.',
   blocker: 'A bot reports it is stuck.',
   delegation: 'Agents handed the work around as often as allowed: you decide.',
-  review: 'A task in review, or a pull request an agent opened.',
+  review: 'A task in review, or a pull or merge request an agent opened.',
   mention: 'A comment or a message that names you.',
   limitHit: 'An agent stopped at its usage limit.',
-  ciFailed: 'An agent’s pull request has failing checks.',
+  ciFailed: 'An agent’s pull or merge request has failing checks.',
   ciInfra:
     'CI could not run at all (billing, spending limit, no runner, cancelled): one item per project, never sent to an agent.',
   stopped: 'An agent ended before its task was done.',

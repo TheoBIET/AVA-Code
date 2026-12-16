@@ -1,12 +1,14 @@
 import { ArrowRightIcon, DownloadSimpleIcon, FolderIcon, FolderPlusIcon } from '@getnothing/icons';
 import { useEffect, useMemo, useState } from 'react';
 
+import { followLabel } from '@/lib/accounts';
 import { api, type FolderPlan, type GitHubRepo, type Project } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { shortPath } from '@/lib/format';
 import { notify } from '@/lib/notify';
 import { MACHINE } from '@/lib/platform';
 import { clonedServices, focusedService, missingClones } from '@/lib/repos';
+import { useAccounts } from '@/lib/useAccounts';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { ProviderMark } from './GitLabMark';
@@ -128,21 +130,20 @@ export function FolderPlanDialog({
 /** Picks the GitHub organization (or account), or the GitLab group, the project follows; its repositories are offered
  * next. */
 export function FollowOrgDialog({
-  connected,
   onFollow,
   onOpenSettings,
   onClose,
 }: {
-  connected: boolean;
   onFollow: (owner: OwnerRef) => Promise<unknown>;
   onOpenSettings: () => void;
   onClose: () => void;
 }) {
   const [login, setLogin] = useState<OwnerRef | null>(null);
   const [busy, setBusy] = useState(false);
+  const title = followLabel(useAccounts().accounts);
   return (
     <Sheet
-      title="Follow an organization"
+      title={title}
       onClose={onClose}
       onSubmit={() => {
         if (!login) return;
@@ -154,7 +155,7 @@ export function FollowOrgDialog({
         Its repositories are listed to add as services. Repositories it makes later show on the overview, to add if you
         want: nothing comes in on its own.
       </p>
-      <OwnerList connected={connected} value={login} onChange={setLogin} onOpenSettings={onOpenSettings} />
+      <OwnerList value={login} onChange={setLogin} onOpenSettings={onOpenSettings} />
       <div className="flex justify-end gap-2">
         <Button onClick={onClose}>Cancel</Button>
         <Button type="submit" variant="primary" disabled={!login || busy}>

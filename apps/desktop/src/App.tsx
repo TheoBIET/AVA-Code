@@ -28,6 +28,7 @@ import { StarNudge } from './components/StarNudge';
 import { StatusBar } from './components/statusbar/StatusBar';
 import { TitleBar } from './components/TitleBar';
 import { Toaster } from './components/Toaster';
+import { followLabel } from './lib/accounts';
 import { type Project, api } from './lib/api';
 import { zoom } from './lib/appearance';
 import { type CommandId, requestOpenFile, runCommand, useCommand, useShortcuts } from './lib/commands';
@@ -44,6 +45,7 @@ import { reportActivity, usePresence } from './lib/presence';
 import { requestProject } from './lib/projectRequest';
 import { openPull, type PullRef } from './lib/pulls';
 import { discardEverywhere, quitApp, saveEverywhere, unsavedEverywhere } from './lib/unsaved';
+import { useAccounts } from './lib/useAccounts';
 import { useAgents } from './lib/useAgents';
 import { useGitHub } from './lib/useGitHub';
 import { useProjects } from './lib/useProjects';
@@ -96,6 +98,7 @@ export function App() {
   const actions = useProjects();
   const { projects } = actions;
   const github = useGitHub();
+  const { primary, accounts: forgeAccounts } = useAccounts();
   // The inbox's count on the Dock icon, and a notification when something new needs the user while AVA is behind.
   useInboxAlerts(projects ?? NO_PROJECTS);
   // A session goal's next prompt goes to its agent.
@@ -226,7 +229,7 @@ export function App() {
             onSelect: () => void actions.linkOrg(project.id, null),
           }
         : {
-            label: 'Follow an organization…',
+            label: `${followLabel(forgeAccounts)}…`,
             onSelect: () => {
               openProject(project.id, 'overview');
               requestProject(project.id, 'followOrg');
@@ -307,7 +310,7 @@ export function App() {
   useEffect(() => {
     reportActivity({
       project: shownProject?.name ?? null,
-      repository: shownProject?.services.flatMap((s) => (s.repo?.provider === 'github' ? [s.repo.url] : []))[0] ?? null,
+      repository: shownProject?.services.flatMap((s) => (s.repo ? [s.repo.url] : []))[0] ?? null,
     });
   }, [shownProject]);
   // The sidebar, full or folded into its rail (⌥⌘B): one choice for every view, remembered.
@@ -430,7 +433,7 @@ export function App() {
           onOpenSettings={() => setSettings('general')}
           onOpenAgents={() => setSettings('agents')}
           profileOpen={profile}
-          account={github.account ?? null}
+          account={primary}
           onOpenProfile={() => {
             setProfile(true);
             setSettings(null);
@@ -489,7 +492,6 @@ export function App() {
                       onDelete={() => void deleteProject(p)}
                       project={p}
                       actions={actions}
-                      github={github}
                       onOpenSettings={() => setSettings('accounts')}
                       tab={projectTab}
                       onTab={setProjectTab}
@@ -504,7 +506,7 @@ export function App() {
               <HomeView
                 projects={projects}
                 currentProject={selected?.name}
-                user={github.account?.name ?? github.account?.login ?? null}
+                user={primary?.name ?? primary?.login ?? null}
                 loadingIcons={actions.loadingIcons}
                 actions={actions}
                 onOpen={openProject}
@@ -531,7 +533,6 @@ export function App() {
 
       {creating && (
         <NewProjectDialog
-          connected={Boolean(github.account)}
           onCreate={createProject}
           onOpenFolder={openFolder}
           onOpenSettings={() => {

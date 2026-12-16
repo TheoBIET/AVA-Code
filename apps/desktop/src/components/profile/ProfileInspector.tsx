@@ -14,6 +14,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 
 import { type GitHubProfile, type Profile, type ProfileBlock, type ProfileLink, api } from '@/lib/api';
 import { BLOCKS, blocksOf, brandOf, findBlock, mapLink, newId, patchBlock, toUrl } from '@/lib/profile';
+import { useAccounts } from '@/lib/useAccounts';
 
 import { MarkdownEditor } from '../MarkdownEditor';
 import { COLORS, inkFor } from '../ProjectBanner';
@@ -154,7 +155,7 @@ function PageSettings({ profile, gh, onChange, onReset }: Props) {
                 className="ml-auto hover:text-foreground"
                 onClick={() => onChange((p) => ({ ...p, bio: null }))}
               >
-                Use GitHub’s
+                Use {gh.provider === 'gitlab' ? 'GitLab' : 'GitHub'}’s
               </button>
             )}
           </span>
@@ -475,7 +476,7 @@ function BlockSettings({
             addressPlaceholder={block.kind === 'carousel' ? 'https://…/picture.jpg' : 'https://… or name@example.com'}
             hint={
               {
-                socials: 'Your GitHub accounts show first; add others here.',
+                socials: 'Your GitHub or GitLab accounts show first; add others here.',
                 carousel: 'Pictures by their address, with a caption. Without any, it shows your pinned repositories.',
               }[block.kind as string] ?? null
             }
@@ -556,16 +557,20 @@ function RepoField({
   onCommit: (path: string | null) => void;
 }) {
   const [all, setAll] = useState<string[]>([]);
+  // The primary account's repositories: a GitLab's named with their host (`gitlab.com/group/project`), as AVA reads them.
+  const { primary } = useAccounts();
+  const gitlabHost = primary?.forge === 'gitlab' ? primary.host : null;
   useEffect(() => {
+    if (primary === undefined) return undefined;
     let current = true;
-    api.gitHubRepos().then(
-      (repos) => current && setAll(repos.map((r) => r.fullName)),
+    (gitlabHost ? api.gitLabRepos(gitlabHost) : api.gitHubRepos()).then(
+      (repos) => current && setAll(repos.map((r) => (gitlabHost ? `${gitlabHost}/${r.fullName}` : r.fullName))),
       () => {},
     );
     return () => {
       current = false;
     };
-  }, []);
+  }, [primary, gitlabHost]);
   const suggestions = [...new Set([...(gh?.pinned ?? []), ...(gh?.topRepos ?? [])].map((r) => r.fullName).concat(all))];
   const listId = `repos-${block.id}`;
   return (
@@ -576,7 +581,12 @@ function RepoField({
           value={block.url}
           listId={listId}
           onCommit={(value) => {
-            const path = value?.replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, '') ?? null;
+            // A GitHub link as `owner/name`, any other (a GitLab's) as `host/path`.
+            const path =
+              value
+                ?.replace(/^https?:\/\/github\.com\//, '')
+                .replace(/^https?:\/\//, '')
+                .replace(/\/$/, '') ?? null;
             onCommit(path);
           }}
         />

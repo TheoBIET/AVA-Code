@@ -93,7 +93,15 @@ import type { IconComponent } from '@/lib/icons';
 import type { GitHubProfile, HomeLayout, Profile, ProfileBlock, ProfileBlockKind } from './api';
 import { MACHINE } from './platform';
 
-export type BlockGroup = 'Project' | 'Monitoring' | 'Home' | 'Widgets' | 'Social' | 'GitHub' | 'Content' | 'AVA';
+export type BlockGroup =
+  | 'Project'
+  | 'Monitoring'
+  | 'Home'
+  | 'Widgets'
+  | 'Social'
+  | 'GitHub & GitLab'
+  | 'Content'
+  | 'AVA';
 
 /** The grids that draw blocks: the user's page, Home, and a project's pages. */
 export type Surface = 'profile' | 'home' | 'project';
@@ -275,10 +283,10 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     ],
   },
   stats: {
-    label: 'GitHub numbers',
-    description: 'Followers, stars, repositories, contributions and streak.',
+    label: 'Account numbers',
+    description: 'Followers, stars, repositories, contributions and streak, from GitHub or GitLab.',
     icon: ChartBarIcon,
-    group: 'GitHub',
+    group: 'GitHub & GitLab',
     w: 2,
     h: 1,
     single: true,
@@ -291,9 +299,9 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   },
   contributions: {
     label: 'Contributions',
-    description: 'A year of contributions, day by day, as on GitHub.',
+    description: 'A year of contributions, day by day, as on GitHub or GitLab.',
     icon: PulseIcon,
-    group: 'GitHub',
+    group: 'GitHub & GitLab',
     w: 4,
     h: 1,
     single: true,
@@ -306,9 +314,9 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   },
   pinned: {
     label: 'Pinned repositories',
-    description: 'The repositories pinned on GitHub, else the most starred.',
+    description: 'The repositories pinned on GitHub, else the most starred (on GitLab, the most starred).',
     icon: PushPinIcon,
-    group: 'GitHub',
+    group: 'GitHub & GitLab',
     w: 2,
     h: 2,
     single: true,
@@ -324,7 +332,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     label: 'Working on',
     description: 'Where your commits went this year.',
     icon: FolderIcon,
-    group: 'GitHub',
+    group: 'GitHub & GitLab',
     w: 2,
     h: 1,
     single: true,
@@ -339,7 +347,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     label: 'Languages',
     description: 'The languages of your own repositories.',
     icon: CodeIcon,
-    group: 'GitHub',
+    group: 'GitHub & GitLab',
     w: 2,
     h: 1,
     single: true,
@@ -351,9 +359,9 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   },
   orgs: {
     label: 'Organizations',
-    description: 'The GitHub organizations you belong to.',
+    description: 'The GitHub organizations or GitLab groups you belong to.',
     icon: UsersIcon,
-    group: 'GitHub',
+    group: 'GitHub & GitLab',
     w: 2,
     h: 1,
     single: true,
@@ -367,7 +375,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     label: 'Repository',
     description: 'One repository as a card: stars, forks, language.',
     icon: FolderIcon,
-    group: 'GitHub',
+    group: 'GitHub & GitLab',
     w: 1,
     h: 1,
     sizes: [
@@ -407,7 +415,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   },
   socials: {
     label: 'Social accounts',
-    description: 'Your accounts from GitHub, plus any you add.',
+    description: 'Your accounts from GitHub or GitLab, plus any you add.',
     icon: AtIcon,
     group: 'Social',
     w: 1,
@@ -420,7 +428,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   },
   qr: {
     label: 'QR code',
-    description: 'A code to scan for your GitHub page, or any link.',
+    description: 'A code to scan for your GitHub or GitLab page, or any link.',
     icon: QrCodeIcon,
     group: 'Social',
     w: 1,
@@ -853,7 +861,16 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   },
 };
 
-export const GROUPS: BlockGroup[] = ['Project', 'Monitoring', 'Home', 'Widgets', 'AVA', 'GitHub', 'Content', 'Social'];
+export const GROUPS: BlockGroup[] = [
+  'Project',
+  'Monitoring',
+  'Home',
+  'Widgets',
+  'AVA',
+  'GitHub & GitLab',
+  'Content',
+  'Social',
+];
 
 /** The kinds in the gallery's order. A stack is not there: it is made by dropping a widget onto another. */
 export const BLOCK_KINDS: ProfileBlockKind[] = [
@@ -1153,10 +1170,10 @@ export function toUrl(input: string): string {
   return `https://${value}`;
 }
 
-/** The social links GitHub knows: its socials, the website and X/Twitter, then the GitHub page itself. */
+/** The social links the account knows: its socials, the website and X/Twitter, then its GitHub or GitLab page. */
 export function githubSocials(gh: GitHubProfile): { label: string; url: string }[] {
   const links = [
-    { label: 'GitHub', url: gh.url },
+    { label: siteOf(gh), url: gh.url },
     ...gh.socials.map((s) => ({ label: s.label ?? shortUrl(s.url), url: s.url })),
   ];
   if (gh.twitter && !links.some((l) => /(twitter|x)\.com/.test(l.url)))
@@ -1332,13 +1349,17 @@ export function coordsOf(url: string | null): { lat: number; lon: number } | nul
 }
 
 /**
- * The account the page's GitHub blocks read: GitHub's when it is linked, else the first linked GitLab account's
- * (`gitlab_profile.rs`), in the same shape. Fails as GitHub does when neither is linked.
+ * The account the page's account blocks read: the primary one's (GitHub's, or a GitLab's through
+ * `gitlab_profile.rs`, in the same shape). Without one named, GitHub's when it is linked, else the first linked GitLab
+ * account's. Fails as GitHub does when neither is linked.
  */
-export async function accountProfile(gitlabHost?: string | null): Promise<GitHubProfile> {
+export async function accountProfile(
+  account?: { forge: 'github' | 'gitlab'; host: string } | null,
+): Promise<GitHubProfile> {
   // Loaded when called: the sample data the browser backend loads with `api` take their blocks from this module.
   const { api } = await import('./api');
-  if (gitlabHost) return api.gitLabProfile(gitlabHost);
+  if (account?.forge === 'gitlab') return api.gitLabProfile(account.host);
+  if (account?.forge === 'github') return api.gitHubProfile();
   try {
     return await api.gitHubProfile();
   } catch (e) {
@@ -1347,6 +1368,18 @@ export async function accountProfile(gitlabHost?: string | null): Promise<GitHub
     if (accounts.length === 0) throw e;
     return api.gitLabProfile(accounts[0]?.host);
   }
+}
+
+/** Whether a profile read before is the given account's: the same site and login. */
+export function profileOf(
+  gh: Pick<GitHubProfile, 'provider' | 'login'> | null | undefined,
+  account: { forge: 'github' | 'gitlab'; login: string } | null | undefined,
+): boolean {
+  if (!gh || !account) return false;
+  return (
+    (gh.provider === 'gitlab') === (account.forge === 'gitlab') &&
+    gh.login.toLowerCase() === account.login.toLowerCase()
+  );
 }
 
 /** Where the page's data comes from, for its words: "GitHub" or "GitLab". */

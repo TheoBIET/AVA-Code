@@ -26,6 +26,7 @@ import {
 import { openExternal } from '@/lib/externalLinks';
 import type { IconComponent } from '@/lib/icons';
 import { notify } from '@/lib/notify';
+import { pullNoun } from '@/lib/pulls';
 
 import { hasAgentIn, sendToAgentIn } from './TerminalPane';
 import { Button, IconButton } from './ui';
@@ -69,7 +70,7 @@ export async function fixCi(url: string): Promise<'session' | Run | null> {
       return 'session';
     }
     const run = await api.ciFixRun(plan.url, plan.prompt);
-    notify.success('An agent is on it', `${run.title}: a headless run on the pull request’s branch.`);
+    notify.success('An agent is on it', `${run.title}: a headless run on the ${pullNoun(plan.url)}’s branch.`);
     return run;
   } catch (e) {
     notify.error('Couldn’t send the failure to an agent', e);

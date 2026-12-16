@@ -1,7 +1,8 @@
 import { createContext, useContext, useMemo } from 'react';
 
-import type { CheckState, ProfileBlock, Project } from '@/lib/api';
+import type { CheckState, ProfileBlock, Project, RepoProvider } from '@/lib/api';
 import { CHECK_DOTS, CHECK_WORDS, usePulls } from '@/lib/ci';
+import { changeShort, forgeOfProvider } from '@/lib/forge';
 import {
   type Slice,
   PAGE_FIELDS,
@@ -332,10 +333,11 @@ function Services({ block, project }: Props) {
                   {row.pulls > 0 ? (
                     <>
                       <span className={`size-2 rounded-full ${CHECK_DOTS[row.state]}`} />
-                      {row.pulls} {row.pulls === 1 ? 'PR' : 'PRs'} · {CHECK_WORDS[row.state].toLowerCase()}
+                      {row.pulls} {changeShort(forgeOf(row.service))}
+                      {row.pulls === 1 ? '' : 's'} · {CHECK_WORDS[row.state].toLowerCase()}
                     </>
                   ) : (
-                    <span className="text-faint">No open PR</span>
+                    <span className="text-faint">No open {changeShort(forgeOf(row.service))}</span>
                   )}
                 </span>
               )}
@@ -346,3 +348,7 @@ function Services({ block, project }: Props) {
     </div>
   );
 }
+
+/** The forge of a service's repository: its words, PR or MR. */
+const forgeOf = (service: { repo: { provider: RepoProvider } | null }) =>
+  service.repo ? forgeOfProvider(service.repo.provider) : null;

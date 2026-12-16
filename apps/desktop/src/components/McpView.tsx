@@ -148,7 +148,7 @@ export function McpView({ project, actions }: Props) {
                 <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-border px-5 py-6">
                   <p className="max-w-[60ch] text-muted">
                     {canEdit
-                      ? `No MCP servers yet. They give Claude Code and other agents tools: a browser, GitHub, a database, your issue tracker. Listed in ${FILE}, they are shared with everyone who works on the project.`
+                      ? `No MCP servers yet. They give Claude Code and other agents tools: a browser, GitHub or GitLab, a database, your issue tracker. Listed in ${FILE}, they are shared with everyone who works on the project.`
                       : 'Choose the project’s folder to see its MCP servers and add new ones.'}
                   </p>
                   {canEdit ? (

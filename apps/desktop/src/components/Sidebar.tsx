@@ -23,6 +23,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
+import { type ForgeAccount, accountSite } from '@/lib/accounts';
 import { type Activity, useActivity } from '@/lib/activity';
 import type { Project, RailEntry, ViewLayout } from '@/lib/api';
 import { commandShortcut, VIEW_SLOTS } from '@/lib/commands';
@@ -35,6 +36,7 @@ import { layoutOf, nudgeSlot } from '@/lib/viewLayout';
 
 import { ActivityBadge } from './ActivityBadge';
 import { useTooltip } from './Floating';
+import { ProviderMark } from './GitLabMark';
 import { unconnected, useIntegrationServers } from './IntegrationServers';
 import { Logo } from './Logo';
 import { type MenuItem, useOverlay } from './Overlay';
@@ -75,8 +77,8 @@ type Props = {
   onOpenAgents: () => void;
   /** Whether the user's page shows. */
   profileOpen: boolean;
-  /** The GitHub account, at the foot. */
-  account: { name: string | null; login: string; avatarUrl: string | null } | null;
+  /** The primary account (GitHub or a GitLab), at the foot; `undefined` while it loads. */
+  account: ForgeAccount | null | undefined;
   onOpenProfile: () => void;
   /** The project on screen and its view; null on Home and on the user's page. */
   project: Project | null;
@@ -283,7 +285,9 @@ export function Sidebar(props: Props) {
             aria-current={profileOpen ? 'page' : undefined}
             onClick={props.onOpenProfile}
             className="grid size-target-md press place-items-center rounded-[12px] text-muted hover:bg-hover"
-            {...tipProps(`Your profile (${commandShortcut('profile') ?? ''})`)}
+            {...tipProps(
+              `${props.account ? `@${props.account.login} on ${accountSite(props.account)}` : 'Your profile'} (${commandShortcut('profile') ?? ''})`,
+            )}
           >
             <span className="grid size-mark-md place-items-center overflow-hidden bg-active squircle">{avatar}</span>
           </button>
@@ -347,9 +351,24 @@ export function Sidebar(props: Props) {
             <b className="truncate font-medium">
               {props.account ? (props.account.name ?? props.account.login) : 'You'}
             </b>
-            <small className="truncate text-[11px] text-faint">
-              {props.account ? `@${props.account.login}` : 'Connect GitHub in Settings'}
-            </small>
+            {props.account ? (
+              <small
+                className="flex min-w-0 items-center gap-1 text-[11px] text-faint"
+                title={`@${props.account.login} on ${accountSite(props.account)}`}
+              >
+                <ProviderMark provider={props.account.forge} className="size-2.5 shrink-0" />
+                <span className="truncate">
+                  @{props.account.login}
+                  {props.account.forge === 'gitlab' && props.account.host !== 'gitlab.com'
+                    ? ` · ${props.account.host}`
+                    : ''}
+                </span>
+              </small>
+            ) : (
+              <small className="truncate text-[11px] text-faint">
+                {props.account === null ? 'Connect GitHub or GitLab' : '\u00a0'}
+              </small>
+            )}
           </span>
         </button>
         <SideButton label="Settings" current={settingsOpen} onClick={props.onOpenSettings} tip={tipProps}>
