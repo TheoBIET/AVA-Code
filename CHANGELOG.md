@@ -20,6 +20,13 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.28 (2026-12-16)
+
+### Improved
+
+- **AVA on Windows looks as it does on a Mac**: the sidebar, menus and sheets are glass again, the window has no Windows title bar (AVA draws its own minimize, maximize and close buttons, and its top still drags and snaps the window), and pop-out windows get the same treatment.
+- **Animations on Windows**: they played nowhere when Windows' animation effects were off, as they often are in a virtual machine or a remote session. A new Motion setting in Settings → Appearance chooses: Automatic (AVA's animations on Windows, macOS's Reduce motion on a Mac), Full or Reduced. It is VS Code's `workbench.reduceMotion` in settings.json.
+
 ## 0.7.0-exp.27 (2026-12-16)
 
 ### New
