@@ -2345,7 +2345,17 @@ export type ChatEvent = { at?: number } & (
   | { type: 'notice'; text: string }
   | { type: 'exit'; code?: number | null; error?: string | null }
   | { type: 'commands'; commands: SlashCommand[] }
-  | { type: 'models'; models: ChatModel[]; mode?: string | null; effort?: string | null; modes?: ChatMode[] }
+  | {
+      type: 'models';
+      models: ChatModel[];
+      mode?: string | null;
+      effort?: string | null;
+      modes?: ChatMode[];
+      /** The model the session runs, when the agent says it here (an ACP agent after a change). */
+      model?: string | null;
+    }
+  /** The model, effort and mode the conversation last ran with (kept in its transcript, to open it again on them). */
+  | { type: 'settings'; model?: string | null; effort?: string | null; mode?: string | null }
   | { type: 'usage'; used?: number | null; window?: number | null }
 );
 
@@ -2377,7 +2387,7 @@ export type ChatProcess = {
   depth: number;
 };
 
-/** Mirrors `AgentKind::tracks_usage`: AVA reads only these agents' logs for usage, costs and limits. */
+/** The agents whose usage limits (their quota) AVA reads; OpenCode's and Kilo's usage and costs show, not limits. */
 export const tracksUsage = (kind: AgentKind) => kind === 'claude' || kind === 'codex';
 
 /** Cursor's, Kilo's and OpenCode's CLIs have no setting for another login folder: one account only. */
@@ -2469,7 +2479,7 @@ export type UsageGroup = {
 
 export type UsageReport = {
   /** One per day of the range, oldest first. */
-  days: { date: string; claude: number; codex: number }[];
+  days: { date: string; claude: number; codex: number; opencode?: number; kilo?: number }[];
   totals: UsageGroup;
   sessions: number;
   byModel: UsageGroup[];
@@ -2741,6 +2751,8 @@ export type LimitFallback = {
   label: string;
   /** Its quota's fullest window, when known. */
   usedPercent: number | null;
+  /** The model it goes on with (OpenCode's or Kilo's default model in AVA), when one is set. */
+  model?: string | null;
 };
 
 /** An agent stopped by a usage limit that AVA can resume when it resets (`limit_resume.rs`). */
@@ -3536,7 +3548,8 @@ export type Backend = CloudflareBackend & {
   agentsOverview: () => Promise<AgentsOverview>;
   /** The models OpenCode or Kilo can run (`provider/model`), custom providers of the user's config included; none for
    * the other agents. Kept ten minutes by the backend, `refresh` to ask the CLI again. */
-  agentModels: (kind: AgentKind, refresh?: boolean) => Promise<string[]>;
+  /** OpenCode's or Kilo's models (`<cli> models`); in a project's folder when `projectId` is given, its own config's too. */
+  agentModels: (kind: AgentKind, refresh?: boolean, projectId?: string | null) => Promise<string[]>;
   /** Adds an account and opens Terminal on its sign-in. */
   addAgentAccount: (kind: AgentKind, label: string) => Promise<null>;
   agentSignIn: (accountId: string) => Promise<null>;
@@ -4169,7 +4182,7 @@ const tauriBackend: Backend = {
   deleteTaskView: (projectId, viewId) => invoke('delete_task_view', { projectId, viewId }),
   annotationsMessage: (annotations) => invoke('annotations_message', { annotations }),
   agentsOverview: () => invoke('agents_overview'),
-  agentModels: (kind, refresh = false) => invoke('agent_models', { kind, refresh }),
+  agentModels: (kind, refresh = false, projectId = null) => invoke('agent_models', { kind, refresh, projectId }),
   addAgentAccount: (kind, label) => invoke('agent_add_account', { kind, label }),
   agentSignIn: (accountId) => invoke('agent_sign_in', { accountId }),
   openAgent: (accountId, cwd) => invoke('agent_open', { accountId, cwd }),

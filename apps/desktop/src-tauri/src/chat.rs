@@ -116,6 +116,19 @@ pub enum ChatEvent {
         /// of Claude Code's permission modes or Codex's approval settings.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         modes: Vec<ChatMode>,
+        /// The model the session runs, when the agent says it here (an ACP agent after a change).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
+    /// The model, effort and mode the conversation last ran with, kept in the transcript each time one changes: a
+    /// conversation opened again goes on with them rather than the configured defaults.
+    Settings {
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        effort: Option<String>,
+        #[serde(default)]
+        mode: Option<String>,
     },
     /// How much of the model's context the conversation fills, in tokens, and how much it holds; either may come
     /// alone.
@@ -412,6 +425,7 @@ fn parse_claude(line: &str) -> Vec<Incoming> {
                     mode: text_of(body.get("current_permission_mode")),
                     effort: None,
                     modes: Vec::new(),
+                    model: None,
                 }),
             ];
         }
@@ -821,10 +835,12 @@ struct Shared {
     picked: Picked,
     /// An ACP agent's conversation as it goes (chat/acp.rs).
     acp: acp::Acp,
+    /// The model, effort and mode last kept in the transcript (`ChatEvent::Settings`).
+    settings: Picked,
 }
 
 /// What the composer's pickers chose; `None` leaves the agent's own.
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Debug, PartialEq)]
 struct Picked {
     model: Option<String>,
     effort: Option<String>,
@@ -870,7 +886,41 @@ impl Session {
         if !passing {
             self.keep(&event);
         }
+        match &event {
+            ChatEvent::Ready { model, .. } => self.note_settings(model.clone(), None, None),
+            ChatEvent::Models {
+                model, effort, mode, ..
+            } => self.note_settings(model.clone(), effort.clone(), mode.clone()),
+            _ => {}
+        }
         let _ = self.events.lock().unwrap_or_else(|e| e.into_inner()).send(event);
+    }
+
+    /// The model, effort or mode the conversation runs with now (a `None` leaves that one as it was): kept in the
+    /// transcript when it changed, so the conversation opened again goes on with them.
+    fn note_settings(&self, model: Option<String>, effort: Option<String>, mode: Option<String>) {
+        let noted = {
+            let mut shared = self.shared();
+            let next = Picked {
+                model: model
+                    .filter(|m| !m.is_empty())
+                    .or_else(|| shared.settings.model.clone()),
+                effort: effort
+                    .filter(|e| !e.is_empty())
+                    .or_else(|| shared.settings.effort.clone()),
+                mode: mode.filter(|m| !m.is_empty()).or_else(|| shared.settings.mode.clone()),
+            };
+            if next == shared.settings {
+                return;
+            }
+            shared.settings = next.clone();
+            next
+        };
+        self.keep(&ChatEvent::Settings {
+            model: noted.model,
+            effort: noted.effort,
+            mode: noted.mode,
+        });
     }
 
     /// Appends the event to the transcript, with the time it happened (`at`, milliseconds since the epoch).
@@ -1066,6 +1116,7 @@ impl Session {
                     mode: None,
                     effort,
                     modes: Vec::new(),
+                    model: None,
                 });
             }
             Rpc::AcpInitialize | Rpc::AcpSession { .. } | Rpc::AcpPrompt | Rpc::AcpConfigure => {
@@ -1179,8 +1230,16 @@ pub fn chat_open(
         None => crate::files::root(&store, &project_id)?,
     };
     let conversation = conversation.filter(|c| !c.is_empty());
-    let mode = mode.unwrap_or_default();
     let resume = resume.unwrap_or(false);
+    // A conversation opened again goes on with the model, effort and mode it last ran with, unless the composer says.
+    let last = if resume && conversation.is_some() {
+        last_settings(&std::fs::read_to_string(&log).unwrap_or_default())
+    } else {
+        Picked::default()
+    };
+    let model = model.filter(|m| !m.is_empty()).or(last.model);
+    let effort = effort.filter(|e| !e.is_empty()).or(last.effort);
+    let mode = mode.filter(|m| !m.is_empty()).or(last.mode).unwrap_or_default();
     let extra: Vec<String> = match agent {
         AgentKind::Claude => {
             let mut extra: Vec<String> = [
@@ -1605,6 +1664,8 @@ pub fn chat_configure(
     mode: Option<String>,
 ) -> Result<()> {
     let session = chats.get(id)?;
+    // What the agent does not echo back (Claude Code's model, Codex's next turn) is kept as it was picked.
+    session.note_settings(model.clone(), effort.clone(), mode.clone());
     if session.acp() {
         return session.acp_configure(model, effort, mode);
     }
@@ -1985,6 +2046,25 @@ fn claude_import(text: &str) -> Vec<Value> {
         push(end(), None);
     }
     out
+}
+
+/// The model, effort and mode a transcript last noted (`ChatEvent::Settings`), else the model its agent said it ran.
+fn last_settings(transcript: &str) -> Picked {
+    let mut model = None;
+    for line in transcript.lines().rev() {
+        if !line.contains("\"settings\"") && !line.contains("\"ready\"") {
+            continue;
+        }
+        match serde_json::from_str::<ChatEvent>(line) {
+            Ok(ChatEvent::Settings { model, effort, mode }) => return Picked { model, effort, mode },
+            Ok(ChatEvent::Ready { model: Some(said), .. }) if model.is_none() => model = Some(said),
+            _ => {}
+        }
+    }
+    Picked {
+        model,
+        ..Picked::default()
+    }
 }
 
 /// A transcript line the page can read: a known event, its `at` kept.
@@ -2503,6 +2583,30 @@ mod tests {
         for line in events.iter().map(Value::to_string) {
             assert!(history_line(&line).is_some(), "{line}");
         }
+    }
+
+    #[test]
+    fn a_conversation_goes_on_with_the_settings_it_last_ran_with() {
+        let transcript = [
+            r#"{"type":"ready","conversation":"c","model":"opencode/big-pickle","at":1}"#,
+            r#"{"type":"settings","model":"opencode/big-pickle","at":2}"#,
+            r#"{"type":"user","text":"hi","at":3}"#,
+            r#"{"type":"settings","model":"internal/llm-1","effort":"high","mode":"plan","at":4}"#,
+            r#"{"type":"turnEnd","at":5}"#,
+        ]
+        .join("\n");
+        assert_eq!(
+            last_settings(&transcript),
+            Picked {
+                model: Some("internal/llm-1".into()),
+                effort: Some("high".into()),
+                mode: Some("plan".into()),
+            }
+        );
+        // An older transcript has only the model its agent said it ran.
+        let older = r#"{"type":"ready","conversation":"c","model":"claude-opus-5-5","at":1}"#;
+        assert_eq!(last_settings(older).model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(last_settings(""), Picked::default());
     }
 
     #[test]
