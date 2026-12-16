@@ -135,13 +135,13 @@ fn run(name: &str, args: &Value, vault: &Path, project: Option<&str>) -> Result<
         }
         "memory_read" => {
             let path = text("path").ok_or("Give the note's path.")?;
-            let file = crate::memory::note_path(vault, path)?;
+            let file = note(vault, path)?;
             fs::read_to_string(&file).map_err(|e| format!("could not read {path}: {e}"))
         }
         "memory_write" => {
             let path = text("path").ok_or("Give the note's path.")?;
             let body = text("text").ok_or("Give the note's text.")?;
-            let file = crate::memory::note_path(vault, path)?;
+            let file = note(vault, path)?;
             let append = args.get("append").and_then(Value::as_bool).unwrap_or(false);
             let whole = match fs::read_to_string(&file) {
                 Ok(before) if append => {
@@ -161,13 +161,27 @@ fn run(name: &str, args: &Value, vault: &Path, project: Option<&str>) -> Result<
     }
 }
 
-/// A folder of the vault, checked to stay inside it.
+/// Whether a path of the vault goes through a hidden folder or file (`.git`, `.obsidian`): none is a note.
+fn hidden(path: &Path) -> bool {
+    path.components()
+        .any(|c| matches!(c, Component::Normal(name) if name.to_string_lossy().starts_with('.')))
+}
+
+/// A folder of the vault, checked to stay inside it, out of its hidden folders.
 fn inside(vault: &Path, folder: &str) -> Result<PathBuf, String> {
     let relative = Path::new(folder.trim_end_matches('/'));
-    if relative.components().any(|c| !matches!(c, Component::Normal(_))) {
+    if relative.components().any(|c| !matches!(c, Component::Normal(_))) || hidden(relative) {
         return Err("This folder is outside the vault.".into());
     }
     Ok(vault.join(relative))
+}
+
+/// A note of the vault, checked to stay inside it, out of its hidden folders (Git's, Obsidian's settings).
+fn note(vault: &Path, path: &str) -> Result<PathBuf, String> {
+    if hidden(Path::new(path)) {
+        return Err("This note is outside the memory.".into());
+    }
+    crate::memory::note_path(vault, path)
 }
 
 #[cfg(test)]
@@ -222,13 +236,21 @@ mod tests {
             run("memory_read", &json!({ "path": path }), &dir, None).unwrap(),
             "- one\n- two\n"
         );
-        for bad in ["../x.md", "/etc/x.md", "notes/x.txt"] {
+        for bad in [
+            "../x.md",
+            "/etc/x.md",
+            "notes/x.txt",
+            ".git/x.md",
+            ".obsidian/workspace.md",
+        ] {
             assert!(
                 run("memory_write", &json!({ "path": bad, "text": "x" }), &dir, None).is_err(),
                 "{bad}"
             );
         }
         assert!(run("memory_list", &json!({ "folder": "../" }), &dir, None).is_err());
+        assert!(run("memory_list", &json!({ "folder": ".git" }), &dir, None).is_err());
+        assert!(run("memory_read", &json!({ "path": ".obsidian/x.md" }), &dir, None).is_err());
         let _ = fs::remove_dir_all(dir);
     }
 }
