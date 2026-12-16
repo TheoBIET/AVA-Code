@@ -4,6 +4,21 @@
 
 ### Latest (December 2026)
 
+- OpenCode and Kilo as runtimes (2026-12-16, task/agent-runtimes, AVA-551 step 1): `AgentKind::Opencode` (detected in
+  `~/.opencode/bin` too, its mark and `--ava-agent-opencode` tint); OpenCode and Kilo open in sessions (Settings → Agents →
+  Default agent), run headless (`run --format json`: runs, automations, delegations as `opencode:<provider/model>`,
+  `/btw`, `ask`), and run team members. `opencode/` gives them AVA's MCP servers, the project's `.mcp.json` ones, the
+  identity/rules as `instructions`, memory folders as allowed outside folders and an events plugin, all through
+  `OPENCODE_CONFIG_CONTENT`/`KILO_CONFIG_CONTENT` (the user's `opencode.json`, internal providers included, stays theirs).
+  Settings → Agents → Team runtime (`agents.defaultRuntime`, a project can override) and a default model per runtime
+  (`agents.<kind>.model`, picked from `<cli> models` or typed). Tried for real: `run --format json` on OpenCode and Kilo,
+  a custom OpenAI-compatible provider declared in the config content end to end, the plugin's events, `debug config` with
+  AVA's config. A read-only run (`/btw`, `ask`, reviews) is `--agent plan` with the shell and edits denied in the config
+  (OpenCode's `plan` alone runs any command); OpenCode's and Kilo's delegations are reviewed by the same CLI and model,
+  not by Claude, so a diff made on an internal LLM stays there; their sessions never take Codex's approval setting
+  (`--auto` only for a member on full autonomy). Not done: Home's and the project chats on OpenCode/Kilo (step 2, ACP); usage, costs and limits of
+  OpenCode/Kilo (none shown); no fallback to OpenCode/Kilo after a usage limit; the plugin's `waiting` is OpenCode's
+  permission/question events, not tried in the TUI with a real permission prompt.
 - GitHub and GitLab side by side (2026-12-16, branch `task/forge-parity`): one accounts layer (`lib/accounts.ts`,
   `lib/useAccounts.ts`: GitHub through gh, each GitLab host through glab) and a primary account (settings.json
   `accounts.primary`, `github` or `gitlab:<host>`; Settings › GitHub & GitLab, "Make primary"). The sidebar's foot,

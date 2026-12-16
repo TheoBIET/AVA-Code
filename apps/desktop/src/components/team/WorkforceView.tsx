@@ -1,13 +1,25 @@
 import { PlusIcon, WarningIcon } from '@getnothing/icons';
 import { useEffect, useMemo, useState } from 'react';
 
-import { AGENT_NAMES, api, type Bot, type BotInput, type Project, type TeamMessage, logFailure } from '@/lib/api';
+import {
+  AGENT_NAMES,
+  api,
+  type Bot,
+  type BotInput,
+  type Member,
+  type Project,
+  type TeamMessage,
+  logFailure,
+} from '@/lib/api';
+import { useUserSettingValue } from '@/lib/appearance';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
 import { startColumn } from '@/lib/tasks';
 import {
   BOTS_ARE,
   botOf,
+  DEFAULT_RUNTIME_KEY,
+  defaultRuntime,
   describeEvent,
   PRESENCE_LABEL,
   runtimeOf,
@@ -38,6 +50,10 @@ export function WorkforceView({
   onOpen: (projectId: string, tab: ProjectTab) => void;
 }) {
   const { bots, setBots } = useBots();
+  // What a member runs on in its project: its own runtime, else the project's or the user's default.
+  const userRuntime = useUserSettingValue(DEFAULT_RUNTIME_KEY);
+  const runtimeIn = (project: Project, member: Member, bot: Bot | null) =>
+    runtimeOf(member, bot, defaultRuntime(project, userRuntime));
   const states = useMemberStates();
   const events = useAgentEvents(null, null, 40);
   const overlay = useOverlay();
@@ -185,10 +201,10 @@ export function WorkforceView({
                     >
                       <span className="flex items-center gap-2.5">
                         <AgentMark
-                          kind={runtimeOf(member, bot)}
+                          kind={runtimeIn(project, member, bot)}
                           bot={bot}
                           state={presenceState(state?.state)}
-                          title={`${bot?.name ?? 'A bot'}, on ${AGENT_NAMES[runtimeOf(member, bot)]}`}
+                          title={`${bot?.name ?? 'A bot'}, on ${AGENT_NAMES[runtimeIn(project, member, bot)]}`}
                         />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-medium">{bot?.name}</span>
@@ -261,7 +277,10 @@ export function WorkforceView({
                       </span>
                       <span className="flex w-56 shrink-0 items-center justify-end gap-1">
                         {using.slice(0, 5).map(({ project, member }) => (
-                          <span key={project.id} title={`${project.name}, on ${AGENT_NAMES[runtimeOf(member, bot)]}`}>
+                          <span
+                            key={project.id}
+                            title={`${project.name}, on ${AGENT_NAMES[runtimeIn(project, member, bot)]}`}
+                          >
                             <ProjectLogo project={project} className="size-[18px]" />
                           </span>
                         ))}

@@ -403,7 +403,7 @@ fn whoami(app: &AppHandle, store: &Store, caller: &Caller) -> Result<String> {
             out["member"] = json!({
                 "id": m.id,
                 "enabled": m.enabled,
-                "runtime": bots::runtime(m, bot),
+                "runtime": bots::runtime(p, m, bot),
                 "autonomy": m.autonomy,
                 "instructions": m.instructions,
                 "bot": bot.map(|b| json!({ "id": b.id, "name": b.name, "role": b.role, "skills": b.skills })),
@@ -507,7 +507,7 @@ fn team_json(
             json!({
                 "id": m.id,
                 "bot": bot.map(|b| json!({ "id": b.id, "name": b.name, "role": b.role, "skills": b.skills })),
-                "runtime": bots::runtime(m, bot),
+                "runtime": bots::runtime(p, m, bot),
                 "enabled": m.enabled,
                 "autonomy": m.autonomy,
                 "state": if m.enabled { state.map_or(json!("offline"), |s| json!(s.state)) } else { json!("disabled") },
@@ -853,7 +853,7 @@ pub(crate) const LEAD_ROLE: &str = "You are the user's lead in AVA Code: their o
     stop and restart members (start_member, stop_member), and write to every board the user lets you. Members report \
     to you (`lead`): read get_messages. Answer the user, keep the work moving to their review, and leave the code to \
     the members unless asked. For a well-bounded piece of code, delegate_task starts a child agent (claude, codex, \
-    claude:opus, codex:gpt-5.5, or a member) in a worktree of its own off your branch, with a brief: OWNS (the paths it \
+    claude:opus, codex:gpt-5.5, opencode:<provider/model>, kilo, or a member) in a worktree of its own off your branch, with a brief: OWNS (the paths it \
     may change), MUST NOT TOUCH, DONE MEANS (a shell command that must exit 0) and RETURNS TO. AVA checks the brief \
     when it ends, has another model family review the work, and sends you the result (get_messages, \
     list_delegations); give two children paths that do not overlap.";

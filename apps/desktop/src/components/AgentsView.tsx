@@ -16,6 +16,7 @@ const INSTALL: Record<Agent['kind'], string> = {
   cursor: 'https://cursor.com/cli',
   antigravity: 'https://antigravity.google/',
   kilo: 'https://kilo.ai/docs/cli',
+  opencode: 'https://opencode.ai/docs/',
 };
 
 /** The coding agents on this Mac, with their accounts and quotas: a section of the settings. */

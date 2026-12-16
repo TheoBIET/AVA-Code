@@ -1,5 +1,5 @@
-//! Headless runs: an agent started without a terminal tab, on the user's own Claude Code (`claude -p`) or Codex
-//! (`codex exec`), in the project's folder, a new session worktree, the memory vault or the home folder. Its JSON
+//! Headless runs: an agent started without a terminal tab, on the user's own Claude Code (`claude -p`), Codex
+//! (`codex exec`), OpenCode or Kilo (`run --format json`, opencode/), in the project's folder, a new session worktree, the memory vault or the home folder. Its JSON
 //! stream goes to a transcript in the app data dir (`runs/<id>.jsonl`) and its outcome to a record in `ava.json`:
 //! status, start and end, the final message, cost and tokens when the CLI reports them. A run waits for the resource
 //! watchdog like any agent start, ends at its timeout, is tried again as many times as asked, and can be cancelled.
@@ -61,6 +61,11 @@ static SETTINGS: OnceLock<PathBuf> = OnceLock::new();
 /// Where settings.json is, for the billing rule of runs started without an `AppHandle` (`commit::ask`).
 pub fn init(settings: PathBuf) {
     let _ = SETTINGS.set(settings);
+}
+
+/// A value of the user's settings.json, for code with no `AppHandle` at hand.
+pub(crate) fn setting(key: &str) -> Option<Value> {
+    SETTINGS.get().and_then(|path| crate::user_settings::value(path, key))
 }
 
 /// Whether the user lets runs use an API key from the environment.
@@ -296,6 +301,10 @@ impl Headless<'_> {
         let mut out: Vec<String> = Vec::new();
         let model = self.model.map(str::trim).filter(|m| !m.is_empty() && *m != "default");
         let effort = self.effort.map(str::trim).filter(|e| !e.is_empty() && *e != "default");
+        // OpenCode and Kilo: JSON events always, `ask` reads its answer from them too.
+        if self.agent.opencode_family() {
+            return crate::opencode::headless_args(model, effort, self.access);
+        }
         match self.agent {
             AgentKind::Claude => {
                 out.push("-p".into());
@@ -365,8 +374,12 @@ pub(crate) struct Tally {
     pub limit: bool,
 }
 
-/// One line of `claude -p --output-format stream-json` or `codex exec --json`.
+/// One line of `claude -p --output-format stream-json`, `codex exec --json` or OpenCode's `run --format json`.
 pub(crate) fn read_line(agent: AgentKind, line: &str, tally: &mut Tally) {
+    if agent.opencode_family() {
+        crate::opencode::read_line(line, tally);
+        return;
+    }
     let Ok(event) = serde_json::from_str::<Value>(line) else {
         return;
     };
@@ -474,7 +487,7 @@ pub struct Entry {
     pub text: String,
 }
 
-fn entry(kind: &'static str, title: Option<String>, text: impl Into<String>) -> Entry {
+pub(crate) fn entry(kind: &'static str, title: Option<String>, text: impl Into<String>) -> Entry {
     Entry {
         kind,
         title,
@@ -503,6 +516,9 @@ pub(crate) fn entries_of(agent: AgentKind, line: &str) -> Vec<Entry> {
             )];
         }
         _ => {}
+    }
+    if agent.opencode_family() {
+        return crate::opencode::entries_of(line);
     }
     if agent == AgentKind::Claude {
         if kind != "assistant" {
@@ -723,9 +739,9 @@ pub(crate) fn skip(app: &AppHandle, skipped: Skipped) {
 
 /// Starts a run: recorded as queued at once, carried out in a thread of its own.
 pub(crate) fn start(app: &AppHandle, new: NewRun) -> Result<Run> {
-    if !matches!(new.spec.agent, AgentKind::Claude | AgentKind::Codex) {
+    if !new.spec.agent.headless() {
         return Err(format!(
-            "{} cannot run headless yet: pick Claude Code or Codex.",
+            "{} cannot run headless: pick Claude Code, Codex, OpenCode or Kilo.",
             new.spec.agent.name()
         ));
     }
@@ -1075,7 +1091,10 @@ fn attempt_once(
         Ok(command) => command,
         Err(error) => return Outcome::ended(RunStatus::Failed, Some(error)),
     };
-    billing_env(&mut command.env, use_api_key());
+    // OpenCode and Kilo bill whatever provider their config names (an internal LLM's key may be one of these).
+    if !command.kind.opencode_family() {
+        billing_env(&mut command.env, use_api_key());
+    }
     // Its branch, as AVA's terminals say it: a delegation's child that delegates in turn is known by it.
     if let Some(branch) = branch {
         command

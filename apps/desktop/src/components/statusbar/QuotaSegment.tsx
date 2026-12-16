@@ -177,7 +177,7 @@ function Tightest({ agent }: { agent: Agent }) {
 function AccountQuota({ account, balance }: { account: AgentAccount; balance?: number | null }) {
   let unavailable = account.signedIn ? 'No limits reported yet: they show after the next run.' : 'Not signed in.';
   if (account.kind === 'kilo') unavailable = 'Balance not available.';
-  if (account.kind === 'antigravity') unavailable = 'Usage not available.';
+  if (account.kind === 'antigravity' || account.kind === 'opencode') unavailable = 'Usage not available.';
   if (account.kind === 'cursor') unavailable = account.quotaNote ?? 'Usage not available.';
   return (
     <section className="flex flex-col gap-2 px-3 py-3">

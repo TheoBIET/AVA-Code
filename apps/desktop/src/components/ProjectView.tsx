@@ -63,7 +63,14 @@ import {
   takeQueued,
 } from '@/lib/resume';
 import { seen, setSound, SOUND_KEY } from '@/lib/sessionActivity';
-import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessionAgent } from '@/lib/sessionAgent';
+import {
+  AGENT_KEY,
+  agentArgs,
+  CLAUDE_PERMISSIONS_KEY,
+  CODEX_APPROVAL_KEY,
+  modeFor,
+  sessionAgent,
+} from '@/lib/sessionAgent';
 import { sprintsOn } from '@/lib/sprints';
 import { taskFields } from '@/lib/tasks';
 import { debugTestAtCursor } from '@/lib/testDebug';
@@ -73,7 +80,7 @@ import { reportUnsaved } from '@/lib/unsaved';
 import { dirty, isFilePath, type OpenOptions, useEditor } from '@/lib/useEditor';
 import type { ProjectActions } from '@/lib/useProjects';
 import { stepIndex } from '@/lib/viewLayout';
-import { botOf, runtimeOf, useBots } from '@/lib/workforce';
+import { botOf, DEFAULT_RUNTIME_KEY, defaultRuntime, runtimeOf, useBots } from '@/lib/workforce';
 
 import { AutomationsView } from './AutomationsView';
 import { CloudflareView } from './cloudflare/CloudflareView';
@@ -345,7 +352,7 @@ export function ProjectView({
       if (show) onTab('code');
       return;
     }
-    const args = agentArgs(agentSetting, agentSetting === 'claude' ? claudeMode : codexMode);
+    const args = agentArgs(agentSetting, modeFor(agentSetting, claudeMode, codexMode));
     const launch = agentSetting === 'claude' ? claudeLaunch(args) : { args, conversation: null };
     editorState.openTerminal(
       launch.args,
@@ -362,9 +369,10 @@ export function ProjectView({
   // is. It runs on its runtime, as itself: the backend gives it its identity, its memory and the hooks.
   // `background`: asked by an agent (start_member, or a task the orchestrator gave): the user stays where they are.
   const { bots } = useBots();
+  const runtimeDefault = defaultRuntime(project, useSettingValue(DEFAULT_RUNTIME_KEY));
   async function startMember(member: Member, taskId: string | null, background = false, by: string | null = null) {
     const bot = botOf(project, bots ?? [], member);
-    const kind = runtimeOf(member, bot);
+    const kind = runtimeOf(member, bot, runtimeDefault);
     const task = project.tasks.find((t) => t.id === taskId) ?? null;
     let workspace = project.workspace ?? project.path;
     if (task) {
@@ -392,7 +400,9 @@ export function ProjectView({
       edits: ['acceptEdits', 'on-request'],
       ask: [claudeMode, codexMode],
     };
-    const mode = modes[member.autonomy][kind === 'claude' ? 0 : 1];
+    // OpenCode and Kilo: everything approved (`--auto`) for full autonomy only, else as their own config says.
+    const [claude, codex] = modes[member.autonomy];
+    const mode = modeFor(kind, claude, codex, member.autonomy === 'full' ? 'full-auto' : null);
     // Started by an agent with no task: told where its work is, not left waiting at an empty prompt.
     let prompt: string | null = null;
     if (task)
