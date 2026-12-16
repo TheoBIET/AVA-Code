@@ -234,6 +234,15 @@ pub(crate) fn canonical(url: &str) -> Option<String> {
     }
 }
 
+/// "merge request" for a GitLab merge request's link, else "pull request": the forge's own word, in errors.
+fn noun(url: &str) -> &'static str {
+    if crate::gitlab_mr::parse(url).is_some() {
+        "merge request"
+    } else {
+        "pull request"
+    }
+}
+
 /// How a pull request is named: `#12` on GitHub, `!12` for a GitLab merge request.
 pub(crate) fn reference(url: &str, number: u64) -> String {
     if crate::gitlab_mr::parse(url).is_some() {
@@ -1280,7 +1289,7 @@ fn kept(store: &Store, url: &str) -> Result<PullCi> {
     let url = canonical(url).ok_or("Not a pull request or a merge request.")?;
     store
         .read(|d| d.ci.pulls.iter().find(|p| p.url == url).cloned())
-        .ok_or_else(|| "AVA has not read this pull request's checks yet.".to_owned())
+        .ok_or_else(|| format!("AVA has not read this {}'s checks yet.", noun(&url)))
 }
 
 /// A pull request an agent may be sent to fix: not one whose CI could not run at all.
@@ -1324,7 +1333,7 @@ fn record_fix(store: &Store, url: &str, sha: &str, auto: bool) -> Result<()> {
             d.ci.pulls
                 .iter_mut()
                 .find(|p| p.url == url)
-                .ok_or("This pull request is not watched.")?;
+                .ok_or_else(|| format!("This {} is not watched.", noun(url)))?;
         pull.fixes.push(Fix {
             sha: sha.to_owned(),
             at: now(),
