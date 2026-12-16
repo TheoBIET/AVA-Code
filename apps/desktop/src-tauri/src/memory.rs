@@ -1069,9 +1069,9 @@ fn git_with(dir: &Path, token: Option<&crate::clone::GlabToken>, args: &[&str]) 
         .arg("-C")
         .arg(dir)
         .args(args)
-        // No window to ask in: a missing login fails at once rather than waiting for a prompt nobody sees.
+        // No terminal to ask in: a missing login fails at once rather than waiting for a prompt nobody sees. A
+        // credential manager's own window (Git Credential Manager's sign-in) still opens.
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GCM_INTERACTIVE", "never")
         .output()
         .map_err(|e| e.to_string())?;
     if out.status.success() {
