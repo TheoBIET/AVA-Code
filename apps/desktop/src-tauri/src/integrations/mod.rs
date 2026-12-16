@@ -155,6 +155,20 @@ fn keychain_delete(account: &str) {
     old_keychain_delete(account);
 }
 
+/// A secret of AVA's own kept with the integrations' keys, under a name no integration uses (a project's metrics
+/// source's token: `metrics/<project>`). Never in `ava.json`, never given to terminals.
+pub(crate) fn secret_set(name: &str, secret: &str) -> Result<()> {
+    keychain_set(name, secret)
+}
+
+pub(crate) fn secret_get(name: &str) -> Option<String> {
+    file_get(&config_path(), name)
+}
+
+pub(crate) fn secret_delete(name: &str) {
+    file_delete(&config_path(), name);
+}
+
 /// Takes a key out of the keychain older versions used: its value, and the item deleted.
 #[cfg(target_os = "macos")]
 fn old_keychain_take(account: &str) -> Option<String> {

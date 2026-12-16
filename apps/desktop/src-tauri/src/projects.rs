@@ -83,6 +83,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             addons: Some(Vec::new()),
             design_server: None,
             pages: Vec::new(),
+            metrics: None,
         };
         let id = project.id.clone();
         d.projects.push(project);

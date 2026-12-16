@@ -204,6 +204,10 @@ pub struct Project {
     /// `.ava/pages/<slug>.yaml` (pages.rs).
     #[serde(default)]
     pub pages: Vec<crate::pages::Page>,
+    /// Where its pages' monitoring blocks read metrics: a Prometheus-compatible API (metrics.rs). Its token or
+    /// password is kept with the integrations' keys, not here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metrics: Option<crate::metrics::MetricsSource>,
     /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
     /// never drops them.
     #[serde(flatten)]
@@ -606,6 +610,7 @@ mod tests {
                     addons: None,
                     design_server: None,
                     pages: Vec::new(),
+                    metrics: None,
                 });
                 Ok(())
             })

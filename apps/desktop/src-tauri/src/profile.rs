@@ -15,7 +15,7 @@ use crate::store::Store;
 type Result<T> = std::result::Result<T, String>;
 
 /// Blocks the page knows how to draw. An unknown kind is refused, so a typo never lands in the file.
-const KINDS: [&str; 46] = [
+const KINDS: [&str; 50] = [
     "stats",
     "contributions",
     "pinned",
@@ -69,6 +69,11 @@ const KINDS: [&str; 46] = [
     "taskChart",
     "taskCount",
     "services",
+    // A project's monitoring blocks: its metrics source's series as a chart, a stat, a gauge or a table.
+    "metricSeries",
+    "metricStat",
+    "metricGauge",
+    "metricTable",
 ];
 /// Kinds that only Home draws: they read the running agents, what needs you and the agents' usage.
 const HOME_ONLY: [&str; 8] = [
@@ -82,7 +87,16 @@ const HOME_ONLY: [&str; 8] = [
     "companion",
 ];
 /// Kinds that only a project's pages draw: they read the project's tasks and services.
-const PROJECT_ONLY: [&str; 4] = ["taskList", "taskChart", "taskCount", "services"];
+const PROJECT_ONLY: [&str; 8] = [
+    "taskList",
+    "taskChart",
+    "taskCount",
+    "services",
+    "metricSeries",
+    "metricStat",
+    "metricGauge",
+    "metricTable",
+];
 /// The other kinds a project's page takes: the content ones, and Home's that read the time and tasks of the projects
 /// they are given (a page gives its own project).
 const ON_PAGES: [&str; 14] = [
@@ -239,6 +253,31 @@ pub struct Block {
     /// What a chart or a count adds up: `tasks` (the default) or `points`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measure: Option<String>,
+    /// A monitoring block's PromQL queries (metrics.rs), each with its legend.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queries: Vec<crate::metrics::MetricQuery>,
+    /// The values' unit, as Grafana names them (`percent`, `s`, `bytes`, `reqps`…).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    /// The colour a value takes from each step up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thresholds: Vec<crate::metrics::Threshold>,
+    /// The window it shows, back from now: `6h`, `7d`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<String>,
+    /// How often it reads its queries again: `30s`, `5m`; never when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<String>,
+    /// A gauge's ends, and the axis' when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decimals: Option<u8>,
+    /// How a stat or a gauge sums a series up (`metrics::REDUCERS`); the last value when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reduce: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -454,7 +493,54 @@ fn clean_block(block: &mut Block, ids: &mut HashSet<String>, stacked: bool, grid
     for item in &mut block.items {
         clean_block(item, ids, true, grid)?;
     }
-    clean_task_fields(block)
+    clean_task_fields(block)?;
+    clean_metric_fields(block)
+}
+
+/// A monitoring block's queries, unit, thresholds, range and refresh, checked; other blocks lose them.
+fn clean_metric_fields(block: &mut Block) -> Result<()> {
+    if !crate::metrics::is_metric(&block.kind) {
+        block.queries.clear();
+        block.unit = None;
+        block.thresholds.clear();
+        block.range = None;
+        block.refresh = None;
+        block.min = None;
+        block.max = None;
+        block.decimals = None;
+        block.reduce = None;
+        return Ok(());
+    }
+    crate::metrics::clean_queries(&mut block.queries)?;
+    crate::metrics::clean_thresholds(&mut block.thresholds)?;
+    block.unit = trimmed(block.unit.take()).filter(|u| u != "none" && u != "short");
+    if block.unit.as_ref().is_some_and(|u| u.chars().count() > 40) {
+        return Err("A unit is 40 characters at most.".to_owned());
+    }
+    block.range = match trimmed(block.range.take()) {
+        Some(range) => Some(crate::metrics::clean_range(&range)?),
+        None => None,
+    };
+    block.refresh = match trimmed(block.refresh.take()) {
+        Some(refresh) => crate::metrics::clean_refresh(&refresh)?,
+        None => None,
+    };
+    block.min = block.min.filter(|v| v.is_finite());
+    block.max = block.max.filter(|v| v.is_finite());
+    block.decimals = block.decimals.map(|d| d.min(10));
+    block.reduce = trimmed(block.reduce.take()).filter(|r| r != "last");
+    if let Some(reduce) = &block.reduce
+        && !crate::metrics::REDUCERS.contains(&reduce.as_str())
+    {
+        return Err(format!(
+            "A stat sums its series up as one of {}, not “{reduce}”.",
+            crate::metrics::REDUCERS.join(", ")
+        ));
+    }
+    if block.kind != "metricStat" && block.kind != "metricGauge" {
+        block.reduce = None;
+    }
+    Ok(())
 }
 
 /// A task block's filter, field, chart and measure, checked; other blocks lose them.

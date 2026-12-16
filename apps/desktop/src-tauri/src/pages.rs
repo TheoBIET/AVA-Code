@@ -364,7 +364,7 @@ pub fn to_yaml(doc: &PageDoc) -> Result<String> {
     ))
 }
 
-fn prune(value: &mut Value) {
+pub fn prune(value: &mut Value) {
     match value {
         Value::Object(map) => {
             for v in map.values_mut() {
@@ -423,7 +423,7 @@ pub struct KindInfo {
     pub size: (u8, u8),
 }
 
-pub const KINDS: [KindInfo; 18] = [
+pub const KINDS: [KindInfo; 22] = [
     KindInfo {
         kind: "taskList",
         about: "The tasks that pass `filter`, as rows, most pressing first.",
@@ -443,6 +443,28 @@ pub const KINDS: [KindInfo; 18] = [
     KindInfo {
         kind: "services",
         about: "The project's services: their repository, open work and the checks of their open pull requests.",
+        size: (3, 2),
+    },
+    KindInfo {
+        kind: "metricSeries",
+        about: "The project's metrics (its metrics source, a Prometheus API) over time, a line a series: `queries` \
+                (expr: PromQL, legend: `{{label}}`), `unit`, `thresholds`, `range` (6h), `refresh` (30s), `min`, `max`.",
+        size: (3, 2),
+    },
+    KindInfo {
+        kind: "metricStat",
+        about: "One number from `queries`' first series, summed up by `reduce` (last, mean, max, min, sum, first), \
+                coloured by `thresholds`, with its trend.",
+        size: (1, 1),
+    },
+    KindInfo {
+        kind: "metricGauge",
+        about: "One value of `queries` on an arc from `min` to `max` (0 to 100 by default), coloured by `thresholds`.",
+        size: (1, 1),
+    },
+    KindInfo {
+        kind: "metricTable",
+        about: "The series of `queries` now (an instant query), a row each: their labels and value.",
         size: (3, 2),
     },
     KindInfo {
@@ -874,6 +896,24 @@ pub fn tools() -> Vec<Value> {
             },
         }),
         json!({
+            "name": "page_import_grafana",
+            "description": "Makes a page of a Grafana dashboard's JSON (as Grafana exports it): panels become blocks \
+                (time series, stat, gauge, table, text; others a note that says what they were), gridPos the grid, \
+                targets PromQL queries, $variables their current values. Answers with the page's YAML and what did \
+                not come across. The blocks read the project's metrics source.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "json": { "type": "string", "description": "The dashboard's JSON." },
+                    "title": { "type": "string", "description": "The page's title; default: the dashboard's." },
+                    "substitute": { "type": "boolean", "description": "Put the variables' current values in the \
+                        queries (default true); false leaves them as written." },
+                },
+                "required": ["json"],
+            },
+        }),
+        json!({
             "name": "page_kinds",
             "description": "The kinds of blocks a page takes (what each shows, its usual size), the task filter's \
                 keys, and the templates.",
@@ -1019,6 +1059,29 @@ fn run(name: &str, args: &Value, store: &Store, caller: &Caller) -> Result<Answe
                 changed: Some(project),
             })
         }
+        "page_import_grafana" => {
+            let project = project()?;
+            writable(&project)?;
+            let json = args
+                .get("json")
+                .and_then(Value::as_str)
+                .ok_or("Give the dashboard's JSON.")?;
+            let substitute = args.get("substitute").and_then(Value::as_bool).unwrap_or(true);
+            let imported = crate::grafana::import(json, substitute)?;
+            let notes = imported.notes.clone();
+            let page = crate::grafana::create(store, &project, imported, text("title"), Origin::Agent)?;
+            let where_ = page.file.clone().unwrap_or_else(|| "AVA's data".into());
+            let mut text = format!("Imported “{}” ({}) to {where_}.\n", page.doc.title, page.slug);
+            for note in notes {
+                text.push_str(&format!("- {note}\n"));
+            }
+            text.push('\n');
+            text.push_str(&to_yaml(&page.doc)?);
+            Ok(Answer {
+                text,
+                changed: Some(project),
+            })
+        }
         "page_kinds" => {
             let kinds: Vec<Value> = KINDS
                 .iter()
@@ -1051,6 +1114,20 @@ fn run(name: &str, args: &Value, store: &Store, caller: &Caller) -> Result<Answe
             out.insert(
                 "grid".into(),
                 json!("6 columns by default; w is 1 to columns, h 1 to 3 rows; blocks pack in order."),
+            );
+            out.insert(
+                "monitoring".into(),
+                json!({
+                    "source": "The project's metrics source (a Prometheus-compatible API), set by the user in the project's settings.",
+                    "queries": "a list of { expr: PromQL, legend: \"{{label}} text\" }; $__rate_interval, $__interval and $__range are filled",
+                    "unit": "Grafana's unit ids: percent, percentunit, s, ms, bytes, decbytes, bps, reqps, ops…",
+                    "thresholds": "a list of { value, color } from the lowest; the first has no value; colors: green, yellow, orange, red, blue, purple, gray",
+                    "range": "the window back from now: 15m, 1h, 6h, 24h, 7d",
+                    "refresh": "how often it reads again: 30s, 1m, 5m (10s at least); never when unset",
+                    "reduce": "a stat's or a gauge's value: last (default), mean, max, min, sum, first",
+                    "min, max, decimals": "a gauge's ends; the decimals shown",
+                    "grafana": "page_import_grafana makes a page of a Grafana dashboard's JSON",
+                }),
             );
             out.insert("templates".into(), json!(templates));
             Ok(read(serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?))
