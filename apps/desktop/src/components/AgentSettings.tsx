@@ -601,7 +601,6 @@ function PermissionHeading({ kind }: { kind: 'claude' | 'codex' }) {
   );
 }
 
-/** Agents stopped by a usage limit: whether each resumes by itself when it resets (limit_resume.rs). */
 /** What each runtime's default model field says, when not the plain default. */
 const MODEL_DETAILS: Partial<Record<AgentKind, string>> = {
   opencode:
@@ -615,6 +614,10 @@ const FALLBACK_RUNTIMES = [
   { kind: 'kilo', label: 'Go on with Kilo' },
 ] as const;
 
+/**
+ * Agents stopped by a usage limit: whether each resumes by itself when it resets (limit_resume.rs), and whether
+ * OpenCode or Kilo may take over.
+ */
 function LimitSettings() {
   const automatic = useSettingValue('limits.resumeAutomatically') === true;
   const saved = useSettingValue('limits.fallbackAgents');

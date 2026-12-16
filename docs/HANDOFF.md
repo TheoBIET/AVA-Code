@@ -23,7 +23,11 @@
   OpenCode 1.19 and Kilo 7.8 TUIs in a PTY against a fake OpenAI-compatible server with `bash: ask`: `waiting` was
   posted with an empty message and stayed until idle; the plugin now says what is asked (`bash: touch …`) and posts the
   tool again when the permission is answered. Not done: no limits for OpenCode/Kilo (none exposed), `opencode stats`
-  unused (the database has more), the external launch of Claude Code and Codex still bare.
+  unused (the database has more), the external launch of Claude Code and Codex still bare. Review: the configured
+  Claude Code/Codex permission mode no longer wins over the mode a reopened conversation last ran with (`defaultMode`
+  apart from the chat's pick); no `<cli> db` started each minute when the CLI has no database yet; the `.command`
+  scripts (they now hold OpenCode's environment, integration keys included) are created private and swept when
+  Terminal never ran them. The waiting fix was tried again on both TUIs and holds.
 - Monitoring data sources (2026-12-16, task/monitoring-sources, AVA-552): several sources per project (`datasources.rs`:
   Prometheus, PostgreSQL read directly through `metrics_sql.rs`, a Grafana instance through `grafana_proxy.rs`), the old
   single source migrated; SQL with Grafana's macros, page variables with pickers, a page-wide range and refresh, imports
