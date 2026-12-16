@@ -27,7 +27,8 @@
   Claude Code/Codex permission mode no longer wins over the mode a reopened conversation last ran with (`defaultMode`
   apart from the chat's pick); no `<cli> db` started each minute when the CLI has no database yet; the `.command`
   scripts (they now hold OpenCode's environment, integration keys included) are created private and swept when
-  Terminal never ran them. The waiting fix was tried again on both TUIs and holds.
+  Terminal never ran them. The waiting fix was tried again on both TUIs and holds. Shipped in 0.7.1-exp.2 (0.7.0
+  being stable, experimental builds now count from 0.7.1-exp.N).
 - Monitoring data sources (2026-12-16, task/monitoring-sources, AVA-552): several sources per project (`datasources.rs`:
   Prometheus, PostgreSQL read directly through `metrics_sql.rs`, a Grafana instance through `grafana_proxy.rs`), the old
   single source migrated; SQL with Grafana's macros, page variables with pickers, a page-wide range and refresh, imports
