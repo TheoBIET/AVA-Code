@@ -88,6 +88,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             design_server: None,
             pages: Vec::new(),
             metrics: None,
+            sources: Vec::new(),
         };
         let id = project.id.clone();
         d.projects.push(project);
@@ -185,6 +186,13 @@ pub fn delete_project(app: tauri::AppHandle, store: State<'_, Store>, id: String
     for folder in folders.unwrap_or_default() {
         crate::design::forget_folder(&app, &folder);
     }
+    let sources = store.read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.sources.clone())
+            .unwrap_or_default()
+    });
     store.write(|d| {
         let before = d.projects.len();
         d.projects.retain(|p| p.id != id);
@@ -195,8 +203,8 @@ pub fn delete_project(app: tauri::AppHandle, store: State<'_, Store>, id: String
             Ok(())
         }
     })?;
-    // Its metrics source's token or password goes with it.
-    crate::metrics::forget_secret(&id);
+    // Its data sources' tokens and passwords go with it.
+    crate::datasources::forget_secrets(&id, &sources);
     Ok(())
 }
 

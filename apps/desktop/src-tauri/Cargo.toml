@@ -40,6 +40,11 @@ regex = "1"
 base64 = "0.22"
 sha2 = "0.10"
 yaml_serde = "0.10"
+# The pages' PostgreSQL sources: queries in a read-only transaction, over TLS through rustls (aws-lc-rs, as reqwest).
+tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }
+tokio-postgres-rustls = { version = "0.14", features = ["aws-lc-rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-native-certs = "0.8"
 portable-pty = "0.9"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"

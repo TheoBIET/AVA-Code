@@ -573,6 +573,7 @@ mod tests {
             design_server: None,
             pages: Vec::new(),
             metrics: None,
+            sources: Vec::new(),
         }
     }
 

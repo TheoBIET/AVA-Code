@@ -231,10 +231,13 @@ pub struct Project {
     /// `.ava/pages/<slug>.yaml` (pages.rs).
     #[serde(default)]
     pub pages: Vec<crate::pages::Page>,
-    /// Where its pages' monitoring blocks read metrics: a Prometheus-compatible API (metrics.rs). Its token or
-    /// password is kept with the integrations' keys, not here.
+    /// The single metrics source of older files: moved into `sources` when the file is read (datasources.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metrics: Option<crate::metrics::MetricsSource>,
+    /// Where its pages' monitoring blocks read: Prometheus APIs, PostgreSQL databases, Grafana instances
+    /// (datasources.rs). Their tokens and passwords are kept with the integrations' keys, not here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<crate::datasources::DataSource>,
     /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
     /// never drops them.
     #[serde(flatten)]
@@ -383,6 +386,8 @@ const BACKUPS: usize = 7;
 /// Brings data read from an older file up to date.
 fn prepare(data: &mut Data) {
     crate::tasks::migrate(data);
+    // A project's single metrics source becomes the first of its data sources.
+    crate::datasources::migrate(data);
     // Global bots are on in every project; older files had them join one by one.
     crate::bots::join_globals(data);
     // Face is a bot's default avatar: older bots without one get theirs, drawn from their id.
@@ -658,6 +663,7 @@ mod tests {
                     design_server: None,
                     pages: Vec::new(),
                     metrics: None,
+                    sources: Vec::new(),
                 });
                 Ok(())
             })
