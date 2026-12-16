@@ -202,6 +202,14 @@ fn with_session<T>(
 ) -> Result<T> {
     store.write(|d| {
         let project = crate::projects::find(d, project_id)?;
+        // A multi-repo session keeps its goal on the group.
+        if let Some(group) = project.session_groups.iter_mut().find(|g| g.path == path) {
+            let mut session = group.as_session();
+            let out = f(&mut session)?;
+            group.goal = session.goal;
+            group.agent = session.agent;
+            return Ok(out);
+        }
         let session = project
             .sessions
             .iter_mut()
@@ -234,7 +242,7 @@ pub async fn set_session_goal(
             d.projects
                 .iter()
                 .find(|p| p.id == project_id)
-                .and_then(|p| p.sessions.iter().find(|s| s.path == path))
+                .and_then(|p| crate::session_groups::places(p).into_iter().find(|s| s.path == path))
                 .and_then(|s| s.agent)
         })
     });
@@ -328,8 +336,8 @@ pub(crate) fn on_turn_end(app: &AppHandle, project_id: Option<&str>, cwd: &str, 
             .iter()
             .filter(|p| project_id.is_none_or(|id| p.id == id))
             .find_map(|p| {
-                p.sessions
-                    .iter()
+                crate::session_groups::places(p)
+                    .into_iter()
                     .find(|s| {
                         s.goal.as_ref().is_some_and(|g| g.status == GoalStatus::Active)
                             && Path::new(cwd).starts_with(&s.path)

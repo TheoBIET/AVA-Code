@@ -53,6 +53,7 @@ import {
   type SettingsFile,
   type VsCodeTheme,
   type Task,
+  type TaskFields,
   type RailEntry,
   type Scm,
   type Bot,
@@ -149,7 +150,16 @@ import {
 import { SAMPLE_E2E_MORE, sampleSubagents } from './sampleSubagents';
 import { joinGlobals, sampleBots, sampleEvents, sampleMessages, withTeams } from './sampleWorkforce';
 import { markWorking } from './sessionActivity';
-import { CATEGORIES as COLUMN_KINDS, DEFAULT_WORKFLOW, columnId, columnOf, firstOf, isDone, staffed } from './tasks';
+import {
+  CATEGORIES as COLUMN_KINDS,
+  DEFAULT_WORKFLOW,
+  columnId,
+  columnOf,
+  firstOf,
+  isDone,
+  pullsOfTask,
+  staffed,
+} from './tasks';
 import { deriveStates } from './workforce';
 
 const none = {
@@ -1293,6 +1303,29 @@ function port(number: number, name: string, address: string, folder: string | nu
 /** The demo projects' sessions by their first folder, so a project given a parent folder keeps them. */
 const SESSION_FOLDERS: Record<string, string> = { 'sample-checkout': 'halden-store', 'sample-tidewater': 'tidewater' };
 
+/** A task's pull requests after a change, as `tasks::pull_list` keeps them: the one-link field edits the first. */
+function pullsOf(task: Task, fields: TaskFields): Pick<Task, 'pullRequest' | 'pullRequests'> {
+  const list = [...(fields.pullRequests ?? pullsOfTask(task))];
+  const first = fields.pullRequest?.trim() || null;
+  if (first && list[0] !== first) {
+    if (list.length) list[0] = first;
+    else list.push(first);
+  } else if (!first && list.length) list.shift();
+  const pullRequests = [...new Set(list)];
+  return { pullRequest: pullRequests[0] ?? null, pullRequests };
+}
+
+/** A multi-repo session's numbers from its members', as `session_groups::aggregate` adds them up. */
+function regroup(group: Session): Session {
+  const members = group.members ?? [];
+  return {
+    ...group,
+    changes: members.reduce((n, m) => n + m.changes, 0),
+    ahead: members.reduce((n, m) => n + m.ahead, 0),
+    behind: Math.max(0, ...members.map((m) => m.behind)),
+  };
+}
+
 /** The sessions of a project, kept by its folder's name. */
 function sessionsOf(project: Project): Session[] {
   const folder = SESSION_FOLDERS[project.id] ?? project.path?.split('/').pop();
@@ -2374,9 +2407,16 @@ const sampleBackend: Backend = {
     const cloned = clones(project);
     // A parent folder with no clone yet is no repository.
     if (project.parentFolder && cloned.length === 0) return null;
-    if (cloned.length < 2 || project.workspace) return structuredClone(sampleScm);
+    // A multi-repo session: its member in focus, below the session's folder.
+    const group = project.sessionGroups?.find((g) => g.path === project.workspace);
+    const members = group
+      ? cloned.filter((s) => project.sessions?.some((m) => m.groupId === group.id && m.serviceId === s.id))
+      : [];
+    if (cloned.length < 2 || (project.workspace && !group)) return structuredClone(sampleScm);
     // A project of several repositories: the focused clone's changes, below its folder.
-    const focused = cloned.find((s) => s.id === project.repoFocus) ?? cloned[0];
+    const focused = group
+      ? (members.find((s) => s.id === group.focus) ?? members[0])
+      : (cloned.find((s) => s.id === project.repoFocus) ?? cloned[0]);
     const dir = lastFolder(focused?.folder ?? '');
     const changes: Record<string, [string, string][]> = {
       'tidewater-app': [
@@ -2386,9 +2426,9 @@ const sampleBackend: Backend = {
       'bookings-api': [['src/routes/sync.ts', 'M']],
     };
     return {
-      branch: 'main',
-      upstream: 'origin/main',
-      ahead: 0,
+      branch: group?.branch ?? 'main',
+      upstream: group ? null : 'origin/main',
+      ahead: group ? 2 : 0,
       behind: dir === 'bookings-api' ? 1 : 0,
       hasCommits: true,
       staged: [],
@@ -2811,6 +2851,69 @@ const sampleBackend: Backend = {
     await delay();
     const project = find(projectId);
     const task = project.tasks.find((t) => t.id === session.taskId);
+    // Several repositories (asked for, or the task's): one multi-repo session, a worktree of each in one folder.
+    const several = clones(project).filter((s) =>
+      (session.serviceIds ?? (session.serviceId ? [] : (task?.serviceIds ?? []))).includes(s.id),
+    );
+    if (several.length > 1) {
+      const name = session.name.trim() || task?.title || 'session';
+      const branch = folderSlug(name) || 'session';
+      const id = crypto.randomUUID();
+      const path = `${SESSIONS}/${lastFolder(project.path ?? 'project')}/${branch}`;
+      const members: Session[] = several.map((s) => ({
+        id: crypto.randomUUID(),
+        name: lastFolder(s.folder ?? s.name),
+        path: `${path}/${lastFolder(s.folder ?? s.name)}`,
+        branch,
+        base: session.bases?.[s.id] ?? 'main',
+        createdAt: Date.now(),
+        taskId: null,
+        agent: null,
+        serviceId: s.id,
+        changes: 0,
+        ahead: 0,
+        behind: 0,
+        lastCommit: { subject: 'Merge pull request #57', time: Date.now() - 26 * 3600_000 },
+        state: 'active',
+        missing: false,
+      }));
+      const first = members[0];
+      if (!first) throw new Error('Pick the repositories of the session.');
+      sessionsOf(project).unshift({
+        ...first,
+        id,
+        name,
+        path,
+        base: null,
+        taskId: session.taskId,
+        agent: session.agent,
+        memberId: session.memberId ?? null,
+        serviceId: null,
+        focus: several[0]?.id ?? null,
+        members,
+      });
+      save({
+        ...project,
+        sessionGroups: [
+          ...(project.sessionGroups ?? []),
+          {
+            id,
+            name,
+            path,
+            branch,
+            createdAt: Date.now(),
+            taskId: session.taskId,
+            agent: session.agent,
+            focus: several[0]?.id ?? null,
+          },
+        ],
+        sessions: [
+          ...(project.sessions ?? []),
+          ...members.map((m) => ({ path: m.path, serviceId: m.serviceId ?? null, groupId: id })),
+        ],
+      });
+      return id;
+    }
     // The repository asked for, else the task's service's, else the first: its sessions folder.
     const cloned = clones(project);
     const target =
@@ -2965,9 +3068,57 @@ const sampleBackend: Backend = {
     else sharedMcp.delete(`${projectId}/${name}`);
   },
   removeSession: async (projectId, path) => {
-    const sessions = sessionsOf(find(projectId));
+    const project = find(projectId);
+    const sessions = sessionsOf(project);
     const at = sessions.findIndex((s) => s.path === path);
     if (at >= 0) sessions.splice(at, 1);
+    const group = project.sessionGroups?.find((g) => g.path === path);
+    if (group)
+      save({
+        ...project,
+        workspace: project.workspace === path ? null : project.workspace,
+        sessionGroups: project.sessionGroups?.filter((g) => g !== group),
+        sessions: project.sessions?.filter((m) => m.groupId !== group.id),
+      });
+  },
+  addSessionRepo: async (projectId, path, serviceId, base) => {
+    await delay();
+    const project = find(projectId);
+    const tile = sessionsOf(project).find((s) => s.path === path);
+    const group = project.sessionGroups?.find((g) => g.path === path);
+    const service = clones(project).find((s) => s.id === serviceId);
+    if (!tile?.members || !group || !service) throw new Error('This multi-repo session is not in AVA anymore.');
+    if (tile.members.some((m) => m.serviceId === serviceId))
+      throw new Error('This repository is in the session already.');
+    const folder = lastFolder(service.folder ?? service.name);
+    const first = tile.members[0];
+    if (!first) throw new Error('This multi-repo session has no repository left.');
+    const member: Session = {
+      ...first,
+      id: crypto.randomUUID(),
+      name: folder,
+      path: `${path}/${folder}`,
+      base: base ?? 'main',
+      serviceId,
+      changes: 0,
+      ahead: 0,
+      behind: 0,
+    };
+    Object.assign(tile, regroup({ ...tile, members: [...tile.members, member] }));
+    save({
+      ...project,
+      sessions: [...(project.sessions ?? []), { path: member.path, serviceId, groupId: group.id }],
+    });
+  },
+  removeSessionRepo: async (projectId, path, memberPath) => {
+    await delay();
+    const project = find(projectId);
+    const tile = sessionsOf(project).find((s) => s.path === path);
+    if (!tile?.members) throw new Error('This multi-repo session is not in AVA anymore.');
+    if (tile.members.length < 2)
+      throw new Error('A session keeps one repository at least: remove the session instead.');
+    Object.assign(tile, regroup({ ...tile, members: tile.members.filter((m) => m.path !== memberPath) }));
+    save({ ...project, sessions: project.sessions?.filter((m) => m.path !== memberPath) });
   },
   addService: async (projectId, name, repoUrl) => {
     const project = find(projectId);
@@ -3078,6 +3229,7 @@ const sampleBackend: Backend = {
         ? staffed(project, {
             ...t,
             ...fields,
+            ...pullsOf(t, fields),
             serviceId: fields.serviceIds[0] ?? null,
             title: required(fields.title, 'task title'),
             description: fields.description.trim(),
@@ -3686,7 +3838,18 @@ const sampleBackend: Backend = {
     if (!project.org) throw new Error('This project follows no organization.');
     return save({ ...project, org: { ...project.org, dismissed: [...project.org.dismissed, ...names] } });
   },
-  setRepoFocus: async (projectId, serviceId) => save({ ...find(projectId), repoFocus: serviceId }),
+  setRepoFocus: async (projectId, serviceId) => {
+    const project = find(projectId);
+    // In a multi-repo session, the member the views follow.
+    if (project.sessionGroups?.some((g) => g.path === project.workspace))
+      return save({
+        ...project,
+        sessionGroups: project.sessionGroups.map((g) =>
+          g.path === project.workspace ? { ...g, focus: serviceId } : g,
+        ),
+      });
+    return save({ ...project, repoFocus: serviceId });
+  },
   locateServiceFolders: async (projectId) => structuredClone(find(projectId)),
   cloneService: async (projectId, serviceId) => {
     await delay(1800);

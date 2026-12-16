@@ -13,7 +13,7 @@ import {
   MinusIcon,
   PlusIcon,
 } from '@getnothing/icons';
-import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useState } from 'react';
+import { type MouseEvent as ReactMouseEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { type Project, type Scm, type ScmAction, type ScmBranch, type ScmChange, api, errorMessage } from '@/lib/api';
 import { parseConflicts } from '@/lib/conflicts';
@@ -140,10 +140,20 @@ export function SourceControl({
   const load = useCallback(() => {
     api.scmStatus(project.id).then(setScm, () => setScm(null));
   }, [project.id]);
-  // One repository at a time, picked here; a session open is its own repository.
-  const switcher = project.workspace ? null : <RepoSwitcher project={project} actions={actions} />;
-  // Read again when another repository is picked, in a project of several.
-  useEffect(() => load(), [load, refreshKey, project.repoFocus]);
+  // One repository at a time, picked here; a session open is its own repository, and a multi-repo session's are its
+  // own repositories.
+  const group = project.sessionGroups?.find((g) => g.path === project.workspace) ?? null;
+  const groupServices = group
+    ? project.services.filter((s) => project.sessions?.some((m) => m.groupId === group.id && m.serviceId === s.id))
+    : [];
+  let switcher: ReactNode = null;
+  if (!project.workspace) switcher = <RepoSwitcher project={project} actions={actions} />;
+  else if (group)
+    switcher = (
+      <RepoSwitcher project={project} actions={actions} services={groupServices} focus={group.focus ?? null} />
+    );
+  // Read again when another repository is picked, in a project of several or a multi-repo session.
+  useEffect(() => load(), [load, refreshKey, project.repoFocus, group?.focus]);
 
   /**
    * Runs a git action, then reads the state again. Staging, unstaging and discarding show at once (`guess`); a failure

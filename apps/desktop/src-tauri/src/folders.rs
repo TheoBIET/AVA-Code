@@ -547,6 +547,7 @@ mod tests {
             path: None,
             banner: None,
             sessions: vec![],
+            session_groups: Vec::new(),
             workspace: None,
             time: Default::default(),
             time_detail: Default::default(),

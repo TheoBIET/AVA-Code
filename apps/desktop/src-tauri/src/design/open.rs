@@ -101,7 +101,14 @@ pub fn root_for(store: &Store, project_id: &str, branch: Option<&str>) -> Result
             d.projects
                 .iter()
                 .find(|p| p.id == project_id)
-                .and_then(|p| p.sessions.iter().find(|s| s.branch == branch))
+                .and_then(|p| {
+                    // A multi-repo session: its member in focus, where Design's canvas is.
+                    let group = p.session_groups.iter().find(|g| g.branch == branch);
+                    match group {
+                        Some(g) => crate::session_groups::focus_member(p, g),
+                        None => p.sessions.iter().find(|s| s.branch == branch),
+                    }
+                })
                 .map(|s| PathBuf::from(&s.path))
         });
         if let Some(path) = session.filter(|p| p.is_dir()) {

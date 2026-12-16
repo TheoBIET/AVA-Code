@@ -371,7 +371,14 @@ export function useProjects() {
       mutate(
         projectId,
         'Couldn’t switch the repository',
-        (p) => ({ ...p, repoFocus: serviceId }),
+        // In a multi-repo session, the member the views follow.
+        (p) =>
+          p.sessionGroups?.some((g) => g.path === p.workspace)
+            ? {
+                ...p,
+                sessionGroups: p.sessionGroups.map((g) => (g.path === p.workspace ? { ...g, focus: serviceId } : g)),
+              }
+            : { ...p, repoFocus: serviceId },
         () => api.setRepoFocus(projectId, serviceId),
       ),
     cloneService: (projectId: string, serviceId: string) =>

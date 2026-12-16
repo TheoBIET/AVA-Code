@@ -88,6 +88,7 @@ import {
   versionsOf,
   wipLimit,
   workProgress,
+  pullsOfTask,
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import { OPEN_PROJECT_SETTINGS, added, saveWorkflow, shifted, withColumn } from '@/lib/workflow';
@@ -1643,6 +1644,9 @@ function Card({
       <span key="pr" className={`${CHIP} ${prTone}`} title={pull ? pullTitle(pull) : 'Linked pull request'}>
         <GitPullRequestIcon />
         {numberOf(task.pullRequest) ?? 'Pull request'}
+        {pullsOfTask(task).length > 1 && (
+          <span title={pullsOfTask(task).join('\n')}>+{pullsOfTask(task).length - 1}</span>
+        )}
         {pull && <CiDot pull={pull} />}
         {failing && <span>CI failing</span>}
         {ready && <span>Ready to merge</span>}

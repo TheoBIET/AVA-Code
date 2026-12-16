@@ -13,7 +13,9 @@
 //! message (kind `result`) and a comment on its task, and stays in `list_delegations`.
 //!
 //! Patterns are paths from the repository's root: `src/a.ts`, `src/lib` (the folder and all under it), `src/*.ts`,
-//! `src/**/test_*.rs`. A pattern covers what it matches and everything under it.
+//! `src/**/test_*.rs`. A pattern covers what it matches and everything under it. In a multi-repo session (a lead in one
+//! gets a child over the same repositories) they are paths from the session's folder, `libs/core/**`, and each
+//! repository is diffed against the commit it started at.
 
 use crate::wsl::Command;
 use std::collections::VecDeque;
@@ -232,6 +234,10 @@ pub struct Delegation {
     /// The commit its session started at: the checks diff against it.
     #[serde(default)]
     pub base_commit: Option<String>,
+    /// In a multi-repo session, the commit each repository started at, by its folder in the session: the checks diff
+    /// each against its own, and OWNS and MUST NOT TOUCH are paths from the session's folder (`libs/core/**`).
+    #[serde(default)]
+    pub base_commits: Vec<MemberBase>,
     #[serde(default)]
     pub branch: Option<String>,
     #[serde(default)]
@@ -276,6 +282,30 @@ impl Delegation {
     fn short(&self) -> &str {
         self.id.get(..8).unwrap_or(&self.id)
     }
+
+    /// Where the checks diff: each repository's folder below the session's (empty for one repository), its worktree
+    /// and the commit it started at.
+    fn bases(&self) -> Vec<(String, PathBuf, String)> {
+        let Some(path) = self.path.as_deref() else {
+            return Vec::new();
+        };
+        if self.base_commits.is_empty() {
+            let base = self.base_commit.clone().unwrap_or_else(|| "HEAD".into());
+            return vec![(String::new(), PathBuf::from(path), base)];
+        }
+        self.base_commits
+            .iter()
+            .map(|m| (m.folder.clone(), Path::new(path).join(&m.folder), m.commit.clone()))
+            .collect()
+    }
+}
+
+/// A repository of a multi-repo delegation's session: its folder there and the commit it started at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberBase {
+    pub folder: String,
+    pub commit: String,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -752,9 +782,17 @@ fn brief_lines(d: &Delegation) -> String {
 /// The child's prompt: the lead's words, then the brief and how AVA checks it.
 pub(crate) fn child_prompt(d: &Delegation, task_key: Option<&str>) -> String {
     let base = d.base.as_deref().unwrap_or("the project's branch");
-    let task = task_key
+    let mut task = task_key
         .map(|key| format!("\n\nThis is for task {key} on the board: read it there (list_tasks) if you need more."))
         .unwrap_or_default();
+    if !d.base_commits.is_empty() {
+        let folders: Vec<String> = d.base_commits.iter().map(|m| format!("`{}`", m.folder)).collect();
+        task.push_str(&format!(
+            "\n\nThis is a multi-repo session: its folder holds one git worktree per repository ({}), all on the same \
+             branch. OWNS and MUST NOT TOUCH are paths from this folder; commit in each repository you change.",
+            folders.join(", ")
+        ));
+    }
     format!(
         "{}{task}\n\n---\n\nYou are a child agent AVA Code started for {}, in a session of your own: a git worktree on \
          branch `{}`, made from `{base}`. Work only in it.\n\n## Your brief\n\n{}\n\nWhen you stop, AVA checks with \
@@ -774,11 +812,24 @@ pub(crate) fn child_prompt(d: &Delegation, task_key: Option<&str>) -> String {
 /// The child's prompt for a fix round: the reviewer's findings.
 pub(crate) fn fix_prompt(d: &Delegation) -> String {
     let review = d.reviews.last();
+    let short = |c: &str| c.get(..12).unwrap_or(c).to_owned();
+    // A multi-repo session: each repository's changes, in its own folder.
+    let diff = if d.base_commits.is_empty() {
+        format!(
+            "git diff {}",
+            d.base_commit.as_deref().map_or_else(|| "HEAD".to_owned(), short)
+        )
+    } else {
+        d.base_commits
+            .iter()
+            .map(|m| format!("git diff {} in `{}`", short(&m.commit), m.folder))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     format!(
-        "You worked on this in this worktree already; your changes are here (git diff {}).\n\n## The task\n\n{}\n\n## \
+        "You worked on this in this worktree already; your changes are here ({diff}).\n\n## The task\n\n{}\n\n## \
          Your brief\n\n{}\n\n## What the reviewer ({}) asks\n\n{}\n\nFix what it found, within OWNS, run DONE MEANS, \
          commit, and end with a short summary of what you changed.",
-        d.base_commit.as_deref().map_or("HEAD", |c| c.get(..12).unwrap_or(c)),
         d.prompt.trim(),
         brief_lines(d),
         review.map_or("another agent", |r| r.agent.name()),
@@ -888,6 +939,30 @@ fn changed_files(dir: &Path, base: &str) -> Result<Vec<String>> {
     Ok(all)
 }
 
+/// `file` below `folder`, a repository's folder in a multi-repo session (none for one repository).
+fn below(folder: &str, file: &str) -> String {
+    if folder.is_empty() {
+        file.to_owned()
+    } else {
+        format!("{folder}/{file}")
+    }
+}
+
+/// The diffs of every repository of the delegation's session, each under its folder's name in a multi-repo one.
+fn diffs(d: &Delegation) -> String {
+    let bases = d.bases();
+    if let [(folder, tree, base)] = bases.as_slice()
+        && folder.is_empty()
+    {
+        return diff_text(tree, base);
+    }
+    bases
+        .iter()
+        .map(|(folder, tree, base)| format!("# {folder}\n\n{}", diff_text(tree, base)))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 /// The diff a reviewer reads: tracked changes, then new files whole, capped.
 fn diff_text(dir: &Path, base: &str) -> String {
     let mut out = crate::sessions::git(dir, &["diff", base]).unwrap_or_default();
@@ -994,17 +1069,20 @@ fn check_now(d: &Delegation) -> Check {
             ..Check::default()
         };
     };
-    let base = d.base_commit.clone().unwrap_or_else(|| "HEAD".into());
-    let changed = match changed_files(&dir, &base) {
-        Ok(changed) => changed,
-        Err(e) => {
-            return Check {
-                tail: format!("git could not list the changes: {e}"),
-                at: now(),
-                ..Check::default()
-            };
+    // Each repository's changes, from the session's folder.
+    let mut changed = Vec::new();
+    for (folder, tree, base) in d.bases() {
+        match changed_files(&tree, &base) {
+            Ok(files) => changed.extend(files.into_iter().map(|f| below(&folder, &f))),
+            Err(e) => {
+                return Check {
+                    tail: format!("git could not list the changes: {e}"),
+                    at: now(),
+                    ..Check::default()
+                };
+            }
         }
-    };
+    }
     let (outside, forbidden) = verify_paths(&changed, &d.brief);
     let (code, tail, seconds) = run_done(&dir, &d.brief.done_means, DONE_TIMEOUT);
     Check {
@@ -1291,6 +1369,7 @@ fn delegate(app: &AppHandle, caller: &Caller, args: &Value) -> Result<String> {
             access,
             base: text("base").or_else(|| caller.branch.clone()),
             base_commit: None,
+            base_commits: Vec::new(),
             branch: None,
             path: None,
             run_ids: Vec::new(),
@@ -1401,14 +1480,27 @@ fn launch_now(app: &AppHandle, id: &str) -> Result<()> {
                 d.base.clone(),
                 d.member_id.clone(),
             )?;
-            let commit = crate::sessions::git(Path::new(&session.path), &["rev-parse", "HEAD"])?
-                .trim()
-                .to_owned();
+            let head =
+                |dir: &str| crate::sessions::git(Path::new(dir), &["rev-parse", "HEAD"]).map(|c| c.trim().to_owned());
+            // A multi-repo session: the commit each repository started at.
+            let (commit, commits) = if session.members.is_empty() {
+                (Some(head(&session.path)?), Vec::new())
+            } else {
+                let mut commits = Vec::new();
+                for (folder, tree) in &session.members {
+                    commits.push(MemberBase {
+                        folder: folder.clone(),
+                        commit: head(tree)?,
+                    });
+                }
+                (None, commits)
+            };
             update(app, id, |x| {
                 x.path = Some(session.path.clone());
                 x.branch = Some(session.branch.clone());
                 x.base = Some(session.base.clone());
-                x.base_commit = Some(commit);
+                x.base_commit = commit;
+                x.base_commits = commits;
             });
             (session.path, session.branch)
         }
@@ -1594,11 +1686,15 @@ fn start_review(app: &AppHandle, d: &Delegation) {
         finish(app, &d.id, Status::Passed, Some(note));
         return;
     }
-    let (Some(path), Some(base)) = (d.path.as_deref(), d.base_commit.as_deref()) else {
+    let Some(path) = d
+        .path
+        .as_deref()
+        .filter(|_| d.base_commit.is_some() || !d.base_commits.is_empty())
+    else {
         finish(app, &d.id, Status::Passed, Some("Not reviewed: no worktree.".into()));
         return;
     };
-    let diff = diff_text(Path::new(path), base);
+    let diff = diffs(d);
     let started = runs::start(
         app,
         NewRun {
@@ -2285,6 +2381,7 @@ mod tests {
             access: Access::Full,
             base: Some("main".into()),
             base_commit: Some("abc".into()),
+            base_commits: Vec::new(),
             branch: Some(id.into()),
             path: Some(format!("/s/{id}")),
             run_ids: Vec::new(),
@@ -2390,6 +2487,51 @@ mod tests {
         let (code, tail, _) = run_done(&dir, "sleep 5", Duration::from_millis(300));
         assert_eq!(code, None);
         assert!(tail.contains("stopped"));
+    }
+
+    #[test]
+    fn checks_a_multi_repo_child_from_its_folder() {
+        let sample = crate::session_groups::tests::Sample::new();
+        let made = crate::session_groups::make(
+            &sample.parent(),
+            Some(sample.work().as_path()),
+            "Split",
+            &sample.picks(&["core", "api"]),
+            "g",
+        )
+        .unwrap();
+        let mut d = delegation("d", Status::Running, 1, None);
+        d.path = Some(made.path.to_string_lossy().into_owned());
+        d.base_commit = None;
+        d.base_commits = made
+            .members
+            .iter()
+            .map(|m| MemberBase {
+                folder: m.name.clone(),
+                commit: crate::sessions::git(Path::new(&m.path), &["rev-parse", "HEAD"])
+                    .unwrap()
+                    .trim()
+                    .to_owned(),
+            })
+            .collect();
+        d.brief = Brief {
+            owns: vec!["libs/core/**".into()],
+            must_not_touch: Vec::new(),
+            done_means: "true".into(),
+            returns_to: "lead".into(),
+        };
+        std::fs::write(Path::new(&made.members[0].path).join("auth.ts"), "x").unwrap();
+        let check = check_now(&d);
+        assert_eq!(check.changed, ["libs/core/auth.ts"]);
+        assert!(check.passed, "{check:?}");
+        std::fs::write(Path::new(&made.members[1].path).join("main.py"), "x").unwrap();
+        let check = check_now(&d);
+        assert_eq!(check.outside, ["api/main.py"]);
+        assert!(!check.passed);
+        let diff = diffs(&d);
+        assert!(diff.contains("# libs/core") && diff.contains("# api") && diff.contains("auth.ts"));
+        assert!(child_prompt(&d, None).contains("multi-repo session"));
+        assert!(fix_prompt(&d).contains("in `libs/core`"), "{}", fix_prompt(&d));
     }
 
     #[test]

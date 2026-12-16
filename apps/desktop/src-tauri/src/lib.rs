@@ -80,6 +80,7 @@ mod scm;
 mod scm_history;
 mod scm_hunks;
 mod scripts;
+mod session_groups;
 mod sessions;
 mod simulator;
 mod skills;
@@ -525,6 +526,8 @@ pub fn run() {
             sessions::import_sessions,
             sessions::move_worktrees_into_ava,
             sessions::rename_session,
+            session_groups::add_session_repo,
+            session_groups::remove_session_repo,
             isolation::session_isolation,
             goals::set_session_goal,
             goals::clear_session_goal,

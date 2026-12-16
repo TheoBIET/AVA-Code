@@ -143,6 +143,10 @@ pub struct Project {
     /// Its sessions: git worktrees where agents work on a branch of their own.
     #[serde(default)]
     pub sessions: Vec<crate::sessions::Session>,
+    /// Its multi-repo sessions: a worktree per repository, on one branch, in one folder (session_groups.rs). Their
+    /// worktrees are in `sessions`, with the group's id.
+    #[serde(default)]
+    pub session_groups: Vec<crate::session_groups::SessionGroup>,
     /// The worktree the explorer, the Code tab and the terminals work in: the project's folder when `None`.
     #[serde(default)]
     pub workspace: Option<String>,
@@ -587,6 +591,7 @@ mod tests {
                     path: None,
                     banner: None,
                     sessions: vec![],
+                    session_groups: Vec::new(),
                     workspace: None,
                     time: Default::default(),
                     time_detail: Default::default(),

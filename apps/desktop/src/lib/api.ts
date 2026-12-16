@@ -522,8 +522,10 @@ export type Task = {
   parentId: string | null;
   createdAt: number;
   priority: TaskPriority | null;
-  /** The pull request that delivers the task. */
+  /** The pull request that delivers the task: the first of `pullRequests`. */
   pullRequest: string | null;
+  /** Every pull request that delivers it, one per repository of a multi-repo session. */
+  pullRequests?: string[];
   /** The issue the task comes from. */
   issue: string | null;
   /** The version that ships the task: `0.2.0`, `v1.4`… */
@@ -678,6 +680,7 @@ export type TaskFields = Pick<
   | 'serviceIds'
   | 'priority'
   | 'pullRequest'
+  | 'pullRequests'
   | 'issue'
   | 'version'
   | 'due'
@@ -753,6 +756,24 @@ export type Project = {
   cloudflareZoneId?: string | null;
   /** How its views are arranged in the sidebar; absent or null is the default. */
   tabLayout?: ViewLayout | null;
+  /** Its multi-repo sessions: a worktree per repository, on one branch, in one folder. */
+  sessionGroups?: SessionGroup[];
+  /** Its sessions as stored (a multi-repo session's members carry its id); the sidebar reads them with git. */
+  sessions?: { path: string; serviceId?: string | null; groupId?: string | null }[];
+};
+
+/** A multi-repo session as stored: its members are worktrees on its branch, in its folder (session_groups.rs). */
+export type SessionGroup = {
+  id: string;
+  name: string;
+  path: string;
+  branch: string;
+  createdAt: number;
+  taskId?: string | null;
+  agent?: AgentKind | null;
+  memberId?: string | null;
+  /** The service of the member Source control and the one-repository views follow; null is the first. */
+  focus?: string | null;
 };
 
 /** The views of a project or of Home as their user arranged them: every id in order, and the ones left out. */
@@ -1514,6 +1535,13 @@ export type Session = {
   serviceId?: string | null;
   /** What its agent works toward (goals.rs). */
   goal?: SessionGoal | null;
+  /**
+   * A multi-repo session's repositories, each a worktree on its branch with its own numbers; absent for a session of
+   * one repository.
+   */
+  members?: Session[];
+  /** A multi-repo session: the service of the member Source control follows. */
+  focus?: string | null;
 };
 
 /** A session's goal: Claude Code's own `/goal` (`native`), or AVA's loop that re-prompts at each turn's end. */
@@ -1606,6 +1634,10 @@ export type NewSession = {
   memberId?: string | null;
   /** The service whose repository it starts in; by default the task's, else the first. */
   serviceId?: string | null;
+  /** Several repositories: a multi-repo session over them. */
+  serviceIds?: string[];
+  /** The branch each repository of a multi-repo session starts from, by service; its default branch when left out. */
+  bases?: Record<string, string>;
 };
 
 /** A file of the project's folder, for the Code tab: `text` is null for a binary or too large one. */
@@ -2713,6 +2745,10 @@ export type Backend = CloudflareBackend & {
   openSession: (projectId: string, path: string, app: 'editor' | 'terminal') => Promise<void>;
   /** Removes the worktree and its uncommitted changes; the branch too when `deleteBranch`. */
   removeSession: (projectId: string, path: string, deleteBranch: boolean) => Promise<void>;
+  /** Adds a repository to a running multi-repo session: a worktree on its branch. */
+  addSessionRepo: (projectId: string, path: string, serviceId: string, base: string | null) => Promise<void>;
+  /** Drops a repository from a multi-repo session: its worktree, and its branch when asked. */
+  removeSessionRepo: (projectId: string, path: string, member: string, deleteBranch: boolean) => Promise<void>;
   /** Takes worktrees made outside AVA into its sessions. */
   importSessions: (projectId: string, paths: string[]) => Promise<void>;
   /** Moves the worktrees outside `~/ava/sessions/<folder>` into it, keeping the sessions. */
@@ -3246,6 +3282,10 @@ const tauriBackend: Backend = {
   codexConversation: (cwd, since) => invoke('codex_conversation', { cwd, since }),
   openSession: (projectId, path, app) => invoke('open_session', { projectId, path, app }),
   removeSession: (projectId, path, deleteBranch) => invoke('remove_session', { projectId, path, deleteBranch }),
+  addSessionRepo: (projectId, path, serviceId, base) =>
+    invoke('add_session_repo', { projectId, path, serviceId, base }),
+  removeSessionRepo: (projectId, path, member, deleteBranch) =>
+    invoke('remove_session_repo', { projectId, path, member, deleteBranch }),
   importSessions: (projectId, paths) => invoke('import_sessions', { projectId, paths }),
   moveWorktreesIntoAva: (projectId) => invoke('move_worktrees_into_ava', { projectId }),
   renameSession: (projectId, path, name) => invoke('rename_session', { projectId, path, name }),

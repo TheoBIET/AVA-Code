@@ -132,6 +132,19 @@ export function staffed<T extends Pick<Task, 'status' | 'assignees'>>(project: H
   return task.status === startColumn(project) && !task.assignees?.length ? { ...task, assignees: ['you'] } : task;
 }
 
+/**
+ * Every pull request of a task: its list, or the one link of an older file. The one link wins as the first, as
+ * `Task::pulls` keeps it: a version of AVA from before the list changes only it.
+ */
+export function pullsOfTask(task: Pick<Task, 'pullRequest' | 'pullRequests'>): string[] {
+  const list = [...(task.pullRequests ?? [])];
+  if (task.pullRequest && list[0] !== task.pullRequest) {
+    if (list.length) list[0] = task.pullRequest;
+    else list.push(task.pullRequest);
+  } else if (!task.pullRequest && list.length) list.shift();
+  return [...new Set(list)];
+}
+
 /** Started and not done: the work under way, from in progress to waiting for merge. */
 /** The fields of a task, to change some and send them all back. */
 export function taskFields(task: Task): TaskFields {

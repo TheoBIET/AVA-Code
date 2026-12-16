@@ -256,6 +256,8 @@ export function ProjectView({
 
   // The branch in the status bar, for the project on screen: read again when git's state moves.
   const [gitRead, setGitRead] = useState(0);
+  // In a multi-repo session, the repository in focus.
+  const groupFocus = project.sessionGroups?.find((g) => g.path === project.workspace)?.focus ?? null;
   useEffect(() => {
     if (!active || !project.path) return undefined;
     let live = true;
@@ -270,7 +272,7 @@ export function ProjectView({
     return () => {
       live = false;
     };
-  }, [active, project.id, project.path, project.workspace, project.repoFocus, gitRead]);
+  }, [active, project.id, project.path, project.workspace, project.repoFocus, groupFocus, gitRead]);
   useEffect(() => {
     if (!active || !project.path) return undefined;
     const again = () => setGitRead((n) => n + 1);

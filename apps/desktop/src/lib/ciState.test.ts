@@ -47,6 +47,9 @@ describe('the CI loop in the UI', () => {
     expect(pullOfBranch(pulls, 'store', 'partial-refunds')).toBe(red);
     expect(pullOfBranch(pulls, 'other', 'partial-refunds')).toBeNull();
     expect(pullOfBranch(pulls, 'store', null)).toBeNull();
+    // A multi-repo session's repositories share the branch: each has its own pull request.
+    expect(pullOfBranch(pulls, 'store', 'partial-refunds', 'halden/payments-api')).toBe(red);
+    expect(pullOfBranch(pulls, 'store', 'partial-refunds', 'halden/store-web')).toBeNull();
     expect(canonicalPull('https://github.com/a/b/pull/3#discussion_r1')).toBe('https://github.com/a/b/pull/3');
   });
 
