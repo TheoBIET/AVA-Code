@@ -308,7 +308,7 @@ pub(crate) fn from_claude_hook(body: &Value) -> Option<(String, Option<String>)>
                     (kind.into(), Some(short(command, 100)))
                 }
                 // The workforce's own tools record their events themselves.
-                t if t.starts_with("mcp__ava-boards__") => return None,
+                t if crate::ava_mcp::is_own_tool(t) => return None,
                 t => ("tool".into(), Some(t.trim_start_matches("mcp__").to_owned())),
             }
         }

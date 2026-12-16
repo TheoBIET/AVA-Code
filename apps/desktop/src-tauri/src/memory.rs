@@ -476,7 +476,7 @@ const OWN_MEMORY_SECTION: &str = "- No secrets, no raw dumps, no task state (tha
 /// project's files), and the rule to re-read every source left each proposal pending for ever.
 const SOURCE_RULE: &str = "\
 3. Before promoting, check the cited source (`source:`) where you can reach it. In the vault: re-read it. On GitHub (a
-   commit, a file of a repository): look with `gh`. About a tool you have too (the `ava-boards` MCP server): see what it
+   commit, a file of a repository): look with `gh`. About a tool you have too (AVA's `ava-board` MCP server): see what it
    does today. If the source is gone or says something else, do not promote. Anywhere else (a coding agent's session or
    own memory, a file on the person's Mac) you cannot open it, and need not: the proposal is the testimony of the agent
    that was there. Judge it on its evidence, promote it when it meets the criteria and contradicts nothing you can
@@ -947,7 +947,7 @@ pub async fn vault_notes(store: State<'_, Store>, vault: String) -> Result<Vec<N
     .await
 }
 
-fn collect(root: &Path, dir: &Path, notes: &mut Vec<Note>) {
+pub(crate) fn collect(root: &Path, dir: &Path, notes: &mut Vec<Note>) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -975,7 +975,7 @@ fn collect(root: &Path, dir: &Path, notes: &mut Vec<Note>) {
 }
 
 /// A note of a folder, checked to stay inside it.
-fn note_path(folder: &Path, path: &str) -> Result<PathBuf> {
+pub(crate) fn note_path(folder: &Path, path: &str) -> Result<PathBuf> {
     let relative = Path::new(path);
     if relative.components().any(|c| !matches!(c, Component::Normal(_))) || !path.ends_with(".md") {
         return Err("This note is outside the memory.".into());
@@ -983,7 +983,7 @@ fn note_path(folder: &Path, path: &str) -> Result<PathBuf> {
     Ok(folder.join(relative))
 }
 
-fn write_text(file: &Path, path: &str, text: &str) -> Result<()> {
+pub(crate) fn write_text(file: &Path, path: &str, text: &str) -> Result<()> {
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }

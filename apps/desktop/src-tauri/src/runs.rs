@@ -51,8 +51,10 @@ const MAX_FALLBACKS: usize = 3;
 const RETRY_AFTER: Duration = Duration::from_secs(20);
 /// What a final message may weigh in `ava.json`; the transcript has it whole.
 const RESULT_CAP: usize = 8 * 1024;
-/// The boards' MCP server, allowed without asking: nobody is there to answer.
-const BOARDS_TOOLS: &str = "mcp__ava-boards";
+/// AVA's MCP servers, allowed without asking: nobody is there to answer. The old `ava-boards` and the servers by concern
+/// (ava_mcp.rs), comma-separated as `--allowedTools` takes them.
+pub(crate) const BOARDS_TOOLS: &str =
+    "mcp__ava-boards,mcp__ava-board,mcp__ava-orchestrator,mcp__ava-ask,mcp__ava-memory,mcp__ava-design,mcp__ava-pages";
 
 static SETTINGS: OnceLock<PathBuf> = OnceLock::new();
 

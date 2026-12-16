@@ -600,15 +600,16 @@ pub(crate) fn claude_settings(settings: &str, shared: &[(String, String)]) -> St
     value.to_string()
 }
 
-/// Claude Code's `--mcp-config`: the shared servers by URL.
-pub(crate) fn claude_args(shared: &[(String, String)]) -> Vec<String> {
-    if shared.is_empty() {
+/// Claude Code's `--mcp-config`: the shared servers by URL, after `servers` (AVA's own, ava_mcp.rs), in one value.
+pub(crate) fn claude_args(shared: &[(String, String)], mut servers: serde_json::Map<String, Value>) -> Vec<String> {
+    servers.extend(
+        shared
+            .iter()
+            .map(|(name, url)| (name.clone(), json!({ "type": "http", "url": url }))),
+    );
+    if servers.is_empty() {
         return Vec::new();
     }
-    let servers: serde_json::Map<String, Value> = shared
-        .iter()
-        .map(|(name, url)| (name.clone(), json!({ "type": "http", "url": url })))
-        .collect();
     vec!["--mcp-config".into(), json!({ "mcpServers": servers }).to_string()]
 }
 
@@ -844,7 +845,7 @@ mod tests {
         assert_eq!(value["disabledMcpjsonServers"], json!(["linear"]));
         assert_eq!(value["hooks"], json!({}));
         assert_eq!(claude_settings("{}", &[]), "{}");
-        let args = claude_args(&shared);
+        let args = claude_args(&shared, serde_json::Map::new());
         assert_eq!(args[0], "--mcp-config");
         let config: Value = serde_json::from_str(&args[1]).unwrap();
         assert_eq!(config["mcpServers"]["linear"]["type"], json!("http"));

@@ -416,8 +416,15 @@ pub(crate) fn agent_command_as(
         };
         crate::sessions::with_placement_rule(kind, own, &rule);
     }
+    // AVA's own MCP servers, the ones the project's add-ons need (ava_mcp.rs), on the command line: nothing is written.
+    let vault = settings.as_ref().is_some_and(|s| crate::memory::vault(&s.0).is_some());
+    let ava_servers = if matches!(kind, crate::agents::AgentKind::Claude | crate::agents::AgentKind::Codex) {
+        crate::ava_mcp::for_launch(store, project_id, vault)
+    } else {
+        Vec::new()
+    };
     // Codex reads no `.mcp.json`: it gets the integrations' servers the project added on its command line.
-    let mut codex = crate::board::codex_args(home.as_deref());
+    let mut codex = crate::board::codex_args(home.as_deref(), &ava_servers);
     if kind == crate::agents::AgentKind::Codex
         && let Some(project) = store.read(|d| d.projects.iter().find(|p| p.id == project_id).cloned())
     {
@@ -429,7 +436,7 @@ pub(crate) fn agent_command_as(
     chain_own_notify(&mut launch_args, own_notify.as_deref());
     codex.extend(codex_notify_for(kind, seat, &launch_args, own_notify.as_deref()));
     // With a vault, the vault is the agent's only memory: its built-in one is off for this launch.
-    if settings.is_some_and(|s| crate::memory::vault(&s.0).is_some()) {
+    if vault {
         crate::memory::own_memory_off(kind, &mut env, &mut codex);
     }
     // The stdio servers the project shares between its sessions come by URL, from one process (mcp_share.rs).
@@ -440,8 +447,11 @@ pub(crate) fn agent_command_as(
     };
     let codex = crate::mcp_share::codex_args(codex, &shared);
     if kind == crate::agents::AgentKind::Claude {
-        // Last: `--mcp-config` takes several values, like `--add-dir`.
-        memory.extend(crate::mcp_share::claude_args(&shared));
+        // Last: `--mcp-config` takes several values, like `--add-dir`. AVA's servers and the shared ones in one.
+        memory.extend(crate::mcp_share::claude_args(
+            &shared,
+            crate::ava_mcp::claude_entries(&ava_servers),
+        ));
     }
     let args = assemble_args(
         kind,
@@ -460,6 +470,11 @@ pub(crate) fn agent_command_as(
             .map(|l| l.member.as_str())
             .or(orchestrator.then_some(crate::bots::ORCHESTRATOR))
             .or(lead.then_some(crate::bots::LEAD)),
+    ));
+    // The old `ava-boards` lists nothing to an agent that has AVA's servers (its `X-Ava-Servers` header).
+    env.push((
+        crate::ava_mcp::SERVERS_VARIABLE.to_owned(),
+        (!ava_servers.is_empty()).then(|| crate::ava_mcp::servers_value(&ava_servers)),
     ));
     crate::watchdog::pass(app, ticket)?;
     Ok(AgentCommand {
