@@ -4,6 +4,12 @@
 
 ### Latest (December 2026)
 
+- Clone on a self-hosted GitLab (2026-12-16, 0.7.0-exp.33, AVA-550): `clone.rs` tries glab over SSH (when its
+  `git_protocol` for the host says so), then HTTPS with glab's token through a one-command credential helper
+  (`-c credential.helper=`, env `AVA_GIT_TOKEN`, answered for `AVA_GIT_HOST` only); without a login, the remote then
+  HTTPS. glab's config read with ports in keys, `api_host`, `api_protocol`, `git_protocol` (`gitlab::match_host`,
+  `match_host_loosely` for clones only). The error lists each command, git's stderr and hints; `CloneFailures`
+  (RepoTools) shows it with Copy and Retry. User's original error unknown: waiting for their pasted report.
 - OpenCode and Kilo as runtimes (2026-12-16, task/agent-runtimes, AVA-551 step 1): `AgentKind::Opencode` (detected in
   `~/.opencode/bin` too, its mark and `--ava-agent-opencode` tint); OpenCode and Kilo open in sessions (Settings → Agents →
   Default agent), run headless (`run --format json`: runs, automations, delegations as `opencode:<provider/model>`,

@@ -20,6 +20,14 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.33 (2026-12-16)
+
+### Fixed
+
+- **Clone on a self-hosted GitLab**: when your machine has no SSH key that the server accepts, AVA now clones over HTTPS with your GitLab CLI login instead of failing. The login is used for that clone only, never saved in the repository. Servers on another port, under a sub-path, or named differently in glab's settings (with or without `gitlab.`, a port, an API host) are recognised too.
+- **Clone errors you can read**: a failed Clone (or "Clone N missing") opens a window with everything that was tried, what git answered and what to do next (sign in, an SSH key, a certificate, the network), with Copy and Retry.
+- On Linux, the GitHub and GitLab CLIs are found when AVA is started from the desktop launcher too.
+
 ## 0.7.0-exp.32 (2026-12-16)
 
 ### Fixed
