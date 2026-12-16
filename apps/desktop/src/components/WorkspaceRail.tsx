@@ -51,6 +51,7 @@ import { type MenuItem, useOverlay } from './Overlay';
 import { ServiceIconView } from './ServiceIcon';
 import { SessionFold, SessionGrid, SessionTile, useSessionLook } from './SessionGrid';
 import { SESSIONS_CHANGED, useSessionMenu } from './SessionsView';
+import { useSidebarFolded } from './SidebarSlot';
 import { Input } from './ui';
 
 /**
@@ -188,6 +189,7 @@ export function WorkspaceRail({
   const inactiveKey = `ava.sessions.inactive:${project.id}`;
   const [filterChoice, setFilterChoice] = useState<SessionFilter>(() => parseFilter(localStorage.getItem(filterKey)));
   const [inactiveOpen, setInactiveOpen] = useState(() => localStorage.getItem(inactiveKey) === '1');
+  const railFolded = useSidebarFolded();
   // Another project in the same sidebar: its own choices.
   useEffect(() => {
     setFilterChoice(parseFilter(localStorage.getItem(filterKey)));
@@ -341,9 +343,10 @@ export function WorkspaceRail({
     ...nested.orphans.flatMap((g) => g.children.map((c) => ({ ...c, depth: 1 }))),
   ];
   const tally = filterCounts(everyRow);
-  // Shown once agents have sessions of their own; until then every session is the user's, as before.
+  // Shown once agents have sessions of their own; until then every session is the user's, as before. The rail has no
+  // room for the chips: it shows every session rather than hide some with no word of why.
   const filtering = tally.agents > 0;
-  const filter: SessionFilter = filtering ? filterChoice : 'all';
+  const filter: SessionFilter = filtering && !railFolded ? filterChoice : 'all';
   const activeRow = (r: Row) => {
     const path = r.session.path;
     return (
