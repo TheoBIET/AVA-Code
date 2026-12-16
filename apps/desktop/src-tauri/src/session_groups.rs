@@ -562,6 +562,7 @@ pub(crate) fn kept(groups: &[SessionGroup], sessions: &[Session]) -> Vec<String>
 /// to the branch its worktree starts from. The agent, if one is given, starts at the group's folder. Its id.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn create(
+    app: &tauri::AppHandle,
     store: &Store,
     project_id: &str,
     name: String,
@@ -635,7 +636,7 @@ pub(crate) async fn create(
     relink(store, project_id, &id);
     if let Some(kind) = agent {
         let args: Vec<&str> = prompt.iter().map(String::as_str).collect();
-        agents::open_with_active(store, kind, Path::new(&group.path), &args)?;
+        agents::open_for_project(app, store, project_id, kind, Path::new(&group.path), &args)?;
     }
     Ok(id)
 }

@@ -112,7 +112,7 @@ impl AgentKind {
         }
     }
 
-    fn command(self) -> &'static str {
+    pub(crate) fn command(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
@@ -133,9 +133,9 @@ impl AgentKind {
         }
     }
 
-    /// Whether AVA reads its logs for usage, costs and limits.
+    /// Whether AVA reads its logs for usage and costs (OpenCode's and Kilo's database through their CLI).
     pub fn tracks_usage(self) -> bool {
-        matches!(self, Self::Claude | Self::Codex)
+        matches!(self, Self::Claude | Self::Codex | Self::Opencode | Self::Kilo)
     }
 
     /// Where the CLI keeps its login when no folder is set.
@@ -863,6 +863,61 @@ pub fn open_with_active(store: &Store, kind: AgentKind, cwd: &Path, args: &[&str
     )
 }
 
+/// Opens the agent in Terminal for a project, in `cwd`. OpenCode and Kilo start as in AVA's own terminals: AVA's MCP
+/// servers, the project's rules and the events plugin in their config variable, AVA's environment (the boards' token,
+/// the project, the session's ports), the prompt as `--prompt`. The others start on their active account, as before.
+pub fn open_for_project(
+    app: &tauri::AppHandle,
+    store: &Store,
+    project_id: &str,
+    kind: AgentKind,
+    cwd: &Path,
+    args: &[&str],
+) -> Result<()> {
+    if !kind.opencode_family() {
+        return open_with_active(store, kind, cwd, args);
+    }
+    let command = crate::terminal::agent_command_as(
+        app,
+        store,
+        project_id,
+        kind,
+        None,
+        args.iter().map(|a| (*a).to_owned()).collect(),
+        None,
+        None,
+        crate::asks::Seat::Terminal,
+    )?;
+    let env: Vec<EnvChange> = command
+        .env
+        .into_iter()
+        .chain(crate::isolation::env_for(store, cwd))
+        .collect();
+    let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
+    launch(
+        &store.dir(),
+        &external_script(&env, cwd, Path::new(&command.program), &args),
+    )
+}
+
+/// The script that runs a launch in Terminal: its environment set or cleared, in `cwd`.
+fn external_script(env: &[EnvChange], cwd: &Path, program: &Path, args: &[&str]) -> String {
+    let mut script = String::from("#!/bin/sh\nrm -f -- \"$0\"\n");
+    for (variable, value) in env {
+        // A name the shell would not take is left out rather than written into the script.
+        if variable.is_empty() || !variable.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        match value {
+            Some(value) => script.push_str(&format!("export {variable}={}\n", quote(value))),
+            None => script.push_str(&format!("unset {variable}\n")),
+        }
+    }
+    script.push_str(&format!("cd {} || exit 1\n", quote(&cwd.to_string_lossy())));
+    script.push_str(&exec_line(program, args));
+    script
+}
+
 /// A variable to set (`Some`) or to clear (`None`).
 pub type EnvChange = (String, Option<String>);
 
@@ -1260,6 +1315,26 @@ pub fn run(command: &mut Command, timeout: Duration) -> Option<Output> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_external_launch_carries_its_environment() {
+        let env: Vec<EnvChange> = vec![
+            ("OPENCODE_CONFIG_CONTENT".into(), Some(r#"{"mcp":{"it's":1}}"#.into())),
+            ("AVA_TERMINAL_ID".into(), None),
+            ("BAD NAME;rm".into(), Some("x".into())),
+        ];
+        let script = external_script(
+            &env,
+            Path::new("/w/s"),
+            Path::new("/bin/opencode"),
+            &["--prompt", "Fix it"],
+        );
+        assert_eq!(
+            script,
+            "#!/bin/sh\nrm -f -- \"$0\"\nexport OPENCODE_CONFIG_CONTENT='{\"mcp\":{\"it'\\''s\":1}}'\nunset \
+             AVA_TERMINAL_ID\ncd '/w/s' || exit 1\nexec '/bin/opencode' '--prompt' 'Fix it'\n"
+        );
+    }
 
     #[test]
     fn rewrites_a_config_file_in_place() {
