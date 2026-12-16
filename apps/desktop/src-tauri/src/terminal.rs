@@ -235,6 +235,9 @@ fn ambient_env(
             Some(crate::board::token().to_owned()),
         ),
         (crate::board::PROJECT_VARIABLE.to_owned(), Some(project_id.to_owned())),
+        // Set by `agent_command_as` for an agent that got AVA's servers; none inherited (AVA started from such an
+        // agent's shell would otherwise leave every `claude` typed in its terminals an empty `ava-boards`).
+        (crate::ava_mcp::SERVERS_VARIABLE.to_owned(), None),
     ];
     if let Some(kind) = kind {
         env.push((crate::board::AGENT_VARIABLE.to_owned(), Some(kind.slug().to_owned())));
@@ -424,7 +427,7 @@ pub(crate) fn agent_command_as(
         Vec::new()
     };
     // Codex reads no `.mcp.json`: it gets the integrations' servers the project added on its command line.
-    let mut codex = crate::board::codex_args(home.as_deref(), &ava_servers);
+    let mut codex = crate::board::codex_args(home.as_deref(), &ava_servers, !project_id.is_empty());
     if kind == crate::agents::AgentKind::Codex
         && let Some(project) = store.read(|d| d.projects.iter().find(|p| p.id == project_id).cloned())
     {

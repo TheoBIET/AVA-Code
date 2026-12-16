@@ -505,10 +505,14 @@ fn codex_with_token(config: &str, token: &str) -> Option<String> {
 }
 
 /// What Codex is told when AVA launches it in a project: AVA's editor as an MCP server (`ava-ide`), and AVA's servers
-/// the project gives (`servers`, ava_mcp.rs), its user-scope `ava-boards` turned off for the launch; with none, the
-/// project for the boards, if it has them. The token comes from AVA's terminal (`AVA_LOCAL_TOKEN`), never on the
-/// command line.
-pub fn codex_args(codex_home: Option<&std::path::Path>, servers: &[crate::ava_mcp::Server]) -> Vec<String> {
+/// the project gives (`servers`, ava_mcp.rs; `in_project`: false for the lead), its user-scope `ava-boards` turned off
+/// for the launch; with none, the project for the boards, if it has them. The token comes from AVA's terminal
+/// (`AVA_LOCAL_TOKEN`), never on the command line.
+pub fn codex_args(
+    codex_home: Option<&std::path::Path>,
+    servers: &[crate::ava_mcp::Server],
+    in_project: bool,
+) -> Vec<String> {
     let mut args = vec![
         "-c".to_owned(),
         format!("mcp_servers.ava-ide.url=\"http://127.0.0.1:{PORT}/ide\""),
@@ -518,7 +522,11 @@ pub fn codex_args(codex_home: Option<&std::path::Path>, servers: &[crate::ava_mc
     if servers.is_empty() {
         args.extend(board_args(codex_home));
     } else {
-        args.extend(crate::ava_mcp::codex_args(servers, has_codex_boards(codex_home)));
+        args.extend(crate::ava_mcp::codex_args(
+            servers,
+            has_codex_boards(codex_home),
+            in_project,
+        ));
     }
     args
 }
@@ -526,7 +534,11 @@ pub fn codex_args(codex_home: Option<&std::path::Path>, servers: &[crate::ava_mc
 /// Whether the account's Codex config has the user-scope `ava-boards`.
 fn has_codex_boards(codex_home: Option<&std::path::Path>) -> bool {
     let home = codex_home.map_or_else(|| crate::agents::home().join(".codex"), std::path::Path::to_path_buf);
-    std::fs::read_to_string(home.join("config.toml")).is_ok_and(|config| config.contains("[mcp_servers.ava-boards]"))
+    std::fs::read_to_string(home.join("config.toml")).is_ok_and(|config| {
+        config
+            .lines()
+            .any(|l| matches!(l.trim(), "[mcp_servers.ava-boards]" | "[mcp_servers.\"ava-boards\"]"))
+    })
 }
 
 fn board_args(codex_home: Option<&std::path::Path>) -> Vec<String> {
@@ -2202,12 +2214,25 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ava-codex-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("config.toml"), "[mcp_servers.ava-boards]\nurl = \"u\"\n").unwrap();
-        let args = codex_args(Some(&dir), &[]).join(" ");
+        let args = codex_args(Some(&dir), &[], true).join(" ");
         assert!(args.contains("mcp_servers.ava-ide.env_http_headers={ \"X-Ava-Token\" = \"AVA_LOCAL_TOKEN\" }"));
         assert!(
             args.contains("mcp_servers.ava-boards.env_http_headers=")
                 && args.contains("\"X-Ava-Token\" = \"AVA_LOCAL_TOKEN\"")
         );
+        // With AVA's servers, the old entry is off for the launch, written either way TOML allows.
+        for table in ["[mcp_servers.ava-boards]", "[mcp_servers.\"ava-boards\"]"] {
+            std::fs::write(dir.join("config.toml"), format!("{table}\nurl = \"u\"\n")).unwrap();
+            let args = codex_args(Some(&dir), &[crate::ava_mcp::Server::Board], true);
+            assert!(
+                args.iter().any(|a| a == "mcp_servers.ava-boards.enabled=false"),
+                "{table}: {args:?}"
+            );
+            assert!(args.iter().any(|a| a.starts_with("mcp_servers.ava-board.url=")));
+        }
+        std::fs::write(dir.join("config.toml"), "[mcp_servers.other]\nurl = \"u\"\n").unwrap();
+        let args = codex_args(Some(&dir), &[crate::ava_mcp::Server::Board], true);
+        assert!(!args.iter().any(|a| a.contains("ava-boards")), "{args:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

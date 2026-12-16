@@ -308,22 +308,25 @@ pub fn claude_entries(servers: &[Server]) -> Map<String, Value> {
         .collect()
 }
 
-/// Codex's `-c` overrides for the servers: each by URL, the project as its bearer token and the other headers from
-/// AVA's terminal (`env_http_headers`), a tool timeout long enough for `ask_user`. `old_boards`: the account's
-/// config.toml has the user-scope `ava-boards`, turned off for this launch (only then: an override alone would make a
-/// table without a URL).
-pub fn codex_args(servers: &[Server], old_boards: bool) -> Vec<String> {
+/// Codex's `-c` overrides for the servers: each by URL, the project as its bearer token (`in_project`: Codex refuses to
+/// start a server whose bearer variable is empty, as it is for the lead) and the other headers from AVA's terminal
+/// (`env_http_headers`), a tool timeout long enough for `ask_user`. `old_boards`: the account's config.toml has the
+/// user-scope `ava-boards`, turned off for this launch (only then: an override alone would make a table without a URL).
+pub fn codex_args(servers: &[Server], old_boards: bool, in_project: bool) -> Vec<String> {
     let mut args = Vec::new();
     if old_boards && !servers.is_empty() {
         args.extend(["-c".to_owned(), "mcp_servers.ava-boards.enabled=false".to_owned()]);
     }
     for server in servers {
         let name = server.name();
+        args.extend(["-c".to_owned(), format!("mcp_servers.{name}.url=\"{}\"", server.url())]);
+        if in_project {
+            args.extend([
+                "-c".to_owned(),
+                format!("mcp_servers.{name}.bearer_token_env_var=\"{PROJECT_VARIABLE}\""),
+            ]);
+        }
         args.extend([
-            "-c".to_owned(),
-            format!("mcp_servers.{name}.url=\"{}\"", server.url()),
-            "-c".to_owned(),
-            format!("mcp_servers.{name}.bearer_token_env_var=\"{PROJECT_VARIABLE}\""),
             "-c".to_owned(),
             format!(
                 "mcp_servers.{name}.env_http_headers={{ \"X-Ava-Agent\" = \"{AGENT_VARIABLE}\", \"{MEMBER_HEADER}\" = \"{MEMBER_VARIABLE}\", \"X-Ava-Branch\" = \"{BRANCH_VARIABLE}\", \"{TERMINAL_HEADER}\" = \"{TERMINAL_VARIABLE}\", \"{TOKEN_HEADER}\" = \"{TOKEN_VARIABLE}\" }}"
@@ -523,14 +526,23 @@ mod tests {
 
     #[test]
     fn codex_gets_the_servers_and_the_old_entry_turned_off() {
-        let args = codex_args(&[Server::Board], true).join(" ");
+        let args = codex_args(&[Server::Board], true, true).join(" ");
         assert!(args.starts_with("-c mcp_servers.ava-boards.enabled=false"));
         assert!(args.contains("mcp_servers.ava-board.url=\"http://127.0.0.1:9130/mcp/board\""));
         assert!(args.contains("mcp_servers.ava-board.bearer_token_env_var=\"AVA_PROJECT_ID\""));
         assert!(args.contains("\"X-Ava-Token\" = \"AVA_LOCAL_TOKEN\""));
         assert!(args.contains("mcp_servers.ava-board.tool_timeout_sec=3660"));
-        assert!(!codex_args(&[Server::Board], false).join(" ").contains("ava-boards"));
-        assert!(codex_args(&[], true).is_empty());
+        assert!(
+            !codex_args(&[Server::Board], false, true)
+                .join(" ")
+                .contains("ava-boards")
+        );
+        assert!(codex_args(&[], true, true).is_empty());
+        // The lead has no project: no bearer variable, which Codex would refuse empty.
+        let lead = codex_args(&[Server::Board], false, false).join(" ");
+        assert!(!lead.contains("bearer_token_env_var"), "{lead}");
+        assert!(lead.contains("mcp_servers.ava-board.url="));
+        assert!(lead.contains("\"X-AVA-Member\" = \"AVA_MEMBER_ID\""));
         assert_eq!(servers_value(&[Server::Board, Server::Ask]), "board,ask");
     }
 
