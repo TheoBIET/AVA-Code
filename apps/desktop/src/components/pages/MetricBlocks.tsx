@@ -1,5 +1,5 @@
 import { WarningIcon } from '@getnothing/icons';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type MetricsAnswer, type MetricSeries, type ProfileBlock, type Project, api, errorMessage } from '@/lib/api';
 import {
@@ -39,7 +39,8 @@ const FALLBACK_TITLES: Partial<Record<ProfileBlock['kind'], string>> = {
 /** A page's monitoring block: the project's metrics source's series as a chart, a stat, a gauge or a table. */
 export function MetricBlock({ block, project, editing }: Props) {
   const table = block.kind === 'metricTable';
-  const { answer, error, loading } = useMetrics(project, block, table, editing);
+  const root = useRef<HTMLDivElement>(null);
+  const { answer, error, loading } = useMetrics(project, block, table, editing, root);
   const title = block.title ?? FALLBACK_TITLES[block.kind] ?? 'Metric';
   const range = block.range ?? DEFAULT_RANGE;
   let problem = error;
@@ -78,7 +79,7 @@ export function MetricBlock({ block, project, editing }: Props) {
       </span>
     );
   return (
-    <div className={`flex h-full min-h-0 flex-col gap-1.5 ${table ? 'px-4 pt-3.5 pb-2' : ''}`}>
+    <div ref={root} className={`flex h-full min-h-0 flex-col gap-1.5 ${table ? 'px-4 pt-3.5 pb-2' : ''}`}>
       <Title aside={aside}>{title}</Title>
       {body()}
     </div>
@@ -97,8 +98,17 @@ function Problem({ text, quiet = false }: { text: string; quiet?: boolean }) {
   );
 }
 
-/** Reads a block's queries, and again every `refresh` while the page shows and is not being arranged. */
-function useMetrics(project: Project, block: ProfileBlock, instant: boolean, editing: boolean) {
+/**
+ * Reads a block's queries, and again every `refresh` while the page shows and is not being arranged: not while the
+ * window is hidden, nor while the block is off screen (another project's or view's, kept mounted but not displayed).
+ */
+function useMetrics(
+  project: Project,
+  block: ProfileBlock,
+  instant: boolean,
+  editing: boolean,
+  root: RefObject<HTMLElement | null>,
+) {
   const [answer, setAnswer] = useState<MetricsAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -115,8 +125,10 @@ function useMetrics(project: Project, block: ProfileBlock, instant: boolean, edi
       return;
     }
     let gone = false;
-    const read = () => {
+    const read = (tick: boolean) => {
       if (document.hidden) return;
+      // A block under a `display: none` view has no offset parent: its refresh waits until it shows again.
+      if (tick && root.current && root.current.offsetParent === null) return;
       setLoading(true);
       api.metricsQuery(project.id, queries, block.range ?? null, instant, Math.max(60, block.w * 80)).then(
         (next) => {
@@ -132,9 +144,9 @@ function useMetrics(project: Project, block: ProfileBlock, instant: boolean, edi
         },
       );
     };
-    read();
+    read(false);
     const every = refresh && !editing ? Math.max(10, refresh) * 1000 : null;
-    const timer = every ? window.setInterval(read, every) : null;
+    const timer = every ? window.setInterval(() => read(true), every) : null;
     return () => {
       gone = true;
       if (timer) window.clearInterval(timer);
