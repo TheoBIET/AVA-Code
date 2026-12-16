@@ -50,6 +50,7 @@ mod gitlab_overview;
 mod gitlab_profile;
 mod gitlab_review;
 mod goals;
+mod grafana;
 mod home_chat;
 mod ide;
 mod imports;
@@ -75,6 +76,7 @@ mod memory;
 mod memory_graph;
 mod memory_import;
 mod memory_mcp;
+mod metrics;
 mod org_chart;
 mod pages;
 mod popout;
@@ -793,6 +795,12 @@ pub fn run() {
             pages::create_project_page,
             pages::save_project_page,
             pages::delete_project_page,
+            grafana::grafana_preview,
+            grafana::import_grafana_page,
+            grafana::page_monitoring_yaml,
+            metrics::set_metrics_source,
+            metrics::test_metrics_source,
+            metrics::metrics_query,
             set_unsaved,
             watch::watch_folder,
             design::design_capture_done,

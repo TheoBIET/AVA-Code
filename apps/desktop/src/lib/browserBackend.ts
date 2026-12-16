@@ -161,6 +161,7 @@ import {
   sampleShowAt,
   sampleStage,
 } from './sampleGit';
+import { asYaml, sampleGrafanaImport, sampleMetrics } from './sampleMetrics';
 import { sampleProblems } from './sampleProblems';
 import {
   sampleRailway,
@@ -4515,6 +4516,79 @@ const sampleBackend: Backend = {
   },
   deleteProjectPage: async (projectId, slug) => {
     pages[projectId] = pagesOf(projectId).filter((p) => p.slug !== slug);
+  },
+  grafanaPreview: async (json, substitute) => {
+    await delay(300);
+    return sampleGrafanaImport(json, substitute);
+  },
+  importGrafanaPage: async (projectId, json, substitute, title) => {
+    await delay(400);
+    const { doc } = sampleGrafanaImport(json, substitute);
+    const list = pagesOf(projectId);
+    const named = title?.trim() || doc.title;
+    const page: ProjectPage = {
+      ...doc,
+      title: named,
+      slug: freeSlug(
+        named,
+        list.map((p) => p.slug),
+      ),
+      origin: 'user',
+      template: null,
+      created: Date.now(),
+      file: null,
+    };
+    list.push(page);
+    return structuredClone(page);
+  },
+  pageMonitoringYaml: async (projectId, slug) => {
+    const page = pagesOf(projectId).find((p) => p.slug === slug);
+    const blocks = (page?.blocks ?? []).filter((b) => b.kind.startsWith('metric'));
+    if (!page || blocks.length === 0) throw new Error(`“${page?.title ?? slug}” has no monitoring blocks.`);
+    return asYaml(
+      { title: page.title, columns: page.columns, blocks },
+      `The monitoring blocks of “${page.title}”, from AVA`,
+    );
+  },
+  setMetricsSource: async (projectId, source, secret) => {
+    await delay();
+    const before = find(projectId).metrics;
+    if (source && !/^https?:\/\//.test(source.url.trim()))
+      throw new Error('The metrics source is an address that starts with https:// or http://.');
+    // A saved secret goes on for the same way of signing in to the same server only, as metrics.rs keeps it.
+    const origin = (url: string) => {
+      try {
+        return new URL(url.trim()).origin;
+      } catch {
+        return null;
+      }
+    };
+    const kept = (url: string, auth: string) =>
+      !!before?.secretSaved && before.auth === auth && origin(before.url) === origin(url);
+    if (source && source.auth !== 'none' && !secret && !kept(source.url, source.auth))
+      throw new Error(source.auth === 'bearer' ? 'Paste the token.' : 'Type the password.');
+    const metrics = source
+      ? {
+          url: source.url.trim().replace(/\/+$/, ''),
+          auth: source.auth,
+          user: source.auth === 'basic' ? source.user : null,
+          secretSaved: source.auth !== 'none',
+        }
+      : null;
+    const next = save({ ...find(projectId), metrics });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
+  },
+  testMetricsSource: async (projectId) => {
+    await delay(500);
+    const source = find(projectId).metrics;
+    if (!source) throw new Error('Set the project’s metrics source first.');
+    return `${source.url} answers.`;
+  },
+  metricsQuery: async (projectId, queries, range, instant, points) => {
+    await delay(250);
+    if (!find(projectId).metrics) throw new Error('Set the project’s metrics source first.');
+    return sampleMetrics(queries, range, instant, points);
   },
   homeLayout: async () => structuredClone(homeLayout),
   saveHomeLayout: async (next) => {

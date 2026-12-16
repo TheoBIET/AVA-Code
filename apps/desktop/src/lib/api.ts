@@ -923,6 +923,8 @@ export type Project = {
   parentFolder?: boolean;
   /** The Cloudflare zone picked in its Cloudflare tab; absent or null matches one from its website. */
   cloudflareZoneId?: string | null;
+  /** Where its pages' monitoring blocks read metrics (`metrics.rs`); its token is kept apart, never here. */
+  metrics?: MetricsSource | null;
   /** How its views are arranged in the sidebar; absent or null is the default. */
   tabLayout?: ViewLayout | null;
   /** Its multi-repo sessions: a worktree per repository, on one branch, in one folder. */
@@ -1536,7 +1538,12 @@ export type ProfileBlockKind =
   | 'taskList'
   | 'taskChart'
   | 'taskCount'
-  | 'services';
+  | 'services'
+  // A project's monitoring blocks: its metrics source's series as a chart, a stat, a gauge or a table.
+  | 'metricSeries'
+  | 'metricStat'
+  | 'metricGauge'
+  | 'metricTable';
 
 export type ProfileLink = { id: string; label: string; url: string; icon: string | null };
 
@@ -1567,6 +1574,55 @@ export type ProfileBlock = {
   chart?: 'bar' | 'donut' | null;
   /** What a chart or a count adds up; tasks when unset. */
   measure?: 'tasks' | 'points' | null;
+  /** A monitoring block's PromQL queries, each with its legend (`{{label}}`). */
+  queries?: MetricQuery[];
+  /** Its values' unit, as Grafana names them (`percent`, `s`, `bytes`, `reqps`…). */
+  unit?: string | null;
+  /** The colour a value takes from each step up; the first step has no value. */
+  thresholds?: MetricThreshold[];
+  /** The window back from now: `6h`, `7d`; 6h when unset. */
+  range?: string | null;
+  /** How often it reads again: `30s`, `5m`; never when unset. */
+  refresh?: string | null;
+  min?: number | null;
+  max?: number | null;
+  decimals?: number | null;
+  /** How a stat or a gauge sums its series up; the last value when unset. */
+  reduce?: MetricReduce | null;
+};
+
+export type MetricQuery = { expr: string; legend?: string | null };
+export type MetricColor = 'green' | 'yellow' | 'orange' | 'red' | 'blue' | 'purple' | 'gray';
+export type MetricThreshold = { value?: number | null; color: MetricColor };
+export type MetricReduce = 'last' | 'first' | 'mean' | 'max' | 'min' | 'sum';
+
+/** A project's metrics source: a Prometheus-compatible API, and how AVA signs in (the secret itself is not here). */
+export type MetricsSource = {
+  url: string;
+  auth: 'none' | 'bearer' | 'basic';
+  user?: string | null;
+  /** A token or a password is saved for it. */
+  secretSaved: boolean;
+};
+
+/** A series a block draws: its name, the query it comes from, its labels and its points (ms, value or a gap). */
+export type MetricSeries = {
+  name: string;
+  query: number;
+  labels: Record<string, string>;
+  points: [number, number | null][];
+};
+
+/** A block's data: its series, the window and step it covers, and the queries that failed. */
+export type MetricsAnswer = { series: MetricSeries[]; errors: string[]; from: number; to: number; step: number };
+
+/** A Grafana dashboard as a page, before it is imported: its YAML, its variables and what changed on the way. */
+export type GrafanaImport = {
+  doc: Pick<ProjectPage, 'title' | 'columns' | 'blocks'>;
+  yaml: string;
+  panels: number;
+  variables: { name: string; value: string | null }[];
+  notes: string[];
 };
 
 /** A task block's filter: the board's, and the tasks done in the last so many days. */
@@ -3541,6 +3597,33 @@ export type Backend = CloudflareBackend & {
   createProjectPage: (projectId: string, title: string, template: string) => Promise<ProjectPage>;
   saveProjectPage: (projectId: string, page: ProjectPage) => Promise<ProjectPage>;
   deleteProjectPage: (projectId: string, slug: string) => Promise<void>;
+  /** What a Grafana dashboard's JSON becomes as a page; `substitute` puts its variables' current values in. */
+  grafanaPreview: (json: string, substitute: boolean) => Promise<GrafanaImport>;
+  /** Imports a Grafana dashboard's JSON as a new page of the project. */
+  importGrafanaPage: (
+    projectId: string,
+    json: string,
+    substitute: boolean,
+    title: string | null,
+  ) => Promise<ProjectPage>;
+  /** A page's monitoring blocks as YAML. */
+  pageMonitoringYaml: (projectId: string, slug: string) => Promise<string>;
+  /** Sets the project's metrics source, or takes it away (null); an empty secret keeps the saved one. */
+  setMetricsSource: (
+    projectId: string,
+    source: { url: string; auth: MetricsSource['auth']; user: string | null } | null,
+    secret: string | null,
+  ) => Promise<Project>;
+  /** Checks that the project's metrics source answers. */
+  testMetricsSource: (projectId: string) => Promise<string>;
+  /** A block's series: over the last `range`, or now (`instant`, for a table). */
+  metricsQuery: (
+    projectId: string,
+    queries: MetricQuery[],
+    range: string | null,
+    instant: boolean,
+    points: number,
+  ) => Promise<MetricsAnswer>;
   /** Any site's icon as a `data:` URL, for a link on the user's page. */
   linkIcon: (url: string) => Promise<string | null>;
   linkPreview: (url: string) => Promise<LinkPreview>;
@@ -4079,6 +4162,14 @@ const tauriBackend: Backend = {
   createProjectPage: (projectId, title, template) => invoke('create_project_page', { projectId, title, template }),
   saveProjectPage: (projectId, page) => invoke('save_project_page', { projectId, page }),
   deleteProjectPage: (projectId, slug) => invoke('delete_project_page', { projectId, slug }),
+  grafanaPreview: (json, substitute) => invoke('grafana_preview', { json, substitute }),
+  importGrafanaPage: (projectId, json, substitute, title) =>
+    invoke('import_grafana_page', { projectId, json, substitute, title }),
+  pageMonitoringYaml: (projectId, slug) => invoke('page_monitoring_yaml', { projectId, slug }),
+  setMetricsSource: (projectId, source, secret) => invoke('set_metrics_source', { projectId, source, secret }),
+  testMetricsSource: (projectId) => invoke('test_metrics_source', { projectId }),
+  metricsQuery: (projectId, queries, range, instant, points) =>
+    invoke('metrics_query', { projectId, queries, range, instant, points }),
   linkIcon: (url) => invoke('link_icon', { url }),
   linkPreview: (url) => invoke('link_preview', { url }),
   geocode: (place) => invoke('geocode', { place }),

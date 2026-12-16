@@ -572,6 +572,7 @@ mod tests {
             addons: None,
             design_server: None,
             pages: Vec::new(),
+            metrics: None,
         }
     }
 
