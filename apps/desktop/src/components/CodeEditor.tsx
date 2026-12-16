@@ -31,6 +31,7 @@ import { mergeConflicts } from '@/lib/conflictView';
 import { debugEditor } from '@/lib/debugEditor';
 import { type Diagnostic, onOpenProblems } from '@/lib/diagnostics';
 import { editorKeymap, registerEditor } from '@/lib/editorCommands';
+import { tabTakesCompletion, writingCompletions } from '@/lib/editorCompletions';
 import {
   DEFAULT_OPTIONS,
   type EditorConfig,
@@ -42,7 +43,10 @@ import { type GhostSource, ghostText } from '@/lib/ghostText';
 import { type BlameLine, blameCard, gitGutter, inlineBlame } from '@/lib/gitGutter';
 import { chunkLines } from '@/lib/hunks';
 import { installState, type LspSession, languageServer, lspDiagnostics, onInstalls, onLspDiagnostics } from '@/lib/lsp';
-import { forgetView, noteFocus } from '@/lib/symbols';
+import { minimap } from '@/lib/minimap';
+import { peek } from '@/lib/peek';
+import { stickyScroll } from '@/lib/stickyScroll';
+import { forgetView, noteFocus, reportActivity } from '@/lib/symbols';
 import { testGutter } from '@/lib/testGutter';
 
 import { editorMenu } from './editorMenu';
@@ -54,7 +58,7 @@ import { useOverlay } from './Overlay';
  */
 const syntax = (name: string, fallback: string) => `var(--ava-syntax-${name}, var(--ava-syntax-${fallback}))`;
 
-const highlight = HighlightStyle.define([
+export const highlight = HighlightStyle.define([
   {
     tag: [t.keyword, t.controlKeyword, t.moduleKeyword],
     color: 'var(--ava-syntax-keyword)',
@@ -95,7 +99,7 @@ const highlight = HighlightStyle.define([
   { tag: t.invalid, color: 'var(--ava-danger)' },
 ]);
 
-const chrome = EditorView.theme({
+export const chrome = EditorView.theme({
   '&': { height: '100%', backgroundColor: 'var(--ava-panel)', color: 'var(--ava-fg)' },
   '.cm-scroller': {
     fontFamily: 'var(--font-mono)',
@@ -229,8 +233,11 @@ const chrome = EditorView.theme({
   },
 });
 
+/** How code looks, for the editors inside this one (a peek). */
+const look = [syntaxHighlighting(highlight), chrome];
+
 /** The language of a file, from its name: loaded on demand. */
-async function languageOf(path: string) {
+export async function languageOf(path: string) {
   const name = path.split('/').pop() ?? path;
   const description = LanguageDescription.matchFilename(languages, name);
   return description ? description.load() : null;
@@ -248,7 +255,9 @@ export function CodeEditor({
   reveal,
   diagnostics,
   readOnly = false,
+  plain = false,
   onChange,
+  onTyping,
   onCursor,
   onReady,
   onInlineEdit,
@@ -300,7 +309,11 @@ export function CodeEditor({
   /** The linters' problems, for the file as saved. */
   diagnostics?: Diagnostic[];
   readOnly?: boolean;
+  /** A large file (`lib/largeFile.ts`): the text and the keys, nothing that reads the whole of it. */
+  plain?: boolean;
   onChange: (text: string) => void;
+  /** In a `plain` editor, in place of `onChange`: the text changed, and is made when it is read. */
+  onTyping?: (read: () => string) => void;
   onCursor: (line: number, column: number) => void;
   onReady?: (view: EditorView | null) => void;
   /** Ctrl+K: an instruction for the agent, on the selection or at the cursor. */
@@ -334,7 +347,13 @@ export function CodeEditor({
     ];
   };
   const shown = options ?? DEFAULT_OPTIONS;
-  const configure = (doc: Text) => optionExtensions(shown, indentationOf(shown, editorConfig, doc), readOnly);
+  // A file's own editor, not a diff, a preview or a side of the merge editor.
+  const isFile = lsp !== undefined && !readOnly && original === undefined;
+  const configure = (doc: Text) => [
+    optionExtensions(shown, indentationOf(shown, editorConfig, doc), readOnly),
+    isFile && shown.stickyScroll ? stickyScroll() : [],
+    isFile && shown.minimap ? minimap(doc) : [],
+  ];
   // The problems shown: the linters' (after a save) and the language server's (while typing).
   const lintList = useRef<CmDiagnostic[]>([]);
   const serverUri = useRef<string | null>(null);
@@ -350,40 +369,52 @@ export function CodeEditor({
       ),
     );
   };
-  const callbacks = useRef({ onChange, onCursor, onInlineEdit, onSelect, complete, onChunk });
-  callbacks.current = { onChange, onCursor, onInlineEdit, onSelect, complete, onChunk };
+  const callbacks = useRef({ onChange, onTyping, onCursor, onInlineEdit, onSelect, complete, onChunk });
+  callbacks.current = { onChange, onTyping, onCursor, onInlineEdit, onSelect, complete, onChunk };
+  const emmetOn = useRef(shown.emmet);
+  emmetOn.current = shown.emmet;
+  // The text this view last took or gave, so its own edits coming back as `text` are not compared with the document.
+  const known = useRef(text);
+  const taking = useRef(false);
 
   // One view per file: its own undo history, like an editor tab.
   useEffect(() => {
     if (!host.current) return;
+    const doc = Text.of(text.split(/\r\n?|\n/));
+    known.current = text;
     const state = EditorState.create({
-      doc: text,
+      doc,
       extensions: [
         highlightActiveLineGutter(),
         highlightSpecialChars(),
         history(),
-        foldGutter(),
+        ...(plain ? [] : [foldGutter(), indentOnInput(), syntaxHighlighting(highlight)]),
         dropCursor(),
         EditorState.allowMultipleSelections.of(true),
-        indentOnInput(),
-        syntaxHighlighting(highlight),
         bracketMatching(),
         rectangularSelection(),
         crosshairCursor(),
         highlightActiveLine(),
         highlightSelectionMatches(),
         search({ top: true }),
-        lintGutter(),
-        ...(/\.json$/i.test(path) ? [linter(jsonParseLinter(), { delay: 300 })] : []),
-        ...(readOnly ? [] : [ghostText(() => callbacks.current.complete)]),
-        ...(readOnly || original !== undefined ? [] : [codeActions(), mergeConflicts()]),
+        ...(plain ? [] : [lintGutter()]),
+        ...(/\.json$/i.test(path) && !plain ? [linter(jsonParseLinter(), { delay: 300 })] : []),
+        ...(readOnly || plain
+          ? []
+          : [
+              writingCompletions(path, () => emmetOn.current),
+              ghostText(() => callbacks.current.complete),
+              tabTakesCompletion,
+            ]),
+        ...(readOnly || plain || original !== undefined ? [] : [codeActions(), mergeConflicts()]),
         ...(lsp && !readOnly && original === undefined ? [debugEditor(lsp, path), testGutter(lsp, path)] : []),
+        ...(isFile ? [peek({ projectId: lsp, path, look, language: languageOf }), reportActivity] : []),
         // Keys: CodeMirror's own for typing and moving; every command's key is AVA's (lib/commands.ts).
         editorKeymap(),
         language.current.of([]),
         server.current.of([]),
         gitPart.current.of(gitExtensions()),
-        settings.current.of(configure(Text.of(text.split('\n')))),
+        settings.current.of(configure(doc)),
         ...(original === undefined
           ? []
           : [
@@ -405,7 +436,12 @@ export function CodeEditor({
         EditorState.readOnly.of(readOnly),
         EditorView.updateListener.of((update) => {
           if (update.focusChanged && update.view.hasFocus) noteFocus(update.view);
-          if (update.docChanged) callbacks.current.onChange(update.state.doc.toString());
+          if (update.docChanged && !taking.current) {
+            const { doc } = update.state;
+            const read = () => (known.current = doc.toString());
+            if (plain) callbacks.current.onTyping?.(read);
+            else callbacks.current.onChange(read());
+          }
           if (update.selectionSet || update.docChanged) {
             const head = update.state.selection.main.head;
             const line = update.state.doc.lineAt(head);
@@ -427,9 +463,11 @@ export function CodeEditor({
     view.current = created;
     onReady?.(created);
     let cancelled = false;
-    void languageOf(path).then((support) => {
-      if (!cancelled && support) created.dispatch({ effects: language.current.reconfigure(support) });
-    });
+    if (!plain) {
+      void languageOf(path).then((support) => {
+        if (!cancelled && support) created.dispatch({ effects: language.current.reconfigure(support) });
+      });
+    }
     let unsubscribe = () => {};
     let stopWatching = () => {};
     if (lsp && !readOnly && original === undefined) {
@@ -469,7 +507,7 @@ export function CodeEditor({
       view.current = null;
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- a new view only for another file
-  }, [path, readOnly]);
+  }, [path, readOnly, plain]);
 
   // The staged text moved (a commit, staging), or blame was turned on or off.
   const gitKey = `${git?.base ?? '\u0000none'}\u0000${Boolean(git?.blame)}`;
@@ -491,10 +529,13 @@ export function CodeEditor({
   // the cursor stays where it was and ⌘Z here never undoes what was typed elsewhere.
   useEffect(() => {
     const current = view.current;
-    if (!current) return;
+    if (!current || text === known.current) return;
     const change = difference(current.state.doc.toString(), text);
+    known.current = text;
     if (!change) return;
+    taking.current = true;
     current.dispatch({ changes: change, annotations: Transaction.addToHistory.of(false) });
+    taking.current = false;
   }, [text]);
 
   // The linters' problems, mapped from lines and columns to the text; edits since then move them along.

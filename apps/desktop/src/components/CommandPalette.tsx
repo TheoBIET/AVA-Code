@@ -83,7 +83,10 @@ export function CommandPalette({
   onOpenPull,
   onAddRepo,
   onClose,
+  pick,
 }: {
+  /** The files alone, to choose one (what to compare with): the field's text. */
+  pick?: string;
   mode: PaletteMode;
   projects: Project[];
   current: Project | null;
@@ -359,6 +362,7 @@ export function CommandPalette({
       onClose();
     } else if (event.key === 'Tab') {
       event.preventDefault();
+      if (pick) return;
       const at = FILTERS.findIndex((f) => f.id === filter);
       const step = event.shiftKey ? -1 : 1;
       setFilter(FILTERS[(at + step + FILTERS.length) % FILTERS.length]?.id ?? 'all');
@@ -372,7 +376,7 @@ export function CommandPalette({
     >
       <div
         role="dialog"
-        aria-label="Search everything"
+        aria-label={pick ?? 'Search everything'}
         className="flex max-h-[70vh] w-[min(680px,92vw)] animate-enter flex-col overflow-hidden rounded-xl border border-border-strong bg-panel shadow-[0_24px_64px_rgb(0_0_0/0.45)]"
       >
         <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
@@ -383,8 +387,8 @@ export function CommandPalette({
             aria-expanded
             aria-controls="palette-results"
             aria-activedescendant={results[active] ? `palette-${active}` : undefined}
-            aria-label="Search projects, files, tasks and commands"
-            placeholder={PLACEHOLDERS[filter]}
+            aria-label={pick ?? 'Search projects, files, tasks and commands'}
+            placeholder={pick ?? PLACEHOLDERS[filter]}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
@@ -441,7 +445,7 @@ export function CommandPalette({
         </div>
 
         <div className="flex h-11 shrink-0 items-center gap-1 border-t border-border bg-window px-2">
-          {FILTERS.map((f) => (
+          {(pick ? [] : FILTERS).map((f) => (
             <button
               key={f.id}
               type="button"
@@ -456,7 +460,7 @@ export function CommandPalette({
           <span className="ml-auto flex items-center gap-3 pr-1 text-[11px] text-faint">
             <Kbd keys="↑↓">navigate</Kbd>
             <Kbd keys="↵">open</Kbd>
-            <Kbd keys="⇥">filter</Kbd>
+            {!pick && <Kbd keys="⇥">filter</Kbd>}
             <Kbd keys="esc">close</Kbd>
           </span>
         </div>

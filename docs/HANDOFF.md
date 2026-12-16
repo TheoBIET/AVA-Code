@@ -4,7 +4,7 @@
 
 ### Latest (December 2026)
 
-- Project properties (2026-12-16, 0.7.0-exp.23): a project's own single and multi-selects on tasks and services
+- Project properties (2026-12-16, 0.7.0-exp.24): a project's own single and multi-selects on tasks and services
   (`properties.rs`, `lib/properties.ts`), edited in Settings → Project → Properties; a task shows its own values and,
   read-only, "<Property> (via services)"; service chips on the Overview; board filters, group-by and saved views on both,
   dropping a card in a lane sets the option. MCP: `properties` on `create_task`/`update_task`/`list_tasks`
@@ -12,24 +12,105 @@
   change left behind no longer block edits (`properties::checked_over`); empty `properties` is no change in `sync.rs`'s
   diff. Not done: text/number/date properties and a table view, MCP editing of definitions or service values, property
   columns in the list view, per-property merge of synced definitions, a multi-valued task grouped under each option.
-- Add-ons (2026-12-16, 0.7.0-exp.23): core views (Overview, Inbox, Tasks, Code, Team) and add-ons (Releases, Memory,
+- Add-ons (2026-12-16, 0.7.0-exp.24): core views (Overview, Inbox, Tasks, Code, Team) and add-ons (Releases, Memory,
   Automations, Skills & MCP, Design, Railway, Cloudflare, a new Docker view) from a gallery behind the Views header's +;
   `Project.addons` (`projects::save_addons`, `set_project_addons`), new projects start with core views only, older ones
   keep theirs. Home: Team, Automations and Memory are add-ons (localStorage). Switching to a project without the open
   add-on lands on Overview (`lib/viewLayout.ts` `landingView`, `projectTabs.ts` `landingTab`). Not done: third-party
   add-ons, a + on the folded rail.
-- Multi-repo sessions, phase 2 (2026-12-16, 0.7.0-exp.23): a library in the session is linked into its consumers while
+- Multi-repo sessions, phase 2 (2026-12-16, 0.7.0-exp.24): a library in the session is linked into its consumers while
   the session lives (`session_links.rs`, `lib/sessionLinks.ts`): `node_modules/<pkg>` links (npm, pnpm, Yarn
   node_modules, Bun; the consumer's copy kept in `node_modules/.ava-links`), an editable install in the consumer's
   `.venv` (uv, else pip; the previous version put back); Yarn PnP not linked, with the command to try. The tile shows
   the links; the session folder's `AGENTS.md`/`CLAUDE.md` tell the agent. Not done: Windows, Python environments outside
   the consumer (Poetry), uv workspace members, phase 3 (CI template ref, release order), links in the grid look.
-- GitLab level with GitHub, part 2 (2026-12-16, 0.7.0-exp.23): merge requests wherever pull requests are
+- GitLab level with GitHub, part 2 (2026-12-16, 0.7.0-exp.24): merge requests wherever pull requests are
   (`gitlab_mr.rs`): task links, cards, tiles, the pull request dialog (approvals, jobs, approve, merge, merge train,
   merge when the pipeline succeeds), the CI loop on MR pipelines, assignees; a GitLab-only Profile
   (`gitlab_profile.rs`); the sync server signs in with GitLab (device flow, self-hosted, allowlist `user@host` and
   `group:path`). A token goes only to gitlab.com, glab's hosts or `GITLAB_HOST` (`gitlab::may_send_token`). Not done:
   tried against a real GitLab, bridge and trigger jobs, GitHub Enterprise PRs in the dialog and the CI loop.
+- Code tab: snippets, Emmet, large files (2026-12-15, branch `task/editor-write`; tried in the browser preview only).
+  Snippets: `snippets.rs` reads VS Code's format (user's `snippets/` beside settings.json, the project's
+  `.vscode/*.code-snippets`); `lib/snippetSyntax.ts` expands VS Code's syntax (tab stops, defaults, choices start on
+  their first value, nested placeholders flattened into the outer one, variables with transforms, escapes) and
+  `templateOf` hands it to CodeMirror's `snippet()` with braces and new lines marked (`unmarked` puts them back as the
+  change is made, `lib/snippetApply.ts`). `lib/snippets.ts` is the completion source (by language id, also inside a
+  Vue/HTML file's `<script>`/`<style>`), read again on focus and when a `.code-snippets` file changes; read errors are a
+  toast and a line in Settings › Editor › Snippets (open file, import from VS Code/Cursor/Windsurf, says how many
+  files). `$TM_SELECTED_TEXT` works by typing the prefix over a selection (`overtyped`). Palette: "Edit snippets".
+  Emmet: `lib/emmet.ts` (package loaded lazily, its own 72 KB chunk), `lib/codeContext.ts` finds markup/declaration
+  context from the text (no parser for Svelte, and half-typed abbreviations confuse parsers); in JSX only among
+  children or first in `return (`; a lone tag or a CSS property prefix is offered in a last section, after real
+  completions. Tab takes a snippet/Emmet item ahead of ghost text (`lib/editorCompletions.ts`); `emmet.enabled`.
+  Large files (`lib/largeFile.ts`): over 4 MB or a line over 50 000 characters, the file opens plain (no language,
+  LSP, ghost text, git gutter, blame, linters, indent guides, Markdown preview, conflicts count) and the path row says
+  so. Its text leaves CodeMirror only after 1 s without typing (`editLater`/`settle`, also on blur, save, format,
+  closing); `read_file` takes the stamp the editor has and sends nothing when the file did not move (focus no longer
+  re-sends 30 MB); unsaved text kept in localStorage is capped at 1 M characters for all files together.
+  Measured in WebKit on a production build (30 MB file, load average ~100): per-key median 84 ms → 16-22 ms, max
+  138-229 → 44-55 ms; window focus stall 40-60 ms → none. Not measured: the Tauri IPC itself, a 50 MB file.
+  Not tried: snippets/Emmet with a real language server's list, `$CLIPBOARD` permission prompt in WKWebView.
+
+- Code tab, three VS Code habits (2026-12-15, branch `task/editor-diff`). **Side-by-side diffs**: Git's diffs
+  (working tree, staged, a commit) show in `@codemirror/merge`'s `MergeView` (`SideBySideDiff.tsx`, chosen by
+  `DiffPane.tsx`), side by side by default as in VS Code (`diffEditor.renderSideBySide`, Settings → Editor → Git in the
+  editor, palette "Toggle side-by-side diffs", VS Code's `toggle.diff.renderSideBySide`), inline below 680 px of pane
+  (`lib/diffLayout.ts`). The right side is the working tree's buffer, editable, ⌘S saves; Stage/Revert or Unstage per
+  change stand in the middle gutter; "Stage selected lines" reads the right side; unchanged lines are folded (click a
+  fold, or the header's button to show them all); git moving updates both sides in place (cursor and scroll stay).
+  **Compare two files**: explorer menu "Select for compare" then "Compare with <file>", or "Compare the two files" with
+  exactly two selected (`compareMenu.ts`); palette "Compare the open file with…" (`ComparePicker.tsx`). A `compare:` tab
+  (`CompareBody.tsx`), the right file editable and saved with ⌘S. **Problems**: `lint_project.rs` runs `lint.rs`'s
+  linters over the open folder (oxlint or ESLint per package or at the root, `tsc` per tsconfig following
+  `references`, incremental with a build-info file in the temp dir, Ruff; files from `git ls-files`; 3 processes at
+  once; 1000 problems, errors first, the total said; one run per folder at a time). The Problems view (explorer tab,
+  ⇧⌘M from anywhere, VS Code's `workbench.actions.view.problems`) groups by file, filters by text and severity, goes to
+  the place, re-runs 1.5 s after saves only while shown, and merges language servers' published diagnostics
+  (`lib/lspProblems.ts`; an open TypeScript file's types come from its server, not twice). The editor's own list of the
+  file's problems stays in the palette and behind the status bar's counts. Not tried: Ruff for real (not installed on
+  this Mac), ESLint for real, a repository with several language servers at once, the desktop app (only the browser
+  preview and `lint_project` run from a Rust test).
+- Resume when a usage limit resets (2026-12-15). `limit_reset.rs` reads the reset from the agent's message (pure, jiff
+  for the named time zone): Claude's "resets 3pm (Europe/Paris)", "resets Dec 18, 9am", "resets Thu 9am", Codex's "try
+  again at 3:45 PM", "try again at Dec 18th, 2026 3:45 PM", "try again in 2 hours 3 minutes", headless Claude's
+  `…|<epoch>`; a clock time already past (by more than 10 min) is tomorrow's; a zone cut by the terminal's width falls
+  back on the Mac's. With no time in the message, the account's quota windows (`agents::account_quota`, quota.rs or
+  Codex's logs) say it: the window named (weekly, 5-hour/session), else the last full one, else one ≥ 90 %.
+  `limit_resume.rs` keeps every stop it can resume in `ava.json` (`limit_stops`): its seat (a terminal by its
+  `AVA_TERMINAL_ID` tag and conversation, a chat by its id and conversation, a headless run by its spec), and
+  Offered → Waiting → Sent. The user picks "Resume when it resets" on the terminal's or chat's banner, the session's
+  menu (sidebar), the inbox item's Continue menu or the card's Continue menu; then "Resumes at 15:00" with Cancel shows in
+  the same places (`lib/limitResume.ts`, `withStops` in `lib/limitState.ts`). `limits.resumeAutomatically` (off by
+  default, Settings › Sessions › Usage limits) waits for every stop. One thread reads the wall clock every 10 s while
+  something waits (no long timer: sleep and restarts are fine); 2 min after the reset it claims the stop in the store
+  (never twice), checks the quota still is not full (else waits for that reset), and sends one line: pasted into the
+  same PTY (Escape first for Claude, to close its limit menu; `Terminals::prompt`) or `chat_send` in the same chat. A
+  terminal or chat gone (AVA restarted) → `limit-reopen` → the page takes `limit_take_reopens` and opens the
+  conversation again through the resume path of `lib/resume.ts` (`--resume <id>` / `codex resume <id>`, the same chat
+  id), as the member and on the account it ran on; no conversation known → a handover prompt in a new one. Never sent
+  when the user typed in it since the choice (the PTY's last input, the chat's last message), its hooks reported work
+  (anything but idle/waiting), its folder had a prompt or start while its seat was gone, or the reset was missed by a
+  day. The same limit said again after the prompt (scanner reset so it is seen) keeps the choice, up to 3 tries; a
+  later reset (weekly behind 5-hour) is a new wait; the same words redrawn after the reset (scrollback) are ignored. A
+  handover (Continue on…) cancels it. Goals do not re-prompt a turn that just ended on a limit. Headless runs and
+  automations: `RunSpec.resumeOnReset` ("Resume when the limit resets" in the automation dialog), used when no fallback
+  took over: the run starts again in the same folder with the retry note; any later run there (or of the automation)
+  replaces it. Chats now detect limits too (a turn's error, or a one-line limit message before the turn ends); a Codex
+  chat's message records a `prompt` event (it has no hooks). The terminal scanner joins a message wrapped over the next
+  two lines when the time is on them. Tested: parsing (time zones, DST, past times, dates, durations), the decisions
+  with a fake clock (sent once, not when typed/worked/replaced, waits again, redraws, restart, every agent of a
+  folder), persistence. Not tried in the real app against a real limit (no quota burnt): the paste into Claude Code's
+  limit menu (Escape then paste) and Codex's prompt are the parts most worth a look.
+- Pop-out windows follow their session (2026-12-15). `components/usePopouts.ts` (moved out of CodeView) keeps each open
+  window's spec in `lib/popout.ts` (`specs`) and, on every change of the tabs or a process starting
+  (`processStarted`), recomputes it (`tabsToShow`, `lib/popoutTabs.ts`): a tab of the session's folder joins once its
+  PTY or chat process runs (its pane here shows "Opened in another window"), a closed one leaves (a one-tab window
+  closes; a session's window stays, empty, for the next), titles follow both ways (a session renamed, a program's
+  terminal title from the pop-out, `popout-title`). `popout_update` replaces the spec and the window title without
+  focusing; the window reloads its spec on `popout-spec` (preview: localStorage + `{type:'spec'}` on the
+  BroadcastChannel). Plain shell terminals of the session are included now; the dev server's terminal is not. Attach
+  and detach are unchanged. A tab whose process ended keeps its old process id in the window (its last output shows).
 - Multi-repo sessions, phase 1 (2026-12-16, 0.7.0-exp.20): one session over several repositories
   (`session_groups.rs`): a worktree per repository on one branch in `~/ava/sessions/<project>/<session>/<repo>`, one
   sidebar tile listing each repository (list look), a repository switcher in Source control, ports per repository
@@ -65,6 +146,26 @@
   (window length read from its label, a Codex "0 minutes" counting as unknown and keeping Codex's order; sort, tightest,
   heat, ring geometry; tests in `quotaWindows.test.ts`). The limits panel lists the windows shortest first. No backend
   change. Not done: tried in dev:web only, not yet with a real weekly-only account.
+- Code tab, what VS Code users miss (branch `task/editor-view`): **sticky scroll** (`lib/stickyScroll.ts`,
+  `editor.stickyScroll.enabled`, on): up to 5 lines opening the scopes around the top of the view, read from the Lezer
+  tree's fold props (indentation for stream languages, nothing in Markdown), headed by the statement's first line (a
+  method whose parameters span lines shows its name), painted with the editor's syntax classes, a click goes there.
+  Only nodes around the top lines are read, so a 10,000-line file scrolls as cheaply as a small one. **Minimap**
+  (`lib/minimap.ts`, `editor.minimap.enabled`, off by default for the calm look; `toggleMinimap`): the
+  `@replit/codemirror-minimap` package in blocks, up to 10,000 lines, redrawn on a theme change (it reads token colours
+  at each render: an empty transaction is enough; its selection colour stays the old one until the next selection);
+  CSP fine (canvas, inline styles allowed). Both only in a file's own editor (`isFile` in `CodeEditor`), not diffs,
+  read-only views or the merge editor. **Breadcrumbs** (`components/Breadcrumbs.tsx`): the path row's segments open
+  their folder's files (`listDir`), then the symbols around the cursor (`symbolsAround`; `FileSymbol` now has
+  `start`/`end` from the server's `range`, guessed by indentation without a server), each opening its siblings;
+  re-read 500 ms after typing stops. **Peek definition** (⌥F12) and **peek references** (`lib/peek.ts`): a block under
+  the line like git's peek, a read-only editor on the target (open buffer, else `readFile`; outside the project it
+  says so), Escape closes, Enter or double-click opens (`openAbsolute`), previous/next for several places.
+  Tried in the browser preview with a real `typescript-language-server` bridged in by Playwright (definition in
+  another file and the same one, references, outside the project, nothing found). Not tried: the real app, Enter or
+  double-click opening another file (the harness's root is not the demo project's), very long minified lines.
+  Known upstream: the minimap package leaks its window mouse listeners each time it is turned off (no patch kept).
+  `lib.rs` sets `#![recursion_limit = "256"]`: `user_settings.rs`'s starter `json!` outgrew the default 128.
 - Windows follow-ups (0.7.0-exp.14): distro setting `wsl.distro`, NAT networking (`board/wsl_host.rs`), `windows-wsl` CI workflow with tests against a real distro. `cargo test` on Windows needs the Common Controls manifest (workflow passes it; proper fix in `build.rs`).
 - Windows (2026-12-15, 0.7.0-exp.13, never run on a real Windows machine yet): an NSIS installer from the release
   workflow (`build-windows`, added to latest.json as `windows-x86_64`; a failed Windows build does not hold the release
@@ -225,7 +326,7 @@
   window; ⌘W closes one. Preview: a browser tab, spec in localStorage, a BroadcastChannel for close. Not tried yet in
   the real Tauri app (only the preview, in WebKit). Not done: a pop-out whose tabs change after it opened (a new agent
   tab in the session stays in the main window); plain shell terminals (no `workspace`) are not part of a session's
-  pop-out.
+  pop-out. (Both done since: "Pop-out windows follow their session" above.)
   **Subagents** (subagents.rs, `lib/subagents.ts`, `SubagentsPanel.tsx`): the newest transcript of a folder (Claude
   Code's `projects/<encoded folder>/*.jsonl` in every account, or Codex's newest rollout with that `cwd`). Claude Code
   2.x writes each subagent to `<session>/subagents/agent-<id>.jsonl` with `agent-<id>.meta.json`; the parent's Agent
@@ -416,10 +517,30 @@
   mapped. Verified for real on this Mac (ignored tests, `AVA_DAP_SERVERS=<servers dir> cargo test dap:: --
   --include-ignored`): js-debug 1.151 with node 26 (child session, stop, variables, evaluate, output, end) and CodeLLDB
   1.12.3 on a `rustc -g` binary. Browser demo: `lib/sampleDebug.ts` (Halden's "Checkout: replay a payment", paused
-  in pay.ts). Not done: debugpy tried for real, frames outside the project opened (`source` request for
-  `sourceReference`), function/data/exception breakpoint UI, attach pickers (`${command:pickProcess}`), compounds,
-  a background `preLaunchTask` (it would block until it exits), debugging a test from the Tests view, multiple runs at
-  once.
+  in pay.ts). Not done then: see the next entry for what followed; function and data breakpoints remain.
+- Debugger, second pass. **Exception breakpoints**: the adapter's `exceptionBreakpointFilters` as checkboxes above the
+  breakpoint list (`lib/debugExceptions.ts`; before a session, the list `dap_adapters` gives per adapter), chosen per
+  project in `Data::exception_breakpoints` (adapter id → filters; none saved = the adapter's defaults), sent to live
+  sessions (`debug_set_exception_filters`). A stop on an exception asks `exceptionInfo`: type and message under the line
+  (`lib/debugExceptionWidget.ts`) and atop the panel. **Attach** (`dap_attach.rs`): `${command:pickProcess}` and
+  `pickNodeProcess` open a picker of the user's processes (`components/ProcessPicker.tsx`, `lib/debugAttach.ts`,
+  `debug_processes`: `ps`); Node by `processId` gets its inspector opened with SIGUSR1 (only for a Node process) and
+  is attached by port; CodeLLDB by `pid` or `program`; debugpy by `connect`/`host`+`port` talks to the listening debugpy
+  directly (it is an adapter already). An attach session stops by detaching (`terminateDebuggee` only if the
+  config says so); "Attach to Node process" is generated. **Debug a test** (`test_debug.rs`, `lib/testDebug.ts`): a bug
+  button beside Run in the Tests view and the gutter, ⌘; ⌘C at the cursor; Vitest/Jest through js-debug
+  (`outputCapture: std`, endless timeouts, `-t` exact name), pytest as `-m pytest <node id>` under debugpy, cargo
+  test as CodeLLDB's `cargo` (`test --no-run --message-format=json-render-diagnostics`, then the test binary with
+  `<name> --exact --test-threads=1 --nocapture`). **Frames outside the project** open read-only (`debug_source`: the
+  `source` request for a `sourceReference`, else the file if a stack named it). **Compounds** (`request: compound`,
+  `stopAll`) start their members together (`lib/debug.ts`: `launch`, `membersOf`). **Background preLaunchTask**
+  (`dap_task.rs`): tasks.json `isBackground`, ready when its `endsPattern` (or `$tsc-watch`, `$esbuild-watch`)
+  matches or after 1.5 s of quiet, stopped with the session. Fixed on the way: debugpy's child processes
+  (`startDebugging` with `connect`; the parent no longer ends with its last child, a js-debug rule), CodeLLDB gets
+  `sourceLanguages` through `--settings` as its extension does (Rust "on panic"). Real-adapter tests in `dap_real.rs`
+  (ignored; `AVA_DAP_SERVERS=<dir> cargo test dap::real -- --include-ignored --test-threads=1`, `real_install` fills the
+  dir). Not tried for real: a compound and a background preLaunchTask with real adapters (unit-tested only), debugpy
+  attach by `processId`, the UI against real adapters (browser demo only: `lib/sampleDebug.ts`).
 - Code tab, "Switch from VS Code" tier 1, git (second share). **Gutter** (`lib/gitGutter.ts`, `lib/hunks.ts`): change
   bars against the index; a click opens a peek under the change (old and new lines, Stage, Revert, previous/next,
   Escape), ⌥F5 / ⇧⌥F5 move between changes (the peek too; a diff tab's chunks otherwise). Staging part of a file:

@@ -3,7 +3,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { type AgentKind, type LimitFallback, api } from './api';
 import type { LimitHit } from './limitState';
 
-export { LIMIT_EVENT, type LimitHit, fallbackHint, limitHits, limitLabel, resetsOf } from './limitState';
+export { LIMIT_EVENT, type LimitHit, fallbackHint, limitHits, limitLabel, resetsOf, resumesLabel } from './limitState';
 
 /*
  * Usage limits hit by the agents (limits.rs): a `limited` event in a folder, until an agent is prompted or started

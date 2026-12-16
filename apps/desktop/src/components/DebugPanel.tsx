@@ -9,16 +9,19 @@ import {
   ListDashesIcon,
   PauseIcon,
   PlayIcon,
+  PlugsIcon,
   PlusIcon,
   ProhibitIcon,
   SquareIcon,
   TerminalWindowIcon,
+  WarningOctagonIcon,
   XIcon,
 } from '@getnothing/icons';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import {
   type Breakpoint,
+  type DebugAdapterId,
   type DebugAdapterStatus,
   type DebugConfig,
   type DebugConfigurations,
@@ -31,6 +34,7 @@ import {
   type DebugSession,
   type Scope,
   type StackFrame,
+  type StoppedException,
   type Variable,
   addWatch,
   canSetVariables,
@@ -45,6 +49,7 @@ import {
   removeWatch,
   restartDebugging,
   selectFrame,
+  setExceptionFilters,
   setVariable,
   showConsole,
   startDebugging,
@@ -54,10 +59,13 @@ import {
   useDebugPart,
   verifiedOf,
 } from '@/lib/debug';
+import { usePickRequest } from '@/lib/debugAttach';
+import { type ExceptionGroup, exceptionGroups } from '@/lib/debugExceptions';
 import { baseName } from '@/lib/format';
 
 import { FileIcon } from './FileExplorer';
 import { SideSection, useSectionOpen } from './GitHistory';
+import { ProcessPicker } from './ProcessPicker';
 import { IconButton } from './ui';
 
 const label = (text: string, id: CommandId) => {
@@ -77,6 +85,13 @@ export async function defaultConfiguration(
   const saved = localStorage.getItem(chosenKey(projectId));
   const config = all.configs.find((c) => c.name === saved && c.adapter) ?? all.configs.find((c) => c.adapter) ?? null;
   return { config, all };
+}
+
+/** The adapters a configuration runs on: several for a compound one. */
+function adaptersOf(config: DebugConfig, all: DebugConfig[]): DebugAdapterId[] {
+  const names: unknown[] = Array.isArray(config.config.configurations) ? config.config.configurations : [];
+  const members = config.request === 'compound' ? all.filter((c) => names.includes(c.name)) : [config];
+  return [...new Set(members.flatMap((c) => c.adapter ?? []))];
 }
 
 /**
@@ -124,9 +139,13 @@ export function DebugPanel({
   }, [project.id, project.workspace, activeFile]);
 
   const config = configs?.configs.find((c) => c.name === chosen) ?? configs?.configs.find((c) => c.adapter) ?? null;
-  const adapter = adapters.find((a) => a.id === config?.adapter) ?? null;
-  const missing = adapter && !adapter.installed ? adapter : null;
   const mine = debug.projectId === project.id;
+  // What failed to start may not be the configuration picked: a test's adapter is offered too.
+  const failed = mine && debug.error ? adapters.find((a) => a.id === debug.config?.adapter && !a.installed) : undefined;
+  const chosenAdapters = config ? adaptersOf(config, configs?.configs ?? []) : [];
+  const absent = adapters.find((a) => chosenAdapters.includes(a.id) && !a.installed) ?? null;
+  const missing = failed ?? absent;
+  const pick = usePickRequest();
   const active = mine && debug.status !== 'idle';
   const stopped = mine && debug.status === 'stopped';
 
@@ -150,12 +169,25 @@ export function DebugPanel({
   }
 
   const breakpoints = debug.breakpoints[project.id] ?? [];
+  const sessions = mine ? Object.values(debug.sessions) : [];
+  const running = sessions.map((s) => s.adapter);
+  const exceptions = exceptionGroups(
+    running.length > 0 ? running : chosenAdapters,
+    adapters,
+    sessions,
+    debug.exceptionFilters[project.id] ?? {},
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-debug-panel>
+      {pick?.projectId === project.id && <ProcessPicker request={pick} />}
       <div className="flex items-center gap-1 px-2 pb-1.5">
         {active ? (
-          <Toolbar stopped={stopped} starting={debug.status === 'starting'} />
+          <Toolbar
+            stopped={stopped}
+            starting={debug.status === 'starting'}
+            attached={sessions.length > 0 && sessions.every((s) => s.attached)}
+          />
         ) : (
           <>
             <select
@@ -177,7 +209,7 @@ export function DebugPanel({
             <IconButton
               label={label('Start debugging', 'debug.start')}
               size="sm"
-              disabled={!config?.adapter || Boolean(missing)}
+              disabled={!config?.adapter || Boolean(absent)}
               onClick={start}
             >
               <PlayIcon className="size-3.5 text-success" />
@@ -238,7 +270,7 @@ export function DebugPanel({
           {problem ?? debug.error}
         </p>
       )}
-      {stopped && <StoppedLine sessions={debug.sessions} />}
+      {stopped && <StoppedLine sessions={debug.sessions} exception={debug.exception} />}
 
       <SideSection title="Variables" open={variablesOpen} onToggle={toggleVariables} grow>
         <Scopes stopped={stopped} active={active} scopes={debug.scopes} />
@@ -269,6 +301,7 @@ export function DebugPanel({
         onToggle={toggleBreakpoints}
         grow
       >
+        <ExceptionFilters projectId={project.id} groups={exceptions} />
         <BreakpointList projectId={project.id} breakpoints={breakpoints} onOpenFile={onOpenFile} />
       </SideSection>
     </div>
@@ -295,7 +328,7 @@ function Quiet({ children }: { children: ReactNode }) {
   return <p className="px-3.5 py-1 text-xs text-faint">{children}</p>;
 }
 
-function Toolbar({ stopped, starting }: { stopped: boolean; starting: boolean }) {
+function Toolbar({ stopped, starting, attached }: { stopped: boolean; starting: boolean; attached: boolean }) {
   return (
     <div role="toolbar" aria-label="Debug" className="flex min-w-0 flex-1 items-center gap-0.5">
       {stopped ? (
@@ -339,8 +372,12 @@ function Toolbar({ stopped, starting }: { stopped: boolean; starting: boolean })
       <IconButton label={label('Restart', 'debug.restart')} size="sm" onClick={() => void restartDebugging()}>
         <ArrowCounterClockwiseIcon className="size-3.5" />
       </IconButton>
-      <IconButton label={label('Stop', 'debug.stop')} size="sm" onClick={() => void stopDebugging()}>
-        <SquareIcon className="size-3.5 text-danger" />
+      <IconButton
+        label={label(attached ? 'Detach, leaving the program running' : 'Stop', 'debug.stop')}
+        size="sm"
+        onClick={() => void stopDebugging()}
+      >
+        {attached ? <PlugsIcon className="size-3.5 text-danger" /> : <SquareIcon className="size-3.5 text-danger" />}
       </IconButton>
     </div>
   );
@@ -356,9 +393,31 @@ const REASONS: Record<string, string> = {
   'data breakpoint': 'Paused on a data breakpoint',
 };
 
-function StoppedLine({ sessions }: { sessions: Record<string, DebugSession> }) {
+function StoppedLine({
+  sessions,
+  exception,
+}: {
+  sessions: Record<string, DebugSession>;
+  exception: StoppedException | null;
+}) {
   const stopped = Object.values(sessions).find((s) => s.stopped)?.stopped;
   if (!stopped) return null;
+  if (exception) {
+    return (
+      <div
+        role="status"
+        className="mx-2 mb-2 rounded-control bg-danger/10 px-2.5 py-1.5 text-xs shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-danger)_30%,transparent)]"
+      >
+        <p className="flex items-center gap-1.5 font-medium text-danger">
+          <WarningOctagonIcon className="size-3.5 shrink-0" />
+          <span className="truncate">{exception.type}</span>
+        </p>
+        {exception.message && (
+          <p className="mt-0.5 line-clamp-6 break-words whitespace-pre-wrap text-foreground">{exception.message}</p>
+        )}
+      </div>
+    );
+  }
   return (
     <p className="flex items-center gap-1.5 px-3.5 pb-1.5 text-[11px] text-warning">
       <span className="size-1.5 shrink-0 rounded-full bg-warning" />
@@ -695,6 +754,38 @@ function FrameRow({
 }
 
 // ---- Breakpoints --------------------------------------------------------------------------------------------------
+
+/** The exceptions to stop on, a checkbox per filter of each adapter; the adapters named when there are several. */
+function ExceptionFilters({ projectId, groups }: { projectId: string; groups: ExceptionGroup[] }) {
+  return groups.map((group) => (
+    <div key={group.adapter} role="group" aria-label={`Exceptions (${group.name})`}>
+      {groups.length > 1 && (
+        <p className="h-[22px] truncate px-2.5 text-[11px] leading-[22px] text-faint">{group.name}</p>
+      )}
+      {group.filters.map((filter) => (
+        <label
+          key={filter.filter}
+          title={filter.description}
+          className="flex h-[22px] items-center gap-1.5 rounded-[6px] pr-1 pl-2.5 text-xs hover:bg-hover"
+        >
+          <input
+            type="checkbox"
+            checked={filter.enabled}
+            onChange={(e) =>
+              void setExceptionFilters(
+                projectId,
+                group.adapter,
+                group.filters.filter((f) => (f === filter ? e.target.checked : f.enabled)).map((f) => f.filter),
+              )
+            }
+            className="size-3 shrink-0 accent-[var(--color-accent)]"
+          />
+          <span className="truncate">{filter.label}</span>
+        </label>
+      ))}
+    </div>
+  ));
+}
 
 function BreakpointList({
   projectId,

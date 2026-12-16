@@ -73,6 +73,7 @@ import {
   runChordIn,
   setEditorTarget,
 } from './commands';
+import { peekDefinition, peekReferences } from './peek';
 import { isMac } from './platform';
 import { focusedEditor } from './symbols';
 
@@ -264,6 +265,8 @@ const RUNS: Record<EditorCommandId, CmCommand> = {
   'editor.goToTypeDefinition': jumpToTypeDefinition,
   'editor.goToImplementation': jumpToImplementation,
   'editor.findReferences': findReferences,
+  'editor.peekDefinition': peekDefinition,
+  'editor.peekReferences': peekReferences,
   'editor.rename': renameSymbol,
   'editor.signatureHelp': showSignatureHelp,
   'editor.nextProblem': nextDiagnostic,
@@ -317,7 +320,11 @@ const LANGUAGES: Record<string, string> = {
   md: 'markdown',
   css: 'css',
   scss: 'scss',
+  less: 'less',
   html: 'html',
+  htm: 'html',
+  vue: 'vue',
+  svelte: 'svelte',
   yml: 'yaml',
   yaml: 'yaml',
   toml: 'toml',
@@ -331,7 +338,19 @@ const LANGUAGES: Record<string, string> = {
   php: 'php',
   rb: 'ruby',
   sql: 'sql',
+  kt: 'kotlin',
+  dart: 'dart',
+  lua: 'lua',
+  xml: 'xml',
+  graphql: 'graphql',
 };
+
+/** The language id VS Code gives a file, from its path. */
+export function languageIdOf(path: string): string {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  const dot = name.lastIndexOf('.');
+  return (dot > 0 && LANGUAGES[name.slice(dot + 1).toLowerCase()]) || 'plaintext';
+}
 
 /** The `when` context of an editor view: focus, selection, its file. */
 export function editorContext(view: EditorView, target: Element | null): Record<string, string | boolean> {

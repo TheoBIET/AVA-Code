@@ -1140,6 +1140,7 @@ pub async fn ci_fix_run(app: AppHandle, url: String, prompt: String) -> Result<r
                 max_turns: None,
                 max_budget_usd: None,
                 fallback: false,
+                resume_on_reset: false,
             },
             folder: Some(folder),
             branch: Some(pull.branch.clone()),

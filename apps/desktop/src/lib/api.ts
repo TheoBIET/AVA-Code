@@ -27,6 +27,7 @@ import type { EditorConfig } from './editorOptions';
 import type { CatalogIntegration } from './integrations';
 import type { LspSession } from './lsp';
 import type { FileOperation } from './lspProtocol';
+import type { ProjectProblems } from './projectProblems';
 
 // The agents, presences and task fields the shared components (`@ava/ui`) read, re-exported for the rest of the app.
 export { AGENT_NAMES } from '@ava/ui/types.ts';
@@ -161,11 +162,28 @@ export type DebugAdapterStatus = {
   name: string;
   installed: boolean;
   plan: { how: string; blocked: string | null };
+  /** What it can stop on, as the version AVA installs announces it: shown before a session of it runs. */
+  exceptionFilters: ExceptionFilter[];
 };
+
+/** A kind of exception an adapter can stop on (caught, uncaught…). */
+export type ExceptionFilter = { filter: string; label: string; description?: string; default?: boolean };
+
+/** A process of the user's, to attach to; `command` may be a title it gave itself. */
+export type DebugProcess = { pid: number; name: string; command: string; elapsed: number; node: boolean };
 
 /** What a debug session says: it started (`session`), the adapter's capabilities, a DAP event, breakpoints taken, it ended. */
 export type DapMessage =
-  | { kind: 'session'; session: string; parent: string | null; name: string; root: string; adapter: DebugAdapterId }
+  | {
+      kind: 'session';
+      session: string;
+      parent: string | null;
+      name: string;
+      root: string;
+      adapter: DebugAdapterId;
+      /** AVA joined a program already running: stopping leaves it alive. */
+      attached: boolean;
+    }
   | { kind: 'capabilities'; session: string; capabilities: Record<string, unknown> }
   | { kind: 'event'; session: string; event: string; body: Record<string, unknown> | null }
   | {
@@ -1764,6 +1782,18 @@ export type FileContent = {
   tooLarge: boolean;
   encoding: Encoding | null;
   eol: Eol | null;
+  /** Says whether the file moved since (`rereadFile`). */
+  stamp: string;
+};
+
+/** A snippet of the user's or the project's (`snippets.rs`), in VS Code's syntax. */
+export type Snippet = {
+  name: string;
+  prefixes: string[];
+  body: string;
+  description: string | null;
+  /** VS Code's language ids; empty for every language. */
+  languages: string[];
 };
 
 export type SearchOptions = {
@@ -2089,6 +2119,8 @@ export type RunSpec = {
   maxBudgetUsd: number | null;
   /** On a usage limit, go on at once with another account or agent instead of failing. */
   fallback?: boolean;
+  /** On a usage limit nothing takes over from, start again in the same folder when it resets. */
+  resumeOnReset?: boolean;
 };
 
 export type Run = {
@@ -2246,6 +2278,35 @@ export type LimitFallback = {
   label: string;
   /** Its quota's fullest window, when known. */
   usedPercent: number | null;
+};
+
+/** An agent stopped by a usage limit that AVA can resume when it resets (`limit_resume.rs`). */
+export type LimitStop = {
+  id: string;
+  projectId: string | null;
+  folder: string;
+  agent: AgentKind;
+  account: string | null;
+  message: string;
+  at: number;
+  /** When the limit resets, when known. */
+  resetsAt: number | null;
+  /** It resumes then. */
+  waiting: boolean;
+};
+
+/** A conversation due after its limit reset, whose terminal or chat is gone: the page opens it with `prompt`. */
+export type LimitReopen = {
+  projectId: string;
+  folder: string;
+  agent: AgentKind;
+  account: string | null;
+  member: string | null;
+  conversation: string | null;
+  started: string | null;
+  /** It was a chat: its transcript. */
+  chat: string | null;
+  prompt: string;
 };
 
 /** A memory Claude Code kept for one of a project's folders (`memory_import.rs`). */
@@ -2591,6 +2652,13 @@ export type Backend = CloudflareBackend & {
   limitFallbacks: (projectId: string | null, agent: AgentKind, account: string | null) => Promise<LimitFallback[]>;
   /** The prompt for the agent that takes over in `folder`: the task, the changes so far, the last message. */
   limitHandover: (projectId: string, folder: string, taskId: string | null, from: AgentKind) => Promise<string>;
+  /** The agents stopped by a usage limit that AVA can resume when it resets. */
+  limitStops: () => Promise<LimitStop[]>;
+  /** Resumes the agents stopped in `folder` when their limit resets, or no longer. Answers the stops as they are now. */
+  limitResume: (folder: string) => Promise<LimitStop[]>;
+  limitResumeCancel: (folder: string) => Promise<LimitStop[]>;
+  /** The conversations due whose terminal or chat is gone, each given once. */
+  limitTakeReopens: () => Promise<LimitReopen[]>;
   /** The subagents the newest conversation in `folder` launched (Claude Code's or Codex's). */
   sessionSubagents: (folder: string) => Promise<SessionSubagents>;
   /** How many subagents each folder's conversation launched, and how many run: for the sidebar. */
@@ -2602,6 +2670,8 @@ export type Backend = CloudflareBackend & {
   unwatchSubagents: (folder: string) => Promise<void>;
   /** Opens (or brings to the front) the pop-out window `label`, showing `spec` (lib/popout.ts). */
   popoutOpen: (label: string, title: string, spec: unknown) => Promise<void>;
+  /** Changes what the open pop-out window `label` shows, leaving it where it is; nothing once it closed. */
+  popoutUpdate: (label: string, title: string, spec: unknown) => Promise<void>;
   /** What the pop-out window `label` shows; null once it closed. */
   popoutSpec: (label: string) => Promise<unknown>;
   popoutClose: (label: string) => Promise<void>;
@@ -2634,6 +2704,8 @@ export type Backend = CloudflareBackend & {
   addMcp: (projectId: string, key: string, config: unknown) => Promise<void>;
   removeMcp: (projectId: string, key: string) => Promise<void>;
   readFile: (projectId: string, path: string) => Promise<FileContent>;
+  /** The file again; null when it is still the one with the stamp `known`. */
+  rereadFile: (projectId: string, path: string, known: string | null) => Promise<FileContent | null>;
   /** An image of the project's folder, as a `data:` URL. */
   readImage: (projectId: string, path: string) => Promise<string>;
   /** The text formatted by the project's own formatter (oxfmt, Biome, Prettier, rustfmt, Ruff, gofmt). */
@@ -2687,7 +2759,8 @@ export type Backend = CloudflareBackend & {
   scmBranches: (projectId: string) => Promise<ScmBranch[]>;
   scmCheckout: (projectId: string, name: string, create: boolean) => Promise<void>;
   /** Saves with the file's own encoding and line endings, or the ones given. */
-  writeFile: (projectId: string, path: string, text: string, encoding?: Encoding, eol?: Eol) => Promise<void>;
+  /** Saves a file; its new stamp. */
+  writeFile: (projectId: string, path: string, text: string, encoding?: Encoding, eol?: Eol) => Promise<string>;
   /** Every file git would show, relative to the folder: quick open. */
   listFiles: (projectId: string) => Promise<string[]>;
   /** The processes of a chat's agent (`id` from `chatOpen`), parents before children. */
@@ -2724,6 +2797,8 @@ export type Backend = CloudflareBackend & {
   importFolder: (projectId: string, dir: string, name: string) => Promise<string>;
   /** Problems in a file from the project's linters; `types` adds the TypeScript compiler (slower). */
   lintFile: (projectId: string, path: string, types: boolean) => Promise<LintResult>;
+  /** The problems of the whole open folder, from its own linters. */
+  lintProject: (projectId: string) => Promise<ProjectProblems>;
   settingsFile: () => Promise<SettingsFile>;
   /** `null` takes the setting out of the file, back to its default. */
   setSetting: (key: string, value: unknown) => Promise<SettingsFile>;
@@ -2739,6 +2814,11 @@ export type Backend = CloudflareBackend & {
   saveKeybindings: (entries: unknown[]) => Promise<KeybindingsFile>;
   /** VS Code's, Cursor's and Windsurf's keybindings.json, those found. */
   editorKeybindings: () => Promise<EditorKeybindings[]>;
+  /** The user's snippets and the project's; `errors` are the files that could not be read, and why. */
+  snippets: (projectId: string | null) => Promise<{ snippets: Snippet[]; errors: string[] }>;
+  openSnippets: () => Promise<void>;
+  /** Copies the snippet files of VS Code, Cursor and Windsurf that AVA has not; how many. */
+  importSnippets: () => Promise<number>;
   customThemes: () => Promise<VsCodeTheme[]>;
   installedThemes: () => Promise<InstalledTheme[]>;
   importTheme: (file: string, label: string | null, uiTheme: string | null) => Promise<VsCodeTheme>;
@@ -2772,6 +2852,19 @@ export type Backend = CloudflareBackend & {
   dapRequest: (session: string, command: string, args: Record<string, unknown>) => Promise<unknown>;
   /** Stops the session and the ones around it, the program with them. */
   dapStop: (session: string) => Promise<void>;
+  /** The text of a frame's source outside the project, from the adapter or the disk. */
+  debugSource: (session: string, source: Record<string, unknown>) => Promise<string>;
+  /** The exceptions a project stops on, by adapter; an adapter not there keeps its defaults. */
+  debugExceptionFilters: (projectId: string) => Promise<Record<string, string[]>>;
+  debugSetExceptionFilters: (
+    projectId: string,
+    adapter: DebugAdapterId,
+    filters: string[],
+  ) => Promise<Record<string, string[]>>;
+  /** The user's processes, the newest first, for `${command:pickProcess}`. */
+  debugProcesses: () => Promise<DebugProcess[]>;
+  /** The launch configuration that debugs a test alone. */
+  testDebugConfig: (projectId: string, runnerId: string, target: TestTarget) => Promise<Record<string, unknown>>;
   debugBreakpoints: (projectId: string) => Promise<Breakpoint[]>;
   /** Saves a file's breakpoints (sent to the sessions running); the project's breakpoints back. */
   debugSetBreakpoints: (projectId: string, path: string, breakpoints: Breakpoint[]) => Promise<Breakpoint[]>;
@@ -3240,12 +3333,17 @@ const tauriBackend: Backend = {
   importClaudeMemories: (projectId, paths, remove) => invoke('import_claude_memories', { projectId, paths, remove }),
   limitFallbacks: (projectId, agent, account) => invoke('limit_fallbacks', { projectId, agent, account }),
   limitHandover: (projectId, folder, taskId, from) => invoke('limit_handover', { projectId, folder, taskId, from }),
+  limitStops: () => invoke('limit_stops'),
+  limitResume: (folder) => invoke('limit_resume', { folder }),
+  limitResumeCancel: (folder) => invoke('limit_resume_cancel', { folder }),
+  limitTakeReopens: () => invoke('limit_take_reopens'),
   sessionSubagents: (folder) => invoke('session_subagents', { folder }),
   subagentCounts: (folders) => invoke('subagent_counts', { folders }),
   subagentTranscript: (folder, id) => invoke('subagent_transcript', { folder, id }),
   watchSubagents: (folder) => invoke('watch_subagents', { folder }),
   unwatchSubagents: (folder) => invoke('unwatch_subagents', { folder }),
   popoutOpen: (label, title, spec) => invoke('popout_open', { label, title, spec }),
+  popoutUpdate: (label, title, spec) => invoke('popout_update', { label, title, spec }),
   popoutSpec: (label) => invoke('popout_spec', { label }),
   popoutClose: (label) => invoke('popout_close', { label }),
   popoutFocus: (label) => invoke('popout_focus', { label }),
@@ -3272,6 +3370,7 @@ const tauriBackend: Backend = {
   addMcp: (projectId, key, config) => invoke('add_mcp', { projectId, key, config }),
   removeMcp: (projectId, key) => invoke('remove_mcp', { projectId, key }),
   readFile: (projectId, path) => invoke('read_file', { projectId, path }),
+  rereadFile: (projectId, path, known) => invoke('read_file', { projectId, path, known }),
   readImage: (projectId, path) => invoke('read_image', { projectId, path }),
   formatFile: (projectId, path, text) => invoke('format_file', { projectId, path, text }),
   lspStart: (projectId, path) => invoke('lsp_start', { projectId, path }),
@@ -3325,6 +3424,7 @@ const tauriBackend: Backend = {
       },
     }),
   lintFile: (projectId, path, types) => invoke('lint_file', { projectId, path, types }),
+  lintProject: (projectId) => invoke('lint_project', { projectId }),
   settingsFile: () => invoke('settings_file'),
   setSetting: (key, value) => invoke('set_setting', { key, value }),
   setAppIcon: (png) => invoke('set_app_icon', { png }),
@@ -3336,6 +3436,9 @@ const tauriBackend: Backend = {
   openKeybindingsFile: () => invoke('open_keybindings_file'),
   saveKeybindings: (entries) => invoke('save_keybindings', { entries }),
   editorKeybindings: () => invoke('editor_keybindings'),
+  snippets: (projectId) => invoke('snippets', { projectId }),
+  openSnippets: () => invoke('open_snippets'),
+  importSnippets: () => invoke('import_snippets'),
   customThemes: () => invoke('custom_themes'),
   installedThemes: () => invoke('installed_themes'),
   importTheme: (file, label, uiTheme) => invoke('import_theme', { file, label, uiTheme }),
@@ -3362,6 +3465,12 @@ const tauriBackend: Backend = {
   },
   dapRequest: (session, command, args) => invoke('dap_request', { session, command, arguments: args }),
   dapStop: (session) => invoke('dap_stop', { session }),
+  debugSource: (session, source) => invoke('debug_source', { session, source }),
+  debugExceptionFilters: (projectId) => invoke('debug_exception_filters', { projectId }),
+  debugSetExceptionFilters: (projectId, adapter, filters) =>
+    invoke('debug_set_exception_filters', { projectId, adapter, filters }),
+  debugProcesses: () => invoke('debug_processes'),
+  testDebugConfig: (projectId, runnerId, target) => invoke('test_debug_config', { projectId, runnerId, target }),
   debugBreakpoints: (projectId) => invoke('debug_breakpoints', { projectId }),
   debugSetBreakpoints: (projectId, path, breakpoints) =>
     invoke('debug_set_breakpoints', { projectId, path, breakpoints }),

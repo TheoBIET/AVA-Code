@@ -1,6 +1,7 @@
 import { type Extension, RangeSet, StateEffect, StateField } from '@codemirror/state';
 import { EditorView, GutterMarker, ViewPlugin, gutter } from '@codemirror/view';
 
+import { debugTest } from './testDebug';
 import {
   type TestStatus,
   loadTests,
@@ -12,9 +13,27 @@ import {
   testsOf,
 } from './testing';
 
+/** Phosphor's bug, in bold as AVA's icons (`ICON_DEFAULTS`), drawn by hand: widgets are plain DOM. */
+const BUG =
+  'M140,88a16,16,0,1,1,16,16A16,16,0,0,1,140,88ZM100,72a16,16,0,1,0,16,16A16,16,0,0,0,100,72Zm120,72a91.84,91.84,0,0,1-2.34,20.64L236.81,173a12,12,0,0,1-9.62,22l-18-7.85a92,92,0,0,1-162.46,0l-18,7.85a12,12,0,1,1-9.62-22l19.15-8.36A91.84,91.84,0,0,1,36,144v-4H16a12,12,0,0,1,0-24H36v-4a91.84,91.84,0,0,1,2.34-20.64L19.19,83a12,12,0,0,1,9.62-22l18,7.85a92,92,0,0,1,162.46,0l18-7.85a12,12,0,1,1,9.62,22l-19.15,8.36A91.84,91.84,0,0,1,220,112v4h20a12,12,0,0,1,0,24H220ZM60,116H196v-4a68,68,0,0,0-136,0Zm56,94.92V140H60v4A68.1,68.1,0,0,0,116,210.92ZM196,144v-4H140v70.92A68.1,68.1,0,0,0,196,144Z';
+
+function bugIcon(): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 256 256');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
+  svg.setAttribute('fill', 'currentColor');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', BUG);
+  svg.append(path);
+  return svg;
+}
+
 /**
  * ▶ in the gutter beside each test and suite the Testing view knows in this file: a click runs it. Once run, the mark
- * is its outcome (mint passed, coral failed, a spinner while it runs), and still runs it again.
+ * is its outcome (mint passed, coral failed, a spinner while it runs), and still runs it again. Under the pointer, a
+ * bug beside it debugs the test instead.
  */
 class TestMarker extends GutterMarker {
   constructor(
@@ -38,7 +57,17 @@ class TestMarker extends GutterMarker {
     ];
     button.title = `${verb} ${this.label}${outcome}`;
     button.setAttribute('aria-label', button.title);
-    return button;
+    const debug = document.createElement('button');
+    debug.type = 'button';
+    debug.className = 'cm-test-debug';
+    debug.dataset.debug = this.id;
+    debug.title = `Debug ${this.label}`;
+    debug.setAttribute('aria-label', debug.title);
+    debug.append(bugIcon());
+    const marks = document.createElement('span');
+    marks.className = 'cm-test-marks';
+    marks.append(button, debug);
+    return marks;
   }
 }
 
@@ -54,7 +83,26 @@ const marks = StateField.define<RangeSet<GutterMarker>>({
 
 const theme = EditorView.baseTheme({
   '.cm-test-gutter .cm-gutterElement': { display: 'flex', alignItems: 'center', justifyContent: 'center' },
-  '.cm-test-gutter': { width: '16px' },
+  // The bug shows over the line number: the gutter keeps its width.
+  '.cm-test-gutter': { width: '16px', overflow: 'visible !important', zIndex: '1' },
+  '.cm-test-marks': { position: 'relative', display: 'block' },
+  '.cm-test-debug': {
+    position: 'absolute',
+    left: '14px',
+    top: '-3px',
+    display: 'none',
+    width: '20px',
+    height: '20px',
+    padding: '0',
+    border: 'none',
+    borderRadius: '5px',
+    background: 'var(--color-panel)',
+    color: 'var(--color-muted)',
+    cursor: 'pointer',
+    placeItems: 'center',
+  },
+  '.cm-test-marks:hover .cm-test-debug, .cm-test-debug:focus-visible': { display: 'grid' },
+  '.cm-test-debug:hover': { color: 'var(--color-danger)' },
   '.cm-test-mark': {
     width: '14px',
     height: '14px',
@@ -144,11 +192,12 @@ export function testGutter(projectId: string, path: string): Extension {
       markers: (view) => view.state.field(marks),
       domEventHandlers: {
         mousedown(_view, _block, event) {
-          const target = event.target instanceof HTMLElement ? event.target.closest('.cm-test-mark') : null;
-          if (!(target instanceof HTMLElement) || !target.dataset.test) return false;
-          const id = target.dataset.test;
+          const target = event.target instanceof Element ? event.target.closest('.cm-test-mark, .cm-test-debug') : null;
+          if (!(target instanceof HTMLElement)) return false;
+          const id = target.dataset.debug ?? target.dataset.test;
           const node = testsInFile(projectId, path).find((n) => n.id === id);
-          if (node) void runTests(projectId, [node]);
+          if (node && target.dataset.debug) void debugTest(projectId, node);
+          else if (node) void runTests(projectId, [node]);
           event.preventDefault();
           return true;
         },

@@ -1,4 +1,6 @@
 //! Ava desktop backend: Tauri commands the React frontend calls.
+// The starter settings are one long `json!` (user_settings.rs).
+#![recursion_limit = "256"]
 
 mod agents;
 mod ai;
@@ -26,7 +28,9 @@ mod cursor;
 mod cursor_usage;
 mod dap;
 mod dap_adapters;
+mod dap_attach;
 mod dap_config;
+mod dap_task;
 mod delegations;
 mod design;
 mod discord;
@@ -51,8 +55,11 @@ mod inline_edit;
 mod integrations;
 mod isolation;
 mod launch;
+mod limit_reset;
+mod limit_resume;
 mod limits;
 mod lint;
+mod lint_project;
 mod logging;
 mod lsp;
 mod lsp_edits;
@@ -88,6 +95,7 @@ mod session_links;
 mod sessions;
 mod simulator;
 mod skills;
+mod snippets;
 mod status;
 mod store;
 mod stt;
@@ -95,6 +103,7 @@ mod subagents;
 mod sync;
 mod tasks;
 mod terminal;
+mod test_debug;
 mod testing;
 mod themes;
 mod updates;
@@ -349,6 +358,7 @@ pub fn run() {
             runs::recover(&app.state::<store::Store>());
             delegations::recover(&app.state::<store::Store>());
             automations::start(app.handle().clone());
+            limit_resume::start(app.handle().clone());
             // The checks of the pull requests agents work on.
             ci::start(app.handle().clone());
             // Finding Claude Code reads the login shell's PATH: off the main thread.
@@ -414,6 +424,10 @@ pub fn run() {
             ci::ci_fix_sent,
             ci::ci_fix_run,
             lint::lint_file,
+            lint_project::lint_project,
+            snippets::snippets,
+            snippets::open_snippets,
+            snippets::import_snippets,
             file_ops::create_entry,
             file_ops::rename_entry,
             file_ops::duplicate_entry,
@@ -423,6 +437,7 @@ pub fn run() {
             file_ops::import_file,
             file_ops::import_folder,
             scripts::project_scripts,
+            test_debug::test_debug_config,
             testing::test_discover,
             testing::test_run,
             testing::test_stop,
@@ -547,6 +562,7 @@ pub fn run() {
             terminal::terminal_attach,
             popout::popout_open,
             popout::popout_spec,
+            popout::popout_update,
             popout::popout_close,
             popout::popout_focus,
             subagents::session_subagents,
@@ -697,6 +713,10 @@ pub fn run() {
             memory_import::import_claude_memories,
             limits::limit_fallbacks,
             limits::limit_handover,
+            limit_resume::limit_stops,
+            limit_resume::limit_resume,
+            limit_resume::limit_resume_cancel,
+            limit_resume::limit_take_reopens,
             memory::read_note,
             memory::write_note,
             memory::vault_notes,
@@ -770,6 +790,10 @@ pub fn run() {
             dap::dap_request,
             dap::dap_stop,
             dap::debug_set_breakpoints,
+            dap::debug_source,
+            dap::debug_set_exception_filters,
+            dap_attach::debug_processes,
+            dap_config::debug_exception_filters,
             dap_config::debug_breakpoints,
             dap_config::dap_configurations,
             dap_adapters::dap_adapters,

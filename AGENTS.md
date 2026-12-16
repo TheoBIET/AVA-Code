@@ -39,8 +39,11 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `repo_overview.rs`: a GitHub repository's overview (README, languages, releases, contributors, commits, activity),
   `code.rs`: the Code tab (reading, writing, listing and searching files), `file_ops.rs`: the explorer's changes (new,
   rename, duplicate, paste, Trash), `lint.rs`: problems from the project's own linters (oxlint or ESLint, tsc, Ruff),
+  `lint_project.rs`: the same linters over the whole open folder for the Problems view (each tool where a monorepo
+  installs it, every tsconfig, files from git, a few processes at once, a cap),
   `user_settings.rs`: `settings.json` and `keybindings.json` (VS Code's format; VS Code's, Cursor's and Windsurf's
-  read for import), the user's settings as files, and the Mac's fonts, `terminal.rs`: terminals
+  read for import), the user's settings as files, and the Mac's fonts, `snippets.rs`: the user's and the project's
+  snippets in VS Code's format (offered by `lib/snippets.ts`; Emmet is `lib/emmet.ts`, all UI), `terminal.rs`: terminals
   (a PTY per tab), `chat.rs`: chats with Claude Code and Codex (stream-json and app-server bridges, transcripts in `chats/`), `browser.rs`: the built-in browser (native webviews), `annotate.rs`: notes on a page's elements (picked by
   `lib/annotator.js` in the page) written as one message for an agent, `docker.rs`: Docker containers and stats,
   `discord.rs`: Discord rich presence, `commit.rs`: commit messages written by an agent (gitmoji skill) and commits,
@@ -79,7 +82,9 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `memory.rs`: the agents' shared memory, an Obsidian vault (layout from `src-tauri/vault/`, migrated from the old
   `Projects/` one; a folder per project made when it is added; notes, GitHub sync, what Claude Code is told; its
   indexes written by the nightly consolidation, role `curator`),
-  `memory_import.rs`: moving Claude Code's auto-memory into the vault, `limits.rs`: usage limits (detection, the
+  `memory_import.rs`: moving Claude Code's auto-memory into the vault, `limit_reset.rs`: when a usage limit resets (the message's time, else the account's quota windows),
+  `limit_resume.rs`: resuming a stopped agent when its limit resets (stops in `ava.json`, a wall-clock thread, the
+  prompt into the same terminal, chat or run), `limits.rs`: usage limits (detection, the
   accounts to go on with, the handover prompt),
   `profile.rs`: the user's page opened from the avatar (its saved layout of blocks, Home's dashboard layout, and the GitHub account read in one
   GraphQL query: bio, status, contributions, pinned and active repositories, languages, organizations),
@@ -95,7 +100,10 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   child sessions through `startDebugging`; events to `lib/debug.ts` through a Channel), `dap_config.rs`: its
   configurations (`.vscode/launch.json` as JSONC, `${…}` variables, generated ones, CodeLLDB's `cargo`, a mappable
   `preLaunchTask`) and the breakpoints in `ava.json`, `dap_adapters.rs`: js-debug, CodeLLDB and debugpy installed on
-  demand into `servers/`, `editorconfig.rs`: `.editorconfig` for a file, `testing.rs`: the Tests view (Vitest, Jest, pytest and cargo test
+  demand into `servers/`, `dap_attach.rs`: attaching (the user's processes for `${command:pickProcess}`, a Node
+  process given by id opened with SIGUSR1), `dap_task.rs`: a `preLaunchTask` that runs on (tasks.json `isBackground`,
+  ready by its `endsPattern`), `test_debug.rs`: the launch configuration that debugs one test, `dap_real.rs`: tests
+  against the real adapters (ignored), `editorconfig.rs`: `.editorconfig` for a file, `testing.rs`: the Tests view (Vitest, Jest, pytest and cargo test
   found, listed, run and stopped), `themes.rs`: VS Code colour themes (installed ones listed, imported into `themes/`), `watch.rs`: the open folder's changes on disk, `wsl.rs`: Windows, where AVA runs its tools in WSL (the `Command`
   every module spawns with, path translation between `\\wsl.localhost\...` and Linux), `scripts.rs`: the Run view (package.json scripts, Cargo, Makefile, justfile, Deno, `.vscode/tasks.json`), `updates.rs`: AVA's own updates (stable or experimental
   channel) and its GitHub releases as patch notes), `companion.rs`: the companion (AVA: the app icon's or one of its own,

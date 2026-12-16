@@ -221,13 +221,14 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "ava"
-version = "0.7.0-exp.22"
+version = "0.7.0-exp.23"
 dependencies = [
  "ava-sync",
  "axum",
  "base64 0.22.1",
  "block2",
  "chrono",
+ "jiff 1.1.0",
  "libc",
  "memchr",
  "notify",
@@ -243,6 +244,7 @@ dependencies = [
  "oxc_syntax",
  "portable-pty",
  "rayon",
+ "regex",
  "reqwest",
  "rfd",
  "security-framework",

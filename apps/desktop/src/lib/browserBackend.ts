@@ -63,6 +63,7 @@ import {
   type Inbox,
   type InboxItem,
   type LimitFallback,
+  type LimitStop,
   type ProjectMemories,
   type Companion,
   type PendingJoin,
@@ -127,7 +128,9 @@ import { sampleDebug } from './sampleDebug';
 import { sampleDelegations } from './sampleDelegations';
 import {
   SAMPLE_EDITOR_KEYBINDINGS,
+  SAMPLE_IMPORTED_SNIPPETS,
   SAMPLE_INSTALLED_THEMES,
+  SAMPLE_SNIPPETS,
   SAMPLE_TEST_FILES,
   sampleImportedTheme,
   sampleTestRun,
@@ -144,6 +147,7 @@ import {
   sampleShowAt,
   sampleStage,
 } from './sampleGit';
+import { sampleProblems } from './sampleProblems';
 import {
   sampleRailway,
   sampleRailwayCanvas,
@@ -426,6 +430,34 @@ let claudeMemories: ProjectMemories[] = [
     ],
   },
 ];
+
+/** The next time the clock says `hour` here. */
+function nextHour(hour: number): number {
+  const at = new Date();
+  at.setHours(hour, 0, 0, 0);
+  if (at.getTime() <= Date.now()) at.setDate(at.getDate() + 1);
+  return at.getTime();
+}
+
+/** The agent of the idempotency keys' session, stopped by its limit (`sampleWorkforce.ts`), as limit_resume.rs keeps it. */
+let limitStops: LimitStop[] = [
+  {
+    id: 'sample-stop',
+    projectId: 'sample-checkout',
+    folder: '/Users/jules/ava/sessions/halden-store/idempotency-keys',
+    agent: 'claude',
+    account: 'claude-default',
+    message: 'You’ve hit your limit · resets 6pm (Europe/Paris)',
+    at: Date.now() - 36 * 60_000,
+    resetsAt: nextHour(18),
+    waiting: false,
+  },
+];
+
+function setWaiting(folder: string, waiting: boolean): LimitStop[] {
+  limitStops = limitStops.map((s) => (s.folder === folder ? { ...s, waiting } : s));
+  return limitStops;
+}
 
 /** The accounts to go on with after a usage limit, as limits.rs orders them: the same agent first, the least used. */
 function sampleFallbacks(agent: AgentKind, account: string | null): LimitFallback[] {
@@ -1706,10 +1738,15 @@ const sampleBackend: Backend = {
   readFile: async (_projectId, path) => {
     await delay();
     if (/\.(png|jpe?g|ico|svg)$/.test(path)) {
-      return { text: null, size: 2048, binary: true, tooLarge: false, encoding: null, eol: null };
+      return { text: null, size: 2048, binary: true, tooLarge: false, encoding: null, eol: null, stamp: '' };
     }
     const text = sampleText.get(path) ?? sampleSource(path);
-    return { text, size: text.length, binary: false, tooLarge: false, encoding: 'utf-8', eol: 'lf' };
+    return { text, size: text.length, binary: false, tooLarge: false, encoding: 'utf-8', eol: 'lf', stamp: text };
+  },
+  // A sample's stamp is its text.
+  rereadFile: async (projectId, path, known) => {
+    const file = await browserBackend.readFile(projectId, path);
+    return known !== null && file.stamp === known ? null : file;
   },
   formatFile: async (_projectId, _path, text) => {
     await delay();
@@ -1717,12 +1754,13 @@ const sampleBackend: Backend = {
   },
   writeFile: async (_projectId, path, text) => {
     sampleText.set(path, text);
+    return text;
   },
   listFiles: async () => sampleFiles.filter((f) => !f.startsWith('node_modules/') && !f.includes('/.next/')),
   chatFile: async (_chatId, path) => {
     await delay();
     const text = sampleSource(path);
-    return { text, size: text.length, binary: false, tooLarge: false, encoding: 'utf-8', eol: 'lf' };
+    return { text, size: text.length, binary: false, tooLarge: false, encoding: 'utf-8', eol: 'lf', stamp: text };
   },
   chatConfigure: async () => {},
   chatStageFile: async (file) => `/var/folders/ava-drops/${file.name}`,
@@ -1801,6 +1839,10 @@ const sampleBackend: Backend = {
       ],
     };
   },
+  lintProject: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    return sampleProblems();
+  },
   settingsFile: async () => sampleSettings(),
   iconBackgrounds: async () => sampleBackgrounds,
   generateIconBackground: async (prompt) => {
@@ -1835,6 +1877,14 @@ const sampleBackend: Backend = {
   editorKeybindings: async () => {
     await delay();
     return SAMPLE_EDITOR_KEYBINDINGS;
+  },
+  snippets: async () => ({ snippets: [...sampleSnippets], errors: [] }),
+  openSnippets: async () => {},
+  importSnippets: async () => {
+    await delay();
+    const missing = SAMPLE_IMPORTED_SNIPPETS.filter((s) => !sampleSnippets.includes(s));
+    sampleSnippets = [...sampleSnippets, ...missing];
+    return missing.length > 0 ? 2 : 0;
   },
   customThemes: async () => [...sampleThemes],
   installedThemes: async () => {
@@ -1946,6 +1996,10 @@ const sampleBackend: Backend = {
     const opened = window.open(`${window.location.pathname}?window=popout&id=${encodeURIComponent(label)}`, label);
     opened?.focus();
   },
+  popoutUpdate: async (label, _title, spec) => {
+    localStorage.setItem(`ava.popout.${label}`, JSON.stringify(spec));
+    popoutChannel?.postMessage({ type: 'spec', label });
+  },
   popoutSpec: async (label) => {
     const saved = localStorage.getItem(`ava.popout.${label}`);
     return saved ? (JSON.parse(saved) as unknown) : null;
@@ -1961,7 +2015,8 @@ const sampleBackend: Backend = {
     const project = find(projectId);
     const task = project.tasks.find((t) => t.id === taskId);
     const key = task?.number && project.key ? `${project.key}-${task.number} ` : '';
-    // The agent that takes over starts in the folder: the limit is behind it.
+    // The agent that takes over starts in the folder: the limit is behind it, and the one stopped does not resume.
+    setWaiting(folder, false);
     events.push({
       id: events.length + 1000,
       at: Date.now(),
@@ -1981,6 +2036,16 @@ const sampleBackend: Backend = {
       'Its last message:\n\n> The key is now stored with the intent. Next: a test that replays the same request twice.',
     ].join('\n\n');
   },
+  limitStops: async () => limitStops,
+  limitResume: async (folder) => {
+    await delay(120);
+    return setWaiting(folder, true);
+  },
+  limitResumeCancel: async (folder) => {
+    await delay(120);
+    return setWaiting(folder, false);
+  },
+  limitTakeReopens: async () => [],
   projectMemory: async () => {
     await delay();
     const now = Date.now() / 1000;
@@ -4497,6 +4562,7 @@ function sampleAudits(skill: string): Audit[] {
 
 const sampleText = new Map<string, string>([...Object.entries(sampleTexts), ...Object.entries(SAMPLE_TEST_FILES)]);
 
+let sampleSnippets = SAMPLE_SNIPPETS;
 let sampleKeybindings = {
   path: '/Users/jules/Library/Application Support/com.ava.desktop/keybindings.json',
   entries: [] as unknown[],

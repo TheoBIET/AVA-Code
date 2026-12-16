@@ -18,6 +18,7 @@ import DOMPurify from 'dompurify';
 import { api, errorMessage, logFailure } from './api';
 import { setRawDiagnostics } from './codeActions';
 import { rememberCompletions, serverCompletionWithImports } from './completion';
+import { forgetServer, notePublished, type ServerProblem } from './lspProblems';
 import { isRecord, serverRequest, settingsSection, type ServerRequest, type WorkspaceEdit } from './lspProtocol';
 import { ideDiagnostics } from './native';
 import { applyWorkspaceEdit } from './workspaceEdit';
@@ -49,14 +50,6 @@ export type LspSession =
   | { kind: 'off'; name: string; label: string }
   | { kind: 'none' };
 
-/** A diagnostic as the server sends it: lines and characters from 0. */
-type ServerDiagnostic = {
-  range: { start: { line: number; character: number }; end: { line: number; character: number } };
-  severity?: number;
-  message: string;
-  source?: string;
-};
-
 /** A server with no open file is stopped after this long. */
 const IDLE_STOP = 2 * 60_000;
 
@@ -71,7 +64,9 @@ function startListening() {
   void listen<{ id: string; message: string | null }>('ava://lsp', ({ payload }) => {
     if (payload.message === null) {
       // The server stopped: the next file opened starts it again.
-      clients.get(payload.id)?.disconnect();
+      const stopped = clients.get(payload.id);
+      if (stopped) forgetServer(stopped);
+      stopped?.disconnect();
       clients.delete(payload.id);
       handlers.delete(payload.id);
       return;
@@ -220,6 +215,7 @@ class Files extends Workspace {
         if (client !== this.client) continue;
         clients.delete(id);
         handlers.delete(id);
+        forgetServer(client);
         client.disconnect();
         void invoke('lsp_stop', { id }).catch(() => {});
       }
@@ -247,7 +243,7 @@ export function setLspOpener(open: Opener | null) {
 }
 export const openAbsolute = (path: string, line: number | null) => opener?.(path, line) ?? false;
 
-const diagnostics = new Map<string, ServerDiagnostic[]>();
+const diagnostics = new Map<string, ServerProblem[]>();
 const diagnosticListeners = new Map<string, Set<() => void>>();
 
 /** The server's problems, kept apart so the editor shows them with the linters' (`lint.rs`). */
@@ -256,11 +252,13 @@ const liveDiagnostics: LSPClientExtension = {
   notificationHandlers: {
     'textDocument/publishDiagnostics': (
       client,
-      params: { uri: string; version?: number | null; diagnostics: ServerDiagnostic[] },
+      params: { uri: string; version?: number | null; diagnostics: ServerProblem[] },
     ) => {
       const file = client.workspace.getFile(params.uri);
       if (file && params.version != null && params.version !== file.version) return true;
       diagnostics.set(params.uri, params.diagnostics);
+      const id = [...clients].find(([, c]) => c === client)?.[0];
+      notePublished(client, sessions.get(id ?? '')?.language ?? '', params.uri, params.diagnostics);
       ideDiagnostics(
         params.uri,
         'lsp',

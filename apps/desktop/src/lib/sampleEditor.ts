@@ -5,6 +5,7 @@
 import type {
   EditorKeybindings,
   InstalledTheme,
+  Snippet,
   TestNode,
   TestRunner,
   TestRunOutput,
@@ -429,6 +430,56 @@ export function sampleImportedTheme(label: string, path: string): VsCodeTheme {
     source: path,
   };
 }
+
+/** Jules's own snippets, and the project's (`.vscode/halden.code-snippets`). */
+export const SAMPLE_SNIPPETS: Snippet[] = [
+  {
+    name: 'React component',
+    prefixes: ['rfc'],
+    body: 'type ${TM_FILENAME_BASE}Props = { ${1:children}: ${2:React.ReactNode} };\n\nexport function $TM_FILENAME_BASE({ $1 }: ${TM_FILENAME_BASE}Props) {\n\treturn <div>$0</div>;\n}',
+    description: 'A component named after its file',
+    languages: ['typescriptreact'],
+  },
+  {
+    name: 'Log to the console',
+    prefixes: ['log', 'cl'],
+    body: "console.log('$1', $1);$0",
+    description: 'Log a value with its name',
+    languages: ['javascript', 'typescript', 'javascriptreact', 'typescriptreact'],
+  },
+  {
+    name: 'Halden money',
+    prefixes: ['money'],
+    body: 'formatMoney(${1:amount}, ${2|"EUR","USD","GBP"|})$0',
+    description: 'An amount in a currency',
+    languages: ['typescript', 'typescriptreact'],
+  },
+  {
+    name: 'Region',
+    prefixes: ['#region'],
+    body: '$LINE_COMMENT #region ${1:name}\n$TM_SELECTED_TEXT$0\n$LINE_COMMENT #endregion',
+    description: 'Fold a part of the file',
+    languages: [],
+  },
+];
+
+/** What importing from VS Code adds. */
+export const SAMPLE_IMPORTED_SNIPPETS: Snippet[] = [
+  {
+    name: 'useState',
+    prefixes: ['us'],
+    body: 'const [${1:value}, set${1/(.*)/${1:/capitalize}/}] = useState(${2:null});$0',
+    description: 'A state and its setter',
+    languages: ['typescriptreact', 'javascriptreact'],
+  },
+  {
+    name: 'Flex centre',
+    prefixes: ['centre'],
+    body: 'display: flex;\nalign-items: center;\njustify-content: center;$0',
+    description: null,
+    languages: ['css', 'scss'],
+  },
+];
 
 export const SAMPLE_EDITOR_KEYBINDINGS: EditorKeybindings[] = [
   {

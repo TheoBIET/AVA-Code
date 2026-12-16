@@ -103,11 +103,11 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct TestTarget {
-    file: Option<String>,
-    name: Option<String>,
+    pub(crate) file: Option<String>,
+    pub(crate) name: Option<String>,
     #[serde(default)]
-    exact: bool,
-    group: Option<String>,
+    pub(crate) exact: bool,
+    pub(crate) group: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -176,7 +176,7 @@ fn stop_group(pid: u32) {
 }
 
 /// The runner's kind and folder, from its id, as discovery found it (or found again).
-fn runner_of(root: &Path, id: &str) -> Option<(&'static str, String)> {
+pub(crate) fn runner_of(root: &Path, id: &str) -> Option<(&'static str, String)> {
     let known = lock(&CACHE).get(root).and_then(|list| {
         list.iter()
             .find(|r| r.id == id)
@@ -370,7 +370,7 @@ fn run_command(
 }
 
 /// A test's full name as a `-t` pattern: exactly it, or it and what is inside (a suite).
-fn name_pattern(name: &str, exact: bool) -> String {
+pub(crate) fn name_pattern(name: &str, exact: bool) -> String {
     let mut escaped = String::with_capacity(name.len());
     for c in name.chars() {
         if "\\^$.|?*+()[]{}".contains(c) {
@@ -386,7 +386,7 @@ fn name_pattern(name: &str, exact: bool) -> String {
 }
 
 /// The nearest `node_modules/.bin/<name>` from `dir` up to the project's folder.
-fn node_bin(root: &Path, dir: &Path, name: &str) -> Option<PathBuf> {
+pub(crate) fn node_bin(root: &Path, dir: &Path, name: &str) -> Option<PathBuf> {
     let mut at = dir;
     loop {
         let bin = at.join("node_modules/.bin").join(name);
@@ -401,7 +401,7 @@ fn node_bin(root: &Path, dir: &Path, name: &str) -> Option<PathBuf> {
 }
 
 /// The project's virtual environment's Python, else the system's.
-fn python_of(root: &Path, dir: &Path) -> PathBuf {
+pub(crate) fn python_of(root: &Path, dir: &Path) -> PathBuf {
     [dir, root]
         .iter()
         .flat_map(|d| [d.join(".venv/bin/python"), d.join("venv/bin/python")])

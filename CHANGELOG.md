@@ -20,6 +20,34 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.23 (2026-12-16)
+
+### New
+
+- **Snippets and Emmet in the Code tab**: your VS Code snippets (your own `snippets/` folder and the project's
+  `.vscode/*.code-snippets`) show among the completions, with tab stops, choices and variables. Import them from VS Code,
+  Cursor or Windsurf in Settings → Editor → Snippets. Emmet abbreviations expand in HTML, CSS and JSX (`emmet.enabled`).
+- **Side-by-side diffs**: Git's diffs show side by side as in VS Code, inline when the pane is narrow
+  (`diffEditor.renderSideBySide`). Stage or revert each change from the middle, and edit the right side and save it.
+- **Compare two files**: "Select for compare" then "Compare with…" in the explorer, or "Compare the open file with…" in
+  the palette.
+- **Problems** (⇧⌘M): every problem the project's linters and type checker find across the folder, by file, with
+  filters, refreshed after saves.
+- **Sticky scroll, minimap, breadcrumbs and peek**: the Code tab pins the enclosing function or class while you scroll,
+  can show a minimap (Settings → Editor), shows symbol breadcrumbs with menus, and peeks definitions (⌥F12) and
+  references inline.
+- **Debugger**: break on exceptions, attach to a running process, debug a single test (Vitest, Jest, pytest, cargo),
+  Python through debugpy, step into code outside the project (read-only), compound configurations and background
+  `preLaunchTask`s.
+- **Resume when a usage limit resets**: on a limit's banner, the session's menu, the inbox or a card, pick "Resume when
+  it resets" and AVA sends the agent a line to carry on two minutes after the reset, in the same terminal or chat.
+  Cancel it any time; `limits.resumeAutomatically` does it for every limit.
+
+### Improved
+
+- **Large files**: files up to 50 MB open; over 4 MB they open as plain text so typing stays quick.
+- **Pop-out windows follow their session**: a session's pop-out shows the same tabs as in the main window.
+
 ## 0.7.0-exp.22 (2026-12-16)
 
 ### New

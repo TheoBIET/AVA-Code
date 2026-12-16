@@ -22,7 +22,8 @@ import {
   api,
 } from '@/lib/api';
 import { foregroundInterval } from '@/lib/interval';
-import { limitLabel } from '@/lib/limits';
+import { cancelResume } from '@/lib/limitResume';
+import { limitLabel, resumesLabel } from '@/lib/limits';
 import { native } from '@/lib/native';
 import { openPull, parsePullUrl, pullLabel, pullNoun } from '@/lib/pulls';
 import { useSessionStates } from '@/lib/sessionActivity';
@@ -37,6 +38,7 @@ import { useKeepInside } from './Floating';
 import { ContinueOnButton } from './LimitHandover';
 import { type MenuItem, useOverlay } from './Overlay';
 import { useProjectEvents, useSessionsWithAgent } from './room/useRoomAgents';
+import { Button } from './ui';
 
 /** What a board card can show, in the order of the Display panel; `on` is the default. */
 export const CARD_FIELDS: { id: CardField; label: string; on: boolean }[] = [
@@ -224,16 +226,30 @@ export function AgentLine({ agents, projectId }: { agents: TaskAgent[]; projectI
       >
         <GaugeIcon className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate" title={limitLabel(hit)}>
-          Limit hit
+          {hit.resumesAt === null ? 'Limit hit' : resumesLabel(hit.resumesAt)}
         </span>
-        <ContinueOnButton
-          hit={hit}
-          projectId={projectId}
-          taskId={limited.taskId}
-          variant="ghost"
-          label="Continue"
-          className="h-6 shrink-0 px-1.5 text-xs text-foreground"
-        />
+        {hit.resumesAt === null ? (
+          <ContinueOnButton
+            hit={hit}
+            projectId={projectId}
+            taskId={limited.taskId}
+            variant="ghost"
+            label="Continue"
+            className="h-6 shrink-0 px-1.5 text-xs text-foreground"
+          />
+        ) : (
+          <Button
+            variant="ghost"
+            className="h-6 shrink-0 px-1.5 text-xs text-foreground"
+            title="Don’t resume when the limit resets"
+            onClick={(event) => {
+              event.stopPropagation();
+              cancelResume(hit.folder);
+            }}
+          >
+            Cancel
+          </Button>
+        )}
       </div>
     );
   const since = elapsedLabel(lead.since);

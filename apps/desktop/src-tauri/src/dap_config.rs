@@ -119,6 +119,29 @@ pub(crate) fn save_breakpoints(
     })
 }
 
+/// The exception filters turned on, by adapter id.
+pub type ExceptionFilters = std::collections::BTreeMap<String, Vec<String>>;
+
+#[tauri::command]
+pub fn debug_exception_filters(store: State<'_, Store>, project_id: String) -> ExceptionFilters {
+    store.read(|d| d.exception_breakpoints.get(&project_id).cloned().unwrap_or_default())
+}
+
+/// The filters to turn on: those chosen, as far as the adapter has them, else its own defaults.
+pub(crate) fn exception_filters(announced: &[Value], chosen: Option<&[String]>) -> Vec<String> {
+    announced
+        .iter()
+        .filter_map(|f| {
+            let id = f.get("filter").and_then(Value::as_str)?;
+            let on = match chosen {
+                Some(chosen) => chosen.iter().any(|c| c == id),
+                None => f.get("default").and_then(Value::as_bool) == Some(true),
+            };
+            on.then(|| id.to_owned())
+        })
+        .collect()
+}
+
 // ---- Configurations -----------------------------------------------------------------------------------------------
 
 /// A way to start debugging, as the Run and Debug view lists it.
@@ -174,6 +197,43 @@ fn config_of(value: &Value, index: usize, source: &'static str) -> Option<DebugC
     })
 }
 
+/// Configurations started together, when AVA can start every one of them; the UI starts each.
+fn compound_of(value: &Value, configs: &[DebugConfig], notes: &mut Vec<String>) -> Option<DebugConfig> {
+    let name = value.get("name").and_then(Value::as_str)?.to_owned();
+    // A name, or a name and its workspace folder.
+    let members: Vec<&str> = value
+        .get("configurations")?
+        .as_array()?
+        .iter()
+        .filter_map(|m| m.as_str().or_else(|| m.get("name")?.as_str()))
+        .collect();
+    let adapter_of = |member: &str| configs.iter().find(|c| c.name == member)?.adapter;
+    let unknown = members.iter().find(|m| adapter_of(m).is_none());
+    let adapter = match unknown {
+        Some(member) => {
+            notes.push(format!("“{name}” starts “{member}”, which AVA cannot debug."));
+            None
+        }
+        None => adapter_of(members.first()?),
+    };
+    if value.get("preLaunchTask").is_some() {
+        notes.push(format!(
+            "“{name}” has a preLaunchTask of its own: AVA runs only its configurations'."
+        ));
+    }
+    Some(DebugConfig {
+        name,
+        kind: "compound".into(),
+        request: "compound".into(),
+        adapter,
+        source: "launch.json",
+        config: json!({
+            "configurations": members,
+            "stopAll": value.get("stopAll").and_then(Value::as_bool).unwrap_or(false),
+        }),
+    })
+}
+
 /// launch.json's configurations, and what AVA cannot do with them.
 pub(crate) fn parse_launch_json(text: &str) -> (Vec<DebugConfig>, Vec<String>) {
     let mut notes = vec![];
@@ -202,14 +262,14 @@ pub(crate) fn parse_launch_json(text: &str) -> (Vec<DebugConfig>, Vec<String>) {
             }
         ));
     }
-    if file
+    let compounds: Vec<DebugConfig> = file
         .get("compounds")
         .and_then(Value::as_array)
-        .is_some_and(|c| !c.is_empty())
-    {
-        notes.push("Compound configurations are not supported yet: start each one on its own.".into());
-    }
-    (configs, notes)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| compound_of(c, &configs, &mut notes))
+        .collect();
+    (configs.into_iter().chain(compounds).collect(), notes)
 }
 
 /// The configurations AVA offers without a launch.json: the open file (Node, Python), and Cargo's binaries and tests.
@@ -244,6 +304,17 @@ pub(crate) fn generated(file: Option<&str>, cargo: Option<&Value>) -> Vec<DebugC
         .enumerate()
         .filter_map(|(i, v)| config_of(v, i, "generated"))
         .collect()
+}
+
+/// Attaching to a Node process picked from those running.
+fn attach_to_node() -> Option<DebugConfig> {
+    let config = json!({
+        "name": "Attach to Node process",
+        "type": "pwa-node",
+        "request": "attach",
+        "processId": "${command:pickNodeProcess}",
+    });
+    config_of(&config, 0, "generated")
 }
 
 /// A run configuration for each binary of the workspace's packages, a test one for each library (CodeLLDB's `cargo`).
@@ -327,6 +398,12 @@ pub(crate) fn configurations(root: &Path, file: Option<&str>) -> Configurations 
     }
     if out.configs.is_empty() {
         out.configs = generated(file, cargo_metadata(root).as_ref());
+    }
+    // Last: F5 takes the first. Beside launch.json's too, unless it attaches to Node itself.
+    let node_here = root.join("package.json").is_file() || out.configs.iter().any(|c| c.adapter == Some("node"));
+    let attaches = |c: &DebugConfig| c.adapter == Some("node") && c.request == "attach";
+    if node_here && !out.configs.iter().any(attaches) {
+        out.configs.extend(attach_to_node());
     }
     out
 }
@@ -469,6 +546,10 @@ pub(crate) fn prepare(adapter: Adapter, config: &mut Map<String, Value>, root: &
             config
                 .entry("relativePathBase")
                 .or_insert_with(|| json!(root.to_string_lossy()));
+            // CodeLLDB offers “Rust: on panic” only for Rust programs.
+            if root.join("Cargo.toml").is_file() {
+                config.entry("sourceLanguages").or_insert_with(|| json!(["rust"]));
+            }
             // As VS Code's extension sends them: the Debug console evaluates expressions, not LLDB commands.
             config
                 .entry("_adapterSettings")
@@ -507,7 +588,8 @@ pub(crate) fn cargo_args(cargo: &Value) -> Result<Vec<String>> {
         args.insert(1, "--no-run".into());
     }
     if !args.iter().any(|a| a.starts_with("--message-format")) {
-        args.push("--message-format=json".into());
+        // The compiler's errors still written for people, on stderr: the Debug console shows them.
+        args.push("--message-format=json-render-diagnostics".into());
     }
     Ok(args)
 }
@@ -579,6 +661,20 @@ pub(crate) fn task_script<'a>(label: &str, scripts: &'a [Script]) -> Option<&'a 
 mod tests {
     use super::*;
 
+    #[test]
+    fn exception_filters_fall_back_to_the_adapter_s() {
+        let announced = [
+            json!({ "filter": "raised", "label": "Raised Exceptions", "default": false }),
+            json!({ "filter": "uncaught", "label": "Uncaught Exceptions", "default": true }),
+            json!({ "filter": "other", "label": "Other" }),
+        ];
+        assert_eq!(exception_filters(&announced, None), ["uncaught"]);
+        let chosen = ["raised".to_owned(), "gone".to_owned()];
+        assert_eq!(exception_filters(&announced, Some(&chosen)), ["raised"]);
+        // All turned off is a choice too.
+        assert!(exception_filters(&announced, Some(&[])).is_empty());
+    }
+
     fn bp(path: &str, line: u32) -> Breakpoint {
         Breakpoint {
             path: path.into(),
@@ -647,16 +743,30 @@ mod tests {
                 { "type": "lldb", "request": "launch", "name": "Debug", "cargo": { "args": ["build"] } },
                 { "type": "chrome", "request": "launch", "name": "Browser" },
             ],
-            "compounds": [{ "name": "All", "configurations": ["Server", "Browser"] }],
+            "compounds": [
+                { "name": "All", "configurations": ["Server", "Browser"] },
+                { "name": "Both", "configurations": ["Debug", { "name": "Server", "folder": "web" }], "stopAll": true },
+            ],
         }"#;
         let (configs, notes) = parse_launch_json(text);
         let names: Vec<(&str, Option<&str>)> = configs.iter().map(|c| (c.name.as_str(), c.adapter)).collect();
         assert_eq!(
             names,
-            [("Server", Some("node")), ("Debug", Some("lldb")), ("Browser", None)]
+            [
+                ("Server", Some("node")),
+                ("Debug", Some("lldb")),
+                ("Browser", None),
+                ("All", None),
+                ("Both", Some("lldb"))
+            ]
+        );
+        assert_eq!(
+            configs[4].config,
+            json!({ "configurations": ["Debug", "Server"], "stopAll": true })
         );
         assert_eq!(notes.len(), 2, "{notes:?}");
         assert!(notes[0].contains("Browser"));
+        assert_eq!(notes[1], "“All” starts “Browser”, which AVA cannot debug.");
         let (none, broken) = parse_launch_json("{ nope");
         assert!(none.is_empty());
         assert!(broken[0].contains("does not parse"));
@@ -760,7 +870,7 @@ mod tests {
     fn finds_the_cargo_program() {
         assert_eq!(
             cargo_args(&json!({ "args": ["test", "--lib"] })).unwrap(),
-            ["test", "--no-run", "--lib", "--message-format=json"]
+            ["test", "--no-run", "--lib", "--message-format=json-render-diagnostics"]
         );
         let messages = [
             r#"{"reason":"compiler-artifact","target":{"name":"serde","kind":["lib"]},"executable":null}"#,

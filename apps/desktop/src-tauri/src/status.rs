@@ -692,6 +692,20 @@ fn scan_ports() -> Vec<Port> {
     ports
 }
 
+/// The TCP ports one process listens on.
+pub(crate) fn ports_of(pid: u32) -> Vec<u16> {
+    let Some(output) = run(
+        Command::new(LSOF).args(["-nP", "-a", "-p", &pid.to_string(), "-iTCP", "-sTCP:LISTEN", "-Fpcn"]),
+        Duration::from_secs(5),
+    ) else {
+        return vec![];
+    };
+    parse_lsof_listen(&String::from_utf8_lossy(&output.stdout))
+        .iter()
+        .map(|p| p.port)
+        .collect()
+}
+
 /// `lsof -F pcn` output: a `p` line per process, then its `c` command and an `n` line per socket.
 fn parse_lsof_listen(text: &str) -> Vec<Port> {
     let mut ports: Vec<Port> = Vec::new();
@@ -770,7 +784,7 @@ fn parse_ps_line(line: &str) -> Option<Proc> {
 }
 
 /// `ps` elapsed time: `[[dd-]hh:]mm:ss`.
-fn parse_elapsed(text: &str) -> u64 {
+pub(crate) fn parse_elapsed(text: &str) -> u64 {
     let (days, clock) = text.split_once('-').unwrap_or(("0", text));
     let clock = clock
         .split(':')

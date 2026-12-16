@@ -4,7 +4,8 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { END_EVENTS, RECENT_EVENT, WAIT_EVENTS } from './agentDoing';
 import { AGENT_NAMES, type AgentEvent, type Project, api } from './api';
 import { peek } from './cache';
-import { type LimitHit, limitHits, limitLabel } from './limitState';
+import { useLimitStops } from './limitResume';
+import { type LimitHit, limitHits, limitLabel, resumesLabel, withStops } from './limitState';
 import { native } from './native';
 import { type SessionState, useSessionStates } from './sessionActivity';
 
@@ -20,6 +21,8 @@ export type Activity = {
   label: string;
   /** The attention is a usage limit (`lib/limits.ts`). */
   limit?: boolean;
+  /** The limited agent goes on by itself: "Resumes at 15:00". */
+  resumes?: string | undefined;
 };
 
 /** How many events are kept: enough for the newest of each folder. */
@@ -85,6 +88,7 @@ function folderActivity({ state, event, limit }: Folder): {
   attention: string | null;
   working: boolean;
   limit: boolean;
+  resumes: string | undefined;
 } {
   const who = event?.runtime ? AGENT_NAMES[event.runtime] : null;
   const chatWho = state?.asking ? AGENT_NAMES[state.asking] : null;
@@ -107,6 +111,7 @@ function folderActivity({ state, event, limit }: Folder): {
     attention,
     working: !limited && (Boolean(state?.working) || (busy && !state?.news)),
     limit: limited && !asking,
+    resumes: limited && limit.resumesAt !== null ? resumesLabel(limit.resumesAt) : undefined,
   };
 }
 
@@ -127,6 +132,7 @@ function summarize(folders: Folder[]): Activity | null {
       count: attention.length,
       label: attention.length === 1 && attention[0] ? attention[0] : `${attention.length} agents need you`,
       limit: each.some((f) => f.limit),
+      resumes: each.find((f) => f.resumes)?.resumes,
     };
   const working = each.filter((f) => f.working).length;
   if (working > 0)
@@ -149,9 +155,10 @@ export type ActivityReader = {
 export function useActivity(): ActivityReader {
   const states = useSessionStates();
   const feed = useAgentEventFeed();
+  const stops = useLimitStops();
   return useMemo(() => {
     const now = Date.now();
-    const limits = limitHits(feed, now);
+    const limits = withStops(limitHits(feed, now), stops);
     const recent = feed.filter((e) => e.cwd !== null && now - e.at < RECENT_EVENT);
     /** The newest recent event in a folder, not one of its `except` folders. */
     const newestIn = (path: string, except: string[] = []) =>
@@ -185,11 +192,12 @@ export function useActivity(): ActivityReader {
       project: (project) => summarize(foldersOf(project)),
       projects: (projects) => summarize(projects.flatMap(foldersOf)),
     };
-  }, [states, feed]);
+  }, [states, feed, stops]);
 }
 
 /** The folders whose agent is stopped by a usage limit, followed with the agents' events. */
 export function useLimitHits(): Map<string, LimitHit> {
   const feed = useAgentEventFeed();
-  return useMemo(() => limitHits(feed), [feed]);
+  const stops = useLimitStops();
+  return useMemo(() => withStops(limitHits(feed), stops), [feed, stops]);
 }

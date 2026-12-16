@@ -11,7 +11,18 @@ import { keyLabel } from './platform';
 export type EditorTab = {
   path: string;
   preview: boolean;
-  kind?: 'file' | 'terminal' | 'chat' | 'browser' | 'docker' | 'simulator' | 'diff' | 'changes' | 'outside' | 'merge';
+  kind?:
+    | 'file'
+    | 'terminal'
+    | 'chat'
+    | 'browser'
+    | 'docker'
+    | 'simulator'
+    | 'diff'
+    | 'changes'
+    | 'outside'
+    | 'merge'
+    | 'compare';
   title?: string;
   /** A browser tab's address. */
   url?: string;
@@ -40,6 +51,8 @@ export type EditorTab = {
   /** A diff Claude Code opened: the file (relative, or absolute outside the project) and its proposed text. */
   file?: string;
   proposed?: string;
+  /** Two files compared (`compare`): the left one; `file` is the right one, edited in place. */
+  against?: string;
   /** A file outside the project's folder (`outside`, `file` its absolute path): the chat whose agent opened it. */
   chat?: string;
   /** A git diff (`changes`): the staged changes against HEAD, else the working tree's against the index. */
@@ -72,11 +85,14 @@ export const isFilePath = (path: string) =>
   !path.startsWith('staged:') &&
   !path.startsWith('commit:') &&
   !path.startsWith('merge:') &&
+  !path.startsWith('compare:') &&
   !path.startsWith('outside:');
 
-/** The file a working tree diff or the merge editor edits: its text is that file's buffer. */
-const editsFile = (tab: EditorTab) =>
-  (tab.kind === 'changes' && !tab.staged && !tab.commit) || tab.kind === 'merge' ? (tab.file ?? null) : null;
+/** The file a working tree diff, the merge editor or a comparison edits: its text is that file's buffer. */
+export const editsFile = (tab: EditorTab) =>
+  (tab.kind === 'changes' && !tab.staged && !tab.commit) || tab.kind === 'merge' || tab.kind === 'compare'
+    ? (tab.file ?? null)
+    : null;
 
 export type Buffer = {
   /** What the editor holds. */
@@ -96,6 +112,10 @@ export type Buffer = {
   conflict: boolean;
   /** The file is gone from the disk. */
   deleted: boolean;
+  /** A large file being typed in: `text` is behind the editor until a pause (`editLater`). */
+  typing: boolean;
+  /** The file as last read, so reading it again costs nothing while it has not moved (`FileContent.stamp`). */
+  stamp: string | null;
 };
 
 export type Reveal = { line: number; column: number; length?: number; at: number };
@@ -226,12 +246,15 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
       loaded.current.add(path);
       if (!buffersRef.current.has(path)) update(path, { loading: true });
       try {
-        const file = await api.readFile(projectId, path);
+        const before = buffersRef.current.get(path);
+        // Read again as AVA comes back to the front: a file that did not move is not sent again.
+        const file = await api.rereadFile(projectId, path, before?.deleted ? null : (before?.stamp ?? null));
+        if (file === null) return;
         const current = buffersRef.current.get(path);
         // Unsaved changes win over the disk.
-        if (current && current.text !== current.saved && current.text !== null) {
+        if (current && (current.text !== current.saved || current.typing) && current.text !== null) {
           const conflict = current.conflict || (current.saved !== null && file.text !== current.saved);
-          update(path, { saved: file.text, loading: false, conflict, deleted: false });
+          update(path, { saved: file.text, loading: false, conflict, deleted: false, stamp: file.stamp });
           return;
         }
         // Unsaved changes from before AVA stopped, or from before switching worktree, come back.
@@ -248,6 +271,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
           reformatted: false,
           conflict: false,
           deleted: false,
+          stamp: file.stamp,
         });
       } catch (e) {
         const message = errorMessage(e);
@@ -524,8 +548,28 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     [openSpecial],
   );
 
-  /** A file outside the project's folder that a chat's agent opened, read only; shown again if already open. */
-  const openOutside = useCallback((file: string, chat: string) => {
+  /** Two files against each other, the right one editable. */
+  const openCompare = useCallback(
+    (left: string, right: string) => {
+      const name = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+      openSpecial({
+        path: `compare:${left}:${right}`,
+        preview: false,
+        kind: 'compare',
+        title: `${name(left)} ↔ ${name(right)}`,
+        file: right,
+        against: left,
+        session: sessionRef.current,
+      });
+    },
+    [openSpecial],
+  );
+
+  /**
+   * A file outside the project's folder that a chat's agent opened, or (no chat) a source of the program being
+   * debugged, read only; shown again if already open.
+   */
+  const openOutside = useCallback((file: string, chat: string | null) => {
     const path = `outside:${file}`;
     setLayout((l) => {
       const at = l.groups.findIndex((g) => g.paths.includes(path));
@@ -534,7 +578,8 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
       const focused = l.groups[l.focus];
       if (!focused) return l;
       const title = file.slice(file.lastIndexOf('/') + 1);
-      const tab: EditorTab = { path, preview: false, kind: 'outside', title, file, chat, session: sessionRef.current };
+      const tab: EditorTab = { path, preview: false, kind: 'outside', title, file, session: sessionRef.current };
+      if (chat) tab.chat = chat;
       return {
         ...l,
         tabs: [...l.tabs.filter((t) => t.path !== path), tab],
@@ -800,8 +845,8 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
   const edit = useCallback(
     (path: string, text: string) => {
       const buffer = buffersRef.current.get(path);
-      if (buffer?.text === text) return;
-      update(path, { text });
+      if (buffer?.text === text && !buffer.typing) return;
+      update(path, { text, typing: false });
       keep(path, buffer && text === buffer.saved ? null : text);
       // Typing in a preview keeps it, as VS Code does.
       if (buffer && text !== buffer.saved) pin(path);
@@ -809,28 +854,78 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     [update, pin, keep],
   );
 
+  // A large file's text is made at a pause in typing, not at each key: until then, here is how to read it.
+  const late = useRef(new Map<string, { read: () => string; timer: number }>());
+  /** Takes the text of a large file as it is in the editor, if it is behind. */
+  const settle = useCallback(
+    (path: string) => {
+      const waiting = late.current.get(path);
+      if (!waiting) return;
+      window.clearTimeout(waiting.timer);
+      late.current.delete(path);
+      edit(path, waiting.read());
+    },
+    [edit],
+  );
+  /** An edit of a large file: marked unsaved at once, its text taken after a second without another. */
+  const editLater = useCallback(
+    (path: string, read: () => string) => {
+      const waiting = late.current.get(path);
+      window.clearTimeout(waiting?.timer);
+      late.current.set(path, { read, timer: window.setTimeout(() => settle(path), 1000) });
+      if (waiting) return;
+      update(path, { typing: true });
+      pin(path);
+    },
+    [settle, update, pin],
+  );
+  /** The text in the editor now, for what cannot wait for the pause: saving, formatting. */
+  const textOf = useCallback(
+    (path: string): string | null => late.current.get(path)?.read() ?? buffersRef.current.get(path)?.text ?? null,
+    [],
+  );
+
   const save = useCallback(
     async (path: string, overwrite = false, prepared?: string): Promise<boolean> => {
       const buffer = buffersRef.current.get(path);
-      const text = prepared ?? buffer?.text ?? null;
-      if (!buffer || text === null || (text === buffer.saved && !buffer.reformatted)) return true;
+      const waiting = late.current.get(path);
+      const typed = waiting ? waiting.read() : (buffer?.text ?? null);
+      const text = prepared ?? typed;
+      if (!buffer || text === null) return true;
+      if (waiting) {
+        window.clearTimeout(waiting.timer);
+        late.current.delete(path);
+      }
+      if (text === buffer.saved && !buffer.reformatted) {
+        if (waiting) update(path, { text, typing: false });
+        return true;
+      }
       // Changed on disk meanwhile: never overwritten without being asked.
       if (buffer.conflict && !overwrite) {
         setError(`${path} changed on disk: save it with ${keyLabel('⌘S')} to choose which version to keep.`);
         return false;
       }
       try {
-        await api.writeFile(projectId, path, text, buffer.encoding ?? undefined, buffer.eol ?? undefined);
-        update(path, { text, saved: text, reformatted: false, conflict: false, deleted: false });
-        keep(path, null);
+        const stamp = await api.writeFile(projectId, path, text, buffer.encoding ?? undefined, buffer.eol ?? undefined);
+        const state = { saved: text, reformatted: false, conflict: false, deleted: false, stamp };
+        const now = buffersRef.current.get(path)?.text ?? null;
+        // Typed while it was being written: the editor is ahead of the disk again.
+        const ahead = late.current.has(path) || ![buffer.text, typed, text].includes(now);
+        if (ahead) update(path, state);
+        else {
+          update(path, { ...state, text, typing: false });
+          keep(path, null);
+        }
         setError(null);
         return true;
       } catch (e) {
+        // Not saved: its text stays unsaved, as typed.
+        if (waiting && !late.current.has(path) && typed !== null) edit(path, typed);
         setError(errorMessage(e));
         return false;
       }
     },
-    [projectId, update, keep],
+    [projectId, update, keep, edit],
   );
 
   /** The files with unsaved changes. */
@@ -839,20 +934,31 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     [],
   );
 
-  /** Saves every file with unsaved changes; whether they all saved. */
-  const saveAll = useCallback(async () => {
-    const results = await Promise.all(unsaved().map((path) => save(path)));
-    return results.every(Boolean);
-  }, [unsaved, save]);
+  /** Saves every file with unsaved changes; whether they all saved. `settled`: not a large file still being typed in. */
+  const saveAll = useCallback(
+    async (settled = false) => {
+      const paths = unsaved().filter((path) => !settled || !late.current.has(path));
+      const results = await Promise.all(paths.map((path) => save(path)));
+      return results.every(Boolean);
+    },
+    [unsaved, save],
+  );
 
   /** Drops a file's unsaved changes: it shows what the disk holds. */
   const discard = useCallback(
     (path: string) => {
-      const buffer = buffersRef.current.get(path);
-      if (buffer) update(path, { text: buffer.saved, reformatted: false, conflict: false });
-      keep(path, null);
+      const drop = () => {
+        const buffer = buffersRef.current.get(path);
+        if (buffer) update(path, { text: buffer.saved, reformatted: false, conflict: false });
+        keep(path, null);
+      };
+      // The editor is ahead of `text`: it must first change for its going back to be one.
+      if (late.current.has(path)) {
+        settle(path);
+        window.setTimeout(drop);
+      } else drop();
     },
-    [update, keep],
+    [update, keep, settle],
   );
 
   /** The next or previous tab of the focused group. */
@@ -891,6 +997,7 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     openChanges,
     openCommit,
     openMerge,
+    openCompare,
     openOutside,
     describe,
     pin,
@@ -901,6 +1008,9 @@ export function useEditor(projectId: string, workspace: string | null, canRead: 
     move,
     splitWith,
     edit,
+    editLater,
+    settle,
+    textOf,
     save,
     saveAll,
     unsaved,
@@ -962,7 +1072,10 @@ function without(l: Layout, at: number, path: string): Layout {
   return { ...l, tabs, groups, focus };
 }
 
-/** Unsaved text kept in localStorage, per worktree: path → text. Files over 1 MB are not kept. */
+/**
+ * Unsaved text kept in localStorage, per worktree: path → text. A million characters in all: WebKit stops at 5 MB (two
+ * bytes each) for the whole app, and the layout must still fit. What does not is only in the editor.
+ */
 const UNSAVED_PREFIX = 'ava.unsaved.';
 const MAX_KEPT = 1_000_000;
 
@@ -978,19 +1091,25 @@ function unsavedOf(key: string): Record<string, string> {
 
 function rememberUnsaved(key: string, path: string, text: string | null) {
   const kept = unsavedOf(key);
-  if (text === null || text.length > MAX_KEPT) delete kept[path];
-  else kept[path] = text;
+  delete kept[path];
+  const others = Object.values(kept).reduce((sum, t) => sum + t.length, 0);
+  if (text !== null && others + text.length <= MAX_KEPT) kept[path] = text;
   try {
     if (Object.keys(kept).length === 0) localStorage.removeItem(UNSAVED_PREFIX + key);
     else localStorage.setItem(UNSAVED_PREFIX + key, JSON.stringify(kept));
   } catch {
-    // localStorage is full: the text stays in the editor, only not across a restart.
+    // localStorage is full: the text stays in the editor, only not across a restart. An older version of it must not
+    // come back in its place.
+    if (text !== null) rememberUnsaved(key, path, null);
   }
 }
 
 export function dirty(buffer: Buffer | undefined): boolean {
   return Boolean(
-    buffer && buffer.text !== null && buffer.saved !== null && (buffer.text !== buffer.saved || buffer.reformatted),
+    buffer &&
+    buffer.text !== null &&
+    buffer.saved !== null &&
+    (buffer.typing || buffer.text !== buffer.saved || buffer.reformatted),
   );
 }
 
@@ -1007,6 +1126,8 @@ function empty(): Buffer {
     reformatted: false,
     conflict: false,
     deleted: false,
+    typing: false,
+    stamp: null,
   };
 }
 
