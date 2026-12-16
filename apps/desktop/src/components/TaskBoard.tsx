@@ -4,6 +4,7 @@ import {
   ArrowRightIcon,
   ArrowsInLineHorizontalIcon,
   CalendarDotsIcon,
+  CaretCircleDownIcon,
   CaretDownIcon,
   CaretRightIcon,
   CellSignalHighIcon,
@@ -19,6 +20,7 @@ import {
   KanbanIcon,
   KeyboardIcon,
   ListBulletsIcon,
+  ListChecksIcon,
   MagnifyingGlassIcon,
   PaletteIcon,
   PencilSimpleIcon,
@@ -31,6 +33,7 @@ import {
   TShirtIcon,
   TagIcon,
   TrashIcon,
+  TreeStructureIcon,
   UserIcon,
   XIcon,
 } from '@getnothing/icons';
@@ -62,6 +65,16 @@ import {
 import { mergeReady, pullOfTask, pullTitle, usePulls } from '@/lib/ci';
 import { ActiveProject } from '@/lib/commands';
 import { optimistic } from '@/lib/optimistic';
+import {
+  VIA,
+  optionColour,
+  optionsOf,
+  propertiesOf,
+  propertyLabel,
+  propertyOfKey,
+  valuesOf,
+  withValue,
+} from '@/lib/properties';
 import { SharedContext, claimLabel, readOnlyOf, useClaim, useReadOnly, useShared } from '@/lib/shared';
 import type { TaskAgent } from '@/lib/taskAgents';
 import {
@@ -123,7 +136,7 @@ import {
 } from './TaskCardParts';
 import { TaskCreate } from './TaskCreate';
 import { openBlockers } from './TaskLinks';
-import { BulkBar, type Group, TaskList, groupsOf } from './TaskList';
+import { BulkBar, type Group, TaskList, groupingOf, groupsOf } from './TaskList';
 import { TaskModal } from './TaskModal';
 import { TaskTypeIcon } from './TaskTypeIcon';
 import { TitleBarSlot } from './TitleBar';
@@ -151,6 +164,21 @@ const GROUPS: { id: TaskGroupBy; label: string }[] = [
   { id: 'tag', label: 'Tag' },
   { id: 'member', label: 'Assignee' },
 ];
+
+/** The groupings the board offers: its fields, then each property and its rollup. */
+function groupsFor(project: Project): { id: TaskGroupBy; label: string }[] {
+  return [
+    ...GROUPS,
+    ...propertiesOf(project).flatMap((p) => [
+      { id: `property:${p.id}` as const, label: propertyLabel(p) },
+      { id: `via:${p.id}` as const, label: propertyLabel(p, true) },
+    ]),
+  ];
+}
+
+/** What a grouping is called; a property's that went reads as Status, which the board falls back to. */
+const groupLabel = (project: Project, by: TaskGroupBy): string =>
+  groupsFor(project).find((g) => g.id === by)?.label ?? 'Status';
 
 const draftOf = (
   view: TaskView | null,
@@ -265,8 +293,8 @@ function Board({
   // Status is the columns themselves; any other grouping stacks lanes of columns.
   const nameOf = useAssigneeOf(project);
   const everyone = useEveryone(project);
-  const lanes: Group[] | null =
-    draft.groupBy === 'status' ? null : groupsOf(project, boardTasks, draft.groupBy, nameOf);
+  const groupBy = groupingOf(project, draft.groupBy);
+  const lanes: Group[] | null = groupBy === 'status' ? null : groupsOf(project, boardTasks, groupBy, nameOf);
   const laned = (lanes?.length ?? 0) > 0;
   const single: Group = { id: 'all', label: '', icon: null, tasks: boardTasks, add: {} };
   const laneList: Group[] = lanes?.length ? lanes : [single];
@@ -510,9 +538,27 @@ function Board({
     event.preventDefault();
     const task = project.tasks.find((t) => t.id === dragId);
     if (task && drop && drop.beforeId !== task.id && !readOnly) {
-      const set = laneList.find((l) => l.id === drop.lane)?.set;
+      const lane = laneList.find((l) => l.id === drop.lane);
+      const set = lane?.set;
       void (async () => {
         await actions.moveTask(project.id, task.id, drop.status, drop.beforeId);
+        // A property's lane: the card takes its option, first; the no-value lane clears it.
+        if (lane?.property) {
+          const { id, option } = lane.property;
+          const own = valuesOf(project, task);
+          const now = own[id] ?? [];
+          const single = propertiesOf(project).find((p) => p.id === id)?.type === 'select';
+          let next: string[] = [];
+          if (option) next = single ? [option] : [option, ...now.filter((o) => o !== option)];
+          if (next.join() !== now.join()) {
+            await actions.updateTask(project.id, task.id, {
+              ...taskFields(task),
+              properties: withValue(own, id, next),
+              status: drop.status,
+            });
+          }
+          return;
+        }
         // A lane stands for a value of its field: dropping in it gives the card that value. An assignee's lane puts
         // them first, the others staying on the task.
         const lead = set?.assignees?.[0];
@@ -730,7 +776,7 @@ function Toolbar({
   const everyone = useEveryone(project);
   const nameOf = useAssigneeOf(project);
 
-  type ListKey = Exclude<keyof TaskFilter, 'text' | 'archived'>;
+  type ListKey = Exclude<keyof TaskFilter, 'text' | 'archived' | 'properties'>;
   const listOf = (key: ListKey): readonly string[] => filter[key] ?? [];
   const toggle = (key: ListKey, value: string) => {
     const list = listOf(key);
@@ -738,6 +784,15 @@ function Toolbar({
     onChange({ filter: { ...filter, [key]: next } });
   };
   const has = (key: ListKey, value: string) => listOf(key).includes(value);
+  // A property's filter: its key is the property's id, or `via:<id>` for its rollup.
+  const hasProperty = (key: string, value: string) => Boolean(filter.properties?.[key]?.includes(value));
+  const toggleProperty = (key: string, value: string) => {
+    const list = filter.properties?.[key] ?? [];
+    const next = list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
+    const properties = { ...filter.properties, [key]: next };
+    if (!next.length) delete properties[key];
+    onChange({ filter: { ...filter, properties } });
+  };
 
   function filterMenu(event: MouseEvent) {
     openMenu(event, [
@@ -818,6 +873,31 @@ function Toolbar({
           { label: 'No tag', checked: has('tags', 'none'), onSelect: () => toggle('tags', 'none') },
         ],
       },
+      ...propertiesOf(project).flatMap((property) =>
+        [false, true].map((via) => {
+          const key = `${via ? VIA : ''}${property.id}`;
+          let icon = property.type === 'select' ? CaretCircleDownIcon : ListChecksIcon;
+          if (via) icon = TreeStructureIcon;
+          return {
+            label: propertyLabel(property, via),
+            icon,
+            submenu: [
+              ...property.options.map((o) => ({
+                label: o.name,
+                mark: <span aria-hidden className={`size-2.5 rounded-full bg-current ${optionColour(o)}`} />,
+                checked: hasProperty(key, o.id),
+                onSelect: () => toggleProperty(key, o.id),
+              })),
+              ...(property.options.length ? ['separator' as const] : []),
+              {
+                label: via ? 'None from its services' : 'Empty',
+                checked: hasProperty(key, 'none'),
+                onSelect: () => toggleProperty(key, 'none'),
+              },
+            ],
+          };
+        }),
+      ),
       {
         label: 'Links',
         icon: GitPullRequestIcon,
@@ -941,6 +1021,7 @@ function Toolbar({
     (id) => nameOf(id)?.name ?? 'Someone',
     toggle,
     (archived) => onChange({ filter: { ...filter, archived } }),
+    toggleProperty,
   );
   const filters = filterCount(filter);
   const quiet =
@@ -1016,21 +1097,28 @@ function Toolbar({
             </button>
             <button
               type="button"
-              title={`Group by ${GROUPS.find((g) => g.id === draft.groupBy)?.label.toLowerCase()}`}
+              title={`Group by ${groupLabel(project, draft.groupBy).toLowerCase()}`}
               onClick={(e) =>
-                openMenu(
-                  e,
-                  GROUPS.map((g) => ({
+                openMenu(e, [
+                  ...GROUPS.map((g) => ({
                     label: g.label,
                     checked: draft.groupBy === g.id,
                     onSelect: () => onChange({ groupBy: g.id }),
                   })),
-                )
+                  ...(propertiesOf(project).length ? ['separator' as const] : []),
+                  ...groupsFor(project)
+                    .slice(GROUPS.length)
+                    .map((g) => ({
+                      label: g.label,
+                      checked: draft.groupBy === g.id,
+                      onSelect: () => onChange({ groupBy: g.id }),
+                    })),
+                ])
               }
               className={quiet}
             >
               <StackIcon />
-              <span className="max-[1280px]:hidden">Group: {GROUPS.find((g) => g.id === draft.groupBy)?.label}</span>
+              <span className="max-[1280px]:hidden">Group: {groupLabel(project, draft.groupBy)}</span>
             </button>
             {draft.layout === 'board' && (
               <CardFieldsButton fields={draft.cardFields} onChange={(cardFields) => onChange({ cardFields })} />
@@ -1114,11 +1202,12 @@ function chipsOf(
   filter: TaskFilter,
   project: Project,
   nameOf: (id: string) => string,
-  toggle: (key: Exclude<keyof TaskFilter, 'text' | 'archived'>, value: string) => void,
+  toggle: (key: Exclude<keyof TaskFilter, 'text' | 'archived' | 'properties'>, value: string) => void,
   onArchived: (archived: boolean) => void,
+  toggleProperty: (key: string, value: string) => void,
 ): Chip[] {
   const chip = (
-    key: Exclude<keyof TaskFilter, 'text' | 'archived'>,
+    key: Exclude<keyof TaskFilter, 'text' | 'archived' | 'properties'>,
     field: string,
     value: string,
     label: string,
@@ -1146,6 +1235,19 @@ function chipsOf(
     ...(filter.links ?? []).map((l) =>
       chip('links', 'Links', l, { pullRequest: 'Pull request', issue: 'Issue', none: 'None' }[l]),
     ),
+    ...Object.entries(filter.properties ?? {}).flatMap(([key, values]) => {
+      const found = propertyOfKey(project, key);
+      if (!found) return [];
+      return values.map((value) => ({
+        key: `property:${key}:${value}`,
+        field: propertyLabel(found.property, found.via),
+        label:
+          value === 'none'
+            ? 'None'
+            : (found.property.options.find((o) => o.id === value)?.name ?? 'An option that went'),
+        remove: () => toggleProperty(key, value),
+      }));
+    }),
     ...(filter.archived
       ? [{ key: 'archived', field: 'Show', label: 'Archived', remove: () => onArchived(false) }]
       : []),
@@ -1672,6 +1774,15 @@ function Card({
       <span key="tags+" className={CHIP} title={tags.slice(3).join(', ')}>
         +{tags.length - 3}
       </span>
+    ),
+    // The task's own values of the project's properties, each option with its colour.
+    ...(show('properties') ? propertiesOf(project) : []).flatMap((property) =>
+      optionsOf(property, valuesOf(project, task)[property.id]).map((o) => (
+        <span key={`property:${property.id}:${o.id}`} className={CHIP} title={`${property.name}: ${o.name}`}>
+          <span aria-hidden className={`size-1.5 shrink-0 rounded-full bg-current ${optionColour(o)}`} />
+          <span className="truncate">{o.name}</span>
+        </span>
+      )),
     ),
   ].filter(Boolean);
 

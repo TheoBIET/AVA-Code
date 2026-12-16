@@ -180,6 +180,11 @@ export function sentence(
       ];
       return parts.filter(Boolean).join(' and ') || 'changed the assignees';
     }
+    case 'property': {
+      // `Project: ODP, DAE`; without `to`, the value went.
+      const [field = 'a property', value = ''] = (to ?? from ?? '').split(/: (.*)/s);
+      return to ? `set ${field} to ${value}` : `cleared ${field}`;
+    }
     case 'archived':
       return 'archived it';
     case 'restored':

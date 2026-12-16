@@ -95,6 +95,7 @@ import { LoginAvatar } from './LoginAvatar';
 import { useOverlay } from './Overlay';
 import { ProjectHistory } from './ProjectHistory';
 import { ProjectLogo } from './ProjectLogo';
+import { PropertySettings } from './PropertySettings';
 import { RailwayLink } from './RailwayView';
 import { Card, FieldSelect, Row, Section, Toggle, ToggleRow, save } from './SettingsParts';
 import { SimulatorSettings } from './SimulatorSettings';
@@ -1755,6 +1756,7 @@ function ProjectSettingsPage({
       </Section>
       <RepositorySettings project={project} onRepos={onRepos} />
       <WorkflowSettings project={project} />
+      <PropertySettings project={project} />
       <Section
         title="Link a Railway project"
         detail="Pick the Railway project this project deploys to. Its Railway tab then shows environments, services, usage and cost."

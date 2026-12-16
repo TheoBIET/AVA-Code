@@ -6,6 +6,7 @@ import {
   type NewService,
   type NewTask,
   type Project,
+  type PropertyValues,
   type Service,
   type ServiceIcon,
   type ViewLayout,
@@ -423,6 +424,16 @@ export function useProjects() {
         (p) => ({ ...p, services: p.services.map((s) => (s.id === serviceId ? { ...s, icon } : s)) }),
         () => api.setServiceIcon(projectId, serviceId, icon),
       ),
+    setServiceProperties: (projectId: string, serviceId: string, values: PropertyValues) =>
+      mutate(
+        projectId,
+        'Couldn’t change the service’s properties',
+        (p) => ({
+          ...p,
+          services: p.services.map((s) => (s.id === serviceId ? { ...s, properties: values } : s)),
+        }),
+        () => api.setServiceProperties(projectId, serviceId, values),
+      ),
     removeService: (projectId: string, serviceId: string) =>
       mutate(
         projectId,
@@ -469,6 +480,7 @@ export function useProjects() {
             issue: null,
             version: task.version ?? null,
             due: null,
+            properties: task.properties ?? parent?.properties ?? {},
           };
           return { ...p, tasks: [...p.tasks, staffed(p, created)] };
         },

@@ -79,6 +79,8 @@ import {
   type SessionGoal,
   type SessionSubagents,
   type WorkflowColumn,
+  type Property,
+  type PropertyOption,
 } from './api';
 import { questionnaireRefusal, skipNote } from './asks';
 import { defaultSpec, isScheduled, nextAfter, parseTemplate } from './automations';
@@ -91,6 +93,7 @@ import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { applyTextEdits } from './lspProtocol';
 import { queueRun } from './memberRuns';
 import { newBlock } from './profile';
+import { knownValues } from './properties';
 import { SAMPLE_DRAWN_AVATAR } from './sampleAvatar';
 import { SAMPLE_ZONES, sampleCloudflare, sampleZoneFor } from './sampleCloudflare';
 import {
@@ -2924,7 +2927,7 @@ const sampleBackend: Backend = {
   },
   createTask: async (
     projectId,
-    { title, parentId, status, serviceId, priority, version, type, description, tags, assignees, size },
+    { title, parentId, status, serviceId, priority, version, type, description, tags, assignees, size, properties },
   ) => {
     const project = find(projectId);
     const parent = project.tasks.find((t) => t.id === parentId);
@@ -2948,6 +2951,7 @@ const sampleBackend: Backend = {
       ...(!serviceId && parent ? { serviceIds: parent.serviceIds, serviceId: parent.serviceId } : {}),
       // A sub-task is about what its parent is about, as the backend has it (`tasks::create`).
       tags: tags?.length ? tags : (parent?.tags ?? []),
+      properties: properties && Object.keys(properties).length ? properties : (parent?.properties ?? {}),
     };
     return save({ ...project, tasks: [...project.tasks, staffed(project, created)] });
   },
@@ -3047,6 +3051,37 @@ const sampleBackend: Backend = {
     const next = save({ ...project, tasks, workflow: same ? undefined : columns });
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
     return next;
+  },
+  setProperties: async (projectId, given) => {
+    const project = find(projectId);
+    const newId = () => crypto.randomUUID().replaceAll('-', '').slice(0, 8);
+    const properties: Property[] = [];
+    for (const property of given) {
+      const name = required(property.name, 'property name');
+      if (properties.some((p) => p.name.toLowerCase() === name.toLowerCase()))
+        throw new Error(`Two properties are named “${name}”.`);
+      const options: PropertyOption[] = [];
+      for (const option of property.options) {
+        const optionName = required(option.name, 'option name');
+        if (options.some((o) => o.name.toLowerCase() === optionName.toLowerCase()))
+          throw new Error(`${name} has two options named “${optionName}”.`);
+        options.push({ ...option, id: option.id.trim() || newId(), name: optionName });
+      }
+      properties.push({ ...property, id: property.id.trim() || newId(), name, options });
+    }
+    const draft = { ...project, properties };
+    const tasks = project.tasks.map((t) => ({ ...t, properties: knownValues(draft, t.properties) }));
+    const services = project.services.map((s) => ({ ...s, properties: knownValues(draft, s.properties) }));
+    const next = save({ ...draft, tasks, services, properties: properties.length ? properties : undefined });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
+  },
+  setServiceProperties: async (projectId, serviceId, values) => {
+    const project = find(projectId);
+    const services = project.services.map((s) =>
+      s.id === serviceId ? { ...s, properties: knownValues(project, values) } : s,
+    );
+    return save({ ...project, services });
   },
   saveTaskView: async (projectId, view) => {
     const project = find(projectId);

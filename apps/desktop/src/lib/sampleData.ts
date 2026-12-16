@@ -96,6 +96,7 @@ type Extra = Partial<
     | 'assignees'
     | 'tags'
     | 'activity'
+    | 'properties'
   >
 > & {
   services?: string[];
@@ -276,10 +277,43 @@ function rawProjects(): Project[] {
           to: 'agent.default: claude',
         },
       ],
+      // Its own properties: the markets a task is for, and how critical a service is. A task shows its services'
+      // values too, as "Market (via services)".
+      properties: [
+        {
+          id: 'market',
+          name: 'Market',
+          type: 'multiSelect',
+          options: [
+            { id: 'eu', name: 'EU', colour: 'accent' },
+            { id: 'uk', name: 'UK', colour: 'series-5' },
+            { id: 'us', name: 'US', colour: 'series-2' },
+          ],
+        },
+        {
+          id: 'tier',
+          name: 'Tier',
+          type: 'select',
+          options: [
+            { id: 'tier1', name: 'Tier 1', colour: 'danger' },
+            { id: 'tier2', name: 'Tier 2', colour: 'warning' },
+            { id: 'tier3', name: 'Tier 3' },
+          ],
+        },
+      ],
       services: [
-        service('s1', 'Web app', 'https://github.com/halden/store-web', `${HOME}/dev/halden-store`),
-        service('s2', 'Payments API', 'https://github.com/halden/payments-api'),
-        service('s3', 'Email worker', 'https://gitlab.com/halden/store/email-worker'),
+        {
+          ...service('s1', 'Web app', 'https://github.com/halden/store-web', `${HOME}/dev/halden-store`),
+          properties: { market: ['eu', 'uk', 'us'], tier: ['tier1'] },
+        },
+        {
+          ...service('s2', 'Payments API', 'https://github.com/halden/payments-api'),
+          properties: { market: ['eu', 'us'], tier: ['tier1'] },
+        },
+        {
+          ...service('s3', 'Email worker', 'https://gitlab.com/halden/store/email-worker'),
+          properties: { market: ['eu'], tier: ['tier3'] },
+        },
       ],
       tasks: [
         task('t1', 'Wire Stripe Elements into the checkout form', 'inProgress', {
@@ -291,6 +325,7 @@ function rawProjects(): Project[] {
           version: '2.5.0',
           services: ['s1'],
           description: stripeTask,
+          properties: { market: ['eu', 'uk'] },
           pullRequest: 'https://github.com/halden/store-web/pull/231',
           due: inDays(4),
           // The Payment Element confirms Payment Intents, not Charges.
@@ -323,6 +358,7 @@ function rawProjects(): Project[] {
           ...p('urgent'),
           version: '2.5.0',
           services: ['s2'],
+          properties: { market: ['us'] },
           pullRequest: 'https://github.com/halden/payments-api/pull/88',
         }),
         task('t3', 'Partial refunds from the back office', 'inProgress', {
@@ -442,6 +478,7 @@ function rawProjects(): Project[] {
           services: ['s1'],
         }),
         task('t17', 'Webhook retries with backoff', 'todo', {
+          properties: { market: ['us'] },
           type: 'improvement',
           size: 'M',
           tags: ['payments', 'backend'],
