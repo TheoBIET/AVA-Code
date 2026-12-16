@@ -594,9 +594,10 @@ fn github(url: &str, kept: Followed, wants: &Wants, known: &mut Known) -> Result
                 "graphql",
                 "-f",
                 &format!("query={query}"),
-                "-F",
+                // `-f`: as strings, never read as a number or a file (`-F` would, for an owner named `2048`).
+                "-f",
                 &format!("owner={owner}"),
-                "-F",
+                "-f",
                 &format!("name={repo}"),
             ],
             None,
@@ -1083,30 +1084,40 @@ mod tests {
                 0,
             ),
         ];
-        let ids = |event: ForgeEvent| -> Vec<String> {
+        let ids = |data: &Data, event: ForgeEvent| -> Vec<String> {
             let event = crate::automations::BoardEvent::Forge(event);
-            answering(&data, "p", "t1", &event, Some(MERGED))
+            answering(data, "p", "t1", &event, Some(MERGED))
                 .into_iter()
                 .map(|a| a.id)
                 .collect()
         };
-        assert_eq!(ids(ForgeEvent::Merged), ["merged"]);
-        assert_eq!(ids(ForgeEvent::Released("v2".into())), ["released"]);
-        assert!(ids(ForgeEvent::Closed).is_empty());
+        assert_eq!(ids(&data, ForgeEvent::Merged), ["merged"]);
+        assert_eq!(ids(&data, ForgeEvent::Released("v2".into())), ["released"]);
+        assert!(ids(&data, ForgeEvent::Closed).is_empty());
         assert_eq!(
-            ids(ForgeEvent::Deployed {
-                environment: "Production".into(),
-                outcome: Outcome::Failed
-            }),
+            ids(
+                &data,
+                ForgeEvent::Deployed {
+                    environment: "Production".into(),
+                    outcome: Outcome::Failed
+                }
+            ),
             ["prod"]
         );
         assert!(
-            ids(ForgeEvent::Deployed {
-                environment: "production".into(),
-                outcome: Outcome::Succeeded
-            })
+            ids(
+                &data,
+                ForgeEvent::Deployed {
+                    environment: "production".into(),
+                    outcome: Outcome::Succeeded
+                }
+            )
             .is_empty()
         );
+        // Turned back on (or given another trigger) after the merge: what happened while it was off stays as it was.
+        data.automations[0].last_fired = Some(MERGED + 1000);
+        assert!(ids(&data, ForgeEvent::Merged).is_empty());
+        assert_eq!(ids(&data, ForgeEvent::Released("v2".into())), ["released"]);
     }
 
     #[test]

@@ -154,7 +154,8 @@ pub struct Automation {
     pub trigger: Trigger,
     pub action: RunSpec,
     pub created_at: u64,
-    /// When its schedule last started it, in milliseconds.
+    /// When its schedule last started it, in milliseconds; for any other trigger, when it was last turned back on or
+    /// given another trigger (a forge rule answers only what happened since).
     #[serde(default)]
     pub last_fired: Option<u64>,
     /// Set on a built-in one (`consolidation`).
@@ -629,10 +630,20 @@ pub(crate) fn answering(
     data.automations
         .iter()
         .filter(|a| a.enabled && a.project_id.as_deref() == Some(project_id))
-        .filter(|a| at.is_none_or(|at| a.created_at <= at))
+        .filter(|a| at.is_none_or(|at| answers_since(a) <= at))
         .filter(|a| matches(&a.trigger, event.clone(), &task.tags))
         .cloned()
         .collect()
+}
+
+/// Since when a rule answers what the forge says: since it was made, or since it was last turned back on or given
+/// another trigger (`last_fired`, which only a schedule's start otherwise sets): one off for a week does not move the
+/// tasks merged meanwhile once it is on again.
+fn answers_since(automation: &Automation) -> u64 {
+    automation
+        .last_fired
+        .unwrap_or(automation.created_at)
+        .max(automation.created_at)
 }
 
 /// The board events that start automations, each automation once per task.
