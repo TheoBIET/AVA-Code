@@ -51,6 +51,9 @@ pub struct SessionGroup {
     /// first member.
     #[serde(default)]
     pub focus: Option<String>,
+    /// Who started it.
+    #[serde(default)]
+    pub origin: sessions::SessionOrigin,
 }
 
 impl SessionGroup {
@@ -70,6 +73,7 @@ impl SessionGroup {
             slot: None,
             goal: self.goal.clone(),
             group_id: None,
+            origin: self.origin,
         }
     }
 }
@@ -367,6 +371,7 @@ fn member(root: &RepoRoot, folder: &str, target: &Path, branch: &str, base: Stri
         slot: None,
         goal: None,
         group_id: Some(group_id.to_owned()),
+        origin: sessions::SessionOrigin::default(),
     }
 }
 
@@ -390,7 +395,10 @@ pub(crate) fn grow(
     }
     let base = add_worktree(&root.path, &target, &group.branch, base)?;
     crate::integrations::servers::copy_untracked(&root.path, &target);
-    Ok(member(root, &folder, &target, &group.branch, base, &group.id))
+    Ok(Session {
+        origin: group.origin,
+        ..member(root, &folder, &target, &group.branch, base, &group.id)
+    })
 }
 
 /// What removing a group's members did: the ones removed, and the others with why they stay.
@@ -480,6 +488,7 @@ fn placeholder() -> SessionView {
             member_id: None,
             goal: None,
             focus: None,
+            origin: sessions::SessionOrigin::default(),
         },
         Vec::new(),
     )
@@ -525,6 +534,9 @@ pub(crate) fn aggregate(group: &SessionGroup, members: Vec<SessionView>) -> Sess
         misplaced: false,
         goal: group.goal.clone(),
         focus: group.focus.clone(),
+        origin: group.origin,
+        // The newest change of any member.
+        touched_at: present.iter().filter_map(|m| m.touched_at).max(),
         members,
     }
 }
@@ -593,6 +605,11 @@ pub(crate) async fn create(
         created_at: now(),
         task_id,
         agent,
+        origin: if member_id.is_some() {
+            sessions::SessionOrigin::Member
+        } else {
+            sessions::SessionOrigin::User
+        },
         member_id,
         goal: None,
         focus: made.members.first().and_then(|m| m.service_id.clone()),
@@ -600,7 +617,11 @@ pub(crate) async fn create(
     let paths: Vec<String> = made.members.iter().map(|m| m.path.clone()).collect();
     store.write(|d| {
         let project = find(d, project_id)?;
-        project.sessions.extend(made.members);
+        // Its repositories were started by whoever started it.
+        project.sessions.extend(made.members.into_iter().map(|m| Session {
+            origin: group.origin,
+            ..m
+        }));
         project.session_groups.push(group.clone());
         Ok(())
     })?;
@@ -626,6 +647,7 @@ pub(crate) fn start(
     task_id: Option<&str>,
     agent: AgentKind,
     member_id: Option<String>,
+    origin: sessions::SessionOrigin,
 ) -> Result<(SessionGroup, Vec<Session>)> {
     let (roots, _) = sessions::roots_of(store, project_id)?;
     let project_path = project_path(store, project_id)?;
@@ -658,8 +680,9 @@ pub(crate) fn start(
         member_id,
         goal: None,
         focus: made.members.first().and_then(|m| m.service_id.clone()),
+        origin,
     };
-    let members = made.members;
+    let members: Vec<Session> = made.members.into_iter().map(|m| Session { origin, ..m }).collect();
     store.write(|d| {
         let project = find(d, project_id)?;
         project.sessions.extend(members.iter().cloned());
@@ -959,6 +982,7 @@ pub(crate) mod tests {
             member_id: None,
             goal: None,
             focus: None,
+            origin: sessions::SessionOrigin::Delegation,
         }
     }
 
@@ -1090,6 +1114,10 @@ pub(crate) mod tests {
         assert_eq!(tile.members.len(), 2);
         assert_eq!((tile.changes, tile.ahead, tile.behind), (1, 1, 0));
         assert_eq!(tile.task_id.as_deref(), Some("t"));
+        // Who started it, and its newest change on disk: the one member with a change.
+        assert_eq!(tile.origin, sessions::SessionOrigin::Delegation);
+        assert!(tile.touched_at.is_some());
+        assert_eq!(tile.touched_at, tile.members.iter().filter_map(|m| m.touched_at).max());
         assert_eq!(tile.state, MergeState::Active);
         assert_eq!(tile.last_commit.as_ref().map(|c| c.subject.as_str()), Some("api work"));
         // Merged only when every member is.
@@ -1182,6 +1210,7 @@ pub(crate) mod tests {
             slot: None,
             goal: None,
             group_id: Some("g".into()),
+            origin: sessions::SessionOrigin::default(),
         };
         project.sessions = vec![member("a", "core"), member("b", "api")];
         project.session_groups = vec![SessionGroup {
@@ -1195,6 +1224,7 @@ pub(crate) mod tests {
             member_id: None,
             goal: None,
             focus: Some("api".into()),
+            origin: sessions::SessionOrigin::default(),
         }];
         let found = on_branch(&project, "shared", Some("Halden/API")).unwrap();
         assert_eq!(found.folder, "/s/shared");
