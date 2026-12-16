@@ -1110,6 +1110,8 @@ pub fn import(
     chosen: &BTreeMap<String, String>,
 ) -> Result<Imported> {
     let value: Value = serde_json::from_str(text.trim()).map_err(|e| format!("This is not JSON: {e}."))?;
+    // Grafana 13's export (a V2 resource) or a V1 resource: the classic dashboard it stands for.
+    let value = crate::grafana_v2::classic_of(&value).unwrap_or(value);
     let dashboard = value.get("dashboard").filter(|d| d.is_object()).unwrap_or(&value);
     if dashboard.get("panels").is_none() && dashboard.get("rows").is_none() {
         return Err("This is not a Grafana dashboard: it has no panels.".into());

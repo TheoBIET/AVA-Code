@@ -96,7 +96,9 @@
         "secretSaved": true
       }
     ],
-    "chosen": { "P1809F7CD0C75ACF3": "archive-db" }
+    "chosen": {
+      "P1809F7CD0C75ACF3": "archive-db"
+    }
   },
   {
     "name": "the test stack's dashboard, read directly",
@@ -122,11 +124,70 @@
         "secretSaved": false
       }
     ],
-    "chosen": { "P1809F7CD0C75ACF3": "archive-db", "ava-test-prometheus": "prometheus" }
+    "chosen": {
+      "P1809F7CD0C75ACF3": "archive-db",
+      "ava-test-prometheus": "prometheus"
+    }
+  },
+  {
+    "name": "the test stack's dashboard as Grafana 13 exports it (V2), read directly",
+    "fixture": "grafana/archive-operations.v2.json",
+    "sources": [
+      {
+        "id": "archive-db",
+        "name": "Archive DB",
+        "type": "postgres",
+        "host": "127.0.0.1",
+        "port": 55433,
+        "database": "archive",
+        "user": "ava_reader",
+        "sslmode": "disable",
+        "secretSaved": true
+      },
+      {
+        "id": "prometheus",
+        "name": "Prometheus",
+        "type": "prometheus",
+        "url": "http://127.0.0.1:59090",
+        "auth": "none",
+        "secretSaved": false
+      }
+    ],
+    "chosen": {
+      "P1809F7CD0C75ACF3": "archive-db",
+      "ava-test-prometheus": "prometheus"
+    }
+  },
+  {
+    "name": "the test stack's dashboard as Grafana 13 exports it (V2), through a Grafana",
+    "fixture": "grafana/archive-operations.v2.json",
+    "sources": [
+      {
+        "id": "grafana",
+        "name": "Grafana",
+        "type": "grafana",
+        "url": "https://grafana.example.com",
+        "secretSaved": true
+      }
+    ]
   },
   {
     "name": "an old dashboard's rows",
     "fixture": "grafana/legacy-rows.json",
+    "sources": [
+      {
+        "id": "prometheus",
+        "name": "Prometheus",
+        "type": "prometheus",
+        "url": "https://p",
+        "auth": "none",
+        "secretSaved": false
+      }
+    ]
+  },
+  {
+    "name": "tabs, an auto grid and a folded row as a V2 resource",
+    "fixture": "grafana/tabs.v2.json",
     "sources": [
       {
         "id": "prometheus",

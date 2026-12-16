@@ -78,11 +78,21 @@ fn prometheus(env: &HashMap<String, String>) -> Resolved {
 
 /// The dashboard as the user gets it from Grafana: the API's `{ dashboard, meta }`.
 async fn exported(env: &HashMap<String, String>) -> String {
+    fetch(env, &format!("/api/dashboards/uid/{}", env["AVA_GRAFANA_DASHBOARD"])).await
+}
+
+/// The dashboard as Grafana 13's Export › Export as JSON gives it by default: the V2 resource.
+async fn exported_v2(env: &HashMap<String, String>) -> String {
+    let path = format!(
+        "/apis/dashboard.grafana.app/v2/namespaces/default/dashboards/{}",
+        env["AVA_GRAFANA_DASHBOARD"]
+    );
+    fetch(env, &path).await
+}
+
+async fn fetch(env: &HashMap<String, String>, path: &str) -> String {
     reqwest::Client::new()
-        .get(format!(
-            "{}/api/dashboards/uid/{}",
-            env["AVA_GRAFANA_URL"], env["AVA_GRAFANA_DASHBOARD"]
-        ))
+        .get(format!("{}{path}", env["AVA_GRAFANA_URL"]))
         .bearer_auth(&env["AVA_GRAFANA_VIEWER_TOKEN"])
         .send()
         .await
@@ -318,6 +328,18 @@ fn monitoring_stack_renders_every_panel_through_grafana_and_directly() {
         check("direct", &direct);
         all(&mut doc, "collection");
         check("direct, All", &render(&mut doc, &sources).await);
+        // Grafana 13's default export, the V2 resource, reads the same.
+        let mut doc = crate::grafana::import(&exported_v2(&env).await, &listed, None, &chosen)
+            .unwrap()
+            .doc;
+        let v2 = render(&mut doc, &sources).await;
+        check("direct, V2", &v2);
+        for (title, d) in &direct {
+            assert_eq!(
+                d.columns, v2[title].columns,
+                "“{title}”: the same columns from the V2 export"
+            );
+        }
         // Both ways draw the same series and columns.
         let mut doc = crate::grafana::import(
             &json,

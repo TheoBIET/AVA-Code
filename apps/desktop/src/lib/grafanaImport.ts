@@ -16,6 +16,7 @@ import type {
   VarOption,
 } from './api';
 import { canRun, typeLabel } from './dataSources';
+import { classicOf } from './grafanaV2';
 import { COLORS, DEFAULT_RANGE } from './metrics';
 import { ALL, customOptions } from './pageVariables';
 import { newBlock } from './profile';
@@ -869,7 +870,8 @@ export function importDashboard(
   } catch (e) {
     throw new Error(`This is not JSON: ${e instanceof Error ? e.message : String(e)}.`);
   }
-  const root = obj(value);
+  // Grafana 13's export (a V2 resource) or a V1 resource: the classic dashboard it stands for.
+  const root = classicOf(value) ?? obj(value);
   const dashboard = isObj(root.dashboard) ? root.dashboard : root;
   if (dashboard.panels === undefined && dashboard.rows === undefined)
     throw new Error('This is not a Grafana dashboard: it has no panels.');

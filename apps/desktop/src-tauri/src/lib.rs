@@ -54,6 +54,7 @@ mod gitlab_review;
 mod goals;
 mod grafana;
 mod grafana_proxy;
+mod grafana_v2;
 mod home_chat;
 mod ide;
 mod imports;

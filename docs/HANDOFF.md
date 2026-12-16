@@ -18,7 +18,12 @@
   dev:web's import is `lib/grafanaImport.ts`, a port of `grafana.rs` held to the same answers
   (`fixtures/grafana/import-cases.json` → `imports.expected.json`, written by `AVA_BLESS=1 cargo test
   imports_as_the_goldens_say`, checked by `grafanaImport.test.ts`). A section title opening a page takes only its
-  text's height.
+  text's height. Review: Grafana 13's Export › Export as JSON gives a V2 resource by default (the classic model is
+  under Advanced options), which the import refused ("it has no panels"); `grafana_v2.rs` (and `lib/grafanaV2.ts`)
+  turn V2 resources (grid, rows, tabs, auto grid layouts; `DataQuery` targets; `QueryVariable`…) and V1 ones into the
+  classic JSON first, checked against the stack's own V2 export (same page as the classic one, live in the ignored
+  stack test too). dev:web's SQL answers read the outer `SELECT` of a `WITH`, months, missions, chains, `a || ' / ' ||
+  b` and `startedAt` as such.
 - Monitoring data sources (2026-12-16, task/monitoring-sources, AVA-552): several sources per project (`datasources.rs`:
   Prometheus, PostgreSQL read directly through `metrics_sql.rs`, a Grafana instance through `grafana_proxy.rs`), the old
   single source migrated; SQL with Grafana's macros, page variables with pickers, a page-wide range and refresh, imports
