@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { WorkflowColumn } from './api';
 import { describeActions, describeTrigger, hasTask, isForge } from './automations';
+import { projectForge } from './forge';
+import { sampleProjects } from './sampleData';
 import { ruleTemplates } from './workflowRules';
 
 const column = (id: string, name: string, category: WorkflowColumn['category']): WorkflowColumn => ({
@@ -46,10 +48,15 @@ describe('ruleTemplates', () => {
 describe('workflow rules in words', () => {
   it('says the forge triggers', () => {
     expect(describeTrigger({ kind: 'pullMerged' })).toBe('When a task’s pull or merge request is merged');
-    const onGitLab = { workflow: undefined, services: [{ repo: { provider: 'gitlab' as const } }] };
-    expect(describeTrigger({ kind: 'pullMerged' }, onGitLab as never)).toBe('When a task’s merge request is merged');
-    const onGitHub = { workflow: undefined, services: [{ repo: { provider: 'github' as const } }] };
-    expect(describeTrigger({ kind: 'ciFailed' }, onGitHub as never)).toBe('When CI fails on a task’s pull request');
+    const onGitHub = sampleProjects().find((p) => projectForge(p) === 'github');
+    // The same project with its repositories moved to GitLab.
+    const onGitLab = onGitHub && {
+      ...onGitHub,
+      org: null,
+      services: onGitHub.services.map((s) => ({ ...s, repo: s.repo && { ...s.repo, provider: 'gitlab' as const } })),
+    };
+    expect(describeTrigger({ kind: 'pullMerged' }, onGitLab)).toBe('When a task’s merge request is merged');
+    expect(describeTrigger({ kind: 'ciFailed' }, onGitHub)).toBe('When CI fails on a task’s pull request');
     expect(describeTrigger({ kind: 'deployed', environment: 'production', outcome: 'failed' })).toBe(
       'When a deployment to production fails',
     );
