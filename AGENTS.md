@@ -16,14 +16,14 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   missing clones cloned back there; `scripts/sample-workspace.mjs`, `pnpm sample:workspace <path>`, makes a sample
   folder of 12 repos), `github.rs`: GitHub account
   through the GitHub CLI, and API, `gitlab.rs`: GitLab accounts through `glab`, one per host (no token stored),
-  `gitlab_overview.rs`: a GitLab project's overview, releases and versions (`repo_overview.rs`'s twin; `lib/useGitLab.ts`), `pulls.rs`: a pull request in AVA (its header, Approve, Request changes, Merge or Add
-  to merge queue, through `gh`), `tasks.rs`: kanban tasks, `workflow.rs`: a project's board columns (name, colour, kind, WIP limit, hidden; none
+  `gitlab_overview.rs`: a GitLab project's overview, releases and versions (`repo_overview.rs`'s twin; `lib/useGitLab.ts`), `gitlab_mr.rs`: GitLab merge requests wherever pull requests are (dialog, CI loop on pipelines, assignees; tokens only to known hosts, `gitlab::may_send_token`), `gitlab_profile.rs`: the Profile page from a GitLab account, `pulls.rs`: a pull request in AVA (its header, Approve, Request changes, Merge or Add
+  to merge queue, through `gh`), `tasks.rs`: kanban tasks, `properties.rs`: a project's own properties (single and multi-selects on tasks and services, a task's rollup "via services"; `checked_over`, `list_properties` on the boards' server; `lib/properties.ts`), `workflow.rs`: a project's board columns (name, colour, kind, WIP limit, hidden; none
   stored means the default eight; `lib/workflow.ts`, `lib/tasks.ts` `columnsOf`/`isDone`; the sync server's
   `x-ava-columns` header, without which older AVAs see a custom column as the default one of its kind), `website.rs`: project website and favicon, `agents.rs`:
   Claude Code and Codex detection, accounts and launching, `quota.rs`: usage-limit counter (its windows drawn as concentric rings by `lib/quotaWindows.ts`), `cursor_usage.rs`: Cursor's limits from its dashboard, `usage.rs` and
   `pricing.rs`: usage statistics and estimated API cost from the agents' logs, `status.rs`: the status bar (keep awake,
   CLI updates, agent processes, listening ports), `manifest.rs`: reading a service's repository manifests and monorepo
-  packages, `folders.rs`: a project's folder on this Mac (detected at launch or picked), `skills.rs`: the project's
+  packages, `projects.rs`'s `save_addons` (`set_project_addons`): a project's add-on views (`lib/viewLayout.ts` `landingView`), `folders.rs`: a project's folder on this Mac (detected at launch or picked), `skills.rs`: the project's
   agent skills (`skills-lock.json`, skills.sh search and audits), `cover.rs`: the project's cover (patterns, Openverse
   images), `files.rs`: the file explorer (listing, git status, opening in an editor or Terminal), `integrations/`: connections to services by API key, for every
   project or one (`mod.rs`: keys in the keychain, inherited and overridden, shown after Touch ID; `catalog.json`: the
@@ -32,7 +32,7 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `.mcp.json` (checks, MCP Registry search, adding and removing servers), `sessions.rs`: sessions (git worktrees on a
   branch of their own, where agents work), `session_groups.rs`: multi-repo sessions (a worktree per repository on one
   branch in `~/ava/sessions/<project>/<session>/<repo>`, one tile, `add_session_repo`/`remove_session_repo`, the
-  folder's `.mcp.json` copied in; a task's `pullRequests`, `Task::pulls()` / `pullsOfTask`), `isolation.rs`: a session's own ports and database (`.env.ava`, env vars in
+  folder's `.mcp.json` copied in; a task's `pullRequests`, `Task::pulls()` / `pullsOfTask`), `session_links.rs`: a multi-repo session's libraries linked into the repositories that use them (`node_modules` links, editable installs in `.venv`; `lib/sessionLinks.ts`), `isolation.rs`: a session's own ports and database (`.env.ava`, env vars in
   its terminals, chats and runs), `goals.rs`: a session's goal (Claude Code's `/goal`, else AVA re-prompts at each turn's
   end), `aside.rs`: `/btw`, side questions about a session answered by a read-only run, `mcp_share.rs`: stdio MCP
   servers run once and shared between sessions over Streamable HTTP (`127.0.0.1:<port>/mcp/<token>`),
