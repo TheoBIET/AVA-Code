@@ -12,6 +12,7 @@ import {
   pageTasks,
   sortForList,
 } from '@/lib/pages';
+import { missingClones } from '@/lib/repos';
 import { formatPoints, isStarted, keyOf, shownServices, typeOf } from '@/lib/tasks';
 
 import { useAssigneeOf } from '../Assignees';
@@ -273,6 +274,8 @@ const WORST: CheckState[] = ['failing', 'pending', 'passing', 'skipped', 'none']
 function Services({ block, project }: Props) {
   const pulls = usePulls();
   const services = shownServices(project.services);
+  // Only a folder of several repositories clones them; a single repository's project is its own folder.
+  const missing = new Set(missingClones(project).map((s) => s.id));
   const rows = services.map((service) => {
     const tasks = project.tasks.filter((t) => !t.archived && t.serviceIds.includes(service.id));
     const repo = service.repo?.path.toLowerCase();
@@ -287,7 +290,7 @@ function Services({ block, project }: Props) {
       bugs: tasks.filter((t) => t.status !== 'done' && typeOf(t) === 'bug').length,
       pulls: open.length,
       state,
-      local: Boolean(service.folder),
+      missing: missing.has(service.id),
     };
   });
   return (
@@ -306,7 +309,7 @@ function Services({ block, project }: Props) {
                 <span className="truncate font-medium">{row.service.name}</span>
                 <span className="truncate text-xs text-faint">
                   {row.service.repo?.path ?? 'No repository'}
-                  {row.service.repo && !row.local ? ' · not on this Mac' : ''}
+                  {row.missing ? ' · not on this Mac' : ''}
                 </span>
               </span>
               <span className="num shrink-0 text-xs text-muted">
