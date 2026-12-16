@@ -84,8 +84,10 @@ export type ChatStart = {
   conversation: string | null;
   /** The conversation already has messages (or began in a terminal): resume it instead of starting it. */
   resume: boolean;
-  /** Claude Code's permission mode or Codex's approval setting. */
+  /** Claude Code's permission mode or Codex's approval setting, as picked in the chat. */
   mode: string | null;
+  /** The configured one, for a chat without a pick and a conversation that never noted one of its own. */
+  defaultMode?: string | null;
   /** A note the chat starts with. */
   notice: string | null;
   /** The model and reasoning effort picked in the chat; null leaves the agent's own. */

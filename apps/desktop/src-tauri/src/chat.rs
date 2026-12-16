@@ -1217,6 +1217,7 @@ pub fn chat_open(
     events: Channel<ChatEvent>,
     ticket: Option<u64>,
     account: Option<String>,
+    default_mode: Option<String>,
 ) -> Result<u32> {
     let protocol = agent.chat_protocol();
     let log = log_path(&app, &chat_id)?;
@@ -1239,7 +1240,11 @@ pub fn chat_open(
     };
     let model = model.filter(|m| !m.is_empty()).or(last.model);
     let effort = effort.filter(|e| !e.is_empty()).or(last.effort);
-    let mode = mode.filter(|m| !m.is_empty()).or(last.mode).unwrap_or_default();
+    let mode = mode
+        .filter(|m| !m.is_empty())
+        .or(last.mode)
+        .or(default_mode.filter(|m| !m.is_empty()))
+        .unwrap_or_default();
     let extra: Vec<String> = match agent {
         AgentKind::Claude => {
             let mut extra: Vec<String> = [

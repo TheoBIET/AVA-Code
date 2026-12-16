@@ -329,7 +329,9 @@ export function ChatPane({
           workspace,
           conversation: known.current,
           resume: resume || hasConversation(history) || generation > 0,
-          mode: latest.current.picks.mode ?? mode,
+          // A conversation opened again goes on with the mode it last ran with, before the configured one.
+          mode: latest.current.picks.mode,
+          defaultMode: mode,
           notice: generation === 0 ? notice : null,
           model: latest.current.picks.model,
           effort: latest.current.picks.effort,
