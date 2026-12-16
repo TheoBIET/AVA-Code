@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Member } from './api';
 import { DEFAULT_RUNTIME_KEY, defaultRuntime, modelKey, runtimeOf } from './memberRuntime';
 import { sampleBots } from './sampleWorkforce';
-import { agentArgs, sessionAgent } from './sessionAgent';
+import { agentArgs, modeFor, sessionAgent } from './sessionAgent';
 
 const member = (runtime: Member['runtime'] = null): Member => ({
   id: 'm-arch',
@@ -32,6 +32,12 @@ describe('OpenCode and Kilo as runtimes', () => {
     expect(agentArgs('kilo', 'bypassPermissions')).toEqual(['--auto']);
     expect(agentArgs('opencode', 'on-request')).toEqual([]);
     expect(agentArgs('kilo', 'acceptEdits')).toEqual([]);
+    // Codex's approval setting never reaches OpenCode or Kilo.
+    expect(agentArgs('opencode', modeFor('opencode', 'bypassPermissions', 'never'))).toEqual([]);
+    expect(agentArgs('codex', modeFor('codex', 'bypassPermissions', 'never'))).toEqual([
+      '--dangerously-bypass-approvals-and-sandbox',
+    ]);
+    expect(agentArgs('kilo', modeFor('kilo', 'default', 'untrusted', 'full-auto'))).toEqual(['--auto']);
   });
 
   it('runs members on the default runtime unless they have their own', () => {

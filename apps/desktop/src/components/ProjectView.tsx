@@ -63,7 +63,14 @@ import {
   takeQueued,
 } from '@/lib/resume';
 import { seen, setSound, SOUND_KEY } from '@/lib/sessionActivity';
-import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessionAgent } from '@/lib/sessionAgent';
+import {
+  AGENT_KEY,
+  agentArgs,
+  CLAUDE_PERMISSIONS_KEY,
+  CODEX_APPROVAL_KEY,
+  modeFor,
+  sessionAgent,
+} from '@/lib/sessionAgent';
 import { sprintsOn } from '@/lib/sprints';
 import { taskFields } from '@/lib/tasks';
 import { debugTestAtCursor } from '@/lib/testDebug';
@@ -348,7 +355,7 @@ export function ProjectView({
       if (show) onTab('code');
       return;
     }
-    const args = agentArgs(agentSetting, agentSetting === 'claude' ? claudeMode : codexMode);
+    const args = agentArgs(agentSetting, modeFor(agentSetting, claudeMode, codexMode));
     const launch = agentSetting === 'claude' ? claudeLaunch(args) : { args, conversation: null };
     editorState.openTerminal(
       launch.args,
@@ -396,7 +403,9 @@ export function ProjectView({
       edits: ['acceptEdits', 'on-request'],
       ask: [claudeMode, codexMode],
     };
-    const mode = modes[member.autonomy][kind === 'claude' ? 0 : 1];
+    // OpenCode and Kilo: everything approved (`--auto`) for full autonomy only, else as their own config says.
+    const [claude, codex] = modes[member.autonomy];
+    const mode = modeFor(kind, claude, codex, member.autonomy === 'full' ? 'full-auto' : null);
     // Started by an agent with no task: told where its work is, not left waiting at an empty prompt.
     let prompt: string | null = null;
     if (task)

@@ -44,6 +44,16 @@ export function sessionAgent(value: unknown): SessionAgent {
   return value === 'codex' || value === 'opencode' || value === 'kilo' || value === 'none' ? value : 'claude';
 }
 
+/**
+ * The permission setting an agent goes by: Claude Code's, Codex's, or `own` for OpenCode and Kilo, which ask as their own
+ * config says (Codex's approval setting is not theirs).
+ */
+export function modeFor(kind: AgentKind, claude: unknown, codex: unknown, own: unknown = null): unknown {
+  if (kind === 'claude') return claude;
+  if (kind === 'codex') return codex;
+  return own;
+}
+
 /** The agent's arguments for its permission setting. */
 export function agentArgs(kind: AgentKind, mode: unknown): string[] {
   if (kind === 'claude') {
