@@ -135,7 +135,9 @@ export function ProjectOverviewTabs(props: ComponentProps<typeof ProjectOverview
         shown={shown && current === OVERVIEW}
         titleBar={props.titleBar && current === OVERVIEW}
       />
-      {shown && page && (
+      {/* Only the project on screen: a page's editor listens to ⌘E and Delete on the window, and every opened project
+          stays mounted, hidden. */}
+      {props.titleBar && page && (
         <AssigneesProvider project={project}>
           <PageView
             key={`${page.slug}|${page.error ?? ''}`}
@@ -271,8 +273,8 @@ function PageView({
               ) : (
                 <h1
                   className="truncate text-base font-semibold tracking-[-0.01em]"
-                  onDoubleClick={() => setRenaming(true)}
-                  title="Double-click to rename"
+                  onDoubleClick={() => !page.error && setRenaming(true)}
+                  title={page.error ? undefined : 'Double-click to rename'}
                 >
                   {layout.title}
                 </h1>
@@ -283,7 +285,7 @@ function PageView({
                 </span>
               )}
               <span className="ml-auto" />
-              {!editing && (
+              {!editing && !page.error && (
                 <Button
                   variant="ghost"
                   className="h-7"
@@ -297,8 +299,16 @@ function PageView({
                 label="Page"
                 onClick={(e) =>
                   openMenu(e, [
-                    { label: 'Rename…', onSelect: () => setRenaming(true) },
-                    { label: editing ? 'Done arranging' : 'Customize', onSelect: editing ? finish : startEditing },
+                    // A file that can't be read is left as it is: fixed by hand or by an agent, or deleted.
+                    ...(page.error
+                      ? []
+                      : [
+                          { label: 'Rename…', onSelect: () => setRenaming(true) },
+                          {
+                            label: editing ? 'Done arranging' : 'Customize',
+                            onSelect: editing ? finish : startEditing,
+                          },
+                        ]),
                     ...(layout.file
                       ? [
                           {
@@ -390,7 +400,7 @@ function PageView({
           </div>
         </div>
 
-        {editing && (
+        {editing && !page.error && (
           <EditBar
             label="Customize the page"
             removed={editor.removed}
