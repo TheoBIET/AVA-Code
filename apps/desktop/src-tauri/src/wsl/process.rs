@@ -75,7 +75,7 @@ pub fn kill_remote(id: u32) -> bool {
     true
 }
 
-fn remember(handle: &Arc<Handle>) -> u32 {
+pub(super) fn remember(handle: &Arc<Handle>) -> u32 {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut remote) = REMOTE.lock() {
         let remote = remote.get_or_insert_with(HashMap::new);

@@ -57,6 +57,8 @@ oxc_syntax = { version = "0.110.0", default-features = false }
 [target.'cfg(windows)'.dependencies]
 # AVA's server in WSL: its protocol and client (wsl/server.rs).
 ava-wsl-server = { path = "../../wsl-server" }
+# portable_pty's error type, for the terminals of AVA's server in WSL (wsl/pty.rs).
+anyhow = "1"
 # The log file as standard error (logging.rs).
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",

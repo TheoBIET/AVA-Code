@@ -354,3 +354,51 @@ fn an_agent_in_wsl_reaches_avas_port_at_the_loopback() {
     ]));
     assert_eq!(answer, "pong from windows");
 }
+
+#[test]
+#[ignore = "needs WSL"]
+fn a_terminal_runs_in_a_linux_pty_of_the_server() {
+    let argv = wsl_args(
+        Some(&the_distro().name),
+        OsStr::new("sh"),
+        &[
+            OsString::from("-c"),
+            OsString::from("stty size; read x; echo \"got $x\"; stty size"),
+        ],
+        None,
+        &[],
+    );
+    let size = |cols, rows| PtySize {
+        rows,
+        cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let mut pty = super::pty::open(&argv, size(100, 30))
+        .expect("AVA's WSL server did not start")
+        .expect("the terminal did not open");
+    let (said, saying) = mpsc::channel();
+    let mut reader = pty.reader;
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n @ 1..) = reader.read(&mut buf) {
+            let _ = said.send(String::from_utf8_lossy(&buf[..n]).into_owned());
+        }
+    });
+    let mut text = String::new();
+    let mut until = |wanted: &str| {
+        let started = Instant::now();
+        while !text.contains(wanted) {
+            assert!(started.elapsed() < Duration::from_secs(20), "no {wanted:?} in {text:?}");
+            if let Ok(more) = saying.recv_timeout(Duration::from_millis(200)) {
+                text.push_str(&more);
+            }
+        }
+    };
+    until("30 100");
+    pty.master.resize(size(120, 40)).unwrap();
+    pty.writer.write_all(b"hi\r").unwrap();
+    until("got hi");
+    until("40 120");
+    assert_eq!(pty.child.wait().unwrap().exit_code(), 0);
+}

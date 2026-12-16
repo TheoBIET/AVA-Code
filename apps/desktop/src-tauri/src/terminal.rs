@@ -587,6 +587,47 @@ fn in_wsl(cmd: &CommandBuilder, cwd: &std::path::Path, changes: &[crate::agents:
     wsl
 }
 
+/// A terminal's ends.
+struct Opened {
+    master: Box<dyn MasterPty + Send>,
+    child: Box<dyn Child + Send + Sync>,
+    reader: Box<dyn Read + Send>,
+    writer: Box<dyn Write + Send>,
+}
+
+/// Starts `cmd` in a terminal of `size`: on Windows in a Linux pty of AVA's server in WSL when it runs, else in the
+/// system's (on Windows the console, ConPTY: true with it).
+fn open_pty(cmd: CommandBuilder, size: PtySize, shell: &str) -> Result<(Opened, bool)> {
+    #[cfg(windows)]
+    if let Some(pty) = crate::wsl::pty::open(&cmd.get_argv()[1..], size) {
+        let pty = pty.map_err(|e| format!("Could not start {shell}: {e}"))?;
+        let opened = Opened {
+            master: pty.master,
+            child: pty.child,
+            reader: pty.reader,
+            writer: pty.writer,
+        };
+        return Ok((opened, false));
+    }
+    let pair = native_pty_system()
+        .openpty(size)
+        .map_err(|e| format!("Could not open a terminal: {e}"))?;
+    let child = pair
+        .slave
+        .spawn_command(cmd)
+        .map_err(|e| format!("Could not start {shell}: {e}"))?;
+    drop(pair.slave);
+    let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+    let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+    let opened = Opened {
+        master: pair.master,
+        child,
+        reader,
+        writer,
+    };
+    Ok((opened, true))
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn terminal_open(
@@ -697,21 +738,21 @@ pub fn terminal_open(
     #[cfg(windows)]
     let cmd = in_wsl(&cmd, &cwd, &changes);
 
-    let pair = native_pty_system()
-        .openpty(PtySize {
-            rows: rows.max(2),
-            cols: cols.max(10),
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .map_err(|e| format!("Could not open a terminal: {e}"))?;
-    let child = pair
-        .slave
-        .spawn_command(cmd)
-        .map_err(|e| format!("Could not start {shell}: {e}"))?;
-    drop(pair.slave);
-    let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-    let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+    let size = PtySize {
+        rows: rows.max(2),
+        cols: cols.max(10),
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let (
+        Opened {
+            master,
+            child,
+            mut reader,
+            writer,
+        },
+        console,
+    ) = open_pty(cmd, size, &shell)?;
 
     // An agent's output is read for a usage limit (limits.rs), with the account it runs on.
     let watch = agent.map(|kind| {
@@ -748,7 +789,7 @@ pub fn terminal_open(
         id,
         Terminal {
             writer,
-            master: pair.master,
+            master,
             child,
             cwd: cwd.to_string_lossy().into_owned(),
             output: output.clone(),
@@ -771,7 +812,9 @@ pub fn terminal_open(
         // Windows: ConPTY holds every output back until the terminal answers the cursor position query it starts with;
         // AVA answers it, so a terminal no page shows yet (an agent started in the background) still runs.
         #[cfg(windows)]
-        let mut first = true;
+        let mut first = console;
+        #[cfg(not(windows))]
+        let _ = console;
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
