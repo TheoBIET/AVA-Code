@@ -1612,9 +1612,15 @@ fn diff(base: Option<&Value>, ours: &Value) -> Map<String, Value> {
         all.retain(|k, _| !OWN_FIELDS.contains(&k.as_str()));
         return all;
     };
+    // A field this AVA always writes but the server's task lacks (written by an older AVA) is no change while empty:
+    // an upgrade does not send every task of the board again.
+    let unchanged = |k: &str, v: &Value| match base.get(k) {
+        Some(b) => b == v,
+        None => k == "properties" && v.as_object().is_some_and(Map::is_empty),
+    };
     let mut fields: Map<String, Value> = ours
         .iter()
-        .filter(|(k, v)| base.get(*k) != Some(*v) && !OWN_FIELDS.contains(&k.as_str()))
+        .filter(|(k, v)| !unchanged(k, v) && !OWN_FIELDS.contains(&k.as_str()))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     if fields.contains_key("comments") {
@@ -2837,6 +2843,11 @@ mod tests {
         assert_eq!(fields["deletedComments"], json!(["c1"]));
         assert!(!fields.contains_key("id"));
         assert_eq!(diff(None, &ours).len(), 3, "a new task sends everything");
+        // A task an older AVA wrote has no properties: none here is no change, a value is one.
+        let ours = json!({ "id": "t", "title": "A", "comments": [{ "id": "c1" }, { "id": "c2" }], "properties": {} });
+        assert!(diff(Some(&base), &ours).is_empty());
+        let ours = json!({ "id": "t", "title": "A", "comments": [{ "id": "c1" }, { "id": "c2" }], "properties": { "p": ["o"] } });
+        assert_eq!(diff(Some(&base), &ours)["properties"], json!({ "p": ["o"] }));
     }
 
     #[test]
