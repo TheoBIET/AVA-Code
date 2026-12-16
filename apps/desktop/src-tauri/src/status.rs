@@ -1,9 +1,9 @@
 //! The status bar's backend: keeping the Mac awake, CLI updates, the agents' processes and the listening ports.
 
 use crate::wsl::Command;
+use crate::wsl::{Child, Stdio};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 

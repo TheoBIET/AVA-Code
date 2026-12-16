@@ -3,12 +3,12 @@
 //! root or in a package, and every `tsconfig.json`. The files are the ones git shows, so dependencies and build output
 //! never count.
 
+use crate::wsl::Stdio;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 

@@ -3,9 +3,9 @@
 //! by its problem matcher's `endsPattern`, and it stops with the session it was started for.
 
 use crate::wsl::Command;
+use crate::wsl::{Child, Stdio};
 use std::io::Read;
 use std::path::Path;
-use std::process::{Child, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 

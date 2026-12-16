@@ -3,8 +3,8 @@
 //! Every command runs on a worker thread. Without Xcode or the Android SDK, the overview says what to install.
 
 use crate::wsl::Command;
+use crate::wsl::Stdio;
 use std::path::PathBuf;
-use std::process::Stdio;
 
 use base64::Engine;
 use serde::Serialize;

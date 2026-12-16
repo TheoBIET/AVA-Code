@@ -16,8 +16,14 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
+#[allow(unused_imports)]
+pub use process::{Child, ChildStderr, ChildStdin, ChildStdout, Stdio};
 #[cfg(not(windows))]
 pub use std::process::Command;
+#[cfg(not(windows))]
+#[allow(unused_imports)]
+pub use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Stdio};
 #[cfg(windows)]
 pub use windows::Command;
 
@@ -270,6 +276,10 @@ fn with_distro(args: &[OsString], distro: &str) -> Vec<OsString> {
 #[cfg(windows)]
 pub fn kill_tree(pid: u32) {
     use std::os::windows::process::CommandExt;
+    // One AVA's server in WSL runs: its whole process group ends there.
+    if process::kill_remote(pid) {
+        return;
+    }
     let _ = std::process::Command::new("taskkill.exe")
         .args(["/T", "/F", "/PID", &pid.to_string()])
         .creation_flags(0x0800_0000)
@@ -416,7 +426,9 @@ mod windows {
     use std::io;
     use std::os::windows::process::CommandExt;
     use std::path::{Path, PathBuf};
-    use std::process::{Child, ExitStatus, Output, Stdio};
+    use std::process::{ExitStatus, Output};
+
+    use super::{Child, Stdio};
     use std::sync::OnceLock;
     use std::time::{Duration, Instant};
 
@@ -647,10 +659,39 @@ mod windows {
         }
 
         pub fn spawn(&mut self) -> io::Result<Child> {
-            self.build().spawn()
+            if let Some(child) = self.spawn_on_server(Stdio::Inherit, Stdio::Inherit, Stdio::Inherit) {
+                return child;
+            }
+            self.build().spawn().map(Child::from)
+        }
+
+        /// A program of WSL's through AVA's server there (the streams the caller did not set as given); `None` when it
+        /// is a Windows program or there is no server: the caller then starts it with its own `wsl.exe`.
+        fn spawn_on_server(&mut self, stdin: Stdio, stdout: Stdio, stderr: Stdio) -> Option<io::Result<Child>> {
+            if super::is_native(&self.program) {
+                return None;
+            }
+            let (distro, request) = super::process::request_of(&self.wsl_argv())?;
+            let connection = super::server::connection(distro.as_deref())?;
+            let (stdin, stdout, stderr) = (
+                self.stdin.unwrap_or(stdin),
+                self.stdout.unwrap_or(stdout),
+                self.stderr.unwrap_or(stderr),
+            );
+            match super::process::spawn_remote(&connection, request, stdin, stdout, stderr) {
+                Ok(child) => Some(Ok(child)),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Some(Err(e)),
+                Err(e) => {
+                    eprintln!("AVA's WSL server could not start {:?}: {e}", self.program);
+                    None
+                }
+            }
         }
 
         pub fn output(&mut self) -> io::Result<Output> {
+            if let Some(child) = self.spawn_on_server(Stdio::Null, Stdio::Piped, Stdio::Piped) {
+                return child?.wait_with_output();
+            }
             // A program of WSL's whose output is all the caller wants: in one of the loops already running there.
             if !super::is_native(&self.program)
                 && self.stdin.is_none()
@@ -682,6 +723,9 @@ mod windows {
         }
 
         pub fn status(&mut self) -> io::Result<ExitStatus> {
+            if let Some(child) = self.spawn_on_server(Stdio::Inherit, Stdio::Inherit, Stdio::Inherit) {
+                return child?.wait();
+            }
             self.build().status()
         }
 
@@ -717,13 +761,13 @@ mod windows {
             };
             command.creation_flags(CREATE_NO_WINDOW);
             if let Some(stdin) = self.stdin.take() {
-                command.stdin(stdin);
+                command.stdin(std::process::Stdio::from(stdin));
             }
             if let Some(stdout) = self.stdout.take() {
-                command.stdout(stdout);
+                command.stdout(std::process::Stdio::from(stdout));
             }
             if let Some(stderr) = self.stderr.take() {
-                command.stderr(stderr);
+                command.stderr(std::process::Stdio::from(stderr));
             }
             command
         }
@@ -736,6 +780,11 @@ mod windows_tests;
 
 #[cfg(any(windows, test))]
 mod command_loop;
+
+#[cfg(windows)]
+mod process;
+#[cfg(windows)]
+pub mod server;
 
 #[cfg(test)]
 mod tests {

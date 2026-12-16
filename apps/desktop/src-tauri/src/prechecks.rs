@@ -8,9 +8,9 @@
 //! `{{precheck}}`. A run started by hand is never prechecked.
 
 use crate::wsl::Command;
+use crate::wsl::Stdio;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, TimeZone, Utc};

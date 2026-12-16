@@ -108,9 +108,9 @@ pub async fn stt_setup_whisper(on_line: Channel<String>) -> Result<()> {
             .env("NONINTERACTIVE", "1")
             .env("NO_COLOR", "1")
             .env("PATH", crate::agents::program_path())
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
+            .stdin(crate::wsl::Stdio::null())
+            .stdout(crate::wsl::Stdio::piped())
+            .stderr(crate::wsl::Stdio::piped())
             .spawn()
             .map_err(|e| format!("Homebrew did not start: {e}"))?;
         let stderr = child.stderr.take();

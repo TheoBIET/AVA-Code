@@ -4,10 +4,10 @@
 //! editor's Copilot keeps it (`~/.config/github-copilot`), and the quotas are the account's own.
 
 use crate::wsl::Command;
+use crate::wsl::{Child, ChildStdin, Stdio};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};

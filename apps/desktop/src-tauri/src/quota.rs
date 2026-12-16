@@ -300,8 +300,8 @@ mod tests {
         let output = crate::wsl::Command::new("/bin/sh")
             .arg(script(&dir(&root)))
             .env_remove("CLAUDE_CONFIG_DIR")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
+            .stdin(crate::wsl::Stdio::piped())
+            .stdout(crate::wsl::Stdio::piped())
             .spawn()
             .and_then(|mut child| {
                 use std::io::Write;

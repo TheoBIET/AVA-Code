@@ -55,6 +55,8 @@ oxc_span = { version = "0.110", default-features = false }
 oxc_syntax = { version = "0.110.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
+# AVA's server in WSL: its protocol and client (wsl/server.rs).
+ava-wsl-server = { path = "../../wsl-server" }
 # The log file as standard error (logging.rs).
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",

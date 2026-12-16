@@ -3,10 +3,10 @@
 //! Each one is `#[ignore]`: a plain `cargo test` on a Windows machine without WSL still passes. They run the default
 //! distro's own programs through [`super::Command`], as the rest of the backend does, and check what arrived in Linux.
 
+use super::Stdio;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -305,4 +305,52 @@ fn short_commands_share_a_loop_and_keep_their_output() {
     }
     // A wsl.exe each would take seconds; one loop, well under.
     eprintln!("20 commands in {:?}", started.elapsed());
+}
+
+#[test]
+#[ignore = "needs WSL"]
+fn the_server_in_wsl_runs_programs() {
+    let connection = super::server::connection(Some(&the_distro().name))
+        .expect("AVA's WSL server did not start: was it built first (pnpm build:wsl-server)?");
+    assert!(connection.alive());
+    // Through it: input in, output and exit code out, a missing program said so.
+    let mut child = Command::new("sh")
+        .args(["-c", "read line; printf \"got $line\"; exit 3"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    assert!(child.id() >= 0x4000_0000, "not through the server: {}", child.id());
+    child.stdin.take().unwrap().write_all(b"hello\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "got hello");
+    assert_eq!(output.status.code(), Some(3));
+    let missing = Command::new("no-such-program-ava").output().unwrap_err();
+    assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+}
+
+#[test]
+#[ignore = "needs WSL"]
+fn an_agent_in_wsl_reaches_avas_port_at_the_loopback() {
+    // AVA's server on Windows, on its loopback only, as the boards' is.
+    let windows = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = windows.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in windows.incoming().flatten() {
+            let mut stream = stream;
+            let mut line = [0u8; 5];
+            stream.read_exact(&mut line).unwrap();
+            stream.write_all(b"pong from windows").unwrap();
+        }
+    });
+    assert!(super::server::forward(port), "the port was not forwarded");
+    assert!(super::server::forwarding());
+    assert_eq!(crate::board::wsl_host::host(), "127.0.0.1");
+    // From Linux, 127.0.0.1 is the distro's own: the server there carries it to Windows.
+    let answer = run(Command::new("bash").args([
+        "-c",
+        &format!("exec 3<>/dev/tcp/127.0.0.1/{port}; printf 'ping\\n' >&3; cat <&3"),
+    ]));
+    assert_eq!(answer, "pong from windows");
 }

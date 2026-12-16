@@ -224,6 +224,7 @@ name = "ava"
 version = "0.7.0-exp.34"
 dependencies = [
  "ava-sync",
+ "ava-wsl-server",
  "axum",
  "base64 0.22.1",
  "block2",

@@ -144,6 +144,8 @@ jobs:
         with:
           save-if: false
       - run: pnpm install --frozen-lockfile
+      # AVA's server for WSL, built for Linux and put inside the app (build.rs).
+      - run: pnpm build:wsl-server
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

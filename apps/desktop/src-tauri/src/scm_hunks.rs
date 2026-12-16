@@ -3,9 +3,9 @@
 //! the index. The working tree is never touched.
 
 use crate::wsl::Command;
+use crate::wsl::Stdio;
 use std::io::Write;
 use std::path::Path;
-use std::process::Stdio;
 
 use serde::Deserialize;
 use tauri::State;

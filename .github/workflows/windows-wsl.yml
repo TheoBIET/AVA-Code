@@ -7,6 +7,7 @@ on:
   push:
     paths:
       - apps/desktop/src-tauri/**
+      - apps/wsl-server/**
       - .github/workflows/windows-wsl.yml
 
 permissions:
@@ -39,6 +40,11 @@ jobs:
           wsl --exec git --version
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      # AVA's server for WSL, inside the tested library as in the app.
+      - run: node scripts/build-wsl-server.mjs
       # tauri::generate_context! reads the built UI's folder.
       - run: New-Item -ItemType Directory -Force apps/desktop/dist
       # tauri-build gives the Common Controls v6 manifest to the app's binary only: without it, the test binary

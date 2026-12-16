@@ -162,3 +162,57 @@ fn processes_end_with_the_server() {
     std::thread::sleep(Duration::from_millis(1500));
     assert!(!marker_file.exists(), "a process outlived the server");
 }
+
+/// A free port on the loopback.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+#[test]
+fn a_forwarded_port_reaches_the_server_here_both_ways() {
+    // AVA's server on "Windows": answers each line in capitals, then closes.
+    let here = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let to = here.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in here.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                let mut asked = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !asked.ends_with(b"\n") {
+                    let n = stream.read(&mut buf).unwrap();
+                    assert!(n > 0);
+                    asked.extend_from_slice(&buf[..n]);
+                }
+                stream.write_all(&asked.to_ascii_uppercase()).unwrap();
+            });
+        }
+    });
+    let connection = server();
+    let port = free_port();
+    connection.forward(port, to).unwrap();
+    // Several agents at once, one of them sending more than a frame.
+    let agents: Vec<_> = (0..4)
+        .map(|i| {
+            std::thread::spawn(move || {
+                let mut agent = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+                let line = format!("{}{i}\n", "x".repeat(if i == 0 { 200_000 } else { 10 }));
+                agent.write_all(line.as_bytes()).unwrap();
+                let mut answer = String::new();
+                agent.read_to_string(&mut answer).unwrap();
+                assert_eq!(answer, line.to_uppercase());
+            })
+        })
+        .collect();
+    for agent in agents {
+        agent.join().unwrap();
+    }
+    // A port taken in "Linux" says so.
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let error = connection.forward(taken.local_addr().unwrap().port(), to).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+}

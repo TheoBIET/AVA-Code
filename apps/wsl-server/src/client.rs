@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
@@ -76,6 +77,12 @@ pub struct Connection {
     alive: AtomicBool,
     /// The process that runs the server (`wsl.exe`), ended with the connection.
     server: Mutex<Option<Child>>,
+    /// The ports forwarded from Linux, and where their connections go here.
+    forwards: Mutex<HashMap<u16, SocketAddr>>,
+    /// Ports asked to listen, waiting for the server's answer.
+    listening: Mutex<HashMap<u16, Sender<Result<(), String>>>>,
+    /// Forwarded connections open, each one's way out here (`None` ends it).
+    tunnels: Mutex<HashMap<u32, Sender<Option<Vec<u8>>>>>,
 }
 
 impl Connection {
@@ -128,6 +135,9 @@ impl Connection {
             next: AtomicU32::new(1),
             alive: AtomicBool::new(true),
             server: Mutex::new(server),
+            forwards: Mutex::default(),
+            listening: Mutex::default(),
+            tunnels: Mutex::default(),
         });
         // Weak: the connection goes when the last process and caller let go of it, not with this thread.
         let reading = Arc::downgrade(&connection);
@@ -164,6 +174,9 @@ impl Connection {
             let Some(this) = connection.upgrade() else {
                 return;
             };
+            if this.tunnel(&frame) {
+                continue;
+            }
             let Ok(mut slots) = this.slots.lock() else {
                 break;
             };
@@ -219,6 +232,91 @@ impl Connection {
                 slot.ending.set(None);
             }
         }
+    }
+
+    /// Has the server listen on `port` in Linux (`127.0.0.1`) and bring each connection to `to` here: agents in WSL
+    /// then reach AVA at `127.0.0.1:<port>` over a connection AVA opened, which no firewall stops.
+    pub fn forward(self: &Arc<Self>, port: u16, to: SocketAddr) -> io::Result<()> {
+        let (answer, answered) = mpsc::channel();
+        if let Ok(mut forwards) = self.forwards.lock() {
+            forwards.insert(port, to);
+        }
+        if let Ok(mut listening) = self.listening.lock() {
+            listening.insert(port, answer);
+        }
+        self.send(Kind::Listen, u32::from(port), Vec::new())?;
+        let result = match answered.recv_timeout(Duration::from_secs(10)) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(io::Error::new(io::ErrorKind::AddrInUse, e)),
+            Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, "the WSL server did not answer")),
+        };
+        if result.is_err()
+            && let Ok(mut forwards) = self.forwards.lock()
+        {
+            forwards.remove(&port);
+        }
+        result
+    }
+
+    /// Whether `port` is forwarded already.
+    pub fn forwards(&self, port: u16) -> bool {
+        self.forwards.lock().is_ok_and(|f| f.contains_key(&port))
+    }
+
+    /// A forwarded port's frame: true when `frame` was one.
+    fn tunnel(self: &Arc<Self>, frame: &Frame) -> bool {
+        match frame.kind {
+            Kind::Listening | Kind::ListenFailed => {
+                let port = u16::try_from(frame.id).unwrap_or(0);
+                if let Some(answer) = self.listening.lock().ok().and_then(|mut l| l.remove(&port)) {
+                    let _ = answer.send(if frame.kind == Kind::Listening {
+                        Ok(())
+                    } else {
+                        Err(String::from_utf8_lossy(&frame.payload).into_owned())
+                    });
+                }
+            }
+            Kind::Accepted => {
+                let id = frame.id;
+                let port = frame.payload.get(..2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
+                let to = self.forwards.lock().ok().and_then(|f| f.get(&port).copied());
+                let stream = to.and_then(|to| TcpStream::connect_timeout(&to, Duration::from_secs(5)).ok());
+                let Some((stream, reading)) = stream.and_then(|s| s.try_clone().ok().map(|r| (s, r))) else {
+                    let _ = self.send(Kind::Close, id, Vec::new());
+                    return true;
+                };
+                let _ = stream.set_nodelay(true);
+                if let Ok(mut tunnels) = self.tunnels.lock() {
+                    tunnels.insert(id, closing_feeder(stream));
+                }
+                let connection = Arc::downgrade(self);
+                thread::spawn(move || {
+                    let mut reading = reading;
+                    let mut buf = vec![0u8; 64 * 1024];
+                    while let Ok(n @ 1..) = reading.read(&mut buf) {
+                        let sent = connection.upgrade().map(|c| c.send(Kind::Data, id, buf[..n].to_vec()));
+                        if !matches!(sent, Some(Ok(()))) {
+                            return;
+                        }
+                    }
+                    if let Some(connection) = connection.upgrade() {
+                        let _ = connection.send(Kind::Close, id, Vec::new());
+                    }
+                });
+            }
+            Kind::Data => {
+                if let Some(feed) = self.tunnels.lock().ok().and_then(|t| t.get(&frame.id).cloned()) {
+                    let _ = feed.send(Some(frame.payload.clone()));
+                }
+            }
+            Kind::Close => {
+                if let Some(feed) = self.tunnels.lock().ok().and_then(|mut t| t.remove(&frame.id)) {
+                    let _ = feed.send(None);
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// Starts `request`'s process.
@@ -311,6 +409,20 @@ impl Drop for Connection {
             });
         }
     }
+}
+
+/// A thread that writes a forwarded connection's bytes here, and shuts its write side when the agent's side closes.
+fn closing_feeder(mut to: TcpStream) -> Sender<Option<Vec<u8>>> {
+    let (send, receive) = mpsc::channel::<Option<Vec<u8>>>();
+    thread::spawn(move || {
+        while let Ok(Some(bytes)) = receive.recv() {
+            if to.write_all(&bytes).is_err() {
+                break;
+            }
+        }
+        let _ = to.shutdown(std::net::Shutdown::Write);
+    });
+    send
 }
 
 /// A stream's two ends, or neither.
