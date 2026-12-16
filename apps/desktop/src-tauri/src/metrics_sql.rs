@@ -570,11 +570,67 @@ fn array_text(member: &Type, raw: &[u8]) -> Option<String> {
 
 // Running.
 
+/// A query's first word, past spaces, comments and opening parentheses.
+fn first_word(sql: &str) -> String {
+    let mut rest = sql;
+    loop {
+        let trimmed = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '(');
+        if let Some(line) = trimmed.strip_prefix("--") {
+            rest = line.split_once('\n').map_or("", |(_, after)| after);
+        } else if trimmed.starts_with("/*") {
+            // PostgreSQL's block comments nest.
+            let mut depth = 0;
+            let mut at = 0;
+            let bytes = trimmed.as_bytes();
+            while at < bytes.len() {
+                if bytes[at..].starts_with(b"/*") {
+                    depth += 1;
+                    at += 2;
+                } else if bytes[at..].starts_with(b"*/") {
+                    depth -= 1;
+                    at += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    at += 1;
+                }
+            }
+            rest = trimmed.get(at..).unwrap_or_default();
+        } else {
+            rest = trimmed;
+            break;
+        }
+    }
+    rest.chars()
+        .take_while(char::is_ascii_alphabetic)
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
+/// Only a statement that reads goes: a read-only transaction still lets `COPY … TO PROGRAM`, `DO` or `CALL` run.
+pub fn check_reads(sql: &str) -> Result<()> {
+    let word = first_word(sql);
+    if ["select", "with", "values", "table", "show", "explain"].contains(&word.as_str()) {
+        Ok(())
+    } else {
+        Err(format!(
+            "AVA only reads: a query starts with SELECT or WITH, not {}.",
+            if word.is_empty() {
+                "this".to_owned()
+            } else {
+                word.to_uppercase()
+            }
+        ))
+    }
+}
+
 /// Runs one query in a READ ONLY transaction with the source's statement timeout; its first rows, up to its cap.
 pub async fn run(project_id: &str, resolved: &Resolved, sql: &str) -> Result<Table> {
     let SourceKind::Postgres { timeout, max_rows, .. } = &resolved.source.kind else {
         return Err(format!("{} is not a PostgreSQL source.", resolved.source.name));
     };
+    check_reads(sql)?;
     let timeout = timeout.unwrap_or(DEFAULT_TIMEOUT);
     let cap = max_rows.unwrap_or(DEFAULT_MAX_ROWS);
     let mut client = acquire(project_id, resolved).await?;
@@ -638,7 +694,13 @@ async fn read(client: &mut tokio_postgres::Client, sql: &str, timeout: u32, cap:
 /// Checks a source: it connects and answers `SELECT version()` in a read-only transaction.
 pub async fn test(project_id: &str, resolved: &Resolved) -> Result<String> {
     forget(project_id, &resolved.source.id);
-    let table = run(project_id, resolved, "SELECT version()").await?;
+    let table = run(
+        project_id,
+        resolved,
+        "SELECT version(), current_setting('is_superuser') = 'on'",
+    )
+    .await?;
+    let superuser = table.rows.first().and_then(|r| r.get(1)) == Some(&Value::Bool(true));
     let version = table
         .rows
         .first()
@@ -652,7 +714,14 @@ pub async fn test(project_id: &str, resolved: &Resolved) -> Result<String> {
         .chars()
         .take(60)
         .collect();
-    Ok(format!("{short} answers, read-only."))
+    Ok(if superuser {
+        format!(
+            "{short} answers, read-only. {} signs in as a superuser: a role that can only read is safer.",
+            resolved.source.name
+        )
+    } else {
+        format!("{short} answers, read-only.")
+    })
 }
 
 #[cfg(test)]
@@ -729,6 +798,31 @@ mod tests {
         assert!(expand_macros("$__timeFilter(t", &w).is_err());
         assert!(expand_macros("$__timeGroup(t, 'soon')", &w).is_err());
         assert!(expand_macros("$__timeFilter()", &w).is_err());
+    }
+
+    #[test]
+    fn only_reading_statements_go() {
+        for sql in [
+            "SELECT 1",
+            "  -- the panel\n/* a note */ (SELECT 1) UNION (SELECT 2)",
+            "with latest AS (SELECT 1) SELECT * FROM latest",
+            "VALUES (1)",
+            "EXPLAIN SELECT 1",
+            "/* a /* nested */ note */ SELECT 1",
+        ] {
+            assert!(check_reads(sql).is_ok(), "{sql}");
+        }
+        for sql in [
+            "COPY (SELECT 1) TO PROGRAM 'id'",
+            "DO $$ BEGIN END $$",
+            "CALL p()",
+            "-- SELECT\nDELETE FROM job",
+            "/* SELECT */ SET ROLE postgres",
+            "/* /* */ SELECT */ COPY (SELECT 1) TO PROGRAM 'id'",
+            "",
+        ] {
+            assert!(check_reads(sql).is_err(), "{sql}");
+        }
     }
 
     #[test]
@@ -816,9 +910,27 @@ mod tests {
             assert_eq!(table.rows[0][1], json!(0.25));
             // Read only: a write fails, and the connection goes on.
             let write = run("p", &resolved, "CREATE TABLE ava_x (id int)").await.unwrap_err();
-            assert!(write.contains("read-only"), "{write}");
+            assert!(write.contains("only reads"), "{write}");
+            let write = run("p", &resolved, "SELECT nextval('ava_seq')").await.unwrap_err();
+            assert!(
+                write.contains("does not exist") || write.contains("read-only"),
+                "{write}"
+            );
             // Two statements can't hide behind one.
             assert!(run("p", &resolved, "SELECT 1; DROP TABLE x").await.is_err());
+            // A read-only transaction lets COPY TO PROGRAM run, as a superuser: only reading statements go.
+            let copy = run("p", &resolved, "COPY (SELECT 1) TO PROGRAM 'touch /tmp/ava-escaped'")
+                .await
+                .unwrap_err();
+            assert!(copy.contains("only reads"), "{copy}");
+            let cte = run(
+                "p",
+                &resolved,
+                "WITH d AS (DELETE FROM pg_class WHERE false RETURNING 1) SELECT 1",
+            )
+            .await
+            .unwrap_err();
+            assert!(cte.contains("read-only"), "{cte}");
             let slow = run("p", &resolved, "SELECT pg_sleep(5)").await.unwrap_err();
             assert!(slow.contains("timeout"), "{slow}");
             assert!(run("p", &resolved, "SELECT 1").await.is_ok());
