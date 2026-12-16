@@ -25,7 +25,8 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   (a launch built the Claude Code way made theirs by `prepare`: AVA's and `.mcp.json`'s MCP servers, instructions,
   allowed folders and the events plugin `events_plugin.js` in `OPENCODE_CONFIG_CONTENT`/`KILO_CONFIG_CONTENT`, never in
   the user's files; `run --format json` read into runs; `agent_models` from `<cli> models`, internal providers of
-  `opencode.json` included; fixtures captured from the real CLIs; a member's runtime is its own, else the project's or
+  `opencode.json` included; a read-only run is `--agent plan` with the shell and edits denied in the config, and their
+  delegations are reviewed by the same CLI and model; fixtures captured from the real CLIs; a member's runtime is its own, else the project's or
   the user's `agents.defaultRuntime`, else its bot's first, its model `agents.<kind>.model` when it has none for that
   runtime: `bots::runtime`/`bots::model`, UI `lib/memberRuntime.ts`, `components/ModelField.tsx`), `quota.rs`: usage-limit counter (its windows drawn as concentric rings by `lib/quotaWindows.ts`), `cursor_usage.rs`: Cursor's limits from its dashboard, `usage.rs` and
   `pricing.rs`: usage statistics and estimated API cost from the agents' logs, `status.rs`: the status bar (keep awake,

@@ -19,6 +19,9 @@
   (`--auto` only for a member on full autonomy). Not done: Home's and the project chats on OpenCode/Kilo (step 2, ACP); usage, costs and limits of
   OpenCode/Kilo (none shown); no fallback to OpenCode/Kilo after a usage limit; the plugin's `waiting` is OpenCode's
   permission/question events, not tried in the TUI with a real permission prompt.
+  Also not done: the website's and README's list of agents; the Sessions view's external "Open OpenCode" starts the bare
+  CLI; a Kilo provider in a project's `kilo.json` not picked up in testing; `opencode/instructions/` in app data never
+  cleaned up. Shipped in 0.7.0-exp.30.
 - GitHub and GitLab side by side (2026-12-16, branch `task/forge-parity`): one accounts layer (`lib/accounts.ts`,
   `lib/useAccounts.ts`: GitHub through gh, each GitLab host through glab) and a primary account (settings.json
   `accounts.primary`, `github` or `gitlab:<host>`; Settings › GitHub & GitLab, "Make primary"). The sidebar's foot,
