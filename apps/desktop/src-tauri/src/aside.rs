@@ -247,7 +247,7 @@ fn gather(app: &AppHandle, project_id: &str, path: &str) -> Result<(Context, Age
     };
     // The session's agent, when it can run headless; else Claude Code.
     let agent = match session.agent {
-        Some(kind @ (AgentKind::Claude | AgentKind::Codex)) => kind,
+        Some(kind) if kind.headless() => kind,
         _ => AgentKind::Claude,
     };
     Ok((context, agent))
@@ -269,9 +269,7 @@ pub async fn session_aside(
     let handle = app.clone();
     let (project, folder) = (project_id.clone(), path.clone());
     let (context, session_agent) = crate::github::blocking(move || gather(&handle, &project, &folder)).await?;
-    let agent = agent
-        .filter(|a| matches!(a, AgentKind::Claude | AgentKind::Codex))
-        .unwrap_or(session_agent);
+    let agent = agent.filter(|a| a.headless()).unwrap_or(session_agent);
     let run = crate::runs::start(
         &app,
         NewRun {

@@ -20,7 +20,14 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   to merge queue, through `gh`; `delete_head` deletes a PR's own branch in its head repository), `pull_review.rs` and `pull_pipelines.rs`: the pull request dialog's Files tab (diffs, threads: reply, resolve, Send to agent) and its Pipelines/Checks tab (job logs, retry, cancel, manual jobs) on GitHub and GitLab, `gitlab_review.rs`: a merge request's threads (`discussion_of` marks the ones on an older diff outdated), `tasks.rs`: kanban tasks, `sprints.rs`: optional sprints (dates, goal, committed and completed points, per-member capacity kept on this Mac, `Sprints::shared`/`with_own` for shared boards; `lib/sprints.ts`, the Sprint view; `sprint` on `create_task`/`update_task`, `list_sprints`), `properties.rs`: a project's own properties (single and multi-selects on tasks and services, a task's rollup "via services"; `checked_over`, `list_properties` on the boards' server; `lib/properties.ts`), `workflow.rs`: a project's board columns (name, colour, kind, WIP limit, hidden; none
   stored means the default eight; `lib/workflow.ts`, `lib/tasks.ts` `columnsOf`/`isDone`; the sync server's
   `x-ava-columns` header, without which older AVAs see a custom column as the default one of its kind), `website.rs`: project website and favicon, `agents.rs`:
-  Claude Code and Codex detection, accounts and launching, `quota.rs`: usage-limit counter (its windows drawn as concentric rings by `lib/quotaWindows.ts`), `cursor_usage.rs`: Cursor's limits from its dashboard, `usage.rs` and
+  Claude Code, Codex, Cursor, Antigravity, Kilo and OpenCode detection, accounts and launching (`AgentKind::headless`:
+  the ones runs, automations, delegations and members run on), `opencode/`: OpenCode and its fork Kilo as runtimes
+  (a launch built the Claude Code way made theirs by `prepare`: AVA's and `.mcp.json`'s MCP servers, instructions,
+  allowed folders and the events plugin `events_plugin.js` in `OPENCODE_CONFIG_CONTENT`/`KILO_CONFIG_CONTENT`, never in
+  the user's files; `run --format json` read into runs; `agent_models` from `<cli> models`, internal providers of
+  `opencode.json` included; fixtures captured from the real CLIs; a member's runtime is its own, else the project's or
+  the user's `agents.defaultRuntime`, else its bot's first, its model `agents.<kind>.model` when it has none for that
+  runtime: `bots::runtime`/`bots::model`, UI `lib/memberRuntime.ts`, `components/ModelField.tsx`), `quota.rs`: usage-limit counter (its windows drawn as concentric rings by `lib/quotaWindows.ts`), `cursor_usage.rs`: Cursor's limits from its dashboard, `usage.rs` and
   `pricing.rs`: usage statistics and estimated API cost from the agents' logs, `status.rs`: the status bar (keep awake,
   CLI updates, agent processes, listening ports), `manifest.rs`: reading a service's repository manifests and monorepo
   packages, `projects.rs`'s `save_addons` (`set_project_addons`): a project's add-on views (`lib/viewLayout.ts` `landingView`), `folders.rs`: a project's folder on this Mac (detected at launch or picked), `skills.rs`: the project's

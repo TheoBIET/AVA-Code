@@ -278,7 +278,7 @@ fn who(data: &Data, project: &Project, member: Option<&str>, runtime: Option<Age
                 name: bot.map_or_else(|| "An agent".into(), |b| b.name.clone()),
                 member_id: Some(id.to_owned()),
                 bot_id: member.map(|m| m.bot_id.clone()),
-                runtime: member.map(|m| crate::bots::runtime(m, bot)).or(runtime),
+                runtime: member.map(|m| crate::bots::runtime(project, m, bot)).or(runtime),
                 managers: crate::org_chart::manager_line(data, project, id),
             })
         }

@@ -4,6 +4,18 @@
 
 ### Latest (December 2026)
 
+- OpenCode and Kilo as runtimes (2026-12-16, task/agent-runtimes, AVA-551 step 1): `AgentKind::Opencode` (detected in
+  `~/.opencode/bin` too, its mark and `--ava-agent-opencode` tint); OpenCode and Kilo open in sessions (Settings → Agents →
+  Default agent), run headless (`run --format json`: runs, automations, delegations as `opencode:<provider/model>`,
+  `/btw`, `ask`), and run team members. `opencode/` gives them AVA's MCP servers, the project's `.mcp.json` ones, the
+  identity/rules as `instructions`, memory folders as allowed outside folders and an events plugin, all through
+  `OPENCODE_CONFIG_CONTENT`/`KILO_CONFIG_CONTENT` (the user's `opencode.json`, internal providers included, stays theirs).
+  Settings → Agents → Team runtime (`agents.defaultRuntime`, a project can override) and a default model per runtime
+  (`agents.<kind>.model`, picked from `<cli> models` or typed). Tried for real: `run --format json` on OpenCode and Kilo,
+  a custom OpenAI-compatible provider declared in the config content end to end, the plugin's events, `debug config` with
+  AVA's config. Not done: Home's and the project chats on OpenCode/Kilo (step 2, ACP); usage, costs and limits of
+  OpenCode/Kilo (none shown); no fallback to OpenCode/Kilo after a usage limit; the plugin's `waiting` is OpenCode's
+  permission/question events, not tried in the TUI with a real permission prompt.
 - Workflow rules (2026-12-16, 0.7.0-exp.27): automations that move a task to a column, tag, assign or comment, the
   agent run optional, on board events, CI failing or "When the code ships" (PR/MR merged or closed, first tag or release
   holding the merge, its pipeline, a deployment to a named environment) (`automations.rs`, `forge.rs`,

@@ -13,6 +13,7 @@ import {
 import { useEffect, useState } from 'react';
 
 import {
+  AGENT_NAMES,
   type AgentKind,
   type Automation,
   type AutomationTemplate,
@@ -54,6 +55,7 @@ import { useBots } from '@/lib/workforce';
 import { AgentMark } from './AgentMark';
 import { actionReady, assigneeName, BoardActionsField } from './BoardActionsField';
 import { MarkdownEditor } from './MarkdownEditor';
+import { ModelField } from './ModelField';
 import { Toggle } from './SettingsParts';
 import { SkeletonList } from './Skeleton';
 import { Tabs } from './Tabs';
@@ -86,8 +88,14 @@ function pick<T extends string>(options: readonly T[], value: string, fallback: 
   return options.find((o) => o === value) ?? fallback;
 }
 
+/** What the model field suggests for each agent. */
+const MODEL_HINTS: Partial<Record<AgentKind, string>> = {
+  claude: 'Model: default, or opus, sonnet…',
+  codex: 'Model: default, or gpt-5.5…',
+};
+
 /** The agents that run headless. */
-const HEADLESS_AGENTS: AgentKind[] = ['claude', 'codex'];
+const HEADLESS_AGENTS: AgentKind[] = ['claude', 'codex', 'opencode', 'kilo'];
 const EVERIES = ['daily', 'weekly', 'every'] as const;
 const EVENTS = ['taskEnters', 'pullRequest', 'taskCreated', 'ciFailed'] as const;
 const FORGE_EVENTS = ['pullMerged', 'pullClosed', 'pipeline', 'tagged', 'released', 'deployed'] as const;
@@ -605,7 +613,7 @@ export function AutomationDialog({
                         }`}
                       >
                         <AgentMark kind={kind} size={16} />
-                        {kind === 'claude' ? 'Claude Code' : 'Codex'}
+                        {AGENT_NAMES[kind]}
                       </button>
                     ))}
                     <select
@@ -623,14 +631,13 @@ export function AutomationDialog({
                     </select>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <Input
-                      aria-label="Model"
-                      placeholder={
-                        spec.agent === 'claude' ? 'Model: default, or opus, sonnet…' : 'Model: default, or gpt-5.5…'
-                      }
+                    <ModelField
+                      kind={spec.agent}
+                      label="Model"
+                      placeholder={MODEL_HINTS[spec.agent] ?? 'Model: provider/model'}
                       className="w-60"
-                      value={spec.model ?? ''}
-                      onChange={(e) => set({ model: e.target.value || null })}
+                      value={spec.model}
+                      onSave={(model) => set({ model })}
                     />
                     <select
                       aria-label="Effort"

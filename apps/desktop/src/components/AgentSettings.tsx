@@ -28,10 +28,12 @@ import {
   sessionAgent,
 } from '@/lib/sessionAgent';
 import type { Agents } from '@/lib/useAgents';
+import { DEFAULT_RUNTIME_KEY, MEMBER_RUNTIMES, defaultRuntime, modelKey } from '@/lib/workforce';
 
 import { AgentList } from './AgentsView';
 import { AvaServersSettings } from './AvaServersSettings';
 import { MarkdownEditor } from './MarkdownEditor';
+import { ModelField } from './ModelField';
 import { ProviderIcon } from './ProviderIcon';
 import { Card, type Choice, Choices, Row, Section, Stepper, Toggle, save } from './SettingsParts';
 import { Tabs } from './Tabs';
@@ -41,6 +43,8 @@ import { Button } from './ui';
 const TINTS: Partial<Record<AgentKind, string>> = {
   claude: 'bg-series-claude/12',
   codex: 'bg-series-codex/12',
+  opencode: 'bg-agent-opencode/12',
+  kilo: 'bg-agent-kilo/12',
 };
 
 /** An agent's logo, Codex's in OpenAI's green. */
@@ -63,6 +67,20 @@ export const SESSION_AGENTS: Choice<SessionAgent>[] = [
     detail: "OpenAI's coding agent.",
     icon: <AgentMark kind="codex" />,
     tint: TINTS.codex,
+  },
+  {
+    id: 'opencode',
+    label: 'OpenCode',
+    detail: 'Any model its config declares, your own servers’ included.',
+    icon: <AgentMark kind="opencode" />,
+    tint: TINTS.opencode,
+  },
+  {
+    id: 'kilo',
+    label: 'Kilo',
+    detail: 'Kilo Code’s CLI, on its gateway or your keys.',
+    icon: <AgentMark kind="kilo" />,
+    tint: TINTS.kilo,
   },
   {
     id: 'none',
@@ -159,6 +177,7 @@ export function AgentSettings({
         />
       </Section>
       <InterfaceSettings />
+      <TeamRuntimeSettings />
       <Section
         title="Installed agents"
         detail={`The coding agents found on this ${MACHINE}. Add accounts to switch between logins: each signs in through its own CLI, in Terminal. AVA reads usage and limits for Claude Code and Codex.`}
@@ -167,6 +186,69 @@ export function AgentSettings({
       </Section>
       <AvaServersSettings projects={projects} project={project} />
     </>
+  );
+}
+
+/** The runtime members run on when they have none of their own, and the model each runtime is given. */
+function TeamRuntimeSettings() {
+  const runtime = defaultRuntime(null, useSettingValue(DEFAULT_RUNTIME_KEY));
+  const models: Record<string, unknown> = {
+    claude: useSettingValue(modelKey('claude')),
+    codex: useSettingValue(modelKey('codex')),
+    opencode: useSettingValue(modelKey('opencode')),
+    kilo: useSettingValue(modelKey('kilo')),
+  };
+  const options: Choice<string>[] = [
+    {
+      id: 'bot',
+      label: 'Each bot’s own',
+      detail: 'A member runs on the first runtime its bot lists.',
+      icon: <ProhibitIcon className="size-4 text-muted" />,
+    },
+    ...MEMBER_RUNTIMES.map((kind) => ({
+      id: kind,
+      label: AGENT_NAMES[kind],
+      detail:
+        kind === 'opencode'
+          ? 'Every member on OpenCode: internal models work as declared in opencode.json.'
+          : `Every member on ${AGENT_NAMES[kind]}, unless it has a runtime of its own.`,
+      icon: <AgentMark kind={kind} />,
+      tint: TINTS[kind],
+    })),
+  ];
+  return (
+    <Section
+      title="Team runtime"
+      detail="What your team’s members run on when they have no runtime of their own in a project: headless runs, delegations and their terminals. A project can pick another in its own settings."
+    >
+      <Choices
+        label="Team runtime"
+        value={runtime ?? 'bot'}
+        options={options}
+        onChange={(v) => save(DEFAULT_RUNTIME_KEY, v === 'bot' ? null : v)}
+        columns={3}
+      />
+      <Card>
+        {MEMBER_RUNTIMES.map((kind) => (
+          <Row
+            key={kind}
+            label={`${AGENT_NAMES[kind]} model`}
+            detail={
+              kind === 'opencode' || kind === 'kilo'
+                ? 'provider/model, as its CLI lists them: pick one or type a provider of your own config.'
+                : 'For members on it without a model of their own. Empty: the agent’s own.'
+            }
+          >
+            <ModelField
+              kind={kind}
+              label={`${AGENT_NAMES[kind]} model`}
+              value={typeof models[kind] === 'string' ? models[kind] : null}
+              onSave={(model) => save(modelKey(kind), model)}
+            />
+          </Row>
+        ))}
+      </Card>
+    </Section>
   );
 }
 

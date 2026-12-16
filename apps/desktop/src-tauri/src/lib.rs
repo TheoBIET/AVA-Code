@@ -77,6 +77,7 @@ mod memory_graph;
 mod memory_import;
 mod memory_mcp;
 mod metrics;
+mod opencode;
 mod org_chart;
 mod pages;
 mod popout;
@@ -517,6 +518,7 @@ pub fn run() {
             tasks::add_task_comment,
             tasks::delete_task_comment,
             agents::agents_overview,
+            opencode::agent_models,
             agents::agent_add_account,
             agents::agent_sign_in,
             agents::agent_open,

@@ -130,7 +130,7 @@ fn price_of(kind: AgentKind, model: &str) -> Option<Price> {
     match kind {
         AgentKind::Claude => pricing::claude(model),
         AgentKind::Codex => pricing::codex(model),
-        AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => None,
+        AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo | AgentKind::Opencode => None,
     }
 }
 
@@ -200,6 +200,7 @@ impl UsageState {
                 AgentKind::Cursor => "cursor",
                 AgentKind::Antigravity => "antigravity",
                 AgentKind::Kilo => "kilo",
+                AgentKind::Opencode => "opencode",
             };
             out.entry(project.to_owned()).or_default().push(ProjectDay {
                 day: day.to_string(),
@@ -246,7 +247,7 @@ impl UsageState {
             match kind {
                 AgentKind::Claude => day.0 += cost,
                 AgentKind::Codex => day.1 += cost,
-                AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => {}
+                AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo | AgentKind::Opencode => {}
             }
             models
                 .entry((*kind, entry.model.clone()))
@@ -308,7 +309,7 @@ impl UsageState {
         let roots: &[&str] = match kind {
             AgentKind::Claude => &["projects"],
             AgentKind::Codex => &["sessions", "archived_sessions"],
-            AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => &[],
+            AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo | AgentKind::Opencode => &[],
         };
         let mut files = Vec::new();
         for root in roots {
@@ -322,9 +323,11 @@ impl UsageState {
                 current.is_none().then(|| {
                     let mut scan = match kind {
                         AgentKind::Claude => parse_claude(path),
-                        AgentKind::Codex | AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => {
-                            parse_codex(path)
-                        }
+                        AgentKind::Codex
+                        | AgentKind::Cursor
+                        | AgentKind::Antigravity
+                        | AgentKind::Kilo
+                        | AgentKind::Opencode => parse_codex(path),
                     };
                     scan.len = *len;
                     scan.modified = *modified;

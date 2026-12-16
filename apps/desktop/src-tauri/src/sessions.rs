@@ -1114,7 +1114,8 @@ pub(crate) fn agent_rules(project_path: Option<&str>, project_name: &str, seat: 
 /// and the like take none.
 pub(crate) fn with_placement_rule(kind: AgentKind, args: &mut Vec<String>, rule: &str) {
     match kind {
-        AgentKind::Claude => {
+        // OpenCode and Kilo take it the same way inside AVA: opencode/ makes it their `instructions`.
+        AgentKind::Claude | AgentKind::Kilo | AgentKind::Opencode => {
             if let Some(i) = args.iter().position(|a| a == "--append-system-prompt")
                 && let Some(prompt) = args.get_mut(i + 1)
             {
@@ -1136,7 +1137,7 @@ pub(crate) fn with_placement_rule(kind: AgentKind, args: &mut Vec<String>, rule:
                 args.extend(["-c".into(), format!("developer_instructions={text}")]);
             }
         }
-        AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => {}
+        AgentKind::Cursor | AgentKind::Antigravity => {}
     }
 }
 

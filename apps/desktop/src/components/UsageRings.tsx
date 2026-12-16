@@ -51,6 +51,7 @@ const HUES: Record<AgentKind, string> = {
   cursor: 'var(--color-muted)',
   antigravity: 'var(--color-agent-antigravity)',
   kilo: 'var(--color-agent-kilo)',
+  opencode: 'var(--color-agent-opencode)',
 };
 
 /** "3 h 44", "51 min": the time spent today, as the sidebar and Home write it. */
@@ -95,7 +96,7 @@ function agentCell(agent: Agent, today: number | null): Cell {
   const percent = worst ? clampPercent(worst.usedPercent) : null;
   let unavailable = 'No limits reported yet';
   if (agent.kind === 'kilo') unavailable = 'Balance not available';
-  if (agent.kind === 'antigravity') unavailable = 'Usage not available';
+  if (agent.kind === 'antigravity' || agent.kind === 'opencode') unavailable = 'Usage not available';
   if (agent.kind === 'cursor') unavailable = account?.quotaNote ?? 'Usage not available';
   let value = percent !== null ? `${Math.round(percent)}%` : '–';
   if (agent.kind === 'kilo' && agent.balance != null) value = money(agent.balance);

@@ -2239,8 +2239,8 @@ export type ChatProcess = {
 /** Mirrors `AgentKind::tracks_usage`: AVA reads only these agents' logs for usage, costs and limits. */
 export const tracksUsage = (kind: AgentKind) => kind === 'claude' || kind === 'codex';
 
-/** Cursor's and Kilo's CLIs have no setting for another login folder: one account only. */
-export const hasAccounts = (kind: AgentKind) => kind !== 'cursor' && kind !== 'kilo';
+/** Cursor's, Kilo's and OpenCode's CLIs have no setting for another login folder: one account only. */
+export const hasAccounts = (kind: AgentKind) => kind !== 'cursor' && kind !== 'kilo' && kind !== 'opencode';
 
 export type QuotaWindow = {
   label: string;
@@ -3393,6 +3393,9 @@ export type Backend = CloudflareBackend & {
   /** The annotations of browser pages as one Markdown message for an agent. */
   annotationsMessage: (annotations: Annotation[]) => Promise<string>;
   agentsOverview: () => Promise<AgentsOverview>;
+  /** The models OpenCode or Kilo can run (`provider/model`), custom providers of the user's config included; none for
+   * the other agents. Kept ten minutes by the backend, `refresh` to ask the CLI again. */
+  agentModels: (kind: AgentKind, refresh?: boolean) => Promise<string[]>;
   /** Adds an account and opens Terminal on its sign-in. */
   addAgentAccount: (kind: AgentKind, label: string) => Promise<null>;
   agentSignIn: (accountId: string) => Promise<null>;
@@ -4010,6 +4013,7 @@ const tauriBackend: Backend = {
   deleteTaskView: (projectId, viewId) => invoke('delete_task_view', { projectId, viewId }),
   annotationsMessage: (annotations) => invoke('annotations_message', { annotations }),
   agentsOverview: () => invoke('agents_overview'),
+  agentModels: (kind, refresh = false) => invoke('agent_models', { kind, refresh }),
   addAgentAccount: (kind, label) => invoke('agent_add_account', { kind, label }),
   agentSignIn: (accountId) => invoke('agent_sign_in', { accountId }),
   openAgent: (accountId, cwd) => invoke('agent_open', { accountId, cwd }),

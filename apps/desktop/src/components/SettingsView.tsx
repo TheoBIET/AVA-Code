@@ -77,6 +77,7 @@ import { BRANCH_KEY, CHANNEL_KEY, ON_LAUNCH_KEY, updateChannel } from '@/lib/upd
 import type { Agents } from '@/lib/useAgents';
 import type { GitHub } from '@/lib/useGitHub';
 import { useGitLab } from '@/lib/useGitLab';
+import { DEFAULT_RUNTIME_KEY, MEMBER_RUNTIMES, defaultRuntime, modelKey } from '@/lib/workforce';
 
 import { AgentSettings, SESSION_AGENTS, SessionSettings } from './AgentSettings';
 import { AiSettings } from './AiSettings';
@@ -96,6 +97,7 @@ import { GitLabMark } from './GitLabMark';
 import { IntegrationsSettings } from './IntegrationsSettings';
 import { KeyboardSettings } from './KeyboardSettings';
 import { LoginAvatar } from './LoginAvatar';
+import { ModelField } from './ModelField';
 import { reducesMotion } from './Motion';
 import { useOverlay } from './Overlay';
 import { MetricsSourceSettings } from './pages/MetricsSourceSettings';
@@ -1904,6 +1906,8 @@ function ProjectSettingsPage({
     claude: useUserSettingValue(CLAUDE_PERMISSIONS_KEY),
     codex: useUserSettingValue(CODEX_APPROVAL_KEY),
     commits: quickAgent(useUserSettingValue(COMMIT_AGENT_KEY)),
+    runtime: defaultRuntime(null, useUserSettingValue(DEFAULT_RUNTIME_KEY)),
+    opencodeModel: useUserSettingValue(modelKey('opencode')),
   };
   const accounts = (kind: 'claude' | 'codex') => agents.overview?.agents.find((a) => a.kind === kind)?.accounts ?? [];
   const activeLabel = (kind: 'claude' | 'codex') => {
@@ -1932,6 +1936,32 @@ function ProjectSettingsPage({
                 </option>
               ))}
             </FieldSelect>
+          </Row>
+          <Row label="Team runtime" detail="What its members run on when they have no runtime of their own.">
+            <FieldSelect
+              aria-label="Team runtime"
+              value={value(DEFAULT_RUNTIME_KEY)}
+              onChange={(e) => set(DEFAULT_RUNTIME_KEY, e.target.value)}
+            >
+              <option value="">Default ({user.runtime ? AGENT_NAMES[user.runtime] : 'each bot’s own'})</option>
+              {MEMBER_RUNTIMES.map((kind) => (
+                <option key={kind} value={kind}>
+                  {AGENT_NAMES[kind]}
+                </option>
+              ))}
+            </FieldSelect>
+          </Row>
+          <Row
+            label="OpenCode model"
+            detail="provider/model for its members here: a model of this project's own servers."
+          >
+            <ModelField
+              kind="opencode"
+              label="OpenCode model"
+              value={value(modelKey('opencode')) || null}
+              placeholder={typeof user.opencodeModel === 'string' ? `Default (${user.opencodeModel})` : undefined}
+              onSave={(model) => set(modelKey('opencode'), model ?? '')}
+            />
           </Row>
           <Row label="Claude Code account" detail="The login Claude Code uses in this project.">
             <FieldSelect

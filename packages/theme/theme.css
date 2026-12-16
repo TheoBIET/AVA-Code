@@ -74,6 +74,7 @@
   --ava-agent-cursor: #5b5e6b;
   --ava-agent-antigravity: #3f7de8;
   --ava-agent-kilo: #c9a20a;
+  --ava-agent-opencode: #3d9a8b;
   --ava-agent-none: #7c7f8c;
   /* Categorical series (projects on the Home charts): the accent, then these, in this order. The order is validated for
      colour-blind readers (adjacent pairs) on both surfaces; past five, the rest fold into "Other". */
@@ -130,6 +131,7 @@
   --color-agent-cursor: var(--ava-agent-cursor);
   --color-agent-antigravity: var(--ava-agent-antigravity);
   --color-agent-kilo: var(--ava-agent-kilo);
+  --color-agent-opencode: var(--ava-agent-opencode);
   --color-agent-none: var(--ava-agent-none);
   --color-series-claude: var(--ava-series-claude);
   --color-series-codex: var(--ava-series-codex);

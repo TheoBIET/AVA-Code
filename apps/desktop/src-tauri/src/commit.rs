@@ -90,7 +90,7 @@ pub async fn generate_commit_message(
     instructions: String,
     skill: String,
 ) -> Result<String> {
-    if !matches!(agent, AgentKind::Claude | AgentKind::Codex | AgentKind::Cursor) {
+    if !matches!(agent, AgentKind::Claude | AgentKind::Codex | AgentKind::Cursor) && !agent.opencode_family() {
         return Err(format!("{} cannot write commit messages.", agent.name()));
     }
     let dir = crate::repos::focus(&store, &project_id)?.root;
@@ -126,9 +126,12 @@ pub(crate) fn ask(
         std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
         command.current_dir(&scratch);
     }
-    // Billed to the subscription, not to an API key found in the environment (runs.rs).
+    // Billed to the subscription, not to an API key found in the environment (runs.rs); OpenCode and Kilo bill the
+    // provider their config names.
     let mut env = env.to_vec();
-    crate::runs::billing_env(&mut env, crate::runs::use_api_key());
+    if !agent.opencode_family() {
+        crate::runs::billing_env(&mut env, crate::runs::use_api_key());
+    }
     for (key, value) in &env {
         match value {
             Some(v) => command.env(key, v),
@@ -148,8 +151,12 @@ pub(crate) fn ask(
             }
             command.arg(prompt);
         }
-        AgentKind::Antigravity | AgentKind::Kilo => {
+        AgentKind::Antigravity => {
             return Err(format!("{} cannot answer headless here.", agent.name()));
+        }
+        // JSON events on stdout, the answer their last text; the prompt on stdin.
+        AgentKind::Kilo | AgentKind::Opencode => {
+            command.args(headless(agent, model).args());
         }
         _ => {
             command.args(headless(agent, model).args());
@@ -170,6 +177,13 @@ pub(crate) fn ask(
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
     let text = match agent {
         AgentKind::Claude | AgentKind::Cursor => String::from_utf8_lossy(&output.stdout).into_owned(),
+        AgentKind::Kilo | AgentKind::Opencode => {
+            let mut tally = crate::runs::Tally::default();
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                crate::opencode::read_line(line, &mut tally);
+            }
+            tally.result.unwrap_or_default()
+        }
         _ => std::fs::read_to_string(&file).unwrap_or_default(),
     };
     let _ = std::fs::remove_file(&file);

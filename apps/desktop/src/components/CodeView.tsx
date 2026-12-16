@@ -2309,6 +2309,7 @@ const AGENT_KINDS: Record<AgentKind, AgentKind> = {
   cursor: 'cursor',
   antigravity: 'antigravity',
   kilo: 'kilo',
+  opencode: 'opencode',
 };
 
 function agentLabel(kind: string): string {

@@ -74,7 +74,7 @@ import { dirty, isFilePath, type OpenOptions, useEditor } from '@/lib/useEditor'
 import type { GitHub } from '@/lib/useGitHub';
 import type { ProjectActions } from '@/lib/useProjects';
 import { stepIndex } from '@/lib/viewLayout';
-import { botOf, runtimeOf, useBots } from '@/lib/workforce';
+import { botOf, DEFAULT_RUNTIME_KEY, defaultRuntime, runtimeOf, useBots } from '@/lib/workforce';
 
 import { AutomationsView } from './AutomationsView';
 import { CloudflareView } from './cloudflare/CloudflareView';
@@ -365,9 +365,10 @@ export function ProjectView({
   // is. It runs on its runtime, as itself: the backend gives it its identity, its memory and the hooks.
   // `background`: asked by an agent (start_member, or a task the orchestrator gave): the user stays where they are.
   const { bots } = useBots();
+  const runtimeDefault = defaultRuntime(project, useSettingValue(DEFAULT_RUNTIME_KEY));
   async function startMember(member: Member, taskId: string | null, background = false, by: string | null = null) {
     const bot = botOf(project, bots ?? [], member);
-    const kind = runtimeOf(member, bot);
+    const kind = runtimeOf(member, bot, runtimeDefault);
     const task = project.tasks.find((t) => t.id === taskId) ?? null;
     let workspace = project.workspace ?? project.path;
     if (task) {

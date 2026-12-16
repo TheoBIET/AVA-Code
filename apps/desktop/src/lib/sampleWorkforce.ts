@@ -52,6 +52,9 @@ export function sampleBots(): Bot[] {
     bot('bot-arch', 'Architect', 'Designs before building', '📐', 'purple', {
       ava: { body: 'body-graphite', eyes: 'eyes-original', accessories: ['acc-monocle', 'acc-tie'] },
       skills: ['architecture', 'planning'],
+      // On OpenCode, with the model Halden serves on its own machines (a provider of opencode.json).
+      runtimes: ['opencode', 'claude'],
+      model: 'halden-llm/qwen3-coder-480b',
     }),
   ];
 }

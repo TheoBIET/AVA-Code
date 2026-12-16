@@ -19,6 +19,7 @@ import { optimistic } from '@/lib/optimistic';
 import { AppIconBuilder } from '../AppIconBuilder';
 import { AvaPet } from '../ava/AvaPet';
 import { MarkdownEditor } from '../MarkdownEditor';
+import { ModelField } from '../ModelField';
 import { COLORS } from '../ProjectBanner';
 import { ProviderIcon } from '../ProviderIcon';
 import { Tabs } from '../Tabs';
@@ -26,7 +27,7 @@ import { Button, IconButton, Input } from '../ui';
 import { BotAvatar } from './BotAvatar';
 import { faceColor, newSeed } from './botFaces';
 
-const RUNTIMES: AgentKind[] = ['claude', 'codex', 'cursor', 'antigravity'];
+const RUNTIMES: AgentKind[] = ['claude', 'codex', 'opencode', 'kilo', 'cursor', 'antigravity'];
 
 const label = 'text-xs text-muted';
 
@@ -395,11 +396,13 @@ export function BotEditor({
                     <Input value={skills} placeholder="TypeScript, React" onChange={(e) => setSkills(e.target.value)} />
                   </label>
                   <label className="flex flex-col gap-1.5">
-                    <span className={label}>Model (optional)</span>
-                    <Input
-                      value={draft.model ?? ''}
-                      placeholder="The agent’s own"
-                      onChange={(e) => set({ model: e.target.value })}
+                    <span className={label}>Model on {AGENT_NAMES[draft.runtimes[0] ?? 'claude']} (optional)</span>
+                    <ModelField
+                      kind={draft.runtimes[0] ?? 'claude'}
+                      label="Model"
+                      value={draft.model}
+                      onSave={(model) => set({ model })}
+                      className="w-full"
                     />
                   </label>
                 </>
