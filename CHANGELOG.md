@@ -20,6 +20,24 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.30 (2026-12-16)
+
+### New
+
+- **OpenCode and Kilo as runtimes**: OpenCode joins the agents AVA detects, and both OpenCode and Kilo can open in sessions (Settings → Agents → Default agent), run team members, delegations, automations, `/btw` side questions and commit messages. AVA's board tools reach them, and your own `opencode.json` stays yours: its providers, internal models included, keep working.
+- **Team runtime**: Settings → Agents → Team runtime picks the agent every member runs on (Claude Code, Codex, OpenCode or Kilo), and a project can choose its own. Each runtime has a default model, picked from the list `opencode models` gives or typed as `provider/model`.
+- Delegate to `opencode:<provider/model>` to hand a task to a model of your own.
+
+### Improved
+
+- Members show the runtime they actually run on, the default one included, in the Team view, the org chart and on task cards.
+
+### Fixed
+
+- Side questions and reviews on OpenCode or Kilo are truly read-only: they can no longer run shell commands or edit files.
+- Work done by OpenCode or Kilo is reviewed by the same agent and model, so a change made with an internal model is never sent to another provider.
+- OpenCode and Kilo sessions no longer approve everything because Codex is set to never ask.
+
 ## 0.7.0-exp.29 (2026-12-16)
 
 ### New
