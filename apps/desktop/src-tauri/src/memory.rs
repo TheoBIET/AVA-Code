@@ -1110,9 +1110,10 @@ pub async fn vault_sync(vault: String) -> Result<VaultSync> {
     .map_err(|e| e.to_string())?
 }
 
-/// Makes the vault a private GitHub repository of the signed-in account, through the GitHub CLI.
+/// Makes the vault a private repository of the signed-in account: on GitHub through the GitHub CLI, or on the GitLab
+/// `gitlab_host` names through the GitLab CLI (the primary account's, as the UI picks it).
 #[tauri::command]
-pub async fn vault_publish(vault: String, name: String) -> Result<VaultSync> {
+pub async fn vault_publish(vault: String, name: String, gitlab_host: Option<String>) -> Result<VaultSync> {
     tauri::async_runtime::spawn_blocking(move || {
         let vault = Path::new(&vault);
         let name = name.trim();
@@ -1128,27 +1129,58 @@ pub async fn vault_publish(vault: String, name: String) -> Result<VaultSync> {
             fs::write(&ignore, ".obsidian/workspace*.json\n.trash/\n.DS_Store\n").map_err(|e| e.to_string())?;
         }
         commit_all(vault)?;
-        let gh = crate::github::gh_path().ok_or("The GitHub CLI (gh) is not installed.")?;
-        let out = crate::wsl::Command::new(gh)
-            .args(["repo", "create", name, "--private", "--source"])
-            .arg(vault)
-            .args(["--remote", "origin", "--push"])
-            .output()
-            .map_err(|e| e.to_string())?;
-        if !out.status.success() {
-            let said = String::from_utf8_lossy(&out.stderr);
-            return Err(said
-                .lines()
-                .rev()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or("gh failed")
-                .trim()
-                .to_owned());
+        match gitlab_host.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
+            Some(host) => publish_on_gitlab(vault, name, host)?,
+            None => {
+                let gh = crate::github::gh_path().ok_or("The GitHub CLI (gh) is not installed.")?;
+                let out = crate::wsl::Command::new(gh)
+                    .args(["repo", "create", name, "--private", "--source"])
+                    .arg(vault)
+                    .args(["--remote", "origin", "--push"])
+                    .output()
+                    .map_err(|e| e.to_string())?;
+                if !out.status.success() {
+                    return Err(last_line(&out.stderr, "gh failed"));
+                }
+            }
         }
         Ok(sync_status(vault))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// `glab repo create` in the vault (it adds the `origin` remote), then the first push.
+fn publish_on_gitlab(vault: &Path, name: &str, host: &str) -> Result<()> {
+    if !host
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'))
+    {
+        return Err(format!("{host} is not a GitLab host."));
+    }
+    let glab = crate::gitlab::glab_path().ok_or("The GitLab CLI (glab) is not installed.")?;
+    let out = crate::wsl::Command::new(glab)
+        .current_dir(vault)
+        .env("GITLAB_HOST", host)
+        .args(["repo", "create", name, "--private", "--remoteName", "origin"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(last_line(&out.stderr, "glab failed"));
+    }
+    git(vault, &["push", "-q", "-u", "origin", "HEAD"])?;
+    Ok(())
+}
+
+/// A CLI's last words on stderr: the reason it failed.
+fn last_line(stderr: &[u8], fallback: &str) -> String {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or(fallback)
+        .trim()
+        .to_owned()
 }
 
 #[cfg(test)]

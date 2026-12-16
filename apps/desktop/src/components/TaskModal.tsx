@@ -32,6 +32,7 @@ import {
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { mergeReady, pullOfTask, usePulls } from '@/lib/ci';
+import { changeNoun, forgeOfUrl, projectForge } from '@/lib/forge';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
 import { openPull, parsePullUrl, pullLabel } from '@/lib/pulls';
@@ -437,7 +438,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
               />
             </fieldset>
             <div className="mx-2 my-2 border-t border-border" />
-            <Property label="Pull request">
+            <Property label={changeNoun(forgeOfUrl(task.pullRequest) ?? projectForge(project), { capital: true })}>
               <GitPullRequestIcon className="size-3.5 shrink-0 text-muted" />
               <LinkField
                 label="Pull request or merge request"
@@ -457,10 +458,10 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
             </Property>
             {/* A multi-repo session's task: one pull request per repository, the first above. */}
             {pulls.slice(1).map((url, i) => (
-              <Property key={url} label={`Pull request ${i + 2}`}>
+              <Property key={url} label={`${changeNoun(forgeOfUrl(url), { capital: true })} ${i + 2}`}>
                 <GitPullRequestIcon className="size-3.5 shrink-0 text-muted" />
                 <LinkField
-                  label={`Pull request ${i + 2}`}
+                  label={`${changeNoun(forgeOfUrl(url), { capital: true })} ${i + 2}`}
                   value={url}
                   readOnly={readOnly}
                   onSave={(next) =>

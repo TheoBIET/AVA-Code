@@ -71,7 +71,6 @@ import { runTests, runTestsInEditor, setTestsRoot } from '@/lib/testing';
 import { useTimeTracking } from '@/lib/timeTracking';
 import { reportUnsaved } from '@/lib/unsaved';
 import { dirty, isFilePath, type OpenOptions, useEditor } from '@/lib/useEditor';
-import type { GitHub } from '@/lib/useGitHub';
 import type { ProjectActions } from '@/lib/useProjects';
 import { stepIndex } from '@/lib/viewLayout';
 import { botOf, runtimeOf, useBots } from '@/lib/workforce';
@@ -114,7 +113,6 @@ const synced = new Set<string>();
 
 export type { ProjectTab } from './projectTabs';
 type ViewProps = Props & {
-  github: GitHub;
   onOpenSettings: () => void;
   tab: ProjectTab;
   onTab: (tab: ProjectTab) => void;
@@ -132,7 +130,6 @@ const RoomView = lazy(() => import('./room/RoomView').then((m) => ({ default: m.
 export function ProjectView({
   project,
   actions,
-  github,
   onOpenSettings,
   tab,
   onTab,
@@ -1144,7 +1141,6 @@ export function ProjectView({
               <ProjectOverviewTabs
                 project={project}
                 actions={actions}
-                github={github}
                 onOpenSettings={onOpenSettings}
                 titleBar={active && tab === 'overview'}
                 shown={tab === 'overview'}

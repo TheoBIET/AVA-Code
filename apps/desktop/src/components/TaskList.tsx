@@ -27,6 +27,7 @@ import { TASK_LIST_COLUMNS_KEY, setSetting, useSettingValue } from '@/lib/appear
 import { showsParent, taskName } from '@/lib/boardTasks';
 import { pullOfTask, usePulls } from '@/lib/ci';
 import { VIA, optionColour, propertyOfKey, rollupOf, valuesOf } from '@/lib/properties';
+import { pullNoun } from '@/lib/pulls';
 import { useClaim, useReadOnly } from '@/lib/shared';
 import { sprintsOn } from '@/lib/sprints';
 import {
@@ -709,7 +710,9 @@ function Rows({
     links: (
       <span key="links" role="cell" className="flex items-center gap-1.5 text-muted">
         {task.issue && <RecordIcon className="size-3.5" title="Linked issue" />}
-        {task.pullRequest && <GitPullRequestIcon className="size-3.5 text-accent" title="Linked pull request" />}
+        {task.pullRequest && (
+          <GitPullRequestIcon className="size-3.5 text-accent" title={`Linked ${pullNoun(task.pullRequest)}`} />
+        )}
         {pull && <CiDot pull={pull} />}
         {!task.issue && !task.pullRequest && <span className="text-faint">—</span>}
       </span>

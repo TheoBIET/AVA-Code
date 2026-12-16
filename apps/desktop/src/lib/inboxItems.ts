@@ -3,6 +3,7 @@ import { AGENT_NAMES } from '@ava/ui/types.ts';
 import type { InboxItem, InboxKind, Project, TaskStatus } from './api';
 import { askSummary } from './asks';
 import { type LimitHit, resetsOf } from './limitState';
+import { pullNoun } from './pulls';
 import type { SessionState } from './sessionActivity';
 import { categoryOf, doneColumn, nextColumn, reviewColumn } from './tasks';
 
@@ -285,7 +286,9 @@ export function headline(item: InboxItem): string {
     case 'mention':
       return item.messageId ? `${who} wrote to you` : `${who} mentioned you`;
     case 'ciFailed':
-      return item.taskKey ? `CI failed on ${item.taskKey}` : 'CI failed on a pull request';
+      return item.taskKey
+        ? `CI failed on ${item.taskKey}`
+        : `CI failed on a ${item.url ? pullNoun(item.url) : 'pull request'}`;
     case 'ciInfra':
       return item.taskTitle ?? 'CI could not run';
     case 'delegation':

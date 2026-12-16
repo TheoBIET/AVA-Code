@@ -11,9 +11,12 @@ import {
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { useCallback, useEffect, useState } from 'react';
 
+import { accountSite } from '@/lib/accounts';
 import { type Project, type ProjectMemory, type VaultSync, api, errorMessage } from '@/lib/api';
 import { setSetting, useSettingValue } from '@/lib/appearance';
+import { type Forge, forgeName, forgeOfUrl } from '@/lib/forge';
 import { optimistic } from '@/lib/optimistic';
+import { useAccounts } from '@/lib/useAccounts';
 import { newNotePath, resolveNote } from '@/lib/vaultLinks';
 
 import { ClaudeMemoryImport } from './ClaudeMemoryImport';
@@ -229,10 +232,14 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
   );
 }
 
-/** The vault on GitHub: backed up in a private repository, and synced between Macs in one click. */
+/**
+ * The vault on GitHub or GitLab: backed up in a private repository of the primary account, and synced between Macs in
+ * one click. Without any account, the button says to connect one.
+ */
 export function VaultSyncBar({ vault }: { vault: string }) {
   const [sync, setSync] = useState<VaultSync | null>(null);
   const [busy, setBusy] = useState(false);
+  const { primary } = useAccounts();
   useEffect(() => {
     void api.vaultSyncStatus(vault).then(setSync, () => {});
   }, [vault]);
@@ -253,21 +260,45 @@ export function VaultSyncBar({ vault }: { vault: string }) {
           className="flex items-center gap-2 text-left text-xs text-muted hover:text-foreground disabled:opacity-60"
         >
           {busy ? <ArrowsClockwiseIcon className="size-3.5 animate-spin" /> : <CloudIcon className="size-3.5" />}
-          <span className="flex-1 truncate">{busy ? 'Syncing…' : 'Sync with GitHub'}</span>
+          <span className="flex-1 truncate">{busy ? 'Syncing…' : `Sync with ${remoteSite(sync.remote)}`}</span>
           {!busy && pending > 0 && <span className="text-warning tabular-nums">{pending}</span>}
         </button>
       ) : (
         <button
           type="button"
-          disabled={busy}
-          title="Creates a private repository on your GitHub account, through the GitHub CLI"
-          onClick={() => void run(() => api.vaultPublish(vault, 'obsidian-vault'), 'Couldn’t back up the vault')}
+          disabled={busy || !primary}
+          title={
+            primary
+              ? `Creates a private repository on your ${accountSite(primary)} account (@${primary.login}), through the ${primary.forge === 'gitlab' ? 'GitLab' : 'GitHub'} CLI`
+              : 'Connect a GitHub or GitLab account in Settings to back the vault up'
+          }
+          onClick={() =>
+            primary &&
+            void run(
+              () => api.vaultPublish(vault, 'obsidian-vault', primary.forge === 'gitlab' ? primary.host : null),
+              'Couldn’t back up the vault',
+            )
+          }
           className="flex items-center gap-2 text-left text-xs text-muted hover:text-foreground disabled:opacity-60"
         >
           {busy ? <ArrowsClockwiseIcon className="size-3.5 animate-spin" /> : <CloudArrowUpIcon className="size-3.5" />}
-          <span className="truncate">{busy ? 'Backing up…' : 'Back up on GitHub (private)'}</span>
+          <span className="truncate">{busy ? 'Backing up…' : backUpLabel(primary?.forge ?? null)}</span>
         </button>
       )}
     </div>
   );
+}
+
+/** Where the vault's remote lives, by its address (`git@gitlab.com:…` too): "GitHub", "GitLab", else its host. */
+function remoteSite(remote: string | null): string {
+  if (!remote) return 'its remote';
+  const url = remote.replace(/^git@([^:]+):/, 'https://$1/');
+  const forge = forgeOfUrl(url);
+  if (forge) return forgeName(forge);
+  return /^https?:\/\/([^/]+)/.exec(url)?.[1] ?? 'its remote';
+}
+
+/** The backup button's words: on the primary account's site, or what to connect first. */
+function backUpLabel(forge: Forge | null): string {
+  return forge ? `Back up on ${forgeName(forge)} (private)` : 'Back up: connect GitHub or GitLab';
 }

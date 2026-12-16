@@ -1,8 +1,9 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 
-import { type Bot, type GitHubAccount, type GitHubPerson, type Project, type Task, api, logFailure } from '@/lib/api';
+import { type Bot, type GitHubPerson, type Project, type Task, api, logFailure } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { assigneesOf } from '@/lib/tasks';
+import { useAccounts } from '@/lib/useAccounts';
 import { botOf } from '@/lib/workforce';
 
 import type { MenuItem } from './Overlay';
@@ -22,25 +23,20 @@ export type Assignee = {
   bot: Bot | null;
 };
 
-/** The user's GitHub account: the face and name of `you`. */
-const AccountContext = createContext<GitHubAccount | null>(null);
+/** Who `you` is: the primary account's face and name (GitHub or a GitLab). */
+export type You = { login: string; name: string | null; avatarUrl: string | null };
 
-const ACCOUNT_KEY = 'github.account';
+/** The user's primary account: the face and name of `you`. */
+const AccountContext = createContext<You | null>(null);
 const isPullRequest = (url: string | null): url is string =>
   Boolean(url && /^https:\/\/github\.com\/.+\/pull\/\d+/.test(url));
 
 /**
- * Around a board: knows the user's account, and asks AVA to assign the people of the tasks' pull requests (once each;
+ * Around a board: knows the user's primary account, and asks AVA to assign the people of the tasks' pull requests (once each;
  * the board follows the change). Again when a link changes and when AVA comes back to the front.
  */
 export function AssigneesProvider({ project, children }: { project: Project; children: React.ReactNode }) {
-  const [account, setAccount] = useState<GitHubAccount | null>(() => peek<GitHubAccount>(ACCOUNT_KEY));
-  useEffect(() => {
-    void api.gitHubAccount().then(
-      (found) => found && setAccount(keep(ACCOUNT_KEY, found)),
-      () => {},
-    );
-  }, []);
+  const account = useAccounts().primary ?? null;
   const wanted = [...new Set(project.tasks.map((t) => t.pullRequest).filter(isPullRequest))].sort().join(' ');
   useEffect(() => {
     if (!wanted) return undefined;
@@ -59,7 +55,7 @@ export function useAssigneeOf(project: Project): (id: string) => Assignee | null
   return (id) => assigneeOf(project, bots, account, id);
 }
 
-export function assigneeOf(project: Project, bots: Bot[], account: GitHubAccount | null, id: string): Assignee | null {
+export function assigneeOf(project: Project, bots: Bot[], account: You | null, id: string): Assignee | null {
   if (id === 'you') {
     return {
       id,

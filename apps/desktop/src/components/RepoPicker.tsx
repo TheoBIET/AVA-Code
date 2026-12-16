@@ -1,10 +1,14 @@
 import { CheckIcon, LockIcon, MagnifyingGlassIcon } from '@getnothing/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { accountKey } from '@/lib/accounts';
 import { api, errorMessage, type GitHubRepo, type NewService } from '@/lib/api';
+import { forgeName } from '@/lib/forge';
 import { timeAgo } from '@/lib/time';
-import { useGitLabAccounts } from '@/lib/useGitLab';
+import { useAccounts } from '@/lib/useAccounts';
 
+import { GitHubMark } from './GitHubMark';
+import { GitLabMark } from './GitLabMark';
 import { SkeletonList } from './Skeleton';
 import { Tabs } from './Tabs';
 import { Button } from './ui';
@@ -15,10 +19,8 @@ type Props = {
   onAdd: (services: NewService[]) => Promise<boolean>;
   onClose: () => void;
   onOpenSettings: () => void;
-  /** GitHub is linked (GitLab's accounts are read here). */
-  connected: boolean;
-  /** Where to pick from: GitHub, or GitLab on one of the linked hosts. */
-  provider?: 'github' | 'gitlab';
+  /** Where to pick from: GitHub, or GitLab on one of the linked hosts; the primary account's by default. */
+  provider?: 'github' | 'gitlab' | null;
   /** The GitLab host to start on; the first linked one by default. */
   host?: string | null;
   /** An organization's (or account's, or GitLab group's) repositories, rather than every one the user can reach. */
@@ -30,32 +32,38 @@ type Props = {
 /** The last lists loaded, by provider, host and owner (`''` for the user's), shown at once while a fresh one loads. */
 const cachedRepos = new Map<string, GitHubRepo[]>();
 
-/** Picks GitHub (or GitLab) repositories to turn into services, one service per repository, named after it. */
+/**
+ * Picks repositories to turn into services, one service per repository, named after it: from every connected account
+ * (GitHub, each GitLab host), the primary one first, or from an organization's or group's.
+ */
 export function RepoPicker({
   linkedUrls,
   onAdd,
   onClose,
   onOpenSettings,
-  connected: gitHubLinked,
-  provider = 'github',
+  provider = null,
   host: startHost = null,
   owner = null,
   preselect = false,
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const gitlab = provider === 'gitlab';
-  const gitLabAccounts = useGitLabAccounts();
-  const [chosenHost, setHost] = useState<string | null>(startHost);
-  const host = gitlab ? (chosenHost ?? gitLabAccounts?.[0]?.host ?? null) : null;
-  // While GitLab's accounts load, the list's skeleton shows rather than "Connect GitLab first".
-  const connected = gitlab
-    ? gitLabAccounts === undefined || Boolean(host && gitLabAccounts.some((a) => a.host === host))
-    : gitHubLinked;
-  const hosts = gitlab && !owner ? (gitLabAccounts ?? []).map((a) => a.host) : [];
-  const name = gitlab ? 'GitLab' : 'GitHub';
+  const { accounts, primary, loading } = useAccounts();
+  const [chosen, setChosen] = useState<string | null>(null);
+  // The account asked for (an organization's forge), else the one picked in the tabs, else the primary one.
+  const askedGitLab =
+    accounts.find((a) => a.key === accountKey('gitlab', startHost ?? '')) ?? accounts.find((a) => a.forge === 'gitlab');
+  const askedGitHub = accounts.find((a) => a.forge === 'github');
+  const asked = { gitlab: askedGitLab, github: askedGitHub, none: undefined }[provider ?? 'none'];
+  const account = (owner ? asked : (accounts.find((a) => a.key === chosen) ?? asked ?? primary)) ?? null;
+  const gitlab = account ? account.forge === 'gitlab' : provider === 'gitlab';
+  const host = account?.forge === 'gitlab' ? account.host : null;
+  // While the accounts load, the list's skeleton shows rather than "Connect … first".
+  const connected = Boolean(account) || (loading && primary === undefined);
+  const name = forgeName(account?.forge ?? provider);
+  const sources = owner ? [] : accounts;
   // The organization's repositories, or every one the user can reach: services from elsewhere are welcome too.
   const [scope, setScope] = useState<string | null>(owner);
-  const cacheKey = `${provider}:${host ?? ''}:${scope ?? ''}`;
+  const cacheKey = `${account?.key ?? ''}:${scope ?? ''}`;
   const ticking = preselect && scope !== null && scope === owner;
   const [repos, setRepos] = useState<GitHubRepo[] | null>(cachedRepos.get(cacheKey) ?? null);
   const [attempt, setAttempt] = useState(0);
@@ -71,7 +79,7 @@ export function RepoPicker({
   }, []);
 
   useEffect(() => {
-    if (!connected || (gitlab && !host)) return;
+    if (!account || (gitlab && !host)) return;
     let current = true;
     setRepos(cachedRepos.get(cacheKey) ?? null);
     let read: Promise<GitHubRepo[]>;
@@ -91,7 +99,7 @@ export function RepoPicker({
       current = false;
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- the added ones are read when the list comes
-  }, [connected, attempt, scope, cacheKey, ticking, host, gitlab]);
+  }, [account?.key, attempt, scope, cacheKey, ticking, host, gitlab]);
 
   function retry() {
     setError(null);
@@ -145,12 +153,16 @@ export function RepoPicker({
               onChange={(e) => setQuery(e.target.value)}
               className="h-full flex-1 bg-transparent text-sm focus:outline-none focus-visible:outline-none"
             />
-            {hosts.length > 1 && (
+            {sources.length > 1 && (
               <Tabs
-                label="GitLab instance"
-                value={host ?? ''}
-                options={hosts.map((h) => ({ id: h, label: h }))}
-                onChange={(id) => setHost(id)}
+                label="Account"
+                value={account?.key ?? ''}
+                options={sources.map((a) => ({
+                  id: a.key,
+                  label: a.forge === 'gitlab' && a.host !== 'gitlab.com' ? a.host : forgeName(a.forge),
+                  icon: a.forge === 'gitlab' ? GitLabMark : GitHubMark,
+                }))}
+                onChange={(id) => setChosen(id)}
               />
             )}
             {owner && (
@@ -231,7 +243,11 @@ export function RepoPicker({
       ) : (
         <div className="flex flex-col items-start gap-3 p-5">
           <h2 className="font-medium">Connect {name} first</h2>
-          <p className="text-muted">Link your {name} account in Settings to pick repositories from it.</p>
+          <p className="text-muted">
+            {provider
+              ? `Link your ${name} account in Settings to pick repositories from it.`
+              : 'Link your GitHub or GitLab account in Settings to pick repositories from it.'}
+          </p>
           <div className="flex gap-2 self-end">
             <Button variant="ghost" onClick={onClose}>
               Cancel

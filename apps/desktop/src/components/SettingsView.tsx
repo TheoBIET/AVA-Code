@@ -27,6 +27,7 @@ import {
   SmileyIcon,
   SparkleIcon,
   TerminalWindowIcon,
+  UserCircleIcon,
   UsersIcon,
   XIcon,
 } from '@getnothing/icons';
@@ -36,6 +37,7 @@ import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import { type ComponentType, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
+import { type ForgeAccount, accountSite } from '@/lib/accounts';
 import {
   AGENT_NAMES,
   type AppRelease,
@@ -74,6 +76,7 @@ import {
 } from '@/lib/sessionAgent';
 import { connecting, refreshShared, useShared } from '@/lib/shared';
 import { BRANCH_KEY, CHANNEL_KEY, ON_LAUNCH_KEY, updateChannel } from '@/lib/updates';
+import { useAccounts } from '@/lib/useAccounts';
 import type { Agents } from '@/lib/useAgents';
 import type { GitHub } from '@/lib/useGitHub';
 import { useGitLab } from '@/lib/useGitLab';
@@ -92,7 +95,7 @@ import { DiscordSettings } from './DiscordSettings';
 import { EditorSettings } from './EditorSettings';
 import { ErrorBoundary } from './ErrorBoundary';
 import { GitHubMark } from './GitHubMark';
-import { GitLabMark } from './GitLabMark';
+import { GitLabMark, ProviderMark } from './GitLabMark';
 import { IntegrationsSettings } from './IntegrationsSettings';
 import { KeyboardSettings } from './KeyboardSettings';
 import { LoginAvatar } from './LoginAvatar';
@@ -456,11 +459,15 @@ const NAV: { group: string; items: NavItem[] }[] = [
       {
         id: 'accounts',
         columns: true,
-        label: 'GitHub',
-        detail: 'The GitHub account AVA uses, through the GitHub CLI.',
-        icon: GitHubIcon,
-        keywords: 'account gh token login',
-        settings: ['GitHub account|gh cli sign in'],
+        label: 'GitHub & GitLab',
+        detail: 'Your GitHub and GitLab accounts, through their CLIs, and the primary one.',
+        icon: UserCircleIcon,
+        keywords: 'accounts github gitlab gh glab token login sign in self-hosted primary main profile you',
+        settings: [
+          'Primary account|main account shown you sidebar profile',
+          'GitHub account|gh cli sign in',
+          'GitLab accounts|glab cli sign in self-hosted instance',
+        ],
       },
       {
         id: 'railway',
@@ -523,11 +530,6 @@ const NAV: { group: string; items: NavItem[] }[] = [
     ],
   },
 ];
-
-/** GitHub's mark, sized as the other icons. */
-function GitHubIcon({ className = '' }: { className?: string }) {
-  return <GitHubMark className={`p-px ${className}`} />;
-}
 
 type Hit = { item: NavItem; settings: string[] };
 
@@ -831,6 +833,7 @@ export function SettingsModal({
                 {section === 'dictation' && <DictationSettings />}
                 {section === 'accounts' && (
                   <>
+                    <PrimaryAccountSettings />
                     <GitHubSettings github={github} />
                     <GitLabSettings />
                   </>
@@ -954,12 +957,70 @@ function WslSettings() {
   );
 }
 
+/**
+ * Who the user is in AVA when GitHub and GitLab are both connected (or several GitLabs): the sidebar's foot, `you` on
+ * the boards, Home and the Profile page show the primary account. With one account, it is that one.
+ */
+function PrimaryAccountSettings() {
+  const { accounts, primary, choosable, setPrimary } = useAccounts();
+  if (!primary) return null;
+  return (
+    <Section
+      title="Primary account"
+      detail={
+        choosable
+          ? 'You in AVA: the sidebar, “you” on the boards, Home and your page show this account. Repositories from every account stay one click away, the primary one’s first.'
+          : 'You in AVA: the sidebar, “you” on the boards, Home and your page show this account. Connect another one below to choose.'
+      }
+    >
+      <div className="rounded-lg border border-border [&>*+*]:border-t [&>*+*]:border-border">
+        {accounts.map((account) => (
+          <AccountRow key={account.key} account={account}>
+            {account.key === primary.key ? (
+              <span className="ml-auto flex items-center gap-1 rounded-full bg-accent/12 px-2 py-0.5 text-xs font-medium text-accent-text">
+                <CheckIcon className="size-3" variant="bold" /> Primary
+              </span>
+            ) : (
+              <Button className="ml-auto" onClick={() => setPrimary(account.key)}>
+                Make primary
+              </Button>
+            )}
+          </AccountRow>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+/** A connected account: its face, its name, and where it lives (`@login · GitLab · host`). */
+function AccountRow({ account, children }: { account: ForgeAccount; children?: ReactNode }) {
+  return (
+    <div className="flex h-16 items-center gap-3 px-4">
+      {account.avatarUrl ? (
+        <img src={account.avatarUrl} alt="" className="size-8 squircle" />
+      ) : (
+        <ProviderMark provider={account.forge} className="size-8 p-1.5" />
+      )}
+      <div className="flex min-w-0 flex-col">
+        <span className="truncate font-medium">{account.name ?? account.login}</span>
+        <span className="flex min-w-0 items-center gap-1 text-muted">
+          <ProviderMark provider={account.forge} className="size-3 shrink-0" />
+          <span className="truncate">
+            @{account.login} · {accountSite(account)}
+          </span>
+        </span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
 function GitHubSettings({ github }: { github: GitHub }) {
   return (
     <>
       <Section
         title="GitHub account"
-        detail="AVA uses the GitHub CLI's login and stores no token. Repositories, READMEs, releases and activity come from this account."
+        detail="AVA uses the GitHub CLI's login and stores no token. Repositories, READMEs, releases and activity on GitHub come from this account."
       >
         <div className="rounded-lg border border-border">
           <GitHubAccountRow github={github} />

@@ -154,7 +154,7 @@ function PageSettings({ profile, gh, onChange, onReset }: Props) {
                 className="ml-auto hover:text-foreground"
                 onClick={() => onChange((p) => ({ ...p, bio: null }))}
               >
-                Use GitHub’s
+                Use {gh.provider === 'gitlab' ? 'GitLab' : 'GitHub'}’s
               </button>
             )}
           </span>
@@ -475,7 +475,7 @@ function BlockSettings({
             addressPlaceholder={block.kind === 'carousel' ? 'https://…/picture.jpg' : 'https://… or name@example.com'}
             hint={
               {
-                socials: 'Your GitHub accounts show first; add others here.',
+                socials: 'Your GitHub or GitLab accounts show first; add others here.',
                 carousel: 'Pictures by their address, with a caption. Without any, it shows your pinned repositories.',
               }[block.kind as string] ?? null
             }

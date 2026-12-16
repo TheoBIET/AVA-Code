@@ -15,12 +15,13 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { type Doing, doingOf, lastEventIn } from '@/lib/agentDoing';
 import { type Project, type RepoSummary, type Service, type Task, api } from '@/lib/api';
 import { useSettingValue, useUserSettingValue } from '@/lib/appearance';
+import { type Forge, forgeName, forgesOf, projectForge } from '@/lib/forge';
 import { optimistic } from '@/lib/optimistic';
 import { useProjectRequest } from '@/lib/projectRequest';
 import { focusedAmong, focusedService, hostedRepos, isMultiRepo, repoKey, repoServices } from '@/lib/repos';
 import { type TaskAgent, elapsedLabel } from '@/lib/taskAgents';
 import { isDone, isStarted, keyOf, progress, shownServices, startColumn, statusLabel } from '@/lib/tasks';
-import type { GitHub } from '@/lib/useGitHub';
+import { useAccounts } from '@/lib/useAccounts';
 import { useGitLabAccounts } from '@/lib/useGitLab';
 import type { ProjectActions } from '@/lib/useProjects';
 
@@ -28,8 +29,7 @@ import { AgentMark } from './AgentMark';
 import { AssigneeAvatar, AssigneesProvider, AvatarStack, useEveryone } from './Assignees';
 import { CoverPicker } from './CoverPicker';
 import { FolderField } from './FolderField';
-import { GitHubMark } from './GitHubMark';
-import { GitLabMark, ProviderMark } from './GitLabMark';
+import { ProviderMark } from './GitLabMark';
 import { IconPicker } from './IconPicker';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MonorepoSplit } from './MonorepoSplit';
@@ -88,7 +88,6 @@ const IN_FLIGHT = 6;
 type Props = {
   project: Project;
   actions: ProjectActions;
-  github: GitHub;
   onOpenSettings: () => void;
   /** The project on screen, with the overview open: its actions go in the title bar. */
   titleBar: boolean;
@@ -105,12 +104,11 @@ type Props = {
 
 /**
  * A project at a glance: who it is (its logo, its links, its people), what is in flight and who works on it, its
- * services and README; at the right, its time, its next release and its team, then what GitHub says of it.
+ * services and README; at the right, its time, its next release and its team, then what its forge (GitHub or GitLab) says of it.
  */
 export function ProjectOverview({
   project,
   actions,
-  github,
   onOpenSettings,
   titleBar,
   shown,
@@ -124,13 +122,14 @@ export function ProjectOverview({
   // The repository picker: every repository the user reaches on GitHub or on a GitLab, or an organization's (a GitLab
   // group's), ticked at first.
   const [picking, setPicking] = useState<{
-    provider: 'github' | 'gitlab';
+    provider: 'github' | 'gitlab' | null;
     host: string | null;
     owner: string | null;
     preselect: boolean;
     propose: boolean;
   } | null>(null);
   const gitLabAccounts = useGitLabAccounts();
+  const { accounts, primary } = useAccounts();
   const [following, setFollowing] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -155,9 +154,16 @@ export function ProjectOverview({
   const repoPath = several ? focusedKey : (chosen ?? fallback);
   const org = project.org?.login ?? null;
   const orgSource = {
-    provider: project.org?.provider ?? 'github',
+    provider: project.org?.provider ?? null,
     host: project.org?.provider === 'gitlab' ? (project.org.host ?? 'gitlab.com') : null,
   };
+  // Where repositories are picked from: each forge the user has an account on or the project has repositories on.
+  const pickForges = new Set([...accounts.map((a) => a.forge), ...forgesOf(project)]);
+  const pickSources: (Forge | null)[] = pickForges.size
+    ? (['github', 'gitlab'] as const)
+        .filter((f) => pickForges.has(f))
+        .sort((a, b) => Number(b === primary?.forge) - Number(a === primary?.forge))
+    : [null];
   // GitLab groups have no profile README.
   const githubOrg = project.org?.provider === 'gitlab' ? null : org;
   // "Add repositories…" and "Follow an organization…" from the project's menu: here, once the overview shows.
@@ -367,40 +373,32 @@ export function ProjectOverview({
                       <DownloadSimpleIcon className="size-3.5!" /> Clone {missing.length} missing
                     </Button>
                   )}
-                  <Button
-                    variant="ghost"
-                    className="h-6 px-2 text-xs"
-                    onClick={() =>
-                      setPicking({
-                        provider: 'github',
-                        host: null,
-                        owner: orgSource.provider === 'github' ? org : null,
-                        preselect: false,
-                        propose: false,
-                      })
-                    }
-                  >
-                    <GitHubMark className="size-3.5!" /> From GitHub
-                  </Button>
-                  {/* Once a GitLab account is linked, or the project already has GitLab repositories. */}
-                  {((gitLabAccounts?.length ?? 0) > 0 ||
-                    project.services.some((s) => s.repo?.provider === 'gitlab')) && (
+                  {/* A button per forge the user has an account on, or the project has repositories on: the
+                      primary account's first. Without any, one that asks to connect either. */}
+                  {pickSources.map((forge) => (
                     <Button
+                      key={forge ?? 'any'}
                       variant="ghost"
                       className="h-6 px-2 text-xs"
                       onClick={() =>
                         setPicking({
-                          provider: 'gitlab',
-                          host: orgSource.host ?? gitLabAccounts?.[0]?.host ?? null,
-                          owner: orgSource.provider === 'gitlab' ? org : null,
+                          provider: forge,
+                          host:
+                            forge === 'gitlab'
+                              ? (orgSource.host ??
+                                (primary?.forge === 'gitlab' ? primary.host : null) ??
+                                gitLabAccounts?.[0]?.host ??
+                                null)
+                              : null,
+                          owner: forge && orgSource.provider === forge ? org : null,
                           preselect: false,
                           propose: false,
                         })
                       }
                     >
-                      <GitLabMark className="size-3.5!" /> From GitLab
+                      {forge && <ProviderMark provider={forge} className="size-3.5!" />} From {forgeName(forge)}
                     </Button>
-                  )}
+                  ))}
                   {!adding && (
                     <Button variant="ghost" className="h-6 px-2 text-xs" onClick={() => setAdding(true)}>
                       <PlusIcon className="size-3.5!" /> Add service
@@ -454,7 +452,9 @@ export function ProjectOverview({
                 ) : (
                   <p className={`${PLATE} px-4 py-3.5 text-muted`}>
                     No services yet. A service is one part of the project, like an API, a web app or a worker, and can
-                    be linked to its GitHub or GitLab repository.
+                    be linked to its{' '}
+                    {forgeName(projectForge(project) ?? (accounts.length ? (primary?.forge ?? null) : null))}{' '}
+                    repository.
                   </p>
                 )}
                 <OrgSuggestions project={project} actions={actions} />
@@ -507,7 +507,6 @@ export function ProjectOverview({
       )}
       {picking && (
         <RepoPicker
-          connected={Boolean(github.account)}
           provider={picking.provider}
           host={picking.host}
           owner={picking.owner}
@@ -526,7 +525,6 @@ export function ProjectOverview({
       )}
       {following && (
         <FollowOrgDialog
-          connected={Boolean(github.account)}
           onOpenSettings={onOpenSettings}
           onClose={() => setFollowing(false)}
           onFollow={async (owner) => {
@@ -1042,10 +1040,10 @@ function TeamPlate({ project, onOpen }: { project: Project; onOpen: () => void }
   );
 }
 
-/** The aside while GitHub answers: the shapes of its cards. */
+/** The aside while GitHub or GitLab answers: the shapes of its cards. */
 function AsideSkeleton() {
   return (
-    <div className="flex flex-col gap-3" aria-label="Reading the repository on GitHub">
+    <div className="flex flex-col gap-3" aria-label="Reading the repository">
       <div className="grid grid-cols-2 gap-2">
         {[0, 1, 2, 3].map((i) => (
           <div key={i} className="skeleton h-[68px] rounded-plate" />
