@@ -1,4 +1,5 @@
-import type { CheckState, CiCheck, PullCi, Task, TaskStatus } from './api';
+import type { CheckState, CiCheck, Project, PullCi, Task } from './api';
+import { categoryOf } from './tasks';
 
 /*
  * The CI loop's pure logic, apart from its store (`ci.ts`) so the tests run it without Tauri: which pull request a task
@@ -24,12 +25,18 @@ export function pullOfBranch(pulls: readonly PullCi[], projectId: string, branch
   return mine.find((p) => p.pullState === 'open') ?? mine[0] ?? null;
 }
 
-/** The columns where passing checks mean the work can be merged. */
-const MERGE_COLUMNS: TaskStatus[] = ['inReview', 'waitingForMerge'];
-
-/** Its checks pass and it waits on a review or a merge: the card says so. AVA never merges by itself. */
-export function mergeReady(task: Pick<Task, 'status'>, pull: PullCi | null): boolean {
-  return Boolean(pull && pull.pullState === 'open' && pull.state === 'passing' && MERGE_COLUMNS.includes(task.status));
+/**
+ * Its checks pass and it waits on a review or a merge (a review column: in review or waiting for merge by default):
+ * the card says so. AVA never merges by itself.
+ */
+export function mergeReady(
+  task: Pick<Task, 'status'>,
+  pull: PullCi | null,
+  project?: Pick<Project, 'workflow'>,
+): boolean {
+  return Boolean(
+    pull && pull.pullState === 'open' && pull.state === 'passing' && categoryOf(project, task.status) === 'review',
+  );
 }
 
 export const CHECK_WORDS: Record<CheckState, string> = {

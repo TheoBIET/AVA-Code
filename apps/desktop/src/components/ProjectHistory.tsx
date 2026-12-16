@@ -118,7 +118,7 @@ export function ProjectHistory({ project }: { project: Project }) {
                     <span className="text-foreground/80">{actorName(activity.actor)}</span>{' '}
                     {task === null
                       ? projectSentence(activity)
-                      : sentence(activity, (id) => nameOf(id)?.name ?? 'someone')}
+                      : sentence(activity, (id) => nameOf(id)?.name ?? 'someone', project)}
                     {task !== null && (
                       <>
                         {' · '}

@@ -1,9 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Project, Service, Task } from './api';
+import type { Project, Service, Task, WorkflowColumn } from './api';
 import {
   assigneesOf,
+  categoryOf,
   checklist,
+  columnId,
+  columnOf,
+  columnsOf,
+  firstOf,
+  isDone,
+  isStarted,
+  ownColumn,
+  shownColumns,
+  startColumn,
   dueLabel,
   filterCount,
   formatDuration,
@@ -193,11 +203,55 @@ describe('due dates', () => {
   });
 });
 
+const TEAM: WorkflowColumn[] = [
+  { id: 'someday', name: 'Someday', category: 'backlog', hidden: true },
+  { id: 'ideas', name: 'Ideas', category: 'backlog' },
+  { id: 'todo', name: 'Todo', category: 'todo' },
+  { id: 'doing', name: 'Doing', category: 'started', colour: 'warning' },
+  { id: 'codeReview', name: 'Code review', category: 'review' },
+  { id: 'staging', name: 'Staging', category: 'review' },
+  { id: 'shipped', name: 'Shipped', category: 'done' },
+];
+
 describe('board helpers', () => {
   it('puts you on a task in progress that has no one', () => {
-    expect(staffed({ status: 'inProgress', assignees: [] }).assignees).toEqual(['you']);
-    expect(staffed({ status: 'inProgress', assignees: ['ana'] }).assignees).toEqual(['ana']);
-    expect(staffed({ status: 'todo', assignees: [] }).assignees).toEqual([]);
+    expect(staffed(null, { status: 'inProgress', assignees: [] }).assignees).toEqual(['you']);
+    expect(staffed(null, { status: 'inProgress', assignees: ['ana'] }).assignees).toEqual(['ana']);
+    expect(staffed(null, { status: 'todo', assignees: [] }).assignees).toEqual([]);
+    expect(staffed(null, { status: 'inTesting', assignees: [] }).assignees).toEqual([]);
+    expect(staffed({ workflow: TEAM }, { status: 'doing', assignees: [] }).assignees).toEqual(['you']);
+  });
+
+  it('reads a board with columns of its own, and the default one', () => {
+    expect(columnsOf(null).map((c) => c.id)).toEqual([
+      'backlog',
+      'draft',
+      'todo',
+      'inProgress',
+      'inTesting',
+      'inReview',
+      'waitingForMerge',
+      'done',
+    ]);
+    expect(columnsOf({ workflow: [] })).toHaveLength(8);
+    const team = { workflow: TEAM };
+    expect(startColumn(team)).toBe('doing');
+    expect(firstOf(team, 'backlog')).toBe('ideas');
+    expect(isDone(team, 'shipped')).toBe(true);
+    expect(isDone(team, 'done')).toBe(true);
+    expect(isStarted(team, 'staging')).toBe(true);
+    expect(isStarted(null, 'waitingForMerge')).toBe(true);
+    expect(categoryOf(null, 'inTesting')).toBe('started');
+    // A column the board lost reads as its default one, or as a todo column.
+    expect(columnOf(team, 'inReview').category).toBe('review');
+    expect(columnOf(team, 'gone')).toEqual({ id: 'gone', name: 'gone', category: 'todo' });
+    expect(ownColumn(team, 'inReview')).toBe('codeReview');
+    expect(ownColumn(team, 'staging')).toBe('staging');
+    // Hidden columns stay out of the pickers, but the one a task is in.
+    expect(shownColumns(team).map((c) => c.id)).not.toContain('someday');
+    expect(shownColumns(team, 'someday').map((c) => c.id)).toContain('someday');
+    expect(columnId('Waiting for tag!', TEAM)).toBe('waitingForTag');
+    expect(columnId('Doing', TEAM)).toBe('doing2');
   });
 
   it('counts the Markdown checklist, any bullet, either x', () => {

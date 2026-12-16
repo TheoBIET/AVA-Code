@@ -539,6 +539,7 @@ mod tests {
             created_at: 0,
             services: vec![],
             tasks: vec![],
+            workflow: Vec::new(),
             website: website.map(Into::into),
             icon: None,
             logo: None,

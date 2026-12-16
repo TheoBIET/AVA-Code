@@ -22,7 +22,7 @@ import {
   hoursLabel,
   mostProjectsInADay,
 } from '@/lib/stats';
-import { isStarted, shownServices } from '@/lib/tasks';
+import { isDone, isStarted, shownServices } from '@/lib/tasks';
 import { localDay } from '@/lib/timeTracking';
 import { useMemberStates } from '@/lib/workforce';
 
@@ -126,7 +126,7 @@ function Greeting({ block, projects }: BlockProps) {
   const first = home?.user?.trim().split(/\s+/)[0];
   const atWork = home?.atWork ?? [];
   const inProgress = projects.reduce(
-    (sum, p) => sum + p.tasks.filter((t) => isStarted(t.status) && !t.archived).length,
+    (sum, p) => sum + p.tasks.filter((t) => isStarted(p, t.status) && !t.archived).length,
     0,
   );
   const next = home?.needs[0];
@@ -593,8 +593,8 @@ function InFlight({ block, projects, editing }: BlockProps) {
       project,
       series,
       week: series.slice(-7).reduce((a, b) => a + b, 0),
-      open: project.tasks.filter((t) => t.status !== 'done' && t.parentId === null && !t.archived).length,
-      started: project.tasks.filter((t) => isStarted(t.status) && !t.archived).length,
+      open: project.tasks.filter((t) => !isDone(project, t.status) && t.parentId === null && !t.archived).length,
+      started: project.tasks.filter((t) => isStarted(project, t.status) && !t.archived).length,
       services: shownServices(project.services).length,
       crew: (home?.atWork ?? []).filter((w) => w.project?.id === project.id),
     };

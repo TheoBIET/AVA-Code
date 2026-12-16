@@ -9,12 +9,13 @@ import {
   StatusIcon,
   statusColor,
   TaskTypeIcon,
+  type ColumnCategory,
   type TaskStatus,
 } from '@ava/ui';
 import { ArrowLeft, Bot, CircleCheck, CircleDollarSign, FolderX, Inbox, ListTodo, Radio, UserPlus } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
-import { api, type BoardTask, type Claim, type ProjectDetail, type Role } from '../api';
+import { api, type BoardColumn, type BoardTask, type Claim, type ProjectDetail, type Role } from '../api';
 import { formatCost, formatDate, lastDays, STATUSES } from '../format';
 import { useData } from '../live';
 import { ActivityFeed, agentKind } from '../parts/Activity';
@@ -50,6 +51,21 @@ const ORDER: TaskStatus[] = [
   'backlog',
   'done',
 ];
+
+/** A board with columns of its own, read the same way: by what each column means, then in the board's order. */
+const CATEGORY_ORDER: ColumnCategory[] = ['started', 'review', 'todo', 'backlog', 'done'];
+
+/** The groups of the read-only board: the default order, or the project's own columns by kind. */
+function boardGroups(
+  workflow: BoardColumn[] | undefined,
+): { status: TaskStatus; label: string; column?: BoardColumn }[] {
+  if (!workflow?.length) {
+    return ORDER.map((status) => ({ status, label: STATUSES.find((s) => s.id === status)?.label ?? status }));
+  }
+  return CATEGORY_ORDER.flatMap((category) =>
+    workflow.filter((c) => c.category === category).map((c) => ({ status: c.id, label: c.name, column: c })),
+  );
+}
 
 const ROLE_TONE: Record<Role, Tone> = { owner: 'accent', member: 'neutral', viewer: 'neutral' };
 const ROLE_NAME: Record<Role, string> = { owner: 'Owner', member: 'Member', viewer: 'Viewer' };
@@ -123,8 +139,13 @@ function ProjectSkeleton() {
 
 function ProjectBody({ data }: { data: ProjectDetail }) {
   const { project } = data;
-  const open = STATUSES.filter((s) => s.id !== 'done').reduce((sum, s) => sum + (data.byStatus[s.id] ?? 0), 0);
-  const done = data.byStatus.done ?? 0;
+  // Done is the done columns of the board's own workflow, when it has one.
+  const doneIds = data.workflow?.length
+    ? data.workflow.filter((c) => c.category === 'done').map((c) => c.id)
+    : ['done'];
+  const counts = Object.entries(data.byStatus);
+  const done = counts.reduce((sum, [id, n]) => sum + (doneIds.includes(id) ? (n ?? 0) : 0), 0);
+  const open = counts.reduce((sum, [id, n]) => sum + (doneIds.includes(id) ? 0 : (n ?? 0)), 0);
   const range = useMemo(() => lastDays(90), []);
   const days = useMemo(() => costDays(range, data.usage), [range, data.usage]);
   const cost90 = days.reduce((sum, d) => sum + d.claude + d.codex + d.other, 0);
@@ -202,7 +223,7 @@ function ProjectBody({ data }: { data: ProjectDetail }) {
         <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
           <div className="flex min-w-0 flex-col gap-4">
             <Reveal order={1}>
-              <Board tasks={data.tasks} claims={data.working} />
+              <Board tasks={data.tasks} workflow={data.workflow} claims={data.working} />
             </Reveal>
             <Reveal order={2}>
               <Plate
@@ -333,15 +354,29 @@ function sortMembers<T extends { login: string; role: Role }>(members: T[]): T[]
 }
 
 /** The board, read-only, a group per status; done folds past a few. */
-function Board({ tasks, claims }: { tasks: BoardTask[]; claims: Claim[] }) {
+function Board({
+  tasks,
+  workflow,
+  claims,
+}: {
+  tasks: BoardTask[];
+  workflow: BoardColumn[] | undefined;
+  claims: Claim[];
+}) {
   const [allDone, setAllDone] = useState(false);
-  const groups = ORDER.map((status) => ({
-    status,
-    label: STATUSES.find((s) => s.id === status)?.label ?? status,
-    tasks: tasks
-      .filter((t) => (t.status ?? 'backlog') === status)
-      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)),
-  })).filter((g) => g.tasks.length > 0);
+  const known = boardGroups(workflow);
+  // A status no column has (a column removed since): a group of its own, at the end.
+  const lost = [...new Set(tasks.map((t) => t.status ?? 'backlog'))]
+    .filter((status) => !known.some((g) => g.status === status))
+    .map((status) => ({ status, label: status, column: undefined }));
+  const groups = [...known, ...lost]
+    .map((group) => ({
+      ...group,
+      tasks: tasks
+        .filter((t) => (t.status ?? 'backlog') === group.status)
+        .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)),
+    }))
+    .filter((g) => g.tasks.length > 0);
 
   if (tasks.length === 0) {
     return (
@@ -361,12 +396,19 @@ function Board({ tasks, claims }: { tasks: BoardTask[]; claims: Claim[] }) {
       flush
     >
       {groups.map((group) => {
-        const folded = group.status === 'done' && !allDone && group.tasks.length > 5;
+        const folded =
+          (group.column ? group.column.category === 'done' : group.status === 'done') &&
+          !allDone &&
+          group.tasks.length > 5;
         const shown = folded ? group.tasks.slice(0, 5) : group.tasks;
         return (
           <section key={group.status} className="flex flex-col">
             <h3 className="flex h-9 items-center gap-2 bg-plate-2 px-4 text-xs font-medium shadow-[0_-1px_0_var(--color-border),0_1px_0_var(--color-border)]">
-              <StatusIcon status={group.status} className={statusColor(group.status)} />
+              <StatusIcon
+                status={group.status}
+                category={group.column?.category}
+                className={statusColor(group.status, group.column?.colour, group.column?.category)}
+              />
               {group.label}
               <span className="num text-faint">{group.tasks.length}</span>
             </h3>

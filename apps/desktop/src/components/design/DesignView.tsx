@@ -5,6 +5,7 @@ import type { InboxItem, Project, Task } from '@/lib/api';
 import { sameFolder } from '@/lib/design/reviewAsk';
 import { useCanvas, useServer } from '@/lib/design/useCanvas';
 import { useInbox, whoName } from '@/lib/inbox';
+import { isDone } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { Canvas } from './Canvas';
@@ -45,9 +46,9 @@ export function DesignView({
   const tasks = useMemo(
     () =>
       project.tasks
-        .filter((t) => !t.archived && t.status !== 'done')
+        .filter((t) => !t.archived && !isDone(project, t.status))
         .sort((a, b) => (b.number ?? 0) - (a.number ?? 0) || b.createdAt - a.createdAt),
-    [project.tasks],
+    [project],
   );
   // The agents' open review asks of the copy shown, newest first: the inbox's, deferred ones too (they show when
   // opened, the canvas offers only the others).

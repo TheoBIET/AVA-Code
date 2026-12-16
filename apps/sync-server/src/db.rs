@@ -133,7 +133,8 @@ impl Db {
                output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL, cost REAL NOT NULL,
                PRIMARY KEY (project_id, login, device, day, agent, model));
              CREATE INDEX IF NOT EXISTS usage_day ON usage (day);
-             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS workflows (project_id TEXT PRIMARY KEY, columns TEXT NOT NULL);",
         )
         .map_err(sql)?;
         Ok(Self(Mutex::new(conn)))
@@ -441,6 +442,33 @@ impl Db {
             .execute(
                 "UPDATE projects SET task_order = ?2 WHERE id = ?1",
                 params![project, json!(order).to_string()],
+            )
+            .map(|_| ())
+            .map_err(sql)
+    }
+
+    /// The board's columns, as its members' AVA keeps them (`workflow.rs` there): an empty list for the default ones.
+    pub fn workflow(&self, project: &str) -> Result<Value> {
+        let columns: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT columns FROM workflows WHERE project_id = ?1",
+                params![project],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sql)?;
+        Ok(columns
+            .and_then(|c| serde_json::from_str(&c).ok())
+            .unwrap_or_else(|| json!([])))
+    }
+
+    pub fn set_workflow(&self, project: &str, columns: &Value) -> Result<()> {
+        self.conn()
+            .execute(
+                "INSERT INTO workflows (project_id, columns) VALUES (?1, ?2)
+                 ON CONFLICT (project_id) DO UPDATE SET columns = excluded.columns",
+                params![project, columns.to_string()],
             )
             .map(|_| ())
             .map_err(sql)

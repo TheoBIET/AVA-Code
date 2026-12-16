@@ -137,6 +137,7 @@ export function AutomationsView({ project, projects: all }: { project: Project |
                   key={automation.id}
                   automation={automation}
                   where={home ? (projectName(automation.projectId) ?? 'Home') : null}
+                  project={projects.find((p) => p.id === automation.projectId) ?? null}
                   onEdit={() => setEditing(automation)}
                   onToggle={(on) => toggle(automation, on)}
                   onMenu={(e) => openMenu(e, menu(automation))}
@@ -190,6 +191,7 @@ export function AutomationsView({ project, projects: all }: { project: Project |
 function AutomationRow({
   automation,
   where,
+  project,
   onEdit,
   onToggle,
   onMenu,
@@ -198,6 +200,8 @@ function AutomationRow({
   automation: Automation;
   /** The project's name (or Home) on Home's list. */
   where: string | null;
+  /** Its project, whose columns its trigger names. */
+  project: Project | null;
   onEdit: () => void;
   onToggle: (on: boolean) => void;
   onMenu: (event: React.MouseEvent) => void;
@@ -217,7 +221,7 @@ function AutomationRow({
         <span className="truncate text-xs text-muted">
           {[
             where,
-            describeTrigger(automation.trigger),
+            describeTrigger(automation.trigger, project),
             describePrecheck(automation.precheck),
             agentLabel(automation.action),
           ]

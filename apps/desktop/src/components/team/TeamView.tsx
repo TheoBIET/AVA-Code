@@ -42,6 +42,7 @@ import {
   withManager,
 } from '@/lib/orgChart';
 import { keyLabel } from '@/lib/platform';
+import { categoryOf, isDone } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import {
   BOTS_ARE,
@@ -61,7 +62,7 @@ import { AgentMark, presenceState } from '../AgentMark';
 import { Toggle } from '../AppearanceSettings';
 import { MarkdownEditor } from '../MarkdownEditor';
 import { type MenuItem, useOverlay } from '../Overlay';
-import { StatusIcon } from '../StatusIcon';
+import { ColumnIcon } from '../StatusIcon';
 import { Button, Input, Select } from '../ui';
 import { BotEditor, blankBot } from './BotEditor';
 import { DelegationsPanel, delegationLine } from './DelegationsPanel';
@@ -440,8 +441,8 @@ function MemberDetail({
   const [taskId, setTaskId] = useState('');
   const runtime = runtimeOf(member, bot);
   const tasks = project.tasks.filter((t) => t.assignees?.includes(member.id) && !t.archived);
-  const startable = project.tasks.filter((t) => t.status !== 'done' && !t.archived && !t.parentId);
-  const current = tasks.find((t) => t.status === 'inProgress') ?? null;
+  const startable = project.tasks.filter((t) => !isDone(project, t.status) && !t.archived && !t.parentId);
+  const current = tasks.find((t) => categoryOf(project, t.status) === 'started') ?? null;
   const sessions = useMemberSessions(project.id, member.id);
 
   useEffect(() => {
@@ -530,7 +531,7 @@ function MemberDetail({
           <Row label="Current task" detail={current ? 'In progress, given to it.' : 'Nothing in progress.'}>
             {current ? (
               <span className="flex max-w-56 min-w-0 items-center gap-1.5">
-                <StatusIcon status={current.status} />
+                <ColumnIcon project={project} status={current.status} />
                 <span className="truncate">{current.title}</span>
               </span>
             ) : (
@@ -627,7 +628,7 @@ function MemberDetail({
           <ul className="divide-y divide-border rounded-lg border border-border">
             {tasks.map((t) => (
               <li key={t.id} className="flex items-center gap-2 px-3 py-2">
-                <StatusIcon status={t.status} />
+                <ColumnIcon project={project} status={t.status} />
                 <span className="truncate">{t.title}</span>
               </li>
             ))}
@@ -711,7 +712,9 @@ function NodeDetail({ project, node, chart }: { project: Project; node: ChartNod
       'The project’s orchestrator: an agent on main that leads its board and team. It hands work to its reports first.';
   }
   const tasks = assignee
-    ? project.tasks.filter((t) => assignee && t.assignees?.includes(assignee) && t.status !== 'done' && !t.archived)
+    ? project.tasks.filter(
+        (t) => assignee && t.assignees?.includes(assignee) && !isDone(project, t.status) && !t.archived,
+      )
     : [];
   return (
     <div className="flex flex-col gap-8 px-6 py-6">
@@ -732,7 +735,7 @@ function NodeDetail({ project, node, chart }: { project: Project; node: ChartNod
             <ul className="divide-y divide-border rounded-lg border border-border">
               {tasks.map((t) => (
                 <li key={t.id} className="flex items-center gap-2 px-3 py-2">
-                  <StatusIcon status={t.status} />
+                  <ColumnIcon project={project} status={t.status} />
                   <span className="truncate">{t.title}</span>
                 </li>
               ))}

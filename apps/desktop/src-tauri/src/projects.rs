@@ -56,6 +56,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             created_at: now(),
             services: vec![],
             tasks: vec![],
+            workflow: Vec::new(),
             website: None,
             icon: None,
             logo: None,

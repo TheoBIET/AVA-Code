@@ -46,7 +46,7 @@ import {
 import { fallbacksOf } from '@/lib/limits';
 import { notify } from '@/lib/notify';
 import { elapsedLabel } from '@/lib/taskAgents';
-import { STATUSES } from '@/lib/tasks';
+import { statusLabel } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import { useBots } from '@/lib/workforce';
 
@@ -242,11 +242,11 @@ export function InboxView({ projects, actions, onOpen }: Props) {
         return;
       case 'review': {
         const task = project.tasks.find((t) => t.id === item.taskId);
-        const next = task ? nextStatus(task.status, Boolean(task.pullRequest)) : null;
+        const next = task ? nextStatus(project, task.status, Boolean(task.pullRequest)) : null;
         if (task && next) {
           const moved = await actions.moveTask(project.id, task.id, next, null);
           if (!moved) return;
-          const label = STATUSES.find((s) => s.id === next)?.label ?? next;
+          const label = statusLabel(project, next);
           notify.success(`${item.taskKey ?? task.title} moved to ${label}`);
         }
         await dismiss(item);

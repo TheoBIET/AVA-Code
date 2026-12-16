@@ -18,6 +18,7 @@ import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
 import { FILE_MANAGER } from '@/lib/platform';
 import { requestPopout } from '@/lib/popout';
+import { isDone } from '@/lib/tasks';
 import { moveTabs } from '@/lib/useEditor';
 
 import { useMcpSharing, mcpLoad } from './McpSharing';
@@ -367,7 +368,7 @@ function NewSessionDialog({
   const [picked, setAgent] = useState<AgentKind | null | undefined>(undefined);
   const agent = picked === undefined ? (agents[0] ?? null) : picked;
   const [busy, setBusy] = useState(false);
-  const tasks = project.tasks.filter((t) => t.status !== 'done' && !t.archived);
+  const tasks = project.tasks.filter((t) => !isDone(project, t.status) && !t.archived);
   const task = tasks.find((t) => t.id === taskId);
 
   async function submit() {

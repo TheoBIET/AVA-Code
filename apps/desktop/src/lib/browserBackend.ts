@@ -79,6 +79,7 @@ import {
   type Isolation,
   type SessionGoal,
   type SessionSubagents,
+  type WorkflowColumn,
 } from './api';
 import { questionnaireRefusal, skipNote } from './asks';
 import { defaultSpec, isScheduled, nextAfter, parseTemplate } from './automations';
@@ -147,7 +148,7 @@ import {
 import { SAMPLE_E2E_MORE, sampleSubagents } from './sampleSubagents';
 import { joinGlobals, sampleBots, sampleEvents, sampleMessages, withTeams } from './sampleWorkforce';
 import { markWorking } from './sessionActivity';
-import { staffed } from './tasks';
+import { CATEGORIES as COLUMN_KINDS, DEFAULT_WORKFLOW, columnId, columnOf, firstOf, isDone, staffed } from './tasks';
 import { deriveStates } from './workforce';
 
 const none = {
@@ -586,7 +587,7 @@ export const demoAgents = {
     const next = save({
       ...project,
       tasks: project.tasks.map((t) =>
-        t.id === taskId ? staffed({ ...t, ...change, activity: [...(t.activity ?? []), ...logged] }) : t,
+        t.id === taskId ? staffed(project, { ...t, ...change, activity: [...(t.activity ?? []), ...logged] }) : t,
       ),
     });
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
@@ -2134,7 +2135,7 @@ const sampleBackend: Backend = {
       views: [],
     };
     projects = [...projects.filter((p) => p.id !== joined.id), joined];
-    const openTasks = local.tasks.filter((t) => t.status !== 'done' && !t.archived && t.parentId === null).length;
+    const openTasks = local.tasks.filter((t) => !isDone(local, t.status) && !t.archived && t.parentId === null).length;
     return {
       access: 'joined',
       project: structuredClone(joined),
@@ -2143,7 +2144,8 @@ const sampleBackend: Backend = {
     };
   },
   copyOpenTasks: async (from, to) => {
-    const open = find(from).tasks.filter((t) => t.status !== 'done' && !t.archived && t.parentId === null);
+    const source = find(from);
+    const open = source.tasks.filter((t) => !isDone(source, t.status) && !t.archived && t.parentId === null);
     const copies = open.map((t) => ({ ...structuredClone(t), id: crypto.randomUUID() }));
     return save({ ...find(to), tasks: [...find(to).tasks, ...copies] });
   },
@@ -2975,7 +2977,7 @@ const sampleBackend: Backend = {
       ...task(
         crypto.randomUUID(),
         required(title, 'task title'),
-        status ?? 'todo',
+        status ?? firstOf(project, 'todo'),
         serviceId || parent?.serviceId || null,
       ),
       parentId: parent?.id ?? null,
@@ -2990,7 +2992,7 @@ const sampleBackend: Backend = {
       // A sub-task is about what its parent is about, as the backend has it (`tasks::create`).
       tags: tags?.length ? tags : (parent?.tags ?? []),
     };
-    return save({ ...project, tasks: [...project.tasks, staffed(created)] });
+    return save({ ...project, tasks: [...project.tasks, staffed(project, created)] });
   },
   updateTask: async (projectId, taskId, fields) => {
     const project = find(projectId);
@@ -3006,7 +3008,7 @@ const sampleBackend: Backend = {
     }
     const tasks = project.tasks.map((t) =>
       t.id === taskId
-        ? staffed({
+        ? staffed(project, {
             ...t,
             ...fields,
             serviceId: fields.serviceIds[0] ?? null,
@@ -3044,8 +3046,50 @@ const sampleBackend: Backend = {
     if (!moved) throw new Error('Not found: it may have been deleted.');
     const tasks = project.tasks.filter((t) => t.id !== taskId);
     const at = beforeId === null ? tasks.length : tasks.findIndex((t) => t.id === beforeId);
-    tasks.splice(at, 0, staffed({ ...moved, status }));
+    tasks.splice(at, 0, staffed(project, { ...moved, status }));
     return save({ ...project, tasks });
+  },
+  setWorkflow: async (projectId, given, moves) => {
+    const project = find(projectId);
+    const columns: WorkflowColumn[] = [];
+    for (const column of given) {
+      const name = required(column.name, 'column name');
+      const id = column.id.trim() || columnId(name, columns);
+      if (columns.some((c) => c.id.toLowerCase() === id.toLowerCase()))
+        throw new Error(`Two columns have the id “${id}”.`);
+      if (columns.some((c) => c.name.toLowerCase() === name.toLowerCase()))
+        throw new Error(`Two columns are named “${name}”.`);
+      columns.push({ ...column, id, name });
+    }
+    for (const { id } of COLUMN_KINDS)
+      if (!columns.some((c) => c.category === id))
+        throw new Error(`A board keeps at least one ${id} column: hide it rather than delete it.`);
+    const first = (category: string) =>
+      (columns.find((c) => c.category === category && !c.hidden) ?? columns.find((c) => c.category === category))?.id ??
+      'todo';
+    const tasks = project.tasks.map((t) => {
+      if (columns.some((c) => c.id === t.status)) return t;
+      const to = moves[t.status] ?? first(columnOf(project, t.status).category);
+      return {
+        ...t,
+        status: to,
+        activity: [
+          ...(t.activity ?? []),
+          { at: Date.now(), actor: 'you', action: 'status' as const, from: t.status, to },
+        ],
+      };
+    });
+    const same =
+      columns.length === DEFAULT_WORKFLOW.length &&
+      columns.every((c, i) => {
+        const d = DEFAULT_WORKFLOW[i];
+        return (
+          d !== undefined && c.id === d.id && c.name === d.name && c.category === d.category && !c.colour && !c.hidden
+        );
+      });
+    const next = save({ ...project, tasks, workflow: same ? undefined : columns });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
   },
   saveTaskView: async (projectId, view) => {
     const project = find(projectId);

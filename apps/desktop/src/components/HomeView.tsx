@@ -32,7 +32,7 @@ import { useInbox } from '@/lib/inbox';
 import { useInterval } from '@/lib/interval';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { hoursLabel } from '@/lib/stats';
-import { keyOf } from '@/lib/tasks';
+import { keyOf, isDone, reviewColumn } from '@/lib/tasks';
 import { localDay } from '@/lib/timeTracking';
 import type { ProjectActions } from '@/lib/useProjects';
 import { arrangeViews, layoutOf, stepIndex, useHomeLayout } from '@/lib/viewLayout';
@@ -474,7 +474,7 @@ function needsOf(projects: Project[], atWork: AtWork[], onOpen: (projectId: stri
   }
   for (const project of projects) {
     for (const task of project.tasks) {
-      if (task.archived || task.status !== 'inReview') continue;
+      if (task.archived || task.status !== reviewColumn(project)) continue;
       const pr = task.pullRequest ? /\/pull\/(\d+)/.exec(task.pullRequest)?.[1] : undefined;
       needs.push({
         key: `review:${task.id}`,
@@ -490,7 +490,7 @@ function needsOf(projects: Project[], atWork: AtWork[], onOpen: (projectId: stri
   const today = localDay();
   for (const project of projects) {
     for (const task of project.tasks) {
-      if (task.archived || task.status === 'done' || !task.due || task.due >= today) continue;
+      if (task.archived || isDone(project, task.status) || !task.due || task.due >= today) continue;
       needs.push({
         key: `late:${task.id}`,
         project,

@@ -18,7 +18,7 @@ import {
 import { onProjectChanged, onSharedEvent } from './native';
 import { notify } from './notify';
 import { optimistic } from './optimistic';
-import { staffed } from './tasks';
+import { firstOf, staffed } from './tasks';
 
 /** A change shown before the backend has it: laid over the projects until it is saved or refused. */
 type Pending = { seq: number; change: (list: Project[]) => Project[] };
@@ -35,8 +35,8 @@ const onTask = (id: string, change: (task: Task) => Task) => (project: Project) 
 /**
  * A task going in progress with no one on it is the user's (`staffed`): a toast says so, once for a bulk edit.
  */
-function saysWhoTookIt(task: Pick<Task, 'status' | 'assignees'>) {
-  if (staffed(task) !== task)
+function saysWhoTookIt(project: Project | undefined, task: Pick<Task, 'status' | 'assignees'>) {
+  if (staffed(project, task) !== task)
     notify.info('Assigned to you', 'A task in progress always has someone on it.', { id: 'staffed' });
 }
 
@@ -442,7 +442,8 @@ export function useProjects() {
         () => api.removeService(projectId, serviceId),
       ),
     createTask: (projectId: string, task: NewTask) => {
-      saysWhoTookIt({ status: task.status ?? 'todo', assignees: task.assignees ?? [] });
+      const project = projects?.find((p) => p.id === projectId);
+      saysWhoTookIt(project, { status: task.status ?? firstOf(project, 'todo'), assignees: task.assignees ?? [] });
       return mutate(
         projectId,
         'Couldn’t create the task',
@@ -453,7 +454,7 @@ export function useProjects() {
             id: temporaryId(),
             title: task.title.trim(),
             description: task.description ?? '',
-            status: task.status ?? 'todo',
+            status: task.status ?? firstOf(p, 'todo'),
             type: task.type ?? 'feature',
             tags: task.tags ?? [],
             assignees: task.assignees ?? [],
@@ -469,24 +470,26 @@ export function useProjects() {
             version: task.version ?? null,
             due: null,
           };
-          return { ...p, tasks: [...p.tasks, staffed(created)] };
+          return { ...p, tasks: [...p.tasks, staffed(p, created)] };
         },
         () => api.createTask(projectId, task),
       );
     },
     updateTask: (projectId: string, taskId: string, fields: TaskFields) => {
-      const task = projects?.find((p) => p.id === projectId)?.tasks.find((t) => t.id === taskId);
-      if (task) saysWhoTookIt({ ...task, ...fields });
+      const project = projects?.find((p) => p.id === projectId);
+      const task = project?.tasks.find((t) => t.id === taskId);
+      if (task) saysWhoTookIt(project, { ...task, ...fields });
       return mutate(
         projectId,
         'Couldn’t save the task',
-        onTask(taskId, (t) => staffed({ ...t, ...fields, serviceId: fields.serviceIds[0] ?? null })),
+        (p) => onTask(taskId, (t) => staffed(p, { ...t, ...fields, serviceId: fields.serviceIds[0] ?? null }))(p),
         () => api.updateTask(projectId, taskId, fields),
       );
     },
     moveTask: (projectId: string, taskId: string, status: TaskStatus, beforeId: string | null) => {
-      const task = projects?.find((p) => p.id === projectId)?.tasks.find((t) => t.id === taskId);
-      if (task) saysWhoTookIt({ ...task, status });
+      const project = projects?.find((p) => p.id === projectId);
+      const task = project?.tasks.find((t) => t.id === taskId);
+      if (task) saysWhoTookIt(project, { ...task, status });
       return mutate(
         projectId,
         'Couldn’t move the task',
@@ -495,7 +498,7 @@ export function useProjects() {
           if (!moved) return p;
           const tasks = p.tasks.filter((t) => t.id !== taskId);
           const at = beforeId === null ? -1 : tasks.findIndex((t) => t.id === beforeId);
-          tasks.splice(at === -1 ? tasks.length : at, 0, staffed({ ...moved, status }));
+          tasks.splice(at === -1 ? tasks.length : at, 0, staffed(p, { ...moved, status }));
           return { ...p, tasks };
         },
         () => api.moveTask(projectId, taskId, status, beforeId),

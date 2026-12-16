@@ -34,7 +34,8 @@ export const PRESENCE_DOT: Record<Presence | 'disabled', string> = {
   disabled: 'bg-border-strong',
 };
 
-export type TaskStatus =
+/** The columns of the default workflow. */
+export type DefaultStatus =
   | 'backlog'
   | 'draft'
   | 'todo'
@@ -43,6 +44,12 @@ export type TaskStatus =
   | 'inReview'
   | 'waitingForMerge'
   | 'done';
+
+/** A task's column: one of the default eight, or the id of a column of the project's own workflow. */
+export type TaskStatus = DefaultStatus | (string & {});
+
+/** What a column means: what the inbox, Home, claims, CI and automations read instead of its name. */
+export type ColumnCategory = 'backlog' | 'todo' | 'started' | 'review' | 'done';
 
 export type TaskType = 'epic' | 'feature' | 'bug' | 'chore' | 'improvement';
 

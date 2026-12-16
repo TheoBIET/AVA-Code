@@ -4,6 +4,7 @@ import type { InboxItem, InboxKind, Project, TaskStatus } from './api';
 import { askSummary } from './asks';
 import { type LimitHit, resetsOf } from './limitState';
 import type { SessionState } from './sessionActivity';
+import { categoryOf, doneColumn, nextColumn, reviewColumn } from './tasks';
 
 /*
  * The inbox's pure logic, apart from its store (`inbox.ts`) so the tests run it without Tauri: grouping, snooze times,
@@ -251,12 +252,18 @@ export function limitHitOf(item: InboxItem): LimitHit | null {
   };
 }
 
-/** Where a task goes once its review is accepted: in review → waiting for merge (with a pull request) or done; work
- * in progress with a pull request opened → in review. */
-export function nextStatus(status: TaskStatus, pullRequest: boolean): TaskStatus | null {
-  if (status === 'inReview') return pullRequest ? 'waitingForMerge' : 'done';
-  if (status === 'inProgress' || status === 'inTesting') return 'inReview';
-  if (status === 'waitingForMerge') return 'done';
+/**
+ * Where a task goes once its review is accepted: from a review column, the next column (with a pull request: in review
+ * → waiting for merge) or done; work started with a pull request opened → the review column.
+ */
+export function nextStatus(
+  project: Pick<Project, 'workflow'> | null | undefined,
+  status: TaskStatus,
+  pullRequest: boolean,
+): TaskStatus | null {
+  const category = categoryOf(project, status);
+  if (category === 'review') return (pullRequest ? nextColumn(project, status) : null) ?? doneColumn(project);
+  if (category === 'started') return reviewColumn(project);
   return null;
 }
 

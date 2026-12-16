@@ -1,4 +1,12 @@
-import type { AgentKind, AvaLook, Presence, TaskPriority, TaskStatus, TaskType } from '@ava/ui/types.ts';
+import type {
+  AgentKind,
+  AvaLook,
+  ColumnCategory,
+  Presence,
+  TaskPriority,
+  TaskStatus,
+  TaskType,
+} from '@ava/ui/types.ts';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 
 import { browserBackend } from './browserBackend';
@@ -12,7 +20,7 @@ import type { FileOperation } from './lspProtocol';
 
 // The agents, presences and task fields the shared components (`@ava/ui`) read, re-exported for the rest of the app.
 export { AGENT_NAMES } from '@ava/ui/types.ts';
-export type { AgentKind, Presence, TaskPriority, TaskStatus, TaskType } from '@ava/ui/types.ts';
+export type { AgentKind, ColumnCategory, Presence, TaskPriority, TaskStatus, TaskType } from '@ava/ui/types.ts';
 
 /** A code repository a service is linked to: GitHub, or GitLab on any host. */
 /** What an AI provider of the Code tab can do (`ai.rs`): the editor offers only these. */
@@ -661,6 +669,18 @@ export type TaskFields = Pick<
   | 'size'
 >;
 
+/** A column of a project's board (`workflow.rs`). */
+export type WorkflowColumn = {
+  /** What its tasks store as their status. Empty for a new column: the backend makes one from its name. */
+  id: string;
+  name: string;
+  /** A colour of the theme (`COLUMN_COLOURS`); absent or null for its usual one. */
+  colour?: string | null;
+  category: ColumnCategory;
+  /** Kept out of the board and the pickers; its tasks stay in it. */
+  hidden?: boolean;
+};
+
 export type Project = {
   id: string;
   name: string;
@@ -671,6 +691,8 @@ export type Project = {
   services: Service[];
   /** In board order. */
   tasks: Task[];
+  /** The board's columns, in order; absent for the default eight (`columnsOf`). */
+  workflow?: WorkflowColumn[];
   website: string | null;
   /** The linked Railway project: its tab shows the environments, services and usage. */
   railwayProjectId?: string | null;
@@ -2708,6 +2730,11 @@ export type Backend = CloudflareBackend & {
   updateTask: (projectId: string, taskId: string, fields: TaskFields) => Promise<Project>;
   /** Puts the task in `status`, before `beforeId`, or last. */
   moveTask: (projectId: string, taskId: string, status: TaskStatus, beforeId: string | null) => Promise<Project>;
+  /**
+   * Sets the board's columns. The tasks of a column that goes move to `moves[columnId]`, else to the first column of
+   * the same category.
+   */
+  setWorkflow: (projectId: string, columns: WorkflowColumn[], moves: Record<string, string>) => Promise<Project>;
   /** Deletes the task and its sub-tasks. */
   deleteTask: (projectId: string, taskId: string) => Promise<Project>;
   addTaskComment: (projectId: string, taskId: string, body: string) => Promise<Project>;
@@ -3207,6 +3234,7 @@ const tauriBackend: Backend = {
   createTask: (projectId, task) => invoke('create_task', { projectId, task }),
   updateTask: (projectId, taskId, fields) => invoke('update_task', { projectId, taskId, fields }),
   moveTask: (projectId, taskId, status, beforeId) => invoke('move_task', { projectId, taskId, status, beforeId }),
+  setWorkflow: (projectId, columns, moves) => invoke('set_workflow', { projectId, columns, moves }),
   deleteTask: (projectId, taskId) => invoke('delete_task', { projectId, taskId }),
   addTaskComment: (projectId, taskId, body) => invoke('add_task_comment', { projectId, taskId, body }),
   deleteTaskComment: (projectId, taskId, commentId) => invoke('delete_task_comment', { projectId, taskId, commentId }),

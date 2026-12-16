@@ -19,7 +19,7 @@ import { optimistic } from '@/lib/optimistic';
 import { useProjectRequest } from '@/lib/projectRequest';
 import { focusedAmong, focusedService, githubRepos, isMultiRepo, repoServices } from '@/lib/repos';
 import { type TaskAgent, elapsedLabel } from '@/lib/taskAgents';
-import { STATUSES, isStarted, keyOf, progress, shownServices } from '@/lib/tasks';
+import { isDone, isStarted, keyOf, progress, shownServices, startColumn, statusLabel } from '@/lib/tasks';
 import type { GitHub } from '@/lib/useGitHub';
 import type { ProjectActions } from '@/lib/useProjects';
 
@@ -67,7 +67,7 @@ import { ServiceRow } from './ServiceRow';
 import { Toggle } from './SettingsParts';
 import { SideLayout } from './SideLayout';
 import { Skeleton } from './Skeleton';
-import { StatusIcon, statusColor } from './StatusIcon';
+import { ColumnIcon } from './StatusIcon';
 import { Tabs } from './Tabs';
 import { useTaskAgents } from './TaskCardParts';
 import { TaskModal } from './TaskModal';
@@ -744,8 +744,6 @@ function LogoButton({
   );
 }
 
-const STATUS_LABEL = new Map(STATUSES.map((s) => [s.id, s.label]));
-
 /** The tasks under way, each with who works on it and what it does now, or where it stands. */
 function InFlight({
   project,
@@ -759,7 +757,7 @@ function InFlight({
   const agentsOf = useTaskAgents(project);
   const events = useProjectEvents(project.id);
   const newest = useMemo(() => [...events].sort((a, b) => b.at - a.at), [events]);
-  const tasks = project.tasks.filter((t) => isStarted(t.status) && !t.archived && t.parentId === null);
+  const tasks = project.tasks.filter((t) => isStarted(project, t.status) && !t.archived && t.parentId === null);
   return (
     <section>
       <SectionHead title="In flight" count={<Roll value={tasks.length} />}>
@@ -773,7 +771,7 @@ function InFlight({
       </SectionHead>
       {tasks.length === 0 ? (
         <p className={`${PLATE} px-4 py-3.5 text-muted`}>
-          Nothing in progress. Move a task to In progress on the board.
+          Nothing in progress. Move a task to {statusLabel(project, startColumn(project))} on the board.
         </p>
       ) : (
         <div className={`${PLATE_ROWS} @container`}>
@@ -814,10 +812,10 @@ function FlightRow({
   doing: (path: string) => Doing | null;
   onOpen: () => void;
 }) {
-  const { done, total } = progress(project.tasks, task.id);
+  const { done, total } = progress(project.tasks, task.id, project);
   const pr = task.pullRequest ? /\/pull\/(\d+)/.exec(task.pullRequest)?.[1] : undefined;
   const now = agent?.status === 'working' && agent.path ? doing(agent.path) : null;
-  let where = <span className="text-muted">{STATUS_LABEL.get(task.status)}</span>;
+  let where = <span className="text-muted">{statusLabel(project, task.status)}</span>;
   if (agent?.status === 'waiting') where = <span className="text-warning">Waiting for you</span>;
   else if (agent?.status === 'working') {
     where = now ? (
@@ -835,10 +833,10 @@ function FlightRow({
     <button
       type="button"
       onClick={onOpen}
-      title={`${task.title} · ${STATUS_LABEL.get(task.status) ?? ''}`}
+      title={`${task.title} · ${statusLabel(project, task.status)}`}
       className={`${ROW} group/flight hover:bg-hover`}
     >
-      <StatusIcon status={task.status} className={statusColor(task.status)} />
+      <ColumnIcon project={project} status={task.status} />
       {keyOf(project, task) && (
         <span className="shrink-0 font-mono text-[11.5px] text-faint">{keyOf(project, task)}</span>
       )}
@@ -888,7 +886,7 @@ function NextRelease({ project, onOpen }: { project: Project; onOpen: () => void
       const key = bare(task.version);
       byVersion.set(key, [...(byVersion.get(key) ?? []), task]);
     }
-    const open = [...byVersion.entries()].filter(([, tasks]) => tasks.some((t) => t.status !== 'done'));
+    const open = [...byVersion.entries()].filter(([, tasks]) => tasks.some((t) => !isDone(project, t.status)));
     open.sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
     const found = open[0];
     if (!found) return null;
@@ -898,10 +896,10 @@ function NextRelease({ project, onOpen }: { project: Project; onOpen: () => void
         .flatMap((t) => (t.due ? [t.due] : []))
         .sort()
         .at(-1) ?? null;
-    return { version, tasks, done: tasks.filter((t) => t.status === 'done').length, due };
-  }, [project.tasks]);
+    return { version, tasks, done: tasks.filter((t) => isDone(project, t.status)).length, due };
+  }, [project]);
   if (!next) return null;
-  const left = next.tasks.filter((t) => t.status !== 'done');
+  const left = next.tasks.filter((t) => !isDone(project, t.status));
   return (
     <button
       type="button"

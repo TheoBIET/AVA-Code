@@ -1,4 +1,5 @@
 import type {
+  ColumnCategory,
   Project,
   Service,
   Task,
@@ -8,19 +9,108 @@ import type {
   TaskSize,
   TaskStatus,
   TaskType,
+  WorkflowColumn,
 } from './api';
 
-/** The board's columns, in order. */
-export const STATUSES: { id: TaskStatus; label: string }[] = [
-  { id: 'backlog', label: 'Backlog' },
-  { id: 'draft', label: 'Draft' },
-  { id: 'todo', label: 'Todo' },
-  { id: 'inProgress', label: 'In progress' },
-  { id: 'inTesting', label: 'In testing' },
-  { id: 'inReview', label: 'In review' },
-  { id: 'waitingForMerge', label: 'Waiting for merge' },
-  { id: 'done', label: 'Done' },
+/** The default workflow: the board's columns when the project has none of its own (`workflow.rs`). */
+export const DEFAULT_WORKFLOW: WorkflowColumn[] = [
+  { id: 'backlog', name: 'Backlog', category: 'backlog' },
+  { id: 'draft', name: 'Draft', category: 'backlog' },
+  { id: 'todo', name: 'Todo', category: 'todo' },
+  { id: 'inProgress', name: 'In progress', category: 'started' },
+  { id: 'inTesting', name: 'In testing', category: 'started' },
+  { id: 'inReview', name: 'In review', category: 'review' },
+  { id: 'waitingForMerge', name: 'Waiting for merge', category: 'review' },
+  { id: 'done', name: 'Done', category: 'done' },
 ];
+
+/** What each category is called, in the order a board runs. */
+export const CATEGORIES: { id: ColumnCategory; label: string; detail: string }[] = [
+  { id: 'backlog', label: 'Backlog', detail: 'Not ready to start' },
+  { id: 'todo', label: 'Todo', detail: 'Ready, not started' },
+  { id: 'started', label: 'Started', detail: 'Being worked on' },
+  { id: 'review', label: 'Review', detail: 'Waiting for someone to look at it' },
+  { id: 'done', label: 'Done', detail: 'Finished' },
+];
+
+type HasWorkflow = Pick<Project, 'workflow'> | null | undefined;
+
+/** The project's columns, in order: its own, or the default eight. */
+export function columnsOf(project: HasWorkflow): WorkflowColumn[] {
+  return project?.workflow?.length ? project.workflow : DEFAULT_WORKFLOW;
+}
+
+/**
+ * The columns to pick from and to show on the board: the hidden ones left out, but the one `current` is in (a task can
+ * sit in a hidden column).
+ */
+export function shownColumns(project: HasWorkflow, current?: TaskStatus): WorkflowColumn[] {
+  return columnsOf(project).filter((c) => !c.hidden || c.id === current);
+}
+
+/**
+ * The column a status is in. One the workflow lacks (from a shared board whose columns changed since) reads as its
+ * default column, else as a todo column of its own name.
+ */
+export function columnOf(project: HasWorkflow, status: TaskStatus): WorkflowColumn {
+  return (
+    columnsOf(project).find((c) => c.id === status) ??
+    DEFAULT_WORKFLOW.find((c) => c.id === status) ?? { id: status, name: status, category: 'todo' }
+  );
+}
+
+export function categoryOf(project: HasWorkflow, status: TaskStatus): ColumnCategory {
+  return columnOf(project, status).category;
+}
+
+export function statusLabel(project: HasWorkflow, status: TaskStatus): string {
+  return columnOf(project, status).name;
+}
+
+export function isDone(project: HasWorkflow, status: TaskStatus): boolean {
+  return categoryOf(project, status) === 'done';
+}
+
+/** The project's own column for a status: itself, or the first of its kind when the project lacks it. */
+export function ownColumn(project: HasWorkflow, status: TaskStatus): TaskStatus {
+  return columnsOf(project).some((c) => c.id === status) ? status : firstOf(project, categoryOf(project, status));
+}
+
+/** The first column of a category, the shown ones first. */
+export function firstOf(project: HasWorkflow, category: ColumnCategory): TaskStatus {
+  const of = columnsOf(project).filter((c) => c.category === category);
+  return (
+    of.find((c) => !c.hidden)?.id ?? of[0]?.id ?? DEFAULT_WORKFLOW.find((c) => c.category === category)?.id ?? 'todo'
+  );
+}
+
+/** Where work starts (in progress by default): a task in it always has someone on it. */
+export const startColumn = (project: HasWorkflow): TaskStatus => firstOf(project, 'started');
+
+/** Where finished work goes to be looked at (in review by default). */
+export const reviewColumn = (project: HasWorkflow): TaskStatus => firstOf(project, 'review');
+
+/** Where done work goes. */
+export const doneColumn = (project: HasWorkflow): TaskStatus => firstOf(project, 'done');
+
+/** A new column's id: its name in camelCase, numbered when taken (`workflow::id_from`). */
+export function columnId(name: string, taken: Pick<WorkflowColumn, 'id'>[]): string {
+  const words = name.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const base =
+    words.map((w, i) => (i === 0 ? w.toLowerCase() : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())).join('') ||
+    'column';
+  const free = (id: string) => !taken.some((c) => c.id.toLowerCase() === id.toLowerCase());
+  let id = base;
+  for (let n = 2; !free(id); n++) id = `${base}${n}`;
+  return id;
+}
+
+/** The column right after this one on the board, shown ones only; null for the last. */
+export function nextColumn(project: HasWorkflow, status: TaskStatus): TaskStatus | null {
+  const columns = shownColumns(project, status);
+  const at = columns.findIndex((c) => c.id === status);
+  return at === -1 ? null : (columns[at + 1]?.id ?? null);
+}
 
 /** Task priorities, most pressing first. */
 export const PRIORITIES: { id: TaskPriority; label: string }[] = [
@@ -35,11 +125,11 @@ export { TASK_TYPES } from '@ava/ui/types.ts';
 export const typeOf = (task: Task): TaskType => task.type ?? 'feature';
 
 /**
- * The rule of the board, as the backend keeps it (`tasks::staff`): a task in progress always has someone on it. One
- * with no one gets `you`; whoever is on it stays.
+ * The rule of the board, as the backend keeps it (`tasks::staff`): a task in the column work starts in (in progress by
+ * default) always has someone on it. One with no one gets `you`; whoever is on it stays.
  */
-export function staffed<T extends Pick<Task, 'status' | 'assignees'>>(task: T): T {
-  return task.status === 'inProgress' && !task.assignees?.length ? { ...task, assignees: ['you'] } : task;
+export function staffed<T extends Pick<Task, 'status' | 'assignees'>>(project: HasWorkflow, task: T): T {
+  return task.status === startColumn(project) && !task.assignees?.length ? { ...task, assignees: ['you'] } : task;
 }
 
 /** Started and not done: the work under way, from in progress to waiting for merge. */
@@ -168,7 +258,7 @@ export function checklist(description: string): { done: number; total: number } 
 }
 
 /** The most tasks the column should hold, when the project sets one. */
-export function wipLimit(project: Project, status: TaskStatus): number | null {
+export function wipLimit(project: Pick<Project, 'settings'>, status: TaskStatus): number | null {
   const limits = project.settings?.['board.wipLimits'];
   if (!limits || typeof limits !== 'object') return null;
   const limit = Object.entries(limits).find(([key]) => key === status)?.[1];
@@ -202,7 +292,7 @@ export function matches(project: Project, task: Task, filter: TaskFilter): boole
     any(filter.services, (s) => (s === 'none' ? task.serviceIds.length === 0 : task.serviceIds.includes(s))) &&
     any(filter.versions, (v) => (v === 'none' ? !task.version : task.version === v)) &&
     any(filter.links, (l) => (l === 'none' ? !task.pullRequest && !task.issue : Boolean(task[l]))) &&
-    any(filter.dues, (d) => dueIs(task, d)) &&
+    any(filter.dues, (d) => dueIs(project, task, d)) &&
     any(filter.tags, (t) => (t === 'none' ? !task.tags?.length : Boolean(task.tags?.includes(t)))) &&
     any(filter.members, (m) => (m === 'none' ? people().length === 0 : people().includes(m)))
   );
@@ -222,17 +312,17 @@ export function today(offset = 0): string {
 }
 
 /** Late and not done, due within seven days, or without a date. */
-function dueIs(task: Task, when: 'overdue' | 'week' | 'none'): boolean {
+function dueIs(project: HasWorkflow, task: Task, when: 'overdue' | 'week' | 'none'): boolean {
   if (when === 'none') return !task.due;
   if (!task.due) return false;
-  if (when === 'overdue') return task.due < today() && task.status !== 'done';
+  if (when === 'overdue') return task.due < today() && !isDone(project, task.status);
   return task.due >= today() && task.due <= today(7);
 }
 
 /** A due date, short: Today, Tomorrow, or 12 Dec; late when past and not done. */
-export function dueLabel(task: Task): { text: string; late: boolean } | null {
+export function dueLabel(task: Task, project?: HasWorkflow): { text: string; late: boolean } | null {
   if (!task.due) return null;
-  const late = task.due < today() && task.status !== 'done';
+  const late = task.due < today() && !isDone(project, task.status);
   if (task.due === today()) return { text: 'Today', late };
   if (task.due === today(1)) return { text: 'Tomorrow', late };
   const [y, m, d] = task.due.split('-').map(Number);
@@ -255,8 +345,10 @@ export function filterCount(filter: TaskFilter): number {
   ].reduce((n, list) => n + (list?.length ? 1 : 0), filter.archived ? 1 : 0);
 }
 
-export function isStarted(status: TaskStatus): boolean {
-  return status === 'inProgress' || status === 'inTesting' || status === 'inReview' || status === 'waitingForMerge';
+/** Started or in review: the work under way, from in progress to waiting for merge on the default board. */
+export function isStarted(project: HasWorkflow, status: TaskStatus): boolean {
+  const category = categoryOf(project, status);
+  return category === 'started' || category === 'review';
 }
 
 export function subTasks(tasks: Task[], id: string): Task[] {
@@ -270,9 +362,9 @@ export function ancestors(tasks: Task[], task: Task): Task[] {
 }
 
 /** Direct sub-tasks done, out of all of them. */
-export function progress(tasks: Task[], id: string): { done: number; total: number } {
+export function progress(tasks: Task[], id: string, project?: HasWorkflow): { done: number; total: number } {
   const subs = subTasks(tasks, id);
-  return { done: subs.filter((t) => t.status === 'done').length, total: subs.length };
+  return { done: subs.filter((t) => isDone(project, t.status)).length, total: subs.length };
 }
 
 /**
@@ -284,8 +376,9 @@ export function workProgress(
   tasks: Task[],
   task: Task,
   parts: { subTasks: boolean; checklist: boolean } = { subTasks: true, checklist: true },
+  project?: HasWorkflow,
 ): { done: number; total: number; label: string } | null {
-  const subs = parts.subTasks ? progress(tasks, task.id) : { done: 0, total: 0 };
+  const subs = parts.subTasks ? progress(tasks, task.id, project) : { done: 0, total: 0 };
   const list = parts.checklist ? checklist(task.description) : { done: 0, total: 0 };
   const total = subs.total + list.total;
   if (total === 0) return null;

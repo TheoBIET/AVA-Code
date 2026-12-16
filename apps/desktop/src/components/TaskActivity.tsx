@@ -7,7 +7,7 @@ import type { Project, Task, TaskActivity as Activity, TaskActor, TaskComment } 
 import { formatAgo } from '@/lib/format';
 import { keyLabel } from '@/lib/platform';
 import { agentName, useReadOnly, useSharedContext } from '@/lib/shared';
-import { PRIORITIES, STATUSES, TASK_TYPES, formatDuration } from '@/lib/tasks';
+import { PRIORITIES, TASK_TYPES, formatDuration, statusLabel as columnName } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { useAssigneeOf } from './Assignees';
@@ -130,11 +130,15 @@ export const actorName = (actor: TaskActor) => {
   return login;
 };
 
-const statusLabel = (id?: string | null) => STATUSES.find((s) => s.id === id)?.label ?? id ?? '';
 const priorityLabel = (id?: string | null) => PRIORITIES.find((p) => p.id === id)?.label ?? id ?? '';
 
 /** What an entry of the log says, after its actor's name; `name` says who an assignee id is. */
-export function sentence({ action, from, to }: Activity, name: (id: string) => string = () => 'someone'): string {
+export function sentence(
+  { action, from, to }: Activity,
+  name: (id: string) => string = () => 'someone',
+  project?: Pick<Project, 'workflow'>,
+): string {
+  const statusLabel = (id?: string | null) => (id ? columnName(project, id) : '');
   const set = (what: string, value: string) => (to ? `set ${what} to ${value}` : `removed ${what}`);
   switch (action) {
     case 'created':
@@ -245,7 +249,7 @@ export function TaskActivityFeed({
                 <ActorMark actor={entry.activity.actor} />
                 <span className="min-w-0">
                   <span className="text-foreground/80">{actorName(entry.activity.actor)}</span>{' '}
-                  {sentence(entry.activity, (id) => nameOf(id)?.name ?? 'someone')}
+                  {sentence(entry.activity, (id) => nameOf(id)?.name ?? 'someone', project)}
                 </span>
                 <span className="shrink-0 text-faint" title={new Date(entry.at).toLocaleString()}>
                   · {formatAgo(entry.at / 1000)}
