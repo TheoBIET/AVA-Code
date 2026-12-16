@@ -664,8 +664,27 @@ fn installed(venv: &Path, package: &str) -> Option<Installed> {
 }
 
 /// The same folder, through a link in its path or not (`/tmp` is `/private/tmp` on macOS).
+/// Either may be gone (a library undone after its worktree was removed): its nearest folder still there is resolved.
 fn same(a: &Path, b: &Path) -> bool {
-    a == b || fs::canonicalize(a).is_ok_and(|a| fs::canonicalize(b).is_ok_and(|b| a == b))
+    a == b || resolved(a) == resolved(b)
+}
+
+/// `path` with its links resolved, as far up as it still exists.
+fn resolved(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut at = path;
+    loop {
+        if let Ok(real) = fs::canonicalize(at) {
+            return rest.iter().rev().fold(real, |p, name| p.join(name));
+        }
+        match (at.parent(), at.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_owned());
+                at = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
 }
 
 fn percent_decode(text: &str) -> String {
@@ -1179,6 +1198,15 @@ mod tests {
         // Poetry's path dependency points at a folder already.
         assert_eq!(seen, [("acme-core", "svc"), ("svc", "old")]);
         assert_eq!(normalize("Acme__Core.utils"), "acme-core-utils");
+        // A folder already gone still compares through the links above it (`/tmp` is `/private/tmp` on macOS).
+        let tmp = std::env::temp_dir().join("ava-links-gone/core");
+        assert!(same(
+            &tmp,
+            &fs::canonicalize(std::env::temp_dir())
+                .unwrap()
+                .join("ava-links-gone/core")
+        ));
+        assert!(!same(&tmp, &std::env::temp_dir().join("ava-links-gone/other")));
         assert_eq!(requirement("core @ file:///x/core"), None);
     }
 
@@ -1319,7 +1347,10 @@ mod tests {
             install: Vec::new(),
             uninstall: Vec::new(),
         };
-        write_record(&venv, &BTreeMap::from([("acme-core".to_owned(), Some("1.4.0".to_owned()))]));
+        write_record(
+            &venv,
+            &BTreeMap::from([("acme-core".to_owned(), Some("1.4.0".to_owned()))]),
+        );
         let ours = installed(&venv, "acme-core");
         install_editable(pair, &venv, &tool, ours.as_ref()).unwrap();
         assert_eq!(read_record(&venv)["acme-core"].as_deref(), Some("1.4.0"));
