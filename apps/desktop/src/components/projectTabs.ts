@@ -17,7 +17,7 @@ import { useState } from 'react';
 import type { Project } from '@/lib/api';
 import { CloudflareIcon, DockerIcon, RailwayIcon } from '@/lib/brandIcons';
 import { useCloudflareShown } from '@/lib/cloudflare';
-import { addonsShown, arrangeWithAddons, type ViewSlot } from '@/lib/viewLayout';
+import { addonsShown, arrangeWithAddons, landingView, type ViewSlot } from '@/lib/viewLayout';
 
 import type { TabOption } from './Tabs';
 
@@ -78,6 +78,14 @@ const ADDON_IDS = new Set(PROJECT_TABS.map((t) => t.id).filter((id) => PROJECT_A
 /** Whether a view is an add-on rather than a core view. */
 export function isProjectAddon(id: string): id is ProjectTab {
   return PROJECT_TABS.some((t) => t.id === id && ADDON_IDS.has(t.id));
+}
+
+/**
+ * The view to land on when switching to a project with the view open elsewhere: the same one, unless it is an add-on
+ * this project chose not to have (its Overview then). A project from before add-ons keeps it, as it did.
+ */
+export function landingTab(project: Pick<Project, 'addons'> | undefined, tab: ProjectTab): ProjectTab {
+  return landingView(project?.addons, ADDON_IDS, tab, 'overview');
 }
 
 /** A project's views and its add-ons. */

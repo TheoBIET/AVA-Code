@@ -58,6 +58,19 @@ export function addonsShown<T extends string>(
     .map((slot) => slot.id);
 }
 
+/**
+ * The view to show in a place with `tab` open elsewhere: the same one, unless it is an add-on the place chose not to
+ * have (`fallback` then). A place that never chose its add-ons (`null`) keeps any view.
+ */
+export function landingView<T extends string>(
+  added: readonly string[] | null | undefined,
+  addons: ReadonlySet<T>,
+  tab: T,
+  fallback: T,
+): T {
+  return added && addons.has(tab) && !added.includes(tab) ? fallback : tab;
+}
+
 /** The layout that saves what the slots say. */
 export function layoutOf(slots: readonly ViewSlot[]): ViewLayout {
   return { order: slots.map((s) => s.id), hidden: slots.filter((s) => !s.shown).map((s) => s.id) };

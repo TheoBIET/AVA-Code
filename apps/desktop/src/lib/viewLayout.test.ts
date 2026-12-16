@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { addonsShown, arrangeViews, arrangeWithAddons, layoutOf } from './viewLayout';
+import { addonsShown, arrangeViews, arrangeWithAddons, landingView, layoutOf } from './viewLayout';
 
 test('a view added after the user saved a layout stays hidden when auto-hidden', () => {
   const slots = arrangeViews(
@@ -74,4 +74,14 @@ test('a project from before add-ons keeps the ones it listed', () => {
       'overview',
     ),
   ).toEqual(['design']);
+});
+
+test('switching to a place without the open add-on lands on its fallback', () => {
+  const addons = new Set(['memory', 'railway']);
+  expect(landingView([], addons, 'memory', 'overview')).toBe('overview');
+  expect(landingView(['memory'], addons, 'memory', 'overview')).toBe('memory');
+  // A core view stays open, and a place from before add-ons keeps any view, as it did.
+  expect(landingView([], addons, 'tasks', 'overview')).toBe('tasks');
+  expect(landingView(null, addons, 'memory', 'overview')).toBe('memory');
+  expect(landingView(undefined, addons, 'railway', 'overview')).toBe('railway');
 });

@@ -35,7 +35,15 @@ import { hoursLabel } from '@/lib/stats';
 import { keyOf } from '@/lib/tasks';
 import { localDay } from '@/lib/timeTracking';
 import type { ProjectActions } from '@/lib/useProjects';
-import { addonsShown, arrangeWithAddons, layoutOf, stepIndex, useHomeAddons, useHomeLayout } from '@/lib/viewLayout';
+import {
+  addonsShown,
+  arrangeWithAddons,
+  landingView,
+  layoutOf,
+  stepIndex,
+  useHomeAddons,
+  useHomeLayout,
+} from '@/lib/viewLayout';
 import { botOf, useBots } from '@/lib/workforce';
 
 import { AGENT_STATE_NAMES, AgentMark, type AgentState } from './AgentMark';
@@ -161,7 +169,8 @@ export function HomeView(props: HomeProps) {
       },
     },
   };
-  const shown = tab;
+  // A view saved as open but removed since shows the overview.
+  const shown = landingView(savedAddons, HOME_ADDON_IDS, tab, 'overview');
   const newProject = commandShortcut('newProject');
   const inbox = useInbox(props.projects);
   useCommand('inbox', () => choose('inbox'));
