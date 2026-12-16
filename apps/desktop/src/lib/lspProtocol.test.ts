@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyTextEdits,
   kindLabel,
+  locationsOf,
   offsetOf,
   operations,
   serverRequest,
@@ -103,5 +104,27 @@ describe('code actions', () => {
     expect(kindLabel('refactor.extract.constant')).toBe('Extract');
     expect(kindLabel('source.fixAll.eslint')).toBe('Fix all');
     expect(kindLabel('')).toBe('');
+  });
+});
+
+describe('locationsOf', () => {
+  const range = { start: { line: 1, character: 2 }, end: { line: 1, character: 5 } };
+  it('reads one place, a list or links, each place once', () => {
+    expect(locationsOf({ uri: 'file:///a.ts', range })).toEqual([{ uri: 'file:///a.ts', range }]);
+    expect(
+      locationsOf([
+        {
+          targetUri: 'file:///b.ts',
+          targetRange: { start: { line: 0, character: 0 }, end: range.end },
+          targetSelectionRange: range,
+        },
+        { uri: 'file:///b.ts', range },
+      ]),
+    ).toEqual([{ uri: 'file:///b.ts', range }]);
+  });
+  it('is empty for no answer or a wrong one', () => {
+    expect(locationsOf(null)).toEqual([]);
+    expect(locationsOf([])).toEqual([]);
+    expect(locationsOf([{ uri: 'file:///a.ts' }])).toEqual([]);
   });
 });

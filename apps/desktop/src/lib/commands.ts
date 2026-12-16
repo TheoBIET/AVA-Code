@@ -93,6 +93,8 @@ export type CommandId =
   | 'fileTimeline'
   | 'gitGraph'
   | 'toggleWordWrap'
+  | 'toggleMinimap'
+  | 'toggleStickyScroll'
   | 'reopenClosedEditor'
   | 'navigateBack'
   | 'openKeybindings'
@@ -224,6 +226,8 @@ export type EditorCommandId =
   | 'editor.goToTypeDefinition'
   | 'editor.goToImplementation'
   | 'editor.findReferences'
+  | 'editor.peekDefinition'
+  | 'editor.peekReferences'
   | 'editor.rename'
   | 'editor.signatureHelp'
   | 'editor.nextProblem'
@@ -485,6 +489,8 @@ const EDITOR_COMMANDS: Command[] = [
   editing('editor.goToTypeDefinition', 'Go to type definition', []),
   editing('editor.goToImplementation', 'Go to implementations', ['mod+f12']),
   editing('editor.findReferences', 'Find all references', ['shift+f12']),
+  editing('editor.peekDefinition', 'Peek definition', ['alt+f12']),
+  editing('editor.peekReferences', 'Peek references', []),
   editing('editor.rename', 'Rename symbol', ['f2']),
   editing('editor.signatureHelp', 'Trigger parameter hints', ['mod+shift+space']),
   editing('editor.nextProblem', 'Go to next problem', ['f8']),
@@ -613,6 +619,8 @@ export const COMMANDS: Command[] = [
   { id: 'fileTimeline', label: "Git: the file's timeline", group: 'Files', keys: [] },
   { id: 'gitGraph', label: 'Git: the commit graph', group: 'Files', keys: [] },
   { id: 'toggleWordWrap', label: 'Turn word wrap on or off', group: 'Editor', keys: ['alt+z'] },
+  { id: 'toggleMinimap', label: 'Show or hide the minimap', group: 'Editor', keys: [] },
+  { id: 'toggleStickyScroll', label: 'Turn sticky scroll on or off', group: 'Editor', keys: [] },
   { id: 'reopenClosedEditor', label: 'Reopen closed tab', group: 'Editor', keys: ['mod+shift+t'] },
   { id: 'navigateBack', label: 'Go back', group: 'Editor', keys: ['ctrl+-'] },
   { id: 'openChanges', label: "Show the file's changes", group: 'Editor', keys: [] },

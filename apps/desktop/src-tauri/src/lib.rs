@@ -1,5 +1,8 @@
 //! Ava desktop backend: Tauri commands the React frontend calls.
 
+// `user_settings.rs`'s starter settings are one `json!` past the default depth of 128.
+#![recursion_limit = "256"]
+
 mod agents;
 mod ai;
 mod annotate;

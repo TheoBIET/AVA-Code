@@ -36,6 +36,8 @@ fn defaults() -> Value {
         "editor.rulers": [],
         "editor.renderWhitespace": "none",
         "editor.guides.indentation": true,
+        "editor.minimap.enabled": false,
+        "editor.stickyScroll.enabled": true,
         "files.trimTrailingWhitespace": false,
         "files.insertFinalNewline": false,
         "explorer.autoReveal": true,
