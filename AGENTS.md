@@ -118,7 +118,10 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   demo's PostgreSQL in `lib/sampleSql.ts`), `grafana.rs`: a Grafana dashboard's JSON imported as a page's YAML (each
   data source mapped once to a project's source, kept on the page; variables, rows, units, thresholds, overrides by
   name; importing it again updates its page) and a page's monitoring blocks exported as YAML
-  (`components/pages/GrafanaImport.tsx`),
+  (`components/pages/GrafanaImport.tsx`; `grafana_v2.rs`: Grafana 12/13's dashboard resources, V2 included, as the
+  classic JSON, `lib/grafanaV2.ts` its twin; `lib/grafanaImport.ts` its port for dev:web, held to Rust's answers in
+  `fixtures/grafana/imports.expected.json`; `monitoring_stack.rs`: ignored tests against the Docker stack of
+  `fixtures/monitoring`, `pnpm monitoring:stack up`; a page's grid of 6, 12 or 24 columns in `lib/pageGrid.ts`),
   `profile.rs`: the user's page opened from the avatar (its saved layout of blocks, Home's dashboard layout, and the GitHub account read in one
   GraphQL query: bio, status, contributions, pinned and active repositories, languages, organizations),
   `home_chat.rs`: Home's chat, the conversations with the lead (the user's own agent, any of them, across every

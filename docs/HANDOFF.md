@@ -4,6 +4,26 @@
 
 ### Latest (December 2026)
 
+- Monitoring, finished against a real Grafana (2026-12-16, task/monitoring-finish, AVA-552): a test stack in Docker
+  (`fixtures/monitoring`, `pnpm monitoring:stack up|seed|down`: Grafana OSS 13 provisioned with a PostgreSQL data
+  source of the user's uid and a Prometheus one, the user's dashboard rebuilt with a Prometheus row, a PostgreSQL of
+  their table shapes seeded relative to now with read-only roles, Prometheus scraping itself, node-exporter and
+  Grafana; Admin and Viewer service-account tokens made by the script into `.stack.env`). The ignored tests of
+  `monitoring_stack.rs` (`cargo test -- --ignored monitoring_stack`) test each source, import the dashboard exported
+  from Grafana's API through Grafana (both tokens) and directly, and read every panel both ways with the same series
+  and columns. `$__from`/`$__to` filled everywhere (ms, `:date`, `:date:iso`, `:date:seconds`, moment formats, in UTC;
+  through Grafana only those, its server fills the rest), `$__timeFrom`/`$__timeTo` without parentheses. Imports pick
+  a grid of 6, 12 or 24 columns that every panel's edges fall on (`grafana::grid_of`; a page's `columns` takes 12 and
+  24, `lib/pageGrid.ts` shows a fine grid whole while six coarse columns fit, else scaled to columns it divides into).
+  dev:web's import is `lib/grafanaImport.ts`, a port of `grafana.rs` held to the same answers
+  (`fixtures/grafana/import-cases.json` → `imports.expected.json`, written by `AVA_BLESS=1 cargo test
+  imports_as_the_goldens_say`, checked by `grafanaImport.test.ts`). A section title opening a page takes only its
+  text's height. Review: Grafana 13's Export › Export as JSON gives a V2 resource by default (the classic model is
+  under Advanced options), which the import refused ("it has no panels"); `grafana_v2.rs` (and `lib/grafanaV2.ts`)
+  turn V2 resources (grid, rows, tabs, auto grid layouts; `DataQuery` targets; `QueryVariable`…) and V1 ones into the
+  classic JSON first, checked against the stack's own V2 export (same page as the classic one, live in the ignored
+  stack test too). dev:web's SQL answers read the outer `SELECT` of a `WITH`, months, missions, chains, `a || ' / ' ||
+  b` and `startedAt` as such.
 - Forge finish (2026-12-16, task/forge-finish, AVA-548): the inbox's "CI could not run" item and a multi-repo
   session's rows say the forge's words (`!7`, "2 merge requests", "1 pull request and 1 merge request"); Services
   blocks, automation variables and the board's tool descriptions say "pull or merge request"; Home's account blocks
@@ -48,9 +68,9 @@
   PROGRAM` run as a superuser; Test warns of a superuser sign-in), a single SQL value's quotes doubled as Grafana does,
   a Viewer's Grafana token lists data sources from `/api/frontend/settings`; the ignored
   `runs_the_users_panels_on_a_real_postgres` runs every panel of the user's dashboard on a database shaped as theirs.
-  Still not done: `$__from`/`$__to` on direct PostgreSQL, four equal Grafana stats share six columns as 2, 1, 2, 1,
-  dev:web's import is a simplified copy (renames and hidden columns rougher than the app's), a function in the database
-  that writes can still be called by a read: a read-only role is the real guard. Shipped in 0.7.0-exp.36.
+  Still not done then (done since, above): `$__from`/`$__to`, uneven stats, dev:web's simplified import. A function in
+  the database that writes can still be called by a read: a read-only role is the real guard. Shipped in
+  0.7.0-exp.36.
 - Every agent in the chats (2026-12-16, task/agent-runtimes, AVA-551 step 2): Home's chat and the project chats run
   any agent. Claude Code and Codex keep their bridges; OpenCode, Kilo, Cursor and Antigravity speak ACP (`<cli> acp`,
   `chat/acp.rs`, `AgentKind::chat_protocol`): streamed text and thoughts, tool calls, permission cards (the agent's

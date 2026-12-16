@@ -24,6 +24,7 @@ import {
   thresholdColor,
   parseDuration,
 } from '@/lib/metrics';
+import { COARSE, widthShare } from '@/lib/pageGrid';
 import { ALL, fillText, usedBy } from '@/lib/pageVariables';
 
 import { Title } from '../profile/ProfileKit';
@@ -179,13 +180,15 @@ function useMetrics(
   const variables: PageVariable[] = monitoring?.variables ?? [];
   const used = usedBy(block, variables);
   const range = blockRange(block, monitoring);
+  // About 80 points for each sixth of the page's width, whatever its grid.
+  const points = Math.max(60, Math.round(widthShare(block.w, monitoring?.doc.columns ?? COARSE) * COARSE * 80));
   const key = JSON.stringify([
     project.id,
     project.sources,
     runs,
     range,
     instant,
-    block.w,
+    points,
     // All without a value of its own stands for every choice: read again once a query variable's choices load.
     variables
       .filter((v) => used.includes(v.name))
@@ -204,7 +207,7 @@ function useMetrics(
       // A block under a `display: none` view has no offset parent: its refresh waits until it shows again.
       if (tick && root.current && root.current.offsetParent === null) return;
       setLoading(true);
-      api.metricsQuery(project.id, runs, range, instant, Math.max(60, block.w * 80), latest.current).then(
+      api.metricsQuery(project.id, runs, range, instant, points, latest.current).then(
         (next) => {
           if (gone) return;
           setAnswer(next);

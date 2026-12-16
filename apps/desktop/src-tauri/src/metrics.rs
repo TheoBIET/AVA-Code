@@ -418,20 +418,82 @@ fn builtins(range: u64, step: u64) -> [(&'static str, String); 7] {
 }
 
 /// The query with Grafana's built-in variables in it filled; an error names a variable that has no value here.
-pub fn fill_builtins(expr: &str, range: u64, step: u64) -> Result<String> {
-    let out = put_builtins(expr, range, step);
+pub fn fill_builtins(expr: &str, window: &Window) -> Result<String> {
+    let out = put_builtins(expr, window);
     check_filled(&out)?;
     Ok(out)
 }
 
-/// Grafana's built-in variables put in, the others left.
-pub fn put_builtins(expr: &str, range: u64, step: u64) -> String {
-    let mut out = expr.to_owned();
-    for (name, value) in builtins(range, step) {
-        out = out
-            .replace(&format!("${{{name}}}"), &value)
-            .replace(&format!("[[{name}]]"), &value)
-            .replace(&format!("${name}"), &value);
+/// Grafana's built-in variables put in for the window (`$__interval`, `$__range`, `$__from`…), the others left.
+pub fn put_builtins(expr: &str, window: &Window) -> String {
+    let values = builtins(window.range, window.step);
+    crate::grafana::replace_variables(expr, |name, format| {
+        time_variable(name, format, window).or_else(|| values.iter().find(|(n, _)| *n == name).map(|(_, v)| v.clone()))
+    })
+}
+
+/// Only the window's `$__from` and `$__to` put in: what Grafana's own pages fill before they send a query, the rest
+/// being Grafana's server's to fill.
+pub fn put_times(expr: &str, window: &Window) -> String {
+    crate::grafana::replace_variables(expr, |name, format| time_variable(name, format, window))
+}
+
+/// `$__from` and `$__to` as Grafana writes them: ms since the epoch, or `${__from:date}` (ISO 8601),
+/// `${__from:date:iso}`, `${__from:date:seconds}`, `${__from:date:YYYY-MM-DD}` (moment's tokens, in UTC).
+fn time_variable(name: &str, format: Option<&str>, window: &Window) -> Option<String> {
+    let ms = match name {
+        "__from" => window.from,
+        "__to" => window.to,
+        _ => return None,
+    };
+    let time = chrono::DateTime::from_timestamp_millis(ms).unwrap_or_default();
+    Some(match format.map(str::trim) {
+        Some("date" | "date:iso") => time.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        Some("date:seconds") => ms.div_euclid(1000).to_string(),
+        Some(f) if f.starts_with("date:") => moment(&time, &f[5..]),
+        _ => ms.to_string(),
+    })
+}
+
+/// A time in one of moment's formats (`YYYY-MM-DD HH:mm:ss`, text in `[brackets]` kept as written).
+fn moment(time: &chrono::DateTime<chrono::Utc>, format: &str) -> String {
+    const TOKENS: [(&str, &str); 17] = [
+        ("YYYY", "%Y"),
+        ("YY", "%y"),
+        ("MMMM", "%B"),
+        ("MMM", "%b"),
+        ("MM", "%m"),
+        ("M", "%-m"),
+        ("DD", "%d"),
+        ("D", "%-d"),
+        ("dddd", "%A"),
+        ("ddd", "%a"),
+        ("HH", "%H"),
+        ("H", "%-H"),
+        ("hh", "%I"),
+        ("mm", "%M"),
+        ("ss", "%S"),
+        ("SSS", "%3f"),
+        ("X", "%s"),
+    ];
+    let mut out = String::new();
+    let mut rest = format;
+    while !rest.is_empty() {
+        if let Some(inner) = rest.strip_prefix('[')
+            && let Some(end) = inner.find(']')
+        {
+            out.push_str(&inner[..end]);
+            rest = &inner[end + 1..];
+            continue;
+        }
+        if let Some((token, spec)) = TOKENS.iter().find(|(t, _)| rest.starts_with(t)) {
+            out.push_str(&time.format(spec).to_string());
+            rest = &rest[token.len()..];
+            continue;
+        }
+        let c = rest.chars().next().unwrap_or_default();
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
     }
     out
 }
@@ -859,7 +921,7 @@ pub async fn run_query(
                 return Err(cannot_run(&resolved.source, t));
             }
             let expr = crate::metrics_vars::interpolate(&q.expr, variables, Dialect::Prom, window.step);
-            let expr = fill_builtins(&expr, window.range, window.step)?;
+            let expr = fill_builtins(&expr, window)?;
             let client = Client::new(resolved)?;
             let (from, to) = (window.from / 1000, window.to / 1000);
             let data = if table {
@@ -889,7 +951,7 @@ pub async fn run_query(
                 return Err(cannot_run(&resolved.source, t));
             }
             let sql = crate::metrics_vars::interpolate(&q.expr, variables, Dialect::Sql, window.step);
-            let sql = put_builtins(&sql, window.range, window.step);
+            let sql = put_builtins(&sql, window);
             let expanded = crate::metrics_sql::expand_macros(&sql, window)?;
             check_filled(&expanded.sql)?;
             let mut answer = crate::metrics_sql::run(project_id, resolved, &expanded.sql).await?;
@@ -904,6 +966,7 @@ pub async fn run_query(
                 .ok_or("Pick the Grafana data source this panel reads: Data sources, at the top of the page.")?;
             let dialect = crate::metrics_vars::dialect_of(grafana.kind.as_deref().or(ds_type));
             let text = crate::metrics_vars::interpolate(&q.expr, variables, dialect, window.step);
+            let text = put_times(&text, window);
             let mut tables = crate::grafana_proxy::query(resolved, grafana, q, &text, window, table).await?;
             for t in &mut tables {
                 t.query = index;
@@ -1063,7 +1126,8 @@ pub fn prom_variable_query(query: &str) -> Result<(&'static str, Vec<String>)> {
     Err("A Prometheus variable reads label_values(…), query_result(…) or metrics(…).".into())
 }
 
-async fn variable_values(
+/// A query variable's (text, value) pairs from its source.
+pub async fn variable_values(
     project_id: &str,
     resolved: &Resolved,
     grafana: Option<GrafanaRef>,
@@ -1076,7 +1140,7 @@ async fn variable_values(
     match &resolved.source.kind {
         SourceKind::Prometheus { .. } => {
             let query = crate::metrics_vars::interpolate(query, variables, Dialect::Prom, window.step);
-            let query = fill_builtins(&query, window.range, window.step)?;
+            let query = fill_builtins(&query, window)?;
             let client = Client::new(resolved)?;
             let (from, to) = ((window.from / 1000).to_string(), (window.to / 1000).to_string());
             let (function, args) = prom_variable_query(&query)?;
@@ -1122,7 +1186,7 @@ async fn variable_values(
         }
         SourceKind::Postgres { .. } => {
             let sql = crate::metrics_vars::interpolate(query, variables, Dialect::Sql, window.step);
-            let sql = put_builtins(&sql, window.range, window.step);
+            let sql = put_builtins(&sql, window);
             let expanded = crate::metrics_sql::expand_macros(&sql, window)?;
             check_filled(&expanded.sql)?;
             let table = crate::metrics_sql::run(project_id, resolved, &expanded.sql).await?;
@@ -1135,6 +1199,7 @@ async fn variable_values(
             let kind = grafana.kind.clone().or(ds_type);
             let dialect = crate::metrics_vars::dialect_of(kind.as_deref());
             let text = crate::metrics_vars::interpolate(query, variables, dialect, window.step);
+            let text = put_times(&text, window);
             crate::grafana_proxy::variable_values(resolved, &grafana, &text, window).await
         }
     }
@@ -1191,20 +1256,53 @@ mod tests {
 
     #[test]
     fn fills_grafanas_built_in_variables() {
+        let at = |range: u64, step: u64| Window {
+            from: 1_797_400_000_000 - i64::try_from(range).unwrap() * 1000,
+            to: 1_797_400_000_000,
+            range,
+            step,
+            points: 240,
+        };
         let expr = "sum(rate(http_requests_total{job=\"api\"}[$__rate_interval])) / ${__range_s}";
         assert_eq!(
-            fill_builtins(expr, 21_600, 90).unwrap(),
+            fill_builtins(expr, &at(21_600, 90)).unwrap(),
             "sum(rate(http_requests_total{job=\"api\"}[105s])) / 21600"
         );
         assert_eq!(
-            fill_builtins("increase(x[$__range])", 3_600, 15).unwrap(),
+            fill_builtins("increase(x[$__range])", &at(3_600, 15)).unwrap(),
             "increase(x[1h])"
         );
-        assert_eq!(fill_builtins("rate(x[$__interval])", 3_600, 60).unwrap(), "rate(x[1m])");
-        let unknown = fill_builtins("up{cluster=\"$cluster\"}", 3_600, 15).unwrap_err();
+        assert_eq!(
+            fill_builtins("rate(x[$__interval])", &at(3_600, 60)).unwrap(),
+            "rate(x[1m])"
+        );
+        assert_eq!(
+            fill_builtins("$__interval_ms $__interval [[__interval]]", &at(3_600, 60)).unwrap(),
+            "60000 1m 1m"
+        );
+        let unknown = fill_builtins("up{cluster=\"$cluster\"}", &at(3_600, 15)).unwrap_err();
         assert!(unknown.contains("$cluster"), "{unknown}");
         // A regex's end anchor is not a variable.
-        assert!(fill_builtins("up{job=~\"api$\"}", 3_600, 15).is_ok());
+        assert!(fill_builtins("up{job=~\"api$\"}", &at(3_600, 15)).is_ok());
+        // The window's ends, as Grafana writes them.
+        let w = at(3_600, 15);
+        assert_eq!(
+            fill_builtins("$__from ${__to} [[__from]]", &w).unwrap(),
+            "1797396400000 1797400000000 1797396400000"
+        );
+        assert_eq!(
+            fill_builtins("'${__from:date}' '${__to:date:iso}' ${__to:date:seconds}", &w).unwrap(),
+            "'2026-12-16T04:46:40.000Z' '2026-12-16T05:46:40.000Z' 1797400000"
+        );
+        assert_eq!(
+            fill_builtins("${__from:date:YYYY-MM-DD HH:mm} ${__to:date:[week] D/M/YY}", &w).unwrap(),
+            "2026-12-16 04:46 week 16/12/26"
+        );
+        // Only the ends through Grafana: its server fills the rest.
+        assert_eq!(
+            put_times("$__timeFilter(t) AND x > $__from GROUP BY $__interval", &w),
+            "$__timeFilter(t) AND x > 1797396400000 GROUP BY $__interval"
+        );
         assert_eq!(step_for(21_600, 240), 90);
         assert_eq!(step_for(60, 240), 1);
     }

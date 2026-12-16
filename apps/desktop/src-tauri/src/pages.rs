@@ -25,6 +25,17 @@ const MAX_PAGES: usize = 40;
 const MAX_TITLE: usize = 80;
 const MAX_SLUG: usize = 48;
 const COLUMNS: u8 = 6;
+/// The grids a page's blocks lay out on: 6 columns (or fewer), or a finer 12 or 24 for a Grafana dashboard's panels.
+pub const GRIDS: [u8; 3] = [6, 12, 24];
+
+/// A page's columns as the grid takes them: 2 to 6, or 12 or 24.
+pub fn grid_columns(columns: u8) -> u8 {
+    if GRIDS.contains(&columns) {
+        columns
+    } else {
+        columns.clamp(2, COLUMNS)
+    }
+}
 
 /// A page as its file holds it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -264,7 +275,7 @@ fn clean(mut page: Page) -> Result<Page> {
     if page.doc.title.chars().count() > MAX_TITLE {
         return Err(format!("A page's title is {MAX_TITLE} characters at most."));
     }
-    page.doc.columns = page.doc.columns.clamp(2, COLUMNS);
+    page.doc.columns = grid_columns(page.doc.columns);
     page.doc.template = page.doc.template.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
     clean_monitoring(&mut page.doc)?;
     crate::profile::clean_page_blocks(&mut page.doc.blocks, page.doc.columns)?;
@@ -940,7 +951,7 @@ pub fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "page_read",
-            "description": "A page as YAML: title, columns (2 to 6), blocks (id, kind, w, h, title, text, filter, \
+            "description": "A page as YAML: title, columns (2 to 6, or 12 or 24), blocks (id, kind, w, h, title, text, filter, \
                 field, chart, measure). Edit it and give it back to page_write.",
             "inputSchema": {
                 "type": "object",
@@ -1200,7 +1211,7 @@ fn run(name: &str, args: &Value, store: &Store, caller: &Caller) -> Result<Answe
             out.insert("fields".into(), json!(crate::profile::FIELDS));
             out.insert(
                 "grid".into(),
-                json!("6 columns by default; w is 1 to columns, h 1 to 3 rows; blocks pack in order."),
+                json!("6 columns by default (12 or 24 for a finer grid, as a Grafana import gets); w is 1 to columns, h 1 to 3 rows; blocks pack in order."),
             );
             out.insert(
                 "monitoring".into(),

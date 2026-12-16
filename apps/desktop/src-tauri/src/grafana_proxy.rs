@@ -308,7 +308,7 @@ pub async fn variable_values(
     let kind = grafana.kind.clone().unwrap_or_default();
     if crate::grafana::speaks_promql(&kind) && !kind.is_empty() {
         let api = Api::new(resolved)?;
-        let text = crate::metrics::fill_builtins(text, window.range, window.step)?;
+        let text = crate::metrics::fill_builtins(text, window)?;
         let (function, args) = crate::metrics::prom_variable_query(&text)?;
         // Grafana's uids are letters, digits, `-` and `_`: a page's can't send the token's request elsewhere.
         if grafana.uid.is_empty()

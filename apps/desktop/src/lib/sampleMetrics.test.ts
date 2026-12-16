@@ -35,13 +35,14 @@ const prometheus: DataSource = {
 };
 
 describe('the demo’s monitoring', () => {
-  it('imports the Grafana fixture as grafana.rs does, in outline', () => {
+  it('imports the Grafana fixture as grafana.rs does', () => {
     const imported = sampleGrafanaImport(CHECKOUT, [prometheus]);
     expect(imported.doc.title).toBe('Checkout service');
     expect(imported.panels).toBe(14);
     const rps = imported.doc.blocks.find((b) => b.title === 'Requests / s');
     expect(rps?.kind).toBe('metricStat');
-    expect([rps?.w, rps?.h]).toEqual([2, 1]);
+    expect(imported.doc.columns).toBe(12);
+    expect([rps?.w, rps?.h]).toEqual([3, 1]);
     expect(rps?.queries?.[0]?.expr).toContain('namespace=~"$namespace"');
     expect(imported.doc.blocks.find((b) => b.title === 'Latency distribution')?.kind).toBe('note');
     expect(imported.doc.variables?.map((v) => v.name)).toEqual(['cluster', 'namespace', 'pod', 'region']);
@@ -72,7 +73,7 @@ describe('the demo’s monitoring', () => {
     expect(yaml).toContain('title: Requests / s');
     expect(yaml).toContain("legend: '{{status}}'");
     expect(yaml).toContain('expr: |-');
-    expect(yaml).not.toContain('hidden');
+    expect(yaml).not.toContain('hidden: false');
   });
 
   it('draws a series per group, one for a quantile', () => {
@@ -101,6 +102,38 @@ describe('the demo’s monitoring', () => {
       ['orders', 'number'],
       ['basket', 'number'],
     ]);
+  });
+
+  it('answers the archive’s SQL with months, missions, ratios and times', () => {
+    const window = { from: 0, to: Date.UTC(2026, 11, 16), step: 60 };
+    const monthly = sampleSql(
+      {
+        expr: `SELECT to_char(d.month, 'YYYY-MM') AS month, d.platform, sum(d.products) AS products
+          FROM archive_monthly_collection d GROUP BY d.month, d.platform`,
+        format: 'table',
+      },
+      0,
+      window,
+      true,
+      () => null,
+    ).tables[0];
+    expect(monthly?.columns.map((c) => c.kind)).toEqual(['string', 'string', 'number']);
+    expect(monthly?.rows[0]?.[0]).toBe('2026-12');
+    expect(monthly?.rows[1]?.[0]).toBe('2026-11');
+    expect(String(monthly?.rows[0]?.[1])).toMatch(/Sentinel|Landsat/);
+    const conform = sampleSql(
+      {
+        expr: `WITH latest AS (SELECT DISTINCT ON (c.id) c.id, m.delta FROM collections c)
+          SELECT count(*) FILTER (WHERE delta = 0) || ' / ' || count(*) AS conform FROM latest`,
+      },
+      0,
+      window,
+      false,
+      () => null,
+    ).tables[0];
+    expect(String(conform?.rows[0]?.[0])).toMatch(/^\d+ \/ \d+$/);
+    const stuck = columnsOf('SELECT j.id AS job, pc.name AS chain, j."startedAt" AS started FROM job j');
+    expect(stuck.map((c) => c.kind)).toEqual(['number', 'string', 'time']);
   });
 
   it('answers SQL as series, values or rows', () => {

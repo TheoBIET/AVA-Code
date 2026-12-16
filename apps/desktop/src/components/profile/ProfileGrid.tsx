@@ -9,7 +9,8 @@ import {
 } from 'react';
 
 import type { Profile, ProfileBlock } from '@/lib/api';
-import { BLOCKS, MAX_STACK, isBare, isCardless, sizesOf } from '@/lib/profile';
+import { ownWidth, shownColumns, shownSizes, shownWidth, unitOf } from '@/lib/pageGrid';
+import { BLOCKS, MAX_STACK, isBare, isCardless } from '@/lib/profile';
 
 import { reducesMotion } from '../Motion';
 import { IconButton } from '../ui';
@@ -19,6 +20,8 @@ import { SizeGlyph } from './ProfileKit';
 const UNIT = 68;
 const GAP = 12;
 const STEP = 2 * UNIT + 2 * GAP;
+/** A section title's own height, its text and a little room under it: the first row when one opens the grid. */
+const TITLE_ROW = 30;
 const LONG_PRESS = 520;
 
 export const CARD: Record<Profile['cards'], string> = {
@@ -37,7 +40,7 @@ function paddingOf(kind: ProfileBlock['kind']): string {
 export const RADIUS = 'rounded-2xl';
 
 type Props = {
-  /** The columns wanted; fewer when the grid is narrow. */
+  /** The columns wanted (2 to 6, or a page's finer 12 or 24); fewer when the grid is narrow. */
   columns: number;
   cards: Profile['cards'];
   className?: string;
@@ -58,7 +61,7 @@ type Props = {
   render: (block: ProfileBlock, selected: boolean) => ReactNode;
 };
 
-/** How many columns fit: the chosen number, fewer when the page is narrow. */
+/** How many columns show: the chosen number, fewer when the page is narrow (`lib/pageGrid.ts`). */
 function useColumns(wanted: number) {
   const ref = useRef<HTMLDivElement>(null);
   const [columns, setColumns] = useState(wanted);
@@ -68,7 +71,7 @@ function useColumns(wanted: number) {
     if (!el) return;
     const observer = new ResizeObserver(([entry]) => {
       const width = entry?.contentRect.width ?? 0;
-      setColumns(Math.max(1, Math.min(wanted, Math.floor((width + GAP) / 172))));
+      setColumns(shownColumns(wanted, width, GAP));
       setHeight(entry?.contentRect.height ?? 0);
     });
     observer.observe(el);
@@ -102,6 +105,7 @@ export function ProfileGrid(props: Props) {
   const live = useRef({
     blocks,
     columns,
+    wanted: props.columns,
     onReorder,
     onUpdate,
     onSelect,
@@ -111,6 +115,7 @@ export function ProfileGrid(props: Props) {
   live.current = {
     blocks,
     columns,
+    wanted: props.columns,
     onReorder,
     onUpdate,
     onSelect,
@@ -353,7 +358,8 @@ export function ProfileGrid(props: Props) {
     const colW = (grid.clientWidth - GAP * (cols - 1)) / cols;
     const w0 = el.offsetWidth;
     const h0 = el.offsetHeight;
-    const allowed = sizesOf(block.kind, cols);
+    const wanted = live.current.wanted;
+    const allowed = shownSizes(block.kind, wanted, cols);
     track(e, {
       begin: () => {
         document.body.style.userSelect = 'none';
@@ -374,11 +380,16 @@ export function ProfileGrid(props: Props) {
         if (!best) return;
         setResizing({ id: block.id, label: `${best.w} × ${best.h}` });
         const now = live.current.blocks.find((b) => b.id === block.id);
-        if (now && (now.w !== best.w || now.h !== best.h)) live.current.onUpdate(block.id, { w: best.w, h: best.h });
+        const w = ownWidth(best.w, wanted, cols);
+        if (now && (now.w !== w || now.h !== best.h)) live.current.onUpdate(block.id, { w, h: best.h });
       },
       end: () => setResizing(null),
     });
   }
+
+  // A section title at the very top, across the grid, takes only its text's height: no empty band above it.
+  const first = list[0];
+  const titled = !editing && first?.kind === 'heading' && shownWidth(first.w, props.columns, columns) === columns;
 
   // One spare row of cells below the blocks: room to drop one at the end.
   const rows = Math.max(1, Math.ceil((height + GAP) / STEP) + (editing ? 1 : 0));
@@ -390,6 +401,7 @@ export function ProfileGrid(props: Props) {
       className={`relative grid min-w-0 grid-flow-row-dense ${props.className ?? ''}`}
       style={{
         gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+        gridTemplateRows: titled ? `${TITLE_ROW}px` : undefined,
         gridAutoRows: `${UNIT}px`,
         gap: GAP,
       }}
@@ -411,8 +423,8 @@ export function ProfileGrid(props: Props) {
         </div>
       )}
       {list.map((block, index) => {
-        const sizes = sizesOf(block.kind, columns);
-        const w = Math.min(block.w, columns);
+        const sizes = shownSizes(block.kind, props.columns, columns);
+        const w = shownWidth(block.w, props.columns, columns);
         const rowSpan = block.kind === 'heading' ? 1 : block.h * 2;
         const isSelected = editing && selected === block.id;
         const isDragged = drag?.id === block.id;
@@ -509,8 +521,9 @@ export function ProfileGrid(props: Props) {
                             key={`${s.w}x${s.h}`}
                             w={s.w}
                             h={s.h}
+                            unit={columns === props.columns ? unitOf(columns) : 1}
                             active={w === s.w && block.h === s.h}
-                            onClick={() => onUpdate(block.id, { w: s.w, h: s.h })}
+                            onClick={() => onUpdate(block.id, { w: ownWidth(s.w, props.columns, columns), h: s.h })}
                           />
                         ))}
                       {block.kind !== 'heading' && <span className="mx-0.5 h-4 w-px bg-border" />}
@@ -586,7 +599,20 @@ function jiggle(on: boolean, index: number): string {
 }
 
 /** A size drawn as its shape: a square, a wide or tall bar, a large square, a full line. */
-function SizeButton({ w, h, active, onClick }: { w: number; h: number; active: boolean; onClick: () => void }) {
+function SizeButton({
+  w,
+  h,
+  unit = 1,
+  active,
+  onClick,
+}: {
+  w: number;
+  h: number;
+  /** The grid's columns for one of the coarse grid's (a fine grid's): the glyph draws coarse columns. */
+  unit?: number;
+  active: boolean;
+  onClick: () => void;
+}) {
   const label = `${w} × ${h}`;
   return (
     <button
@@ -599,7 +625,7 @@ function SizeButton({ w, h, active, onClick }: { w: number; h: number; active: b
         active ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
       }`}
     >
-      <SizeGlyph w={w} h={h} />
+      <SizeGlyph w={Math.max(1, Math.round(w / unit))} h={h} />
     </button>
   );
 }

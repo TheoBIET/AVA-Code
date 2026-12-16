@@ -207,3 +207,6 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# The monitoring test stack's tokens (pnpm monitoring:stack up)
+apps/desktop/src-tauri/fixtures/monitoring/.stack.env

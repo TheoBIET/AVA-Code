@@ -146,11 +146,21 @@ pub fn expand_macros(sql: &str, window: &Window) -> Result<Expanded> {
                 | "unixEpochGroup"
                 | "unixEpochGroupAlias"
         );
-        let (Some(open), true) = (paren, known) else {
-            i = name_end.max(start + 3);
-            continue;
+        // The ends of the window need no parentheses: `$__timeFrom` is `$__timeFrom()`.
+        let bare = matches!(
+            name,
+            "timeFrom" | "timeTo" | "unixEpochFrom" | "unixEpochTo" | "unixEpochNanoFrom" | "unixEpochNanoTo"
+        );
+        let (args, end) = match (paren, known) {
+            (Some(open), true) => {
+                arguments(sql, open).ok_or_else(|| format!("$__{name}( is not closed: a ) is missing."))?
+            }
+            (None, true) if bare => (Vec::new(), name_end),
+            _ => {
+                i = name_end.max(start + 3);
+                continue;
+            }
         };
-        let (args, end) = arguments(sql, open).ok_or_else(|| format!("$__{name}( is not closed: a ) is missing."))?;
         let arg = |n: usize| {
             args.get(n)
                 .map(String::as_str)
@@ -767,6 +777,16 @@ mod tests {
             "SELECT floor(extract(epoch from created_at)/3600)*3600 AS t, '2026-12-16T10:00:00.000Z', '2026-12-16T16:00:00.000Z'"
         );
         assert_eq!(e.fill.unwrap().fill, Fill::Null);
+        // Without their parentheses, the ends of the window still go in; `$__timeFromX` is not one.
+        assert_eq!(
+            expand_macros(
+                "t > $__timeFrom AND t < $__timeTo AND s >= $__unixEpochFrom $__timeFromX",
+                &w
+            )
+            .unwrap()
+            .sql,
+            "t > '2026-12-16T10:00:00.000Z' AND t < '2026-12-16T16:00:00.000Z' AND s >= 1797415200 $__timeFromX"
+        );
         let e = expand_macros(
             "WHERE $__unixEpochFilter(ts) GROUP BY $__unixEpochGroupAlias(ts, 10m, previous)",
             &w,
@@ -781,7 +801,7 @@ mod tests {
         let e = expand_macros("$__timeFilter(coalesce(a, b)) AND x = 'a,b'", &w).unwrap();
         assert!(e.sql.starts_with("coalesce(a, b) BETWEEN"), "{}", e.sql);
         // The interval of auto is the window's step; $__interval was put in before as 5m.
-        let filled = crate::metrics::put_builtins("$__timeGroup(t, $__interval)", w.range, w.step);
+        let filled = crate::metrics::put_builtins("$__timeGroup(t, $__interval)", &w);
         assert_eq!(
             expand_macros(&filled, &w).unwrap().sql,
             "floor(extract(epoch from t)/300)*300"
