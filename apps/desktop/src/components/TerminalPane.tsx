@@ -296,7 +296,7 @@ export function TerminalPane({
       cursorBlink: true,
       cursorStyle: 'block',
       allowProposedApi: true,
-      scrollback: 10_000,
+      scrollback: 5_000,
       macOptionIsMeta: true,
       theme: theme(),
     });
@@ -595,7 +595,7 @@ export function TerminalPane({
     terminal.options.lineHeight = typeof lineHeight === 'number' && lineHeight >= 1 ? lineHeight : 1.25;
     terminal.options.cursorStyle = cursorStyle;
     terminal.options.cursorBlink = cursorBlink;
-    terminal.options.scrollback = typeof scrollback === 'number' && scrollback > 0 ? scrollback : 10_000;
+    terminal.options.scrollback = typeof scrollback === 'number' && scrollback > 0 ? scrollback : 5_000;
     terminal.options.macOptionIsMeta = optionIsMeta;
     if (host.current && host.current.clientWidth > 0) fit.current?.fit();
   }, [fontSize, fontFamily, lineHeight, cursorStyle, cursorBlink, scrollback, optionIsMeta]);

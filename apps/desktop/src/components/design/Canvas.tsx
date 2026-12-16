@@ -76,6 +76,7 @@ import type {
 } from '@/lib/design/types';
 import { DEFAULT_PRESET } from '@/lib/design/types';
 import { notify } from '@/lib/notify';
+import { isWindows } from '@/lib/platform';
 import { useStable } from '@/lib/useStable';
 
 import { type MenuItem, useOverlay } from '../Overlay';
@@ -114,8 +115,9 @@ const cameraKey = (root: string, page: string | undefined) => `${root}\n${page ?
 const DRAG_SLOP = 3;
 /** How long the camera must be still before frames come into view load their page. */
 const SETTLE_MS = 200;
-/** The most pages loaded at once, the ones being captured on their way out included. */
-const LIVE_MAX = 6;
+/** The most pages loaded at once, the ones being captured on their way out included. WebView2 gives each frame of
+ * another origin a process of its own (50 to 150 MB): fewer on Windows. */
+const LIVE_MAX = isWindows ? 3 : 6;
 /** A canvas narrower than this tightens its toolbar and its server bar. */
 const NARROW = 480;
 /** The room the toolbar takes at the canvas's foot, kept clear when a review fits its sections. */

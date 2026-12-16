@@ -1017,7 +1017,7 @@ export function ProjectView({
           )}
           <div className="flex min-w-0 flex-1 flex-col">
             <SharedBanner project={project} onJoin={onJoinShared} />
-            {tab === 'tasks' && (
+            {active && tab === 'tasks' && (
               <ErrorBoundary label="The tasks">
                 <TaskBoard
                   project={project}
@@ -1031,27 +1031,27 @@ export function ProjectView({
                 />
               </ErrorBoundary>
             )}
-            {tab === 'sprint' && sprintsOn(project) && (
+            {active && tab === 'sprint' && sprintsOn(project) && (
               <ErrorBoundary label="The sprint">
                 <SprintView project={project} />
               </ErrorBoundary>
             )}
-            {tab === 'releases' && (
+            {active && tab === 'releases' && (
               <ErrorBoundary label="The releases">
                 <ReleasesView project={project} actions={actions} />
               </ErrorBoundary>
             )}
-            {tab === 'railway' && (
+            {active && tab === 'railway' && (
               <ErrorBoundary label="Railway">
                 <RailwayView project={project} />
               </ErrorBoundary>
             )}
-            {tab === 'cloudflare' && (
+            {active && tab === 'cloudflare' && (
               <ErrorBoundary label="Cloudflare">
                 <CloudflareView project={project} />
               </ErrorBoundary>
             )}
-            {tab === 'docker' && (
+            {active && tab === 'docker' && (
               <ErrorBoundary label="Docker">
                 <DockerDashboard
                   projectId={project.id}
@@ -1068,12 +1068,12 @@ export function ProjectView({
                 />
               </ErrorBoundary>
             )}
-            {tab === 'team' && !room && (
+            {active && tab === 'team' && !room && (
               <ErrorBoundary label="The team">
                 <TeamView project={project} actions={actions} onStart={startMember} focus={teamFocus} />
               </ErrorBoundary>
             )}
-            {room && (
+            {active && room && (
               <ErrorBoundary label="The room">
                 <Suspense fallback={<div className="flex-1" />}>
                   <RoomView
@@ -1106,17 +1106,17 @@ export function ProjectView({
                 />
               </ErrorBoundary>
             )}
-            {tab === 'skills' && skillsPart === 'skills' && (
+            {active && tab === 'skills' && skillsPart === 'skills' && (
               <ErrorBoundary label="The skills">
                 <SkillsView project={project} actions={actions} />
               </ErrorBoundary>
             )}
-            {tab === 'skills' && skillsPart === 'mcp' && (
+            {active && tab === 'skills' && skillsPart === 'mcp' && (
               <ErrorBoundary label="MCP">
                 <McpView project={project} actions={actions} />
               </ErrorBoundary>
             )}
-            {tab === 'automations' && (
+            {active && tab === 'automations' && (
               <ErrorBoundary label="The automations">
                 <AutomationsView project={project} />
               </ErrorBoundary>
@@ -1141,33 +1141,37 @@ export function ProjectView({
                 <InboxView projects={onlyProject} actions={actions} onOpen={(_, next) => onTab(next)} scoped />
               </ErrorBoundary>
             )}
-            {tab === 'memory' && (
+            {active && tab === 'memory' && (
               <ErrorBoundary label="The memory">
                 <MemoryView project={project} showNotes={explorer} />
               </ErrorBoundary>
             )}
 
-            <ErrorBoundary label="The overview" shown={tab === 'overview'}>
-              <ProjectOverviewTabs
-                project={project}
-                actions={actions}
-                onOpenSettings={onOpenSettings}
-                titleBar={active && tab === 'overview'}
-                shown={tab === 'overview'}
-                editing={editing}
-                onEdit={() => setEditing(true)}
-                onEditingDone={() => setEditing(false)}
-                onTab={onTab}
-                onBrowse={(url, title) => {
-                  editorState.openBrowser(url, title);
-                  onTab('code');
-                }}
-              />
-            </ErrorBoundary>
+            {/* A project out of sight keeps only its Code tab (its terminals and agents run on): the other views, its
+                overview included, mount again when it comes back. */}
+            {active && (
+              <ErrorBoundary label="The overview" shown={tab === 'overview'}>
+                <ProjectOverviewTabs
+                  project={project}
+                  actions={actions}
+                  onOpenSettings={onOpenSettings}
+                  titleBar={tab === 'overview'}
+                  shown={tab === 'overview'}
+                  editing={editing}
+                  onEdit={() => setEditing(true)}
+                  onEditingDone={() => setEditing(false)}
+                  onTab={onTab}
+                  onBrowse={(url, title) => {
+                    editorState.openBrowser(url, title);
+                    onTab('code');
+                  }}
+                />
+              </ErrorBoundary>
+            )}
           </div>
           {/* The Memory tab has its own right panel, the notes, in the explorer's place: the files wait hidden. The
               files stand on the side chosen in Settings, the same on every tab. */}
-          {explorer && !room && (
+          {active && explorer && !room && (
             <div className={explorerPlace(tab, explorerSide)}>
               <ErrorBoundary label="The files" compact size="w-60 shrink-0">
                 <FileExplorer

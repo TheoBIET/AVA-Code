@@ -517,7 +517,26 @@ fn parse_claude(path: &Path) -> FileScan {
             tokens,
         });
     });
+    scan.entries = collapse(std::mem::take(&mut scan.entries));
     scan
+}
+
+/// One entry per request: Claude Code writes a streamed response as several lines with the same key, and a report
+/// keeps the largest counts of a key anyway. Kept for every log of the run, so the fewer the better.
+fn collapse(entries: Vec<Entry>) -> Vec<Entry> {
+    let mut at: HashMap<u64, usize> = HashMap::with_capacity(entries.len());
+    let mut out: Vec<Entry> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        match at.get(&entry.key) {
+            Some(&i) => out[i].tokens = out[i].tokens.max(entry.tokens),
+            None => {
+                at.insert(entry.key, out.len());
+                out.push(entry);
+            }
+        }
+    }
+    out.shrink_to_fit();
+    out
 }
 
 /// Codex: `session_meta` gives the session and folder, `turn_context` the model, and `token_count` events the
@@ -636,6 +655,25 @@ fn codex_limits(limits: &Value) -> Option<Vec<QuotaWindow>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streamed_lines_of_a_request_are_one_entry_with_the_largest_counts() {
+        let entry = |key, output| Entry {
+            key,
+            day: NaiveDate::from_ymd_opt(2026, 12, 16).unwrap(),
+            model: "m".into(),
+            cwd: "/".into(),
+            session: "s".into(),
+            tokens: Tokens {
+                output,
+                ..Tokens::default()
+            },
+        };
+        let out = collapse(vec![entry(1, 5), entry(2, 1), entry(1, 40), entry(1, 12)]);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].tokens.output, 40);
+        assert_eq!(out[1].tokens.output, 1);
+    }
 
     fn write(lines: &[&str]) -> PathBuf {
         let path = std::env::temp_dir().join(format!("ava-usage-{}.jsonl", uuid::Uuid::new_v4()));
