@@ -75,6 +75,28 @@ export function PropertySettings({ project }: { project: Project }) {
     if (ok) save(properties.filter((p) => p.id !== property.id));
   }
 
+  // A multi-select made single keeps each task's and service's first option only: asked first when that loses some.
+  async function retype(property: Property, type: Property['type']) {
+    if (type === property.type) return;
+    const known = new Set(property.options.map((o) => o.id));
+    const several = (values: Record<string, string[]> | undefined) =>
+      (values?.[property.id] ?? []).filter((id) => known.has(id)).length > 1;
+    const n =
+      type === 'select'
+        ? project.tasks.filter((t) => several(t.properties)).length +
+          project.services.filter((s) => several(s.properties)).length
+        : 0;
+    const ok =
+      n === 0 ||
+      (await confirm({
+        title: `Make ${property.name} a single select?`,
+        body: `${n} of the project’s tasks and services ${n === 1 ? 'has' : 'have'} several options of it: they keep only the first.`,
+        confirmLabel: 'Make it single',
+        danger: true,
+      }));
+    if (ok) change(property.id, { type });
+  }
+
   async function removeOption(property: Property, option: PropertyOption) {
     const n = uses(property.id, option.id);
     const ok =
@@ -118,7 +140,7 @@ export function PropertySettings({ project }: { project: Project }) {
                   TYPES.map((t) => ({
                     label: t.label,
                     checked: property.type === t.id,
-                    onSelect: () => change(property.id, { type: t.id }),
+                    onSelect: () => void retype(property, t.id),
                   })),
                 )
               }
