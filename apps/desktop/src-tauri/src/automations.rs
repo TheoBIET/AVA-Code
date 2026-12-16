@@ -1050,8 +1050,8 @@ pub(crate) fn check(input: &AutomationInput) -> Result<()> {
     if input.run_agent && input.action.prompt.trim().is_empty() {
         return Err("Say what the agent should do.".into());
     }
-    if input.run_agent && !matches!(input.action.agent, AgentKind::Claude | AgentKind::Codex) {
-        return Err("Automations run on Claude Code or Codex.".into());
+    if input.run_agent && !input.action.agent.headless() {
+        return Err("Automations run on Claude Code, Codex, OpenCode or Kilo.".into());
     }
     if !input.board_actions.is_empty() && !input.trigger.has_task() {
         return Err("Changes on the board need a task: start it from a board or forge event.".into());

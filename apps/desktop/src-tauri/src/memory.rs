@@ -830,6 +830,7 @@ pub(crate) fn agent_args(
     let role = match kind {
         crate::agents::AgentKind::Claude => "claude-code",
         crate::agents::AgentKind::Codex => "codex",
+        crate::agents::AgentKind::Kilo | crate::agents::AgentKind::Opencode => kind.slug(),
         _ => return None,
     };
     let prompt = format!(
@@ -849,7 +850,10 @@ pub(crate) fn agent_args(
             format!("developer_instructions={text}"),
         ]);
     }
-    trust_folder(claude_json, &vault);
+    // OpenCode and Kilo take Claude Code's flags inside AVA (opencode/); only Claude Code has a folder to trust.
+    if kind == crate::agents::AgentKind::Claude {
+        trust_folder(claude_json, &vault);
+    }
     Some(vec!["--add-dir".into(), root, "--append-system-prompt".into(), prompt])
 }
 

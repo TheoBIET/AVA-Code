@@ -3,6 +3,8 @@
 //!
 //! - Claude Code: `--append-system-prompt`, `--add-dir` on each memory folder, `--model`.
 //! - Codex: `developer_instructions`, `notify` (events), the memory folders as writable roots, `--model`.
+//! - OpenCode and Kilo: as Claude Code's flags, which opencode/ turns into their config (`instructions`, the memory
+//!   folders as allowed outside folders) and `--model` (`provider/model`, an internal provider's too).
 //! - Cursor and Antigravity take no system prompt: the identity leads the first prompt.
 
 use std::path::Path;
@@ -44,7 +46,7 @@ pub fn member(app: &AppHandle, store: &Store, project_id: &str, member_id: &str)
             return Err("This member is disabled: enable it in the project's Team tab first.".into());
         }
         let bot = bots::bot(d, project, &member.bot_id);
-        let runtime = bots::runtime(member, bot);
+        let runtime = bots::runtime(project, member, bot);
         if crate::agents::find_command(runtime).is_none() {
             return Err(format!("{} is not installed on this Mac.", runtime.name()));
         }
@@ -53,7 +55,7 @@ pub fn member(app: &AppHandle, store: &Store, project_id: &str, member_id: &str)
             name: bot.map_or_else(|| "Agent".into(), |b| b.name.clone()),
             runtime,
             identity: bots::identity(d, project, member, memory.as_ref()),
-            model: member.model.clone().or_else(|| bot.and_then(|b| b.model.clone())),
+            model: bots::model(project, member, bot, runtime),
             memory,
         })
     })
@@ -102,7 +104,19 @@ impl Launch {
                     out.extend(["--model".into(), model.clone()]);
                 }
             }
-            AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => {
+            // Claude Code's flags, made OpenCode's own by opencode/ (nothing to trust in `.claude.json`).
+            AgentKind::Kilo | AgentKind::Opencode => {
+                if !folders.is_empty() {
+                    out.push("--add-dir".into());
+                    out.extend(folders);
+                }
+                if let Some(model) = &self.model {
+                    out.extend(["--model".into(), model.clone()]);
+                }
+                out.push("--append-system-prompt".into());
+                out.push(self.identity.clone());
+            }
+            AgentKind::Cursor | AgentKind::Antigravity => {
                 if let Some(model) = &self.model {
                     out.extend(["--model".into(), model.clone()]);
                 }
@@ -114,10 +128,7 @@ impl Launch {
     /// For runtimes without a system prompt, the identity leads the first prompt (the last argument when it is not a
     /// flag), or is the prompt.
     pub fn prompt_first(&self, args: &mut Vec<String>) {
-        if !matches!(
-            self.runtime,
-            AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo
-        ) {
+        if !matches!(self.runtime, AgentKind::Cursor | AgentKind::Antigravity) {
             return;
         }
         match args.last_mut().filter(|a| !a.starts_with('-')) {
@@ -130,9 +141,11 @@ impl Launch {
 /// A role given to an agent that is no team member (the project's orchestrator), the way its runtime takes one.
 pub fn role_args(runtime: AgentKind, role: &str) -> Vec<String> {
     match runtime {
-        AgentKind::Claude => vec!["--append-system-prompt".into(), role.to_owned()],
+        AgentKind::Claude | AgentKind::Kilo | AgentKind::Opencode => {
+            vec!["--append-system-prompt".into(), role.to_owned()]
+        }
         AgentKind::Codex => vec!["-c".into(), format!("developer_instructions={}", toml_string(role))],
-        AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => Vec::new(),
+        AgentKind::Cursor | AgentKind::Antigravity => Vec::new(),
     }
 }
 

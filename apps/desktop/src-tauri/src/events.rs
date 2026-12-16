@@ -1,6 +1,6 @@
 //! What the agents are doing, as one stream of structured events (WF-6): Claude Code's hooks (given at launch with
-//! `--settings`, they post to `127.0.0.1:9130/events`), Codex's `notify`, the workforce's MCP calls, and AVA's own
-//! terminals starting and ending. Never read from a terminal's output.
+//! `--settings`, they post to `127.0.0.1:9130/events`), Codex's `notify`, OpenCode's and Kilo's plugin (opencode/), the
+//! workforce's MCP calls, and AVA's own terminals starting and ending. Never read from a terminal's output.
 //!
 //! The last `KEPT` events stay in memory, every event is appended to `<app data>/events/YYYY-MM-DD.jsonl` (today's
 //! file is read back at start), and each goes to the UI as `agent-event`. A member's state (working, waiting,
@@ -298,14 +298,7 @@ pub(crate) fn from_claude_hook(body: &Value) -> Option<(String, Option<String>)>
                 "Task" | "Agent" => ("delegating".into(), input("description").map(|d| short(d, 80))),
                 "Bash" => {
                     let command = input("command").unwrap_or_default();
-                    let kind = if is_test(command) {
-                        "testing"
-                    } else if is_deploy(command) {
-                        "deploying"
-                    } else {
-                        "running"
-                    };
-                    (kind.into(), Some(short(command, 100)))
+                    (shell_kind(command).into(), Some(short(command, 100)))
                 }
                 // The workforce's own tools record their events themselves.
                 t if crate::ava_mcp::is_own_tool(t) => return None,
@@ -316,8 +309,19 @@ pub(crate) fn from_claude_hook(body: &Value) -> Option<(String, Option<String>)>
     })
 }
 
+/// What a shell command does: `testing`, `deploying` or `running`.
+pub(crate) fn shell_kind(command: &str) -> &'static str {
+    if is_test(command) {
+        "testing"
+    } else if is_deploy(command) {
+        "deploying"
+    } else {
+        "running"
+    }
+}
+
 /// `src/lib/api.ts` from `/Users/x/app/src/lib/api.ts`: the last three parts.
-fn file_label(path: &str) -> String {
+pub(crate) fn file_label(path: &str) -> String {
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
     parts[parts.len().saturating_sub(3)..].join("/")
 }
@@ -366,6 +370,19 @@ fn is_deploy(command: &str) -> bool {
 /// The event a hook or notification posted to `/events` makes: the caller's project, member and terminal come from its
 /// headers. `None` for what is not an agent's event.
 fn event_of(body: &Value, project: Option<&str>, member: Option<&str>, terminal: Option<&str>) -> Option<NewEvent> {
+    // OpenCode's and Kilo's: AVA's events plugin (opencode/).
+    if let Some((runtime, kind, detail)) = crate::opencode::event_of(body) {
+        return Some(NewEvent {
+            project_id: project.map(str::to_owned),
+            member_id: member.map(str::to_owned),
+            cwd: body.get("cwd").and_then(Value::as_str).map(str::to_owned),
+            runtime: Some(runtime),
+            kind,
+            detail,
+            terminal: terminal.map(str::to_owned),
+            ..Default::default()
+        });
+    }
     let (kind, detail) = if body.get("hook_event_name").is_some() {
         from_claude_hook(body)?
     } else if body.get("type").and_then(Value::as_str) == Some("agent-turn-complete") {

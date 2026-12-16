@@ -1,5 +1,5 @@
 //! Delegations: an agent (the lead) hands a bounded piece of work to a child agent on any provider (`claude`,
-//! `claude:opus`, `codex`, `codex:gpt-5.5`, or a team member), in a session of its own (a git worktree off the lead's
+//! `claude:opus`, `codex`, `codex:gpt-5.5`, `opencode:<provider/model>`, `kilo`, or a team member), in a session of its own (a git worktree off the lead's
 //! branch), headless (runs.rs) or in a terminal. Learned from T3 Code's "software factory": every delegation carries a
 //! brief, and AVA, not the child, says whether it was met.
 //!
@@ -7,8 +7,9 @@
 //! 0) and RETURNS TO (who hears the result). AVA writes it into the child's prompt; when the child ends it lists the
 //! files changed in the worktree against the commit it started from, checks them against OWNS and MUST NOT TOUCH,
 //! runs DONE MEANS itself and keeps the exit code and the last lines. When that passes, an agent of the other family
-//! (Claude for Codex's work, Codex for Claude's) reviews the diff, read-only; asked for changes, the child gets another
-//! round. Caps in settings.json (`team.maxReviewRounds`, `team.maxHandoffs`) stop agents handing work to each other
+//! (Claude for Codex's work, Codex for Claude's) reviews the diff, read-only; OpenCode's and Kilo's work is reviewed by
+//! the same CLI on the same model, so a diff made on an internal LLM never goes to another provider. Asked for changes,
+//! the child gets another round. Caps in settings.json (`team.maxReviewRounds`, `team.maxHandoffs`) stop agents handing work to each other
 //! forever: past them the delegation waits in the inbox for the user. The result goes back to the lead as a team
 //! message (kind `result`) and a comment on its task, and stays in `list_delegations`.
 //!
@@ -586,7 +587,8 @@ pub(crate) enum Target {
     Member(String),
 }
 
-/// `claude`, `claude:opus`, `codex`, `codex:gpt-5.5`, or anything else a member's name.
+/// `claude`, `claude:opus`, `codex`, `codex:gpt-5.5`, `opencode:internal/llm-1`, `kilo:kilo/kilo-auto/free`, or
+/// anything else a member's name. The model is everything after the first colon (Kilo's ids may hold one too).
 pub(crate) fn parse_target(text: &str) -> Target {
     let text = text.trim();
     let (head, model) = match text.split_once(':') {
@@ -596,6 +598,8 @@ pub(crate) fn parse_target(text: &str) -> Target {
     let kind = match head.to_ascii_lowercase().as_str() {
         "claude" | "claude-code" | "claude code" => Some(AgentKind::Claude),
         "codex" => Some(AgentKind::Codex),
+        "opencode" => Some(AgentKind::Opencode),
+        "kilo" | "kilocode" | "kilo-code" | "kilo code" => Some(AgentKind::Kilo),
         _ => None,
     };
     match kind {
@@ -607,12 +611,20 @@ pub(crate) fn parse_target(text: &str) -> Target {
     }
 }
 
-/// The family that reviews another's work: Claude's by Codex, Codex's (and the rest's) by Claude.
+/// The family that reviews another's work: Claude's by Codex, Codex's (and the rest's) by Claude. OpenCode and Kilo
+/// review their own: their provider may be one of the user's own (an internal LLM), where the code must stay.
 pub(crate) fn reviewer_for(kind: AgentKind) -> AgentKind {
     match kind {
         AgentKind::Claude => AgentKind::Codex,
+        kind if kind.opencode_family() => kind,
         _ => AgentKind::Claude,
     }
+}
+
+/// The model a review runs on: the child's own when the reviewer is its CLI (OpenCode's `provider/model`), else the
+/// reviewer's default.
+fn reviewer_model(d: &Delegation) -> Option<String> {
+    (reviewer_for(d.agent) == d.agent).then(|| d.model.clone()).flatten()
 }
 
 /// The verdict a review ends on: its last `VERDICT:` line.
@@ -1285,7 +1297,7 @@ fn delegate(app: &AppHandle, caller: &Caller, args: &Value) -> Result<String> {
             Target::Member(key) => {
                 let member = bots::find_member(d, p, key).ok_or_else(|| {
                     format!(
-                        "{key} is neither claude, codex (with :model) nor a member of {}'s team: see list_team.",
+                        "{key} is neither claude, codex, opencode, kilo (with :model) nor a member of {}'s team: see list_team.",
                         p.name
                     )
                 })?;
@@ -1297,17 +1309,18 @@ fn delegate(app: &AppHandle, caller: &Caller, args: &Value) -> Result<String> {
                     bots::Autonomy::Full => Access::Full,
                     _ => Access::Edit,
                 };
+                let runtime = bots::runtime(p, member, bot);
                 (
-                    bots::runtime(member, bot),
-                    member.model.clone().or_else(|| bot.and_then(|b| b.model.clone())),
+                    runtime,
+                    bots::model(p, member, bot, runtime),
                     Some(member.id.clone()),
                     access,
                 )
             }
         };
-        if !matches!(agent, AgentKind::Claude | AgentKind::Codex) {
+        if !agent.headless() {
             return Err(format!(
-                "{} cannot be delegated to yet: pick claude or codex.",
+                "{} cannot be delegated to: pick claude, codex, opencode or kilo.",
                 agent.name()
             ));
         }
@@ -1706,7 +1719,7 @@ fn start_review(app: &AppHandle, d: &Delegation) {
             spec: RunSpec {
                 agent: reviewer,
                 account: None,
-                model: None,
+                model: reviewer_model(d),
                 effort: None,
                 place: Place::Session,
                 fallback: false,
@@ -1977,7 +1990,7 @@ pub fn tools() -> Vec<Value> {
                     "project": project,
                     "prompt": { "type": "string", "description": "Markdown: what the child must do and why, with what it needs to know. It starts with nothing else." },
                     "title": { "type": "string", "description": "A few words; the prompt's first line when left out." },
-                    "agent": { "type": "string", "description": "claude, claude:<model>, codex, codex:<model>, or a team member's name (your reports first); your own agent when left out." },
+                    "agent": { "type": "string", "description": "claude, claude:<model>, codex, codex:<model>, opencode:<provider/model>, kilo:<provider/model>, or a team member's name (your reports first); your own agent when left out." },
                     "owns": paths("OWNS: the paths and globs the child may change."),
                     "must_not_touch": paths("MUST NOT TOUCH: paths and globs it must leave alone, even inside OWNS."),
                     "done_means": { "type": "string", "description": "DONE MEANS: a shell command, run in the child's worktree, that must exit 0." },
@@ -2327,6 +2340,23 @@ mod tests {
         assert_eq!(parse_target("Developer"), Target::Member("Developer".into()));
         assert_eq!(reviewer_for(AgentKind::Claude), AgentKind::Codex);
         assert_eq!(reviewer_for(AgentKind::Codex), AgentKind::Claude);
+        // An internal LLM's work stays with it.
+        assert_eq!(reviewer_for(AgentKind::Opencode), AgentKind::Opencode);
+        assert_eq!(reviewer_for(AgentKind::Kilo), AgentKind::Kilo);
+        assert_eq!(
+            parse_target("opencode:internal/llm-1"),
+            Target::Agent {
+                kind: AgentKind::Opencode,
+                model: Some("internal/llm-1".into())
+            }
+        );
+        assert_eq!(
+            parse_target("kilo:kilo/~deepseek/deepseek-flash-latest:tee"),
+            Target::Agent {
+                kind: AgentKind::Kilo,
+                model: Some("kilo/~deepseek/deepseek-flash-latest:tee".into())
+            }
+        );
         assert_eq!(parse_verdict("- a bug\n\nVERDICT: approve"), Verdict::Approve);
         assert_eq!(parse_verdict("**Verdict:** changes"), Verdict::Changes);
         assert_eq!(parse_verdict("Looks fine to me."), Verdict::Unclear);

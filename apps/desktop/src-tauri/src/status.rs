@@ -215,10 +215,10 @@ pub fn cli_update(store: State<'_, Store>, kind: AgentKind) -> Result<()> {
     )
 }
 
-/// The CLI's own subcommand that updates it: Kilo calls it `upgrade`.
+/// The CLI's own subcommand that updates it: Kilo and OpenCode call it `upgrade`.
 fn update_command(kind: AgentKind) -> &'static str {
     match kind {
-        AgentKind::Kilo => "upgrade",
+        AgentKind::Kilo | AgentKind::Opencode => "upgrade",
         _ => "update",
     }
 }
@@ -229,6 +229,7 @@ async fn latest_version(client: &reqwest::Client, kind: AgentKind) -> Option<Str
         AgentKind::Codex => "@openai/codex",
         // Not on npm: their own `update` keeps them current.
         AgentKind::Kilo => "@kilocode/cli",
+        AgentKind::Opencode => "opencode-ai",
         AgentKind::Cursor | AgentKind::Antigravity => return None,
     };
     let url = format!("https://registry.npmjs.org/{package}/latest");
@@ -812,6 +813,9 @@ fn agent_kind(command: &str) -> Option<AgentKind> {
     }
     if name == "kilo" {
         return Some(AgentKind::Kilo);
+    }
+    if name == "opencode" {
+        return Some(AgentKind::Opencode);
     }
     if matches!(name, "node" | "bun") {
         let script = words.next()?;

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AGENT_NAMES,
   type AgentEvent,
-  type AgentKind,
   api,
   type Bot,
   type Member,
@@ -16,6 +15,8 @@ import {
 import { keep, peek } from './cache';
 import { native } from './native';
 
+export { DEFAULT_RUNTIME_KEY, MEMBER_RUNTIMES, defaultRuntime, modelKey, runtimeOf } from './memberRuntime';
+
 /**
  * The workforce in the UI: bots (identities), the members of a project's team, their live state from the agents'
  * event stream, and their messages. The backend owns all of it; these hooks follow its events.
@@ -24,11 +25,6 @@ import { native } from './native';
 /** A bot a project may use: its private ones, then the global ones. */
 export function botOf(project: Project, bots: Bot[], member: Member): Bot | null {
   return project.team?.bots.find((b) => b.id === member.botId) ?? bots.find((b) => b.id === member.botId) ?? null;
-}
-
-/** The agent a member runs on. */
-export function runtimeOf(member: Member, bot: Bot | null): AgentKind {
-  return member.runtime ?? bot?.runtimes[0] ?? 'claude';
 }
 
 export function memberName(project: Project, bots: Bot[], id: string | null | undefined): string {

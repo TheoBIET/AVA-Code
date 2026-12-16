@@ -447,7 +447,9 @@ pub(crate) fn agent_command_as(
     }
     // AVA's own MCP servers, the ones the project's add-ons need (ava_mcp.rs), on the command line: nothing is written.
     let vault = settings.as_ref().is_some_and(|s| crate::memory::vault(&s.0).is_some());
-    let ava_servers = if matches!(kind, crate::agents::AgentKind::Claude | crate::agents::AgentKind::Codex) {
+    let ava_servers = if matches!(kind, crate::agents::AgentKind::Claude | crate::agents::AgentKind::Codex)
+        || kind.opencode_family()
+    {
         crate::ava_mcp::for_launch(store, project_id, vault)
     } else {
         Vec::new()
@@ -469,7 +471,9 @@ pub(crate) fn agent_command_as(
         crate::memory::own_memory_off(kind, &mut env, &mut codex);
     }
     // The stdio servers the project shares between its sessions come by URL, from one process (mcp_share.rs).
-    let shared = if matches!(kind, crate::agents::AgentKind::Claude | crate::agents::AgentKind::Codex) {
+    let shared = if matches!(kind, crate::agents::AgentKind::Claude | crate::agents::AgentKind::Codex)
+        || kind.opencode_family()
+    {
         crate::mcp_share::for_launch(store, project_id)
     } else {
         Vec::new()
@@ -482,7 +486,7 @@ pub(crate) fn agent_command_as(
             crate::ava_mcp::claude_entries(&ava_servers),
         ));
     }
-    let args = assemble_args(
+    let mut args = assemble_args(
         kind,
         codex,
         crate::mcp_share::claude_settings(&crate::events::claude_settings(), &shared),
@@ -490,6 +494,27 @@ pub(crate) fn agent_command_as(
         command,
         memory,
     );
+    // OpenCode and Kilo: the launch made their own, its MCP servers, instructions and events plugin in the config
+    // variable they merge over the user's (opencode/). They read no `.mcp.json`: its servers come along.
+    if kind.opencode_family() {
+        let mcp_json = store
+            .read(|d| {
+                d.projects
+                    .iter()
+                    .find(|p| p.id == project_id)
+                    .and_then(|p| p.path.clone())
+            })
+            .and_then(|path| std::fs::read_to_string(std::path::Path::new(&path).join(".mcp.json")).ok())
+            .and_then(|text| serde_json::from_str(&text).ok());
+        let extras = crate::opencode::Extras {
+            servers: &ava_servers,
+            shared: &shared,
+            mcp_json,
+        };
+        let (own, config) = crate::opencode::prepare(kind, &store.dir(), args, &extras);
+        args = own;
+        env.extend(config);
+    }
     env.extend(ambient_env(
         app,
         project_id,
@@ -517,10 +542,10 @@ pub(crate) fn agent_command_as(
 
 /// The lead's role, with the vault it may read and write (Claude Code gets the folder too).
 fn lead_args(app: &AppHandle, kind: crate::agents::AgentKind, claude_json: &std::path::Path) -> Vec<String> {
-    let role = if kind == crate::agents::AgentKind::Codex {
-        "codex"
-    } else {
-        "claude-code"
+    let role = match kind {
+        crate::agents::AgentKind::Codex => "codex",
+        crate::agents::AgentKind::Kilo | crate::agents::AgentKind::Opencode => kind.slug(),
+        _ => "claude-code",
     };
     let memory = app
         .try_state::<crate::user_settings::SettingsPath>()
@@ -529,7 +554,7 @@ fn lead_args(app: &AppHandle, kind: crate::agents::AgentKind, claude_json: &std:
         return crate::launch::role_args(kind, crate::workforce::LEAD_ROLE);
     };
     let mut args = Vec::new();
-    if kind == crate::agents::AgentKind::Claude {
+    if kind.takes_system_prompt() {
         args.extend(["--add-dir".to_owned(), root]);
     }
     args.extend(crate::launch::role_args(

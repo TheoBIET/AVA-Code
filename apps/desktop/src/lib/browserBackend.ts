@@ -1056,6 +1056,48 @@ let agents: AgentsOverview = {
         },
       ],
     },
+    {
+      kind: 'opencode',
+      name: 'OpenCode',
+      path: '/Users/jules/.opencode/bin/opencode',
+      version: '1.19.6',
+      accounts: [
+        {
+          id: 'opencode-default',
+          kind: 'opencode',
+          label: 'Default',
+          home: '/Users/jules/.config/opencode',
+          isDefault: true,
+          active: true,
+          signedIn: true,
+          email: null,
+          // Halden runs its own models behind the VPN: a provider of opencode.json.
+          plan: 'opencode, halden-llm',
+          organization: null,
+          quota: null,
+        },
+      ],
+    },
+  ],
+};
+
+/** What `opencode models` and `kilo models` list in the demo: Halden's internal models first. */
+const AGENT_MODELS: Partial<Record<AgentKind, string[]>> = {
+  opencode: [
+    'halden-llm/qwen3-coder-480b',
+    'halden-llm/devstral-2-123b',
+    'halden-llm/gpt-oss-120b',
+    'opencode/big-pickle',
+    'opencode/deepseek-v4.1-flash-free',
+    'anthropic/claude-sonnet-4-5',
+    'openai/gpt-5.5',
+  ],
+  kilo: [
+    'kilo/kilo-auto/free',
+    'kilo/~anthropic/claude-sonnet-latest',
+    'kilo/~openai/gpt-sol-latest',
+    'kilo/~google/gemini-pro-latest',
+    'kilo/~z-ai/glm-latest:free',
   ],
 };
 
@@ -3920,6 +3962,10 @@ const sampleBackend: Backend = {
     await delay();
     return structuredClone(agents);
   },
+  agentModels: async (kind) => {
+    await delay();
+    return [...(AGENT_MODELS[kind] ?? [])];
+  },
   addAgentAccount: async (kind, label) => {
     const list = agents.agents.find((a) => a.kind === kind);
     list?.accounts.push({
@@ -3974,6 +4020,7 @@ const sampleBackend: Backend = {
   cliUpdates: async () => [
     { kind: 'codex', name: 'Codex', current: '0.169.0', latest: '0.174.0' },
     { kind: 'kilo', name: 'Kilo', current: '7.0.46', latest: '7.0.52' },
+    { kind: 'opencode', name: 'OpenCode', current: '1.19.6', latest: '1.19.9' },
     { kind: 'claude', name: 'Claude Code', current: '2.1.339', latest: '2.1.352' },
   ],
   cliUpdate: async () => {},

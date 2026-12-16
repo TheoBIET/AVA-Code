@@ -3,7 +3,7 @@
  * `lib/workforce.ts` re-export them, so both apps speak of the same agents, tasks and bots.
  */
 
-export type AgentKind = 'claude' | 'codex' | 'cursor' | 'antigravity' | 'kilo';
+export type AgentKind = 'claude' | 'codex' | 'cursor' | 'antigravity' | 'kilo' | 'opencode';
 
 export const AGENT_NAMES: Record<AgentKind, string> = {
   claude: 'Claude Code',
@@ -11,6 +11,7 @@ export const AGENT_NAMES: Record<AgentKind, string> = {
   cursor: 'Cursor',
   antigravity: 'Antigravity',
   kilo: 'Kilo',
+  opencode: 'OpenCode',
 };
 
 export type Presence = 'working' | 'waiting' | 'blocked' | 'idle' | 'offline';

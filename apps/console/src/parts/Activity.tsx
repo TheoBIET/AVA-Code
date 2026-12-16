@@ -6,7 +6,7 @@ import { dayHeading, isStatus, statusLabel } from '../format';
 import { Link, paths } from '../router';
 import { Ago, Avatar } from './kit';
 
-const KNOWN: AgentKind[] = ['claude', 'codex', 'cursor', 'antigravity', 'kilo'];
+const KNOWN: AgentKind[] = ['claude', 'codex', 'cursor', 'antigravity', 'kilo', 'opencode'];
 export const agentKind = (agent: string | null | undefined): AgentKind | null => KNOWN.find((k) => k === agent) ?? null;
 
 /** "Claude", "Codex": an agent's short name in a sentence. */

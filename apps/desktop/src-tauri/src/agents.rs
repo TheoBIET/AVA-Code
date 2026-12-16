@@ -37,12 +37,38 @@ pub enum AgentKind {
     Cursor,
     /// Google Antigravity's CLI, `agy`.
     Antigravity,
-    /// Kilo Code's CLI, `kilo`.
+    /// Kilo Code's CLI, `kilo` (a fork of OpenCode: the same command line).
     Kilo,
+    /// OpenCode's CLI, `opencode`: any provider its config declares, internal ones included (`provider/model`).
+    Opencode,
 }
 
 impl AgentKind {
-    pub const ALL: [Self; 5] = [Self::Claude, Self::Codex, Self::Cursor, Self::Antigravity, Self::Kilo];
+    pub const ALL: [Self; 6] = [
+        Self::Claude,
+        Self::Codex,
+        Self::Cursor,
+        Self::Antigravity,
+        Self::Kilo,
+        Self::Opencode,
+    ];
+
+    /// Whether AVA can run it headless (runs, automations, delegations, members started by AVA): Claude Code's `-p`,
+    /// Codex's `exec`, OpenCode's and Kilo's `run --format json`.
+    pub fn headless(self) -> bool {
+        matches!(self, Self::Claude | Self::Codex | Self::Kilo | Self::Opencode)
+    }
+
+    /// OpenCode or its fork Kilo: one command line, one config format, one JSON stream (opencode/).
+    pub fn opencode_family(self) -> bool {
+        matches!(self, Self::Kilo | Self::Opencode)
+    }
+
+    /// Takes its instructions as a system prompt AVA can give at launch: Claude Code's `--append-system-prompt`, and
+    /// OpenCode's and Kilo's `instructions` (the same flag inside AVA, turned into their config by opencode/).
+    pub fn takes_system_prompt(self) -> bool {
+        matches!(self, Self::Claude | Self::Kilo | Self::Opencode)
+    }
 
     /// Its id as the rest of AVA writes it (`claude`, `codex`…): the `AVA_AGENT` variable, authors of board changes.
     pub fn slug(self) -> &'static str {
@@ -52,6 +78,7 @@ impl AgentKind {
             Self::Cursor => "cursor",
             Self::Antigravity => "antigravity",
             Self::Kilo => "kilo",
+            Self::Opencode => "opencode",
         }
     }
 
@@ -62,6 +89,7 @@ impl AgentKind {
             Self::Cursor => "Cursor",
             Self::Antigravity => "Antigravity",
             Self::Kilo => "Kilo",
+            Self::Opencode => "OpenCode",
         }
     }
 
@@ -72,6 +100,7 @@ impl AgentKind {
             Self::Cursor => "cursor-agent",
             Self::Antigravity => "agy",
             Self::Kilo => "kilo",
+            Self::Opencode => "opencode",
         }
     }
 
@@ -80,7 +109,7 @@ impl AgentKind {
         match self {
             Self::Claude => Some("CLAUDE_CONFIG_DIR"),
             Self::Codex => Some("CODEX_HOME"),
-            Self::Cursor | Self::Kilo => None,
+            Self::Cursor | Self::Kilo | Self::Opencode => None,
             Self::Antigravity => Some("ANTIGRAVITY_APP_DATA_DIR"),
         }
     }
@@ -98,6 +127,7 @@ impl AgentKind {
             Self::Cursor => ".cursor",
             Self::Antigravity => ".gemini/antigravity-cli",
             Self::Kilo => ".config/kilo",
+            Self::Opencode => ".config/opencode",
         })
     }
 
@@ -108,6 +138,7 @@ impl AgentKind {
             Self::Cursor => "cursor-default",
             Self::Antigravity => "antigravity-default",
             Self::Kilo => "kilo-default",
+            Self::Opencode => "opencode-default",
         }
     }
 
@@ -117,7 +148,7 @@ impl AgentKind {
             Self::Codex | Self::Cursor => &["login"],
             // `agy` signs in on its first run.
             Self::Antigravity => &[],
-            Self::Kilo => &["auth", "login"],
+            Self::Kilo | Self::Opencode => &["auth", "login"],
         }
     }
 
@@ -143,7 +174,7 @@ impl AgentKind {
                 "plugins",
                 "hooks.json",
             ],
-            Self::Cursor | Self::Kilo => &[],
+            Self::Cursor | Self::Kilo | Self::Opencode => &[],
             Self::Antigravity => &["builtin"],
         }
     }
@@ -179,7 +210,7 @@ impl ActiveAccounts {
             AgentKind::Codex => self.codex.as_ref(),
             AgentKind::Antigravity => self.antigravity.as_ref(),
             // A single account.
-            AgentKind::Cursor | AgentKind::Kilo => None,
+            AgentKind::Cursor | AgentKind::Kilo | AgentKind::Opencode => None,
         }
     }
 
@@ -188,7 +219,7 @@ impl ActiveAccounts {
             AgentKind::Claude => self.claude = id,
             AgentKind::Codex => self.codex = id,
             AgentKind::Antigravity => self.antigravity = id,
-            AgentKind::Cursor | AgentKind::Kilo => {}
+            AgentKind::Cursor | AgentKind::Kilo | AgentKind::Opencode => {}
         }
     }
 }
@@ -414,7 +445,7 @@ fn overview(accounts: &[AgentAccount], active: &ActiveAccounts, data_dir: &Path,
                     let quota = match kind {
                         AgentKind::Claude => quota::claude(data_dir, account.is_default, &account.home),
                         AgentKind::Codex => usage.codex_quota(&account.home),
-                        AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo => None,
+                        AgentKind::Cursor | AgentKind::Antigravity | AgentKind::Kilo | AgentKind::Opencode => None,
                     };
                     view(account, active_id, quota)
                 })
@@ -510,17 +541,31 @@ async fn kilo_balance() -> Option<f64> {
     response.get("balance")?.as_f64().filter(|n| n.is_finite())
 }
 
-/// Kilo keeps its logins in `$XDG_DATA_HOME/kilo/auth.json` (`~/.local/share/kilo`), one entry per provider: signed in
-/// when there is one. Only the provider names are read, never the tokens.
-fn kilo_identity() -> Identity {
+/// Kilo and OpenCode keep their logins in `$XDG_DATA_HOME/<cli>/auth.json` (`~/.local/share/kilo`, `…/opencode`), one
+/// entry per provider: signed in when there is one. Only the provider names are read, never the tokens. A provider
+/// declared in the CLI's own config (`~/.config/<cli>/<cli>.json`, an internal LLM) needs no login: it counts too.
+fn xdg_auth_identity(cli: &str) -> Identity {
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join(".local/share"));
-    let providers: Vec<String> = fs::read_to_string(data.join("kilo/auth.json"))
+    let mut providers: Vec<String> = fs::read_to_string(data.join(cli).join("auth.json"))
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text).ok())
         .map(|map| map.keys().cloned().collect())
         .unwrap_or_default();
+    let config = home().join(".config").join(cli);
+    for name in [format!("{cli}.json"), format!("{cli}.jsonc"), "config.json".to_owned()] {
+        let declared = fs::read_to_string(config.join(name))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&crate::user_settings::strip_jsonc(&text)).ok())
+            .and_then(|config| config.get("provider")?.as_object().cloned())
+            .unwrap_or_default();
+        for provider in declared.keys() {
+            if !providers.contains(provider) {
+                providers.push(provider.clone());
+            }
+        }
+    }
     Identity {
         signed_in: !providers.is_empty(),
         plan: (!providers.is_empty()).then(|| providers.join(", ")),
@@ -534,7 +579,8 @@ fn view(account: Account, active_id: &str, quota: Option<Quota>) -> AccountView 
         AgentKind::Codex => codex_identity(&account.home),
         AgentKind::Cursor => cursor_identity(),
         AgentKind::Antigravity => antigravity_identity(&account.home),
-        AgentKind::Kilo => kilo_identity(),
+        AgentKind::Kilo => xdg_auth_identity("kilo"),
+        AgentKind::Opencode => xdg_auth_identity("opencode"),
     };
     AccountView {
         active: account.id == active_id,
@@ -1067,6 +1113,8 @@ fn search_dirs() -> Vec<PathBuf> {
     for dir in [
         ".local/bin",
         ".claude/local",
+        // OpenCode's own installer (macOS, Linux and WSL alike).
+        ".opencode/bin",
         ".volta/bin",
         ".asdf/shims",
         ".local/share/mise/shims",

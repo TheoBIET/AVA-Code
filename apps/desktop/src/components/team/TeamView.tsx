@@ -25,6 +25,7 @@ import {
   type TeamMessage,
   logFailure,
 } from '@/lib/api';
+import { useSettingValue } from '@/lib/appearance';
 import { useDelegations } from '@/lib/delegations';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
@@ -47,6 +48,8 @@ import type { ProjectActions } from '@/lib/useProjects';
 import {
   BOTS_ARE,
   botOf,
+  DEFAULT_RUNTIME_KEY,
+  defaultRuntime,
   describeEvent,
   memberName,
   PRESENCE_LABEL,
@@ -61,6 +64,7 @@ import {
 import { AgentMark, presenceState } from '../AgentMark';
 import { Toggle } from '../AppearanceSettings';
 import { MarkdownEditor } from '../MarkdownEditor';
+import { ModelField } from '../ModelField';
 import { type MenuItem, useOverlay } from '../Overlay';
 import { ColumnIcon } from '../StatusIcon';
 import { Button, Input, Select } from '../ui';
@@ -439,7 +443,8 @@ function MemberDetail({
   const events = useAgentEvents(project.id, member.id, 30);
   const [memory, setMemory] = useState<MemberMemory | null>(null);
   const [taskId, setTaskId] = useState('');
-  const runtime = runtimeOf(member, bot);
+  const fallback = defaultRuntime(project, useSettingValue(DEFAULT_RUNTIME_KEY));
+  const runtime = runtimeOf(member, bot, fallback);
   const tasks = project.tasks.filter((t) => t.assignees?.includes(member.id) && !t.archived);
   const startable = project.tasks.filter((t) => !isDone(project, t.status) && !t.archived && !t.parentId);
   const current = tasks.find((t) => categoryOf(project, t.status) === 'started') ?? null;
@@ -560,19 +565,23 @@ function MemberDetail({
         <div className="divide-y divide-border rounded-lg border border-border">
           <Row label="Runtime" detail="The agent that runs it here.">
             <Select
-              value={runtime}
+              value={member.runtime ?? ''}
               onChange={(e) => {
                 const kind = (bot?.runtimes ?? []).find((k) => k === e.target.value);
-                if (kind) save({ runtime: kind });
+                save({ runtime: kind ?? null });
               }}
               aria-label="Runtime"
             >
+              <option value="">Default ({AGENT_NAMES[runtimeOf({ ...member, runtime: null }, bot, fallback)]})</option>
               {(bot?.runtimes ?? ['claude']).map((kind) => (
                 <option key={kind} value={kind}>
                   {AGENT_NAMES[kind]}
                 </option>
               ))}
             </Select>
+          </Row>
+          <Row label="Model" detail={`On ${AGENT_NAMES[runtime]}; empty, the bot’s or the runtime’s default.`}>
+            <ModelField kind={runtime} label="Model" value={member.model} onSave={(model) => save({ model })} />
           </Row>
           <Row label="Autonomy" detail={AUTONOMY.find((a) => a.id === member.autonomy)?.detail ?? ''}>
             <Select

@@ -18,6 +18,7 @@ import {
 } from 'react';
 
 import { AGENT_NAMES, type Department, type MemberState, type OrgChart } from '@/lib/api';
+import { useSettingValue } from '@/lib/appearance';
 import { notify } from '@/lib/notify';
 import {
   type ChartNode,
@@ -30,7 +31,7 @@ import {
   type Point,
   withManager,
 } from '@/lib/orgChart';
-import { describeEvent, PRESENCE_LABEL, runtimeOf } from '@/lib/workforce';
+import { DEFAULT_RUNTIME_KEY, defaultRuntime, describeEvent, PRESENCE_LABEL, runtimeOf } from '@/lib/workforce';
 
 import { AgentMark, presenceState } from '../AgentMark';
 import { type MenuItem, useOverlay } from '../Overlay';
@@ -613,9 +614,11 @@ function NodeCard({
 }
 
 function NodeMark({ node, state }: { node: ChartNode; state: MemberState | undefined }) {
+  // In the project's view: its own default runtime, else the user's.
+  const fallback = defaultRuntime(null, useSettingValue(DEFAULT_RUNTIME_KEY));
   if (node.kind === 'member') {
     const presence = node.member.enabled ? (state?.state ?? 'offline') : 'disabled';
-    const runtime = runtimeOf(node.member, node.bot);
+    const runtime = runtimeOf(node.member, node.bot, fallback);
     return (
       <AgentMark
         kind={runtime}
