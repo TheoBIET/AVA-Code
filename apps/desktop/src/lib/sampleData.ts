@@ -949,6 +949,19 @@ export const sampleSessions: Record<string, Session[]> = {
           ago: 2 * hour,
         }),
       ],
+      // The API publishes the app's bookings client: the app runs against the session's branch of it.
+      links: [
+        {
+          library: 'bookings-api',
+          consumer: 'tidewater-app',
+          package: '@tidewater/bookings-client',
+          kind: 'node',
+          manager: 'pnpm',
+          state: 'linked',
+          reason: null,
+          byHand: `rm -rf ${SESSIONS}/tidewater/offline-bookings/tidewater-app/node_modules/@tidewater/bookings-client && ln -s ${SESSIONS}/tidewater/offline-bookings/bookings-api ${SESSIONS}/tidewater/offline-bookings/tidewater-app/node_modules/@tidewater/bookings-client`,
+        },
+      ],
     }),
   ],
   atlas: [

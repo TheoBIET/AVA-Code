@@ -1,4 +1,10 @@
-import { FlowArrowIcon, FolderIcon, FolderMinusIcon, FolderOpenIcon } from '@getnothing/icons';
+import {
+  FlowArrowIcon,
+  FolderIcon,
+  FolderMinusIcon,
+  FolderOpenIcon,
+  LinkSimpleHorizontalIcon,
+} from '@getnothing/icons';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
@@ -12,6 +18,7 @@ import {
   type PullCi,
   type Service,
   type Session,
+  type SessionLink,
   type SubagentCount,
   api,
 } from '@/lib/api';
@@ -26,6 +33,7 @@ import { FILE_MANAGER } from '@/lib/platform';
 import { reportActivity } from '@/lib/presence';
 import { clonedServices } from '@/lib/repos';
 import { useSessionStates } from '@/lib/sessionActivity';
+import { linkLabel, linkTitle, linkWords } from '@/lib/sessionLinks';
 import { sessionState } from '@/lib/sessionState';
 import { useSubagentCounts } from '@/lib/subagents';
 import { useMemberBot } from '@/lib/workforce';
@@ -490,6 +498,7 @@ export function WorkspaceRail({
           state.title,
           ...counts,
           pull && pullTitle(pull),
+          ...(session.links ?? []).map(linkLabel),
           ...(memberLines ?? []).map(
             ({ session: m, pull: p }) =>
               `${m.name}: ${[m.changes ? `${m.changes} changed` : '', m.ahead ? `↑${m.ahead}` : '', m.behind ? `↓${m.behind}` : '', p ? pullTitle(p) : ''].filter(Boolean).join(' ') || 'clean'}`,
@@ -505,6 +514,7 @@ export function WorkspaceRail({
         delegation={delegation}
         depth={depth}
         members={memberLines ?? null}
+        links={session.links ?? []}
         menu={() => {
           const led = childrenOf(session.branch);
           return [
@@ -541,8 +551,11 @@ type MemberLine = {
   state: ReturnType<typeof sessionState>;
 };
 
-/** A multi-repo session's repositories under its list row: name, changes, ahead and behind, merge state and PR. */
-function MemberLines({ lines }: { lines: MemberLine[] }) {
+/**
+ * A multi-repo session's repositories under its list row: name, changes, ahead and behind, merge state and PR; then
+ * its libraries linked into the members that use them (`linked: libs/core → api`).
+ */
+function MemberLines({ lines, links }: { lines: MemberLine[]; links: SessionLink[] }) {
   return (
     <ul aria-label="Its repositories" className="-mt-0.5 mb-1 ml-[38px] flex flex-col">
       {lines.map(({ session: m, service, pull, state }) => (
@@ -562,6 +575,16 @@ function MemberLines({ lines }: { lines: MemberLine[] }) {
               <CiDot pull={pull} />#{pull.number}
             </span>
           )}
+        </li>
+      ))}
+      {links.map((link) => (
+        <li
+          key={`${link.library}>${link.consumer}>${link.package}`}
+          title={linkTitle(link)}
+          className={`flex h-5 min-w-0 items-center gap-1.5 text-[11px] ${linkWords(link).tone === 'warning' ? 'text-warning' : 'text-faint'}`}
+        >
+          <LinkSimpleHorizontalIcon className="mr-1 size-3 shrink-0 opacity-75" />
+          <span className="min-w-0 flex-1 truncate">{linkLabel(link)}</span>
         </li>
       ))}
     </ul>
@@ -588,9 +611,12 @@ function Item({
   depth = 0,
   subagents = null,
   members = null,
+  links = [],
 }: {
   /** A multi-repo session's repositories, listed under its row. */
   members?: MemberLine[] | null;
+  /** A multi-repo session's libraries linked into the members that use them, listed under its repositories. */
+  links?: SessionLink[];
   /**
    * The folders it stands for, where an agent's designs are drawn: a dot while one draws there. The project's folder
    * counts its repositories too, since an agent draws in the focused one.
@@ -728,7 +754,7 @@ function Item({
       title={call ? `${title} · ${call}` : title}
       menu={menu}
       depth={depth}
-      below={members && members.length > 0 ? <MemberLines lines={members} /> : null}
+      below={members && members.length > 0 ? <MemberLines lines={members} links={links} /> : null}
     />
   );
 }

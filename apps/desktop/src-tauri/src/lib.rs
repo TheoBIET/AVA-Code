@@ -78,6 +78,7 @@ mod scm_history;
 mod scm_hunks;
 mod scripts;
 mod session_groups;
+mod session_links;
 mod sessions;
 mod simulator;
 mod skills;
