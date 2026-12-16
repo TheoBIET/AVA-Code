@@ -37,6 +37,8 @@ type Props = {
   onUnstack: (id: string) => void;
   onReset: () => void;
   onClose: () => void;
+  /** The grid's own settings for a block, after its content (a project page's task filter). */
+  extra?: (block: ProfileBlock) => ReactNode;
 };
 
 /** The settings sheet of edit mode: the page (words and look) or, from a block's toolbar, that block's content. */
@@ -53,7 +55,7 @@ export function ProfileInspector(props: Props) {
   );
 }
 
-function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
+export function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
   return (
     <section className="flex flex-col gap-3 border-b border-border px-4 py-4 last:border-b-0">
       <h3 className="flex items-center text-xs font-medium text-muted">
@@ -266,6 +268,7 @@ function BlockSettings({
   onRemove,
   onOpen,
   onUnstack,
+  extra,
 }: Props & { block: ProfileBlock }) {
   const spec = BLOCKS[block.kind];
   const update = (patch: Partial<ProfileBlock>) => onUpdate(block.id, patch);
@@ -494,6 +497,8 @@ function BlockSettings({
           />
         )}
       </Section>
+
+      {extra?.(block)}
 
       <Section title={stack ? 'In a stack' : 'Block'}>
         <div className="flex flex-wrap gap-1.5">

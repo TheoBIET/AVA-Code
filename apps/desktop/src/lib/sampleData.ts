@@ -21,10 +21,13 @@ import type {
   Task,
   TaskPriority,
   TaskStatus,
+  ProjectPage,
 } from './api';
 import { askSummary } from './asks';
 import { parseTemplate } from './automations';
 import type { Canvas, Frame } from './design/types';
+import { templatePage } from './pageTemplates';
+import { newBlock } from './profile';
 
 const hour = 3_600_000;
 const day = 24 * hour;
@@ -230,6 +233,78 @@ const stripeTask = `The card field is a plain input that posts to our API. Repla
 - [ ] Errors from the bank show under the form, in the shopper's language
 
 > Keep the form on our page: no redirect to Stripe Checkout (decided on Dec 2, see the memory).`;
+
+/**
+ * Halden Store's Overview pages: a Weekly from its template, and the 2.5 launch page its Claude laid out through
+ * `ava-pages` (an agent's page says so in its header).
+ */
+export function samplePages(): Record<string, ProjectPage[]> {
+  const open = ['todo', 'inProgress', 'inTesting', 'inReview', 'waitingForMerge'] as const;
+  const release = { versions: ['2.5.0'] };
+  return {
+    'sample-checkout': [
+      { slug: 'weekly', origin: 'user', created: Date.now() - 20 * day, file: null, ...templatePage('weekly') },
+      {
+        slug: 'launch-2-5',
+        title: 'Launch 2.5',
+        origin: 'agent',
+        template: null,
+        columns: 6,
+        created: Date.now() - 2 * day,
+        file: null,
+        blocks: [
+          newBlock('taskCount', {
+            id: 'open',
+            w: 1,
+            h: 1,
+            title: 'Open for 2.5',
+            filter: { ...release, statuses: [...open] },
+          }),
+          newBlock('taskCount', {
+            id: 'points',
+            w: 1,
+            h: 1,
+            title: 'Points left',
+            filter: { ...release, statuses: [...open] },
+            measure: 'points',
+          }),
+          newBlock('taskCount', {
+            id: 'bugs',
+            w: 1,
+            h: 1,
+            title: 'Open bugs',
+            filter: { statuses: [...open], types: ['bug'] },
+          }),
+          newBlock('taskCount', { id: 'late', w: 1, h: 1, title: 'Overdue', filter: { dues: ['overdue'] } }),
+          newBlock('note', {
+            id: 'gonogo',
+            w: 2,
+            h: 1,
+            title: 'Go / no-go, Thursday',
+            text: '- [x] Refunds behind a flag\n- [ ] Receipts in the shopper’s language\n- [ ] Load test on payments',
+          }),
+          newBlock('taskList', {
+            id: 'left',
+            w: 3,
+            h: 2,
+            title: 'What is left for 2.5',
+            filter: { ...release, statuses: [...open] },
+          }),
+          newBlock('taskChart', {
+            id: 'by-status',
+            w: 3,
+            h: 2,
+            title: '2.5 by status',
+            filter: release,
+            field: 'status',
+            chart: 'donut',
+          }),
+          newBlock('services', { id: 'services', w: 6, h: 2 }),
+        ],
+      },
+    ],
+  };
+}
 
 export function sampleProjects(): Project[] {
   const keys: Record<string, string> = {

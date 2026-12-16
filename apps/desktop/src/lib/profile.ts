@@ -3,6 +3,10 @@ import {
   CalendarCheckIcon,
   CalendarDotsIcon,
   ChartBarIcon,
+  ChartDonutIcon,
+  CubeIcon,
+  HashIcon,
+  ListChecksIcon,
   ChatTextIcon,
   ClockIcon,
   CodeIcon,
@@ -86,10 +90,10 @@ import type { IconComponent } from '@/lib/icons';
 import type { GitHubProfile, HomeLayout, Profile, ProfileBlock, ProfileBlockKind } from './api';
 import { MACHINE } from './platform';
 
-export type BlockGroup = 'Home' | 'Widgets' | 'Social' | 'GitHub' | 'Content' | 'AVA';
+export type BlockGroup = 'Project' | 'Home' | 'Widgets' | 'Social' | 'GitHub' | 'Content' | 'AVA';
 
-/** The two grids that draw blocks: the user's page and Home. */
-export type Surface = 'profile' | 'home';
+/** The grids that draw blocks: the user's page, Home, and a project's pages. */
+export type Surface = 'profile' | 'home' | 'project';
 
 export type BlockSpec = {
   label: string;
@@ -103,7 +107,10 @@ export type BlockSpec = {
   sizes: [number, number][];
   /** Only once on a page: the GitHub summaries. */
   single?: boolean;
-  /** Only on this grid; both when absent. Home's own widgets read the running agents and what needs you. */
+  /**
+   * Only on this grid; the page and Home when absent (a project's page takes `PAGE_KINDS`). Home's own widgets read the
+   * running agents and what needs you, a project's its tasks.
+   */
   only?: Surface;
 };
 
@@ -713,9 +720,75 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
       [2, 1],
     ],
   },
+  taskList: {
+    label: 'Tasks',
+    description: 'The tasks that pass a filter: status, type, priority, service, tag, assignee.',
+    icon: ListChecksIcon,
+    group: 'Project',
+    w: 3,
+    h: 2,
+    only: 'project',
+    sizes: [
+      [2, 1],
+      [2, 2],
+      [3, 2],
+      [4, 2],
+      [6, 2],
+      [3, 3],
+      [6, 3],
+    ],
+  },
+  taskChart: {
+    label: 'Chart',
+    description: 'Tasks or points by status, service, assignee, tag or week done, as bars or a donut.',
+    icon: ChartDonutIcon,
+    group: 'Project',
+    w: 3,
+    h: 2,
+    only: 'project',
+    sizes: [
+      [2, 2],
+      [3, 2],
+      [4, 2],
+      [6, 2],
+      [3, 1],
+      [4, 1],
+    ],
+  },
+  taskCount: {
+    label: 'Count',
+    description: 'How many tasks pass a filter, or their points.',
+    icon: HashIcon,
+    group: 'Project',
+    w: 1,
+    h: 1,
+    only: 'project',
+    sizes: [
+      [1, 1],
+      [2, 1],
+    ],
+  },
+  services: {
+    label: 'Services',
+    description: 'Each service: its repository, its open work and the checks of its pull requests.',
+    icon: CubeIcon,
+    group: 'Project',
+    w: 3,
+    h: 2,
+    single: true,
+    only: 'project',
+    sizes: [
+      [2, 2],
+      [3, 2],
+      [4, 2],
+      [6, 2],
+      [3, 3],
+      [6, 3],
+    ],
+  },
 };
 
-export const GROUPS: BlockGroup[] = ['Home', 'Widgets', 'AVA', 'GitHub', 'Content', 'Social'];
+export const GROUPS: BlockGroup[] = ['Project', 'Home', 'Widgets', 'AVA', 'GitHub', 'Content', 'Social'];
 
 /** The kinds in the gallery's order. A stack is not there: it is made by dropping a widget onto another. */
 export const BLOCK_KINDS: ProfileBlockKind[] = [
@@ -762,15 +835,43 @@ export const BLOCK_KINDS: ProfileBlockKind[] = [
   'companion',
 ];
 
+/**
+ * What a project's page holds, in its gallery's order (mirrors `profile.rs`): its task blocks and services, the content
+ * blocks, and Home's widgets that read the time and tasks of the projects they are given (a page gives its own).
+ */
+export const PAGE_KINDS: ProfileBlockKind[] = [
+  'taskList',
+  'taskChart',
+  'taskCount',
+  'services',
+  'note',
+  'heading',
+  'link',
+  'links',
+  'image',
+  'quote',
+  'repo',
+  'activity',
+  'shipped',
+  'heatmap',
+  'hours',
+  'codeLanguages',
+  'time',
+];
+
 /** The kinds a grid can hold, in the gallery's order: Home's own first on Home. */
 export function kindsFor(surface: Surface): ProfileBlockKind[] {
+  if (surface === 'project') return PAGE_KINDS;
   const allowed = BLOCK_KINDS.filter((k) => (BLOCKS[k].only ?? surface) === surface);
   if (surface === 'profile') return allowed;
   return [...allowed.filter((k) => BLOCKS[k].only === 'home'), ...allowed.filter((k) => BLOCKS[k].only !== 'home')];
 }
 
-/** The gallery's tabs on a grid: Home's own group only on Home. */
-export const groupsFor = (surface: Surface): BlockGroup[] => GROUPS.filter((g) => surface === 'home' || g !== 'Home');
+/** The gallery's tabs on a grid: Home's own group only on Home, a project's only on its pages. */
+export const groupsFor = (surface: Surface): BlockGroup[] => {
+  const kinds = kindsFor(surface);
+  return GROUPS.filter((g) => kinds.some((k) => BLOCKS[k].group === g));
+};
 
 /** A page nobody has written yet: GitHub's data in the default layout. */
 export const EMPTY_PROFILE: Profile = {
@@ -1039,6 +1140,8 @@ const BARE = new Set<ProfileBlockKind>([
   'agents',
   'needs',
   'inflight',
+  'taskList',
+  'services',
 ]);
 export const isBare = (kind: ProfileBlockKind) => BARE.has(kind);
 

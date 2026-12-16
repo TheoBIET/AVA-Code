@@ -78,6 +78,7 @@ import {
   type Isolation,
   type SessionGoal,
   type SessionSubagents,
+  type ProjectPage,
 } from './api';
 import { questionnaireRefusal, skipNote } from './asks';
 import { defaultSpec, isScheduled, nextAfter, parseTemplate } from './automations';
@@ -90,6 +91,7 @@ import type { Canvas, DesignServerConfig, ServerStatus } from './design/types';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { applyTextEdits } from './lspProtocol';
 import { queueRun } from './memberRuns';
+import { PAGE_TEMPLATES, freeSlug, templatePage } from './pageTemplates';
 import { newBlock } from './profile';
 import { SAMPLE_DRAWN_AVATAR } from './sampleAvatar';
 import { SAMPLE_ZONES, sampleCloudflare, sampleZoneFor } from './sampleCloudflare';
@@ -110,6 +112,7 @@ import {
   sampleAvaProject,
   sampleCanvas,
   SAMPLE_DESIGN_PROJECT,
+  samplePages,
   sampleProjects,
   sampleSessions,
   sampleTexts,
@@ -3540,6 +3543,38 @@ const sampleBackend: Backend = {
     profile = structuredClone(next);
     return structuredClone(profile);
   },
+  pageTemplates: async () => structuredClone(PAGE_TEMPLATES),
+  pageTemplate: async (template) => templatePage(template),
+  projectPages: async (projectId) => structuredClone(pagesOf(projectId)),
+  createProjectPage: async (projectId, title, template) => {
+    const list = pagesOf(projectId);
+    const doc = templatePage(template);
+    const named = title.trim() || doc.title;
+    const page: ProjectPage = {
+      ...doc,
+      title: named,
+      slug: freeSlug(
+        named,
+        list.map((p) => p.slug),
+      ),
+      origin: 'user',
+      created: Date.now(),
+      file: null,
+    };
+    list.push(page);
+    return structuredClone(page);
+  },
+  saveProjectPage: async (projectId, page) => {
+    const list = pagesOf(projectId);
+    const saved: ProjectPage = { ...structuredClone(page), title: page.title.trim() || page.slug, origin: 'user' };
+    const at = list.findIndex((p) => p.slug === page.slug);
+    if (at === -1) list.push(saved);
+    else list[at] = saved;
+    return structuredClone(saved);
+  },
+  deleteProjectPage: async (projectId, slug) => {
+    pages[projectId] = pagesOf(projectId).filter((p) => p.slug !== slug);
+  },
   homeLayout: async () => structuredClone(homeLayout),
   saveHomeLayout: async (next) => {
     homeLayout = structuredClone(next);
@@ -3716,6 +3751,9 @@ function samplePreview(url: string): LinkPreview {
 
 /** Home as Jules first sees it: the default dashboard. */
 let homeLayout: HomeLayout = { origin: 'user', columns: 6, blocks: null };
+/** The projects' Overview pages, kept in memory. */
+const pages: Record<string, ProjectPage[]> = samplePages();
+const pagesOf = (projectId: string): ProjectPage[] => (pages[projectId] ??= []);
 
 /** Jules's page: GitHub's summaries, then the widgets, so the profile shows what it can do. */
 let profile: Profile = {

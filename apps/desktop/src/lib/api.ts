@@ -1152,7 +1152,12 @@ export type ProfileBlockKind =
   | 'needs'
   | 'inflight'
   | 'usage'
-  | 'companion';
+  | 'companion'
+  // A project's pages only: its tasks as a list, a chart or a count, and its services.
+  | 'taskList'
+  | 'taskChart'
+  | 'taskCount'
+  | 'services';
 
 export type ProfileLink = { id: string; label: string; url: string; icon: string | null };
 
@@ -1176,7 +1181,41 @@ export type ProfileBlock = {
   image: string | null;
   /** A stack's widgets, the first shown first. */
   items: ProfileBlock[];
+  /** A task block's filter (a project's page): the board's, and `doneWithin` days. */
+  filter?: PageFilter | null;
+  /** What a chart groups the tasks by. */
+  field?: PageField | null;
+  chart?: 'bar' | 'donut' | null;
+  /** What a chart or a count adds up; tasks when unset. */
+  measure?: 'tasks' | 'points' | null;
 };
+
+/** A task block's filter: the board's, and the tasks done in the last so many days. */
+export type PageFilter = TaskFilter & { doneWithin?: number };
+
+/** What a page's chart groups the tasks by; `doneWeek` is the week a task was done in. */
+export type PageField = 'status' | 'type' | 'priority' | 'service' | 'tag' | 'member' | 'size' | 'version' | 'doneWeek';
+
+/**
+ * One of a project's Overview pages (`pages.rs`): blocks on Home's grid, kept as `.ava/pages/<slug>.yaml` in the
+ * project's folder, or in `ava.json` without one. `origin` says who arranged it last.
+ */
+export type ProjectPage = {
+  slug: string;
+  title: string;
+  origin: 'user' | 'agent';
+  template: string | null;
+  columns: number;
+  created: number;
+  blocks: ProfileBlock[];
+  /** Why its file can't be read. */
+  error?: string | null;
+  /** Its file, when the project has a folder. */
+  file?: string | null;
+};
+
+/** A template a new page starts from. */
+export type PageTemplate = { id: string; label: string; about: string };
 
 /** What a link shows on its card, from the site's oEmbed answer or its Open Graph tags. */
 export type LinkPreview = {
@@ -2884,6 +2923,15 @@ export type Backend = CloudflareBackend & {
   saveProfile: (profile: Profile) => Promise<Profile>;
   homeLayout: () => Promise<HomeLayout>;
   saveHomeLayout: (layout: HomeLayout) => Promise<HomeLayout>;
+  pageTemplates: () => Promise<PageTemplate[]>;
+  /** A template's page as it starts: its title and blocks. */
+  pageTemplate: (template: string) => Promise<Pick<ProjectPage, 'title' | 'columns' | 'blocks'>>;
+  /** A project's Overview pages, in the order they were made. */
+  projectPages: (projectId: string) => Promise<ProjectPage[]>;
+  /** A new page from a template; an empty title keeps the template's. */
+  createProjectPage: (projectId: string, title: string, template: string) => Promise<ProjectPage>;
+  saveProjectPage: (projectId: string, page: ProjectPage) => Promise<ProjectPage>;
+  deleteProjectPage: (projectId: string, slug: string) => Promise<void>;
   /** Any site's icon as a `data:` URL, for a link on the user's page. */
   linkIcon: (url: string) => Promise<string | null>;
   linkPreview: (url: string) => Promise<LinkPreview>;
@@ -3348,6 +3396,12 @@ const tauriBackend: Backend = {
   saveProfile: (profile) => invoke('save_profile', { profile }),
   homeLayout: () => invoke('home_layout'),
   saveHomeLayout: (layout) => invoke('save_home_layout', { layout }),
+  pageTemplates: () => invoke('page_templates'),
+  pageTemplate: (template) => invoke('page_template', { template }),
+  projectPages: (projectId) => invoke('project_pages', { projectId }),
+  createProjectPage: (projectId, title, template) => invoke('create_project_page', { projectId, title, template }),
+  saveProjectPage: (projectId, page) => invoke('save_project_page', { projectId, page }),
+  deleteProjectPage: (projectId, slug) => invoke('delete_project_page', { projectId, slug }),
   linkIcon: (url) => invoke('link_icon', { url }),
   linkPreview: (url) => invoke('link_preview', { url }),
   geocode: (place) => invoke('geocode', { place }),
