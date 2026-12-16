@@ -200,6 +200,10 @@ pub struct Project {
     /// How the Design view starts the project's dev server; `None` guesses it from the project's scripts.
     #[serde(default)]
     pub design_server: Option<crate::design::server::DesignServerConfig>,
+    /// Its Overview's pages, for a project without a folder: one with a folder keeps them in it, as
+    /// `.ava/pages/<slug>.yaml` (pages.rs).
+    #[serde(default)]
+    pub pages: Vec<crate::pages::Page>,
     /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
     /// never drops them.
     #[serde(flatten)]
@@ -601,6 +605,7 @@ mod tests {
                     tab_layout: None,
                     addons: None,
                     design_server: None,
+                    pages: Vec::new(),
                 });
                 Ok(())
             })

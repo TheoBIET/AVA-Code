@@ -1,6 +1,6 @@
 //! AVA's MCP servers, one per concern, each at an endpoint of its own on the boards' port (board.rs serves them):
 //! `ava-board` (tasks, `/mcp/board`), `ava-orchestrator` (team, delegations, messages), `ava-ask` (asks to the user),
-//! `ava-memory` (the vault), `ava-design` (the canvas) and `ava-pages` (empty until its tools land). The old `/mcp`
+//! `ava-memory` (the vault), `ava-design` (the canvas) and `ava-pages` (the Overview's pages). The old `/mcp`
 //! still answers with every tool, for the agents configured before (the user-scope `ava-boards`).
 //!
 //! An agent AVA launches in a project (terminal, chat, headless run, member) gets the servers its project's add-ons
@@ -102,7 +102,7 @@ impl Server {
             Self::Ask => "Questions to the user, answered from AVA's inbox.",
             Self::Memory => "The agents' shared vault: list, search, read and write notes.",
             Self::Design => "The Design canvas: frames, sections, captures, comments and picks.",
-            Self::Pages => "The project's overview pages. Its tools come later.",
+            Self::Pages => "The project's Overview pages: list, read, write and delete them as YAML.",
         }
     }
 
@@ -126,7 +126,11 @@ impl Server {
                  remembering as notes, as the vault's AGENTS.md says."
             }
             Self::Design => "The project's Design canvas in AVA: live frames of its app, variants, comments and picks.",
-            Self::Pages => "The project's overview pages in AVA.",
+            Self::Pages => {
+                "The project's Overview pages in AVA: tabs of blocks (task lists, charts, counts, notes, services) \
+                 that the team reads. Each is a YAML document (`.ava/pages/<slug>.yaml` in the project's folder): \
+                 read one with page_read, change it and give it back to page_write; page_kinds lists the blocks."
+            }
         }
     }
 }
@@ -139,6 +143,8 @@ pub fn server_of(tool: &str) -> Server {
         Server::Ask
     } else if tool.starts_with(crate::memory_mcp::PREFIX) {
         Server::Memory
+    } else if tool.starts_with(crate::pages::PREFIX) {
+        Server::Pages
     } else if BOARD_TOOLS.contains(&tool) {
         Server::Board
     } else {
@@ -232,11 +238,11 @@ pub fn has_addon(project: &Project, id: &str) -> bool {
     !hidden_by_default
 }
 
-/// Whether the server has tools yet (`ava-pages` waits for its own).
+/// Whether the server has tools.
 fn has_tools(server: Server) -> bool {
     match server {
-        Server::Pages => false,
         Server::Memory => !crate::memory_mcp::tools().is_empty(),
+        Server::Pages => !crate::pages::tools().is_empty(),
         _ => true,
     }
 }
@@ -456,7 +462,8 @@ mod tests {
         assert_eq!(names(Server::Ask), ["ask_user", "ask_answer", "ask_cancel"]);
         assert!(names(Server::Memory).contains(&"memory_search".to_owned()));
         assert!(names(Server::Design).iter().all(|n| n.starts_with("design_")));
-        assert!(names(Server::Pages).is_empty());
+        assert!(names(Server::Pages).iter().all(|n| n.starts_with("page_")));
+        assert!(names(Server::Pages).contains(&"page_write".to_owned()));
         assert_eq!(
             misplaced(Endpoint::Server(Server::Design), "list_tasks").as_deref(),
             Some("list_tasks is not a tool of ava-design: it is on ava-board.")
@@ -466,17 +473,29 @@ mod tests {
 
     #[test]
     fn a_project_gets_its_core_servers_and_its_add_ons() {
-        let core = [Server::Board, Server::Orchestrator, Server::Ask];
+        let core = [Server::Board, Server::Orchestrator, Server::Ask, Server::Pages];
         assert_eq!(for_project(Some(&project(Some(vec![]))), true), core);
         assert_eq!(
             for_project(Some(&project(Some(vec!["memory", "railway"]))), true),
-            [Server::Board, Server::Orchestrator, Server::Ask, Server::Memory]
+            [
+                Server::Board,
+                Server::Orchestrator,
+                Server::Ask,
+                Server::Memory,
+                Server::Pages
+            ]
         );
         // Without a vault there is no memory to give.
         assert_eq!(for_project(Some(&project(Some(vec!["memory"]))), false), core);
         assert_eq!(
             for_project(Some(&project(Some(vec!["design"]))), true),
-            [Server::Board, Server::Orchestrator, Server::Ask, Server::Design]
+            [
+                Server::Board,
+                Server::Orchestrator,
+                Server::Ask,
+                Server::Design,
+                Server::Pages
+            ]
         );
         // The lead gets every server that has tools.
         assert_eq!(
@@ -486,14 +505,15 @@ mod tests {
                 Server::Orchestrator,
                 Server::Ask,
                 Server::Memory,
-                Server::Design
+                Server::Design,
+                Server::Pages
             ]
         );
         assert_eq!(
             left_out(Server::Design, Some(&project(Some(vec![]))), true).as_deref(),
             Some("Add the Design view to give it.")
         );
-        assert_eq!(left_out(Server::Pages, None, true).as_deref(), Some("No tools yet."));
+        assert_eq!(left_out(Server::Pages, None, true), None);
     }
 
     #[test]

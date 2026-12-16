@@ -48,10 +48,10 @@ fn check_capture(png: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Writes a design file; `.ava/` is kept out of git first, so that a capture made before any canvas write is never
+/// Writes a design file; `.ava/design/` is kept out of git first, so that a capture made before any canvas write is never
 /// committed by an agent's `git add -A`.
 fn put(root: &Path, dir: &str, name: &str, bytes: &[u8]) -> Result<String> {
-    crate::isolation::exclude_entry(root, ".ava/");
+    crate::isolation::exclude_entry(root, ".ava/design/");
     let folder = root.join(dir);
     std::fs::create_dir_all(&folder).map_err(|e| format!("Could not write {dir}: {e}"))?;
     std::fs::write(folder.join(name), bytes).map_err(|e| format!("Could not write {dir}/{name}: {e}"))?;
@@ -260,7 +260,7 @@ mod tests {
         assert!(status.success());
         save_capture(&root, PNG, "home").unwrap();
         let exclude = std::fs::read_to_string(root.join(".git/info/exclude")).unwrap_or_default();
-        assert!(exclude.lines().any(|l| l.trim() == ".ava/"), "{exclude}");
+        assert!(exclude.lines().any(|l| l.trim() == ".ava/design/"), "{exclude}");
 
         let mut big = PNG.to_vec();
         big.resize(MAX_CAPTURE + 1, 0);

@@ -120,9 +120,10 @@ impl Canvases {
     /// Opens the canvas of `root` (or reads it again when it changed on disk). A missing file is a blank canvas that
     /// the first batch writes.
     pub fn open(&self, root: &Path) -> Result<CanvasState> {
-        // The first open keeps `.ava/` out of git (outside the lock: it runs git), even for a file written by hand.
+        // The first open keeps `.ava/design/` out of git (outside the lock: it runs git), even for a file written by
+        // hand. The project's pages, in `.ava/pages/`, are versioned.
         if !self.lock().contains_key(root) {
-            crate::isolation::exclude_entry(root, ".ava/");
+            crate::isolation::exclude_entry(root, ".ava/design/");
         }
         let mut map = self.lock();
         sync(&mut map, root)?;
@@ -298,13 +299,13 @@ impl Open {
         }
     }
 
-    /// Writes `canvas` as the file; the first write also keeps `.ava/` out of git.
+    /// Writes `canvas` as the file; the first write also keeps `.ava/design/` out of git.
     fn save(&mut self, root: &Path, canvas: &Canvas) -> Result<()> {
         self.hash = write(root, canvas)?;
         self.loaded = true;
         if !self.exists {
             self.exists = true;
-            crate::isolation::exclude_entry(root, ".ava/");
+            crate::isolation::exclude_entry(root, ".ava/design/");
         }
         Ok(())
     }
@@ -786,7 +787,11 @@ mod tests {
             canvas = canvases.apply(None, &root, "you", id, changes).unwrap().canvas;
         }
         let exclude = std::fs::read_to_string(root.join(".git/info/exclude")).unwrap();
-        assert_eq!(exclude.lines().filter(|l| l.trim() == ".ava/").count(), 1, "{exclude}");
+        assert_eq!(
+            exclude.lines().filter(|l| l.trim() == ".ava/design/").count(),
+            1,
+            "{exclude}"
+        );
     }
 
     #[test]
@@ -802,6 +807,6 @@ mod tests {
         std::fs::write(file(&root), serde_json::to_vec(&Canvas::new()).unwrap()).unwrap();
         Canvases::default().open(&root).unwrap();
         let exclude = std::fs::read_to_string(root.join(".git/info/exclude")).unwrap_or_default();
-        assert!(exclude.lines().any(|l| l.trim() == ".ava/"), "{exclude}");
+        assert!(exclude.lines().any(|l| l.trim() == ".ava/design/"), "{exclude}");
     }
 }

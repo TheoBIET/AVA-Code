@@ -796,6 +796,7 @@ fn answer(
                 (None, Route::Design) => crate::design::mcp::call(name, &args, app, caller),
                 (None, Route::Asks) => crate::asks::mcp::call(name, &args, app, caller, gone),
                 (None, Route::Memory) => text(crate::memory_mcp::call(name, &args, app, caller)),
+                (None, Route::Pages) => text(crate::pages::call(name, &args, app, caller)),
                 (None, Route::Boards) => text(call(name, &args, app, caller)),
             };
             match content {
@@ -826,6 +827,7 @@ enum Route {
     Design,
     Asks,
     Memory,
+    Pages,
 }
 
 fn route(name: &str) -> Route {
@@ -835,6 +837,8 @@ fn route(name: &str) -> Route {
         Route::Asks
     } else if name.starts_with(crate::memory_mcp::PREFIX) {
         Route::Memory
+    } else if name.starts_with(crate::pages::PREFIX) {
+        Route::Pages
     } else {
         Route::Boards
     }
@@ -863,6 +867,7 @@ fn listed(caller: &Caller) -> Vec<Value> {
 pub(crate) fn every_tool(caller: &Caller) -> Vec<Value> {
     let mut all = listed(caller);
     all.extend(crate::memory_mcp::tools());
+    all.extend(crate::pages::tools());
     all
 }
 
