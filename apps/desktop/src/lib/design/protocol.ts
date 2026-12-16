@@ -55,6 +55,10 @@ export type ElementLook = {
   trail: { tag: string; classes: string[] }[];
   /** Its whole text, when it has only text in it. */
   text: string | null;
+  /** How many of its components, the nearest first, it is the outermost element of (`rootOf`). */
+  rootOf: number;
+  /** The page says its larger sizes apart (`md:`), not its smaller ones (`max-md:`): its base classes are the phone's. */
+  mobileFirst: boolean;
   theme: {
     spacing: number | null;
     text: Record<string, number>;
@@ -75,6 +79,10 @@ export const LOOK_PROPERTIES = [
   'padding-right',
   'padding-bottom',
   'padding-left',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
   'width',
   'height',
   'font-size',
@@ -298,7 +306,18 @@ function readLook(value: unknown): ElementLook | undefined {
     if (!isObj(item) || !isStr(item.tag) || !of) return undefined;
     trail.push({ tag: item.tag, classes: of });
   }
-  return { style, classes, active, trail, text: value.text, theme: { spacing, text, radius, colors } };
+  const mobileFirst = value.mobileFirst === true;
+  const rootOf = isNum(value.rootOf) ? Math.max(0, Math.min(20, Math.floor(value.rootOf))) : 0;
+  return {
+    style,
+    classes,
+    active,
+    trail,
+    text: value.text,
+    rootOf,
+    mobileFirst,
+    theme: { spacing, text, radius, colors },
+  };
 }
 
 function readTree(value: unknown): TreeRow[] | undefined {

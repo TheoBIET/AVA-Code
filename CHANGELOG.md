@@ -20,6 +20,18 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.24 (2026-12-16)
+
+### New
+
+- **Design: resize an element by dragging it**: select an element in a page and drag its right edge, bottom or corner. It takes that size at once, and AVA writes it in its code like any change of the panel.
+- **Design: margins**: the panel changes an element's margins too, each side or both sides at once, below zero as well.
+- **Design: change one button or all of them**: when an element comes from a shared component (a `Button`, a card), AVA asks whether to change the component, for every use, or only this one. A component whose classes are built elsewhere (`cva`) can now be changed on this use.
+
+### Improved
+
+- **Design: changes on a desktop frame keep the phone's version**: in an app written mobile first (`md:` for the larger sizes), a change made on a desktop frame is written from `md` up, so phones stay as they were.
+
 ## 0.7.0-exp.23 (2026-12-16)
 
 ### New

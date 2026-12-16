@@ -5,6 +5,7 @@
 import { getFontEmbedCSS, toSvg } from 'html-to-image';
 
 import { screenAreas } from '../lib/design/installed';
+import { writtenMobileFirst } from '../lib/design/mobileFirst';
 import {
   frameIdFromName,
   installedFromName,
@@ -19,7 +20,7 @@ import {
 } from '../lib/design/protocol';
 import { cannotCapture, captureScale, copiedStyles, usedStyles } from './capture';
 import { drawUntilStable, fingerprint } from './draw';
-import { cssPath, elementFacts, fiberOf, textOf } from './facts';
+import { cssPath, elementFacts, fiberOf, rootOf, textOf } from './facts';
 import { install } from './installed';
 import { atPlace, placeOf, Preview, readSheets, seesThrough, type SheetRule, still } from './looks';
 import { bands, labelPosition, labelText, outline, type Sides } from './overlay';
@@ -785,6 +786,8 @@ function start(): void {
       active: facts.active,
       trail,
       text: el.childElementCount === 0 ? textOf(el, 2000) : null,
+      rootOf: rootOf(fiberOf(el)),
+      mobileFirst: mobileFirst(),
       theme,
     };
   };
@@ -799,6 +802,19 @@ function start(): void {
     }),
     LOOK_MS,
   );
+
+  // How the page says its sizes apart, read once per page from the classes it has.
+  let firstSeen: { url: string; is: boolean } | null = null;
+  const mobileFirst = () => {
+    if (firstSeen?.url !== lastUrl) {
+      const tokens = function* () {
+        for (const el of Array.from(document.querySelectorAll('[class]')).slice(0, 5000))
+          yield* Array.from(el.classList);
+      };
+      firstSeen = { url: lastUrl, is: writtenMobileFirst(tokens()) };
+    }
+    return firstSeen.is;
+  };
 
   const inspect = (path: string) => {
     const el = edited?.path === path ? editedElement() : query(path);

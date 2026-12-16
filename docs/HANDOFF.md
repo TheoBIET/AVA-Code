@@ -187,8 +187,13 @@
   code), and writes Tailwind classes there (`lib/design/styling.ts` picks the variant: `max-md:` on a phone's frame when
   the class is said for every size). `keep` then waits for the page to show it by itself, else the panel says something
   else wins. Writes are steps of the canvas's history. On 44 elements of that page: 39 found in one place, 3 to choose, 2
-  not found. Not done: apps without Tailwind, classes in a `cva`, margins, dragging sizes on the canvas, a text changed
-  in one language only (it is the one shown). oxc stays at 0.110 until the toolchain is past Rust 1.98.
+  not found. Then (0.7.0-exp.24): margins; a page written mobile first (`writtenMobileFirst`, `look.mobileFirst`) gets
+  `md:` from a desktop frame; an element of a shared component is also offered on its use only (`instances` in
+  `source.rs`, `Place.instance`: the classes go on `<Button>` in the file that renders it, the component's `cn` merges
+  them), which is how a `cva` component is changed; handles on the selected element drag its width and height
+  (`ElementHandles`, `lib/design/resizing.ts`, the element tracked as the anchor `ava:selected`). Not done, left to
+  "Ask an agent": apps without Tailwind (CSS modules: an inline style would be the wrong fix), a text changed in one
+  language only (it is the one shown). oxc stays at 0.110 until the toolchain is past Rust 1.98.
 - Design: a frame shown as an installed app (2026-12-15, 0.7.0-exp.22): `installed` on a frame, see `AGENTS.md`.
 - Design: a frame is covered (`FrameCover`: its last capture, else a page's outline) until the frame agent says `shown`:
   the page draws something and has come to rest (`frameAgent/shown.ts`); 8 s after `ready` at most.

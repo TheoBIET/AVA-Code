@@ -215,7 +215,13 @@ export type DesignServerConfig = {
 
 /** The frame a capture asks for, as the backend's canvas has it: the page and the viewport to load it at. */
 /** An element picked in a page, as finding its code takes: it and those it is in, outwards. */
-export type Picked = { trail: { tag: string; classes: string[] }[]; names: string[]; text: string | null };
+export type Picked = {
+  trail: { tag: string; classes: string[] }[];
+  names: string[];
+  text: string | null;
+  /** How many of `names` it is the outermost element of. */
+  root: number;
+};
 
 /** Where an element's text is written: in its JSX, or in a file of translations. */
 export type TextPlace = { file: string; hash: string; start: number; value: string };
@@ -233,6 +239,8 @@ export type SourcePlace = {
   /** The classes it always has. */
   classes: string[];
   editable: boolean;
+  /** A use of this component (its own classes put together elsewhere): a change is written on this use only. */
+  instance: string | null;
   text: TextPlace | null;
 };
 
