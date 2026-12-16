@@ -101,6 +101,7 @@ mod sessions;
 mod simulator;
 mod skills;
 mod snippets;
+mod sprints;
 mod status;
 mod store;
 mod stt;
@@ -502,6 +503,11 @@ pub fn run() {
             workflow::set_workflow,
             properties::set_properties,
             properties::set_service_properties,
+            sprints::set_sprints_enabled,
+            sprints::save_sprint,
+            sprints::start_sprint,
+            sprints::close_sprint,
+            sprints::delete_sprint,
             tasks::delete_task,
             tasks::add_task_comment,
             tasks::delete_task_comment,

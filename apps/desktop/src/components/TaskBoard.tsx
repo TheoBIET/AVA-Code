@@ -1,5 +1,6 @@
 import {
   ArchiveIcon,
+  PersonSimpleRunIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
   ArrowsInLineHorizontalIcon,
@@ -76,6 +77,7 @@ import {
   withValue,
 } from '@/lib/properties';
 import { SharedContext, claimLabel, readOnlyOf, useClaim, useReadOnly, useShared } from '@/lib/shared';
+import { currentSprint, openSprints, sprintsOf, sprintsOn } from '@/lib/sprints';
 import type { TaskAgent } from '@/lib/taskAgents';
 import {
   CATEGORIES,
@@ -175,6 +177,18 @@ function groupsFor(project: Project): { id: TaskGroupBy; label: string }[] {
       { id: `via:${p.id}` as const, label: propertyLabel(p, true) },
     ]),
   ];
+}
+
+/** The filter as the board applies it: a saved view's sprints are ignored while the project's sprints are off. */
+const shownFilter = (project: Project, filter: TaskFilter): TaskFilter =>
+  sprintsOn(project) ? filter : { ...filter, sprints: undefined };
+
+/** The sprint a new task starts in: the one the board is filtered to, when it is one open sprint. */
+function sprintDefault(project: Project, filter: TaskFilter): Pick<NewTask, 'sprintId'> {
+  const wanted = sprintsOn(project) ? (filter.sprints ?? []) : [];
+  if (wanted.length !== 1) return {};
+  const id = wanted[0] === 'current' ? currentSprint(project)?.id : wanted[0];
+  return openSprints(project).some((s) => s.id === id) ? { sprintId: id } : {};
 }
 
 /** What a grouping is called; a property's that went reads as Status, which the board falls back to. */
@@ -348,7 +362,7 @@ function Board({
   const [creating, setCreating] = useState<Omit<NewTask, 'title'> | null>(null);
   function addTask(defaults: Omit<NewTask, 'title'> = {}) {
     if (readOnly) return;
-    setCreating(defaults);
+    setCreating({ ...sprintDefault(project, draft.filter), ...defaults });
   }
   // ⌘K's New task, from any tab: the request is taken once.
   useEffect(() => {
@@ -830,6 +844,29 @@ function Toolbar({
           { label: 'No one', checked: has('members', 'none'), onSelect: () => toggle('members', 'none') },
         ],
       },
+      ...(sprintsOn(project)
+        ? [
+            {
+              label: 'Sprint',
+              icon: PersonSimpleRunIcon,
+              submenu: [
+                {
+                  label: 'Current sprint',
+                  hint: currentSprint(project)?.name ?? 'None under way',
+                  checked: has('sprints', 'current'),
+                  onSelect: () => toggle('sprints', 'current'),
+                },
+                'separator' as const,
+                ...openSprints(project).map((s) => ({
+                  label: s.name,
+                  checked: has('sprints', s.id),
+                  onSelect: () => toggle('sprints', s.id),
+                })),
+                { label: 'No sprint', checked: has('sprints', 'none'), onSelect: () => toggle('sprints', 'none') },
+              ],
+            },
+          ]
+        : []),
       {
         label: 'Priority',
         icon: CellSignalHighIcon,
@@ -928,7 +965,7 @@ function Toolbar({
         checked: Boolean(filter.archived),
         onSelect: () => onChange({ filter: { ...filter, archived: !filter.archived } }),
       },
-      ...(filterCount(filter) > 0
+      ...(filterCount(shownFilter(project, filter)) > 0
         ? [
             'separator' as const,
             { label: 'Clear filters', onSelect: () => onChange({ filter: { text: filter.text } }) },
@@ -1024,7 +1061,7 @@ function Toolbar({
     (archived) => onChange({ filter: { ...filter, archived } }),
     toggleProperty,
   );
-  const filters = filterCount(filter);
+  const filters = filterCount(shownFilter(project, filter));
   const quiet =
     'flex h-7 press shrink-0 items-center gap-1.5 rounded-control px-2 text-[13px] font-medium text-muted hover:bg-hover hover:text-foreground [&_svg]:size-4 [&_svg]:shrink-0';
 
@@ -1084,6 +1121,22 @@ function Toolbar({
                 className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-faint"
               />
             </label>
+            {sprintsOn(project) && (
+              <button
+                type="button"
+                aria-pressed={has('sprints', 'current')}
+                title={
+                  currentSprint(project)
+                    ? `Only the tasks of ${currentSprint(project)?.name}, the sprint under way`
+                    : 'No sprint is under way'
+                }
+                onClick={() => toggle('sprints', 'current')}
+                className={`${quiet} aria-pressed:bg-accent-soft aria-pressed:text-accent-text`}
+              >
+                <PersonSimpleRunIcon />
+                <span className="max-[1280px]:hidden">{currentSprint(project)?.name ?? 'Current sprint'}</span>
+              </button>
+            )}
             <button
               type="button"
               title="Filter"
@@ -1198,6 +1251,16 @@ function ViewNameInput({
 
 type Chip = { key: string; field: string; label: string; remove: () => void };
 
+/** A sprint filter's value in words: `None`, `Current (Sprint 9)`, a sprint's name. */
+function sprintChipLabel(project: Project, id: string): string {
+  if (id === 'none') return 'None';
+  if (id === 'current') {
+    const current = currentSprint(project);
+    return current ? `Current (${current.name})` : 'Current';
+  }
+  return sprintsOf(project).find((s) => s.id === id)?.name ?? 'A sprint that went';
+}
+
 /** One chip per filter value, to see and remove it. */
 function chipsOf(
   filter: TaskFilter,
@@ -1230,6 +1293,9 @@ function chipsOf(
     ),
     ...(filter.tags ?? []).map((t) => chip('tags', 'Tag', t, t === 'none' ? 'None' : t)),
     ...(filter.members ?? []).map((m) => chip('members', 'Assignee', m, m === 'none' ? 'No one' : nameOf(m))),
+    ...(sprintsOn(project) ? (filter.sprints ?? []) : []).map((id) =>
+      chip('sprints', 'Sprint', id, sprintChipLabel(project, id)),
+    ),
     ...(filter.dues ?? []).map((d) =>
       chip('dues', 'Due', d, { overdue: 'Overdue', week: 'Next 7 days', none: 'No date' }[d]),
     ),

@@ -8,6 +8,7 @@ import {
   EyeIcon,
   GitBranchIcon,
   GitPullRequestIcon,
+  PersonSimpleRunIcon,
   PlusIcon,
   RecordIcon,
   TShirtIcon,
@@ -35,6 +36,7 @@ import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
 import { openPull, parsePullUrl, pullLabel } from '@/lib/pulls';
 import { refreshShared, useClaim, useReadOnly, useSharedContext } from '@/lib/shared';
+import { openSprints, sprintOf, sprintsOn } from '@/lib/sprints';
 import {
   PRIORITIES,
   SIZES,
@@ -345,6 +347,31 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                   </span>
                 )}
               </Property>
+              {sprintsOn(project) && (
+                <Property label="Sprint">
+                  <PersonSimpleRunIcon className="size-3.5 shrink-0 text-muted" />
+                  <PropertySelect
+                    label="Sprint"
+                    value={task.sprintId ?? ''}
+                    empty={!task.sprintId}
+                    onChange={(value) => void save({ sprintId: value || null })}
+                  >
+                    <option value="">No sprint</option>
+                    {/* A closed sprint stays listed for the tasks it holds, not to plan new ones into. */}
+                    {sprintOf(project, task)?.state === 'closed' && (
+                      <option value={task.sprintId ?? ''} disabled>
+                        {sprintOf(project, task)?.name} (closed)
+                      </option>
+                    )}
+                    {openSprints(project).map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                        {s.state === 'active' ? ' (current)' : ''}
+                      </option>
+                    ))}
+                  </PropertySelect>
+                </Property>
+              )}
               <Property label="Version">
                 <TagIcon className="size-3.5 shrink-0 text-muted" />
                 <VersionField value={task.version} versions={versions} onSave={(version) => save({ version })} />

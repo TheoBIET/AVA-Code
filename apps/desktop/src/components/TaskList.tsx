@@ -12,6 +12,7 @@ import {
   RecordIcon,
   ShapesIcon,
   SlidersHorizontalIcon,
+  PersonSimpleRunIcon,
   TShirtIcon,
   TagIcon,
   TrashIcon,
@@ -25,6 +26,7 @@ import { TASK_LIST_COLUMNS_KEY, setSetting, useSettingValue } from '@/lib/appear
 import { pullOfTask, usePulls } from '@/lib/ci';
 import { VIA, optionColour, propertyOfKey, rollupOf, valuesOf } from '@/lib/properties';
 import { useClaim, useReadOnly } from '@/lib/shared';
+import { sprintsOn } from '@/lib/sprints';
 import {
   PRIORITIES,
   TASK_TYPES,
@@ -67,7 +69,7 @@ import { PriorityIcon } from './PriorityIcon';
 import { ColumnIcon } from './StatusIcon';
 import { TagChip, tagsOf } from './TaskActivity';
 import { ClaimChip, sizeTitle } from './TaskBoard';
-import { AgentsPill, ProgressEdge, sizeItems, useCardDisplay, useTaskMenu } from './TaskCardParts';
+import { AgentsPill, ProgressEdge, sizeItems, sprintItems, useCardDisplay, useTaskMenu } from './TaskCardParts';
 import { TaskTypeIcon } from './TaskTypeIcon';
 import { IconButton } from './ui';
 
@@ -429,6 +431,20 @@ export function BulkBar({
       >
         <TShirtIcon className="size-3.5" /> Size
       </button>
+      {sprintsOn(project) && (
+        <button
+          type="button"
+          className={button}
+          onClick={(e) =>
+            openMenu(
+              e,
+              sprintItems(project, null, (sprintId) => void all({ sprintId })),
+            )
+          }
+        >
+          <PersonSimpleRunIcon className="size-3.5" /> Sprint
+        </button>
+      )}
       <button
         type="button"
         className={button}

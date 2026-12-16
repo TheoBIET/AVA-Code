@@ -64,6 +64,7 @@ import {
 } from '@/lib/resume';
 import { seen, setSound, SOUND_KEY } from '@/lib/sessionActivity';
 import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessionAgent } from '@/lib/sessionAgent';
+import { sprintsOn } from '@/lib/sprints';
 import { taskFields } from '@/lib/tasks';
 import { debugTestAtCursor } from '@/lib/testDebug';
 import { runTests, runTestsInEditor, setTestsRoot } from '@/lib/testing';
@@ -99,6 +100,7 @@ import { useSessionTools } from './SessionsView';
 import { SharedBanner } from './SharedBanner';
 import { SidebarSlot } from './SidebarSlot';
 import { SkillsView } from './SkillsView';
+import { SprintView } from './SprintView';
 import { Tabs } from './Tabs';
 import { TaskBoard } from './TaskBoard';
 import { TeamView } from './team/TeamView';
@@ -140,6 +142,11 @@ export function ProjectView({
 }: ViewProps) {
   // The views the sidebar lists, in the user's order: ⌃1…⌃9 and ⌘⇧] / ⌘⇧[ go through them.
   const shownTabs = useProjectViews(project).filter((t) => t.shown);
+  // Sprints turned off (here or by a teammate) while their view was open: the board instead.
+  const sprintsOff = !sprintsOn(project);
+  useEffect(() => {
+    if (tab === 'sprint' && sprintsOff) onTab('tasks');
+  }, [tab, sprintsOff, onTab]);
   const [explorer, setExplorer] = useExplorerOpen();
   // Team holds the members and the room, switched in the title bar; the room's "Open in Team" picks a member.
   const [teamPart, setTeamPart] = usePart('team');
@@ -1015,6 +1022,11 @@ export function ProjectView({
                     onTab('code');
                   }}
                 />
+              </ErrorBoundary>
+            )}
+            {tab === 'sprint' && sprintsOn(project) && (
+              <ErrorBoundary label="The sprint">
+                <SprintView project={project} />
               </ErrorBoundary>
             )}
             {tab === 'releases' && (

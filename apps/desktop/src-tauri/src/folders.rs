@@ -543,6 +543,7 @@ mod tests {
             services: vec![],
             tasks: vec![],
             workflow: Vec::new(),
+            sprints: Default::default(),
             website: website.map(Into::into),
             icon: None,
             logo: None,

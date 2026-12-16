@@ -167,6 +167,7 @@ export function taskFields(task: Task): TaskFields {
     assignees: task.assignees ?? [],
     size: task.size ?? null,
     properties: task.properties ?? {},
+    sprintId: task.sprintId ?? null,
   };
 }
 
@@ -310,8 +311,17 @@ export function matches(project: Project, task: Task, filter: TaskFilter): boole
     any(filter.dues, (d) => dueIs(project, task, d)) &&
     any(filter.tags, (t) => (t === 'none' ? !task.tags?.length : Boolean(task.tags?.includes(t)))) &&
     any(filter.members, (m) => (m === 'none' ? people().length === 0 : people().includes(m))) &&
-    propertiesMatch(project, task, filter.properties)
+    propertiesMatch(project, task, filter.properties) &&
+    // A board whose sprints are off shows every task, whatever its saved view says of them.
+    (!project.sprints?.enabled || any(filter.sprints, (s) => inSprint(project, task, s)))
   );
+}
+
+/** Whether a task is in a sprint: its id, `current` for the one under way, `none` for no sprint. */
+function inSprint(project: Project, task: Task, sprint: string): boolean {
+  if (sprint === 'none') return !task.sprintId;
+  const id = sprint === 'current' ? project.sprints?.list.find((s) => s.state === 'active')?.id : sprint;
+  return Boolean(id) && task.sprintId === id;
 }
 
 /** `STO-12` or `12` finds the task. */
@@ -358,6 +368,7 @@ export function filterCount(filter: TaskFilter): number {
     filter.dues,
     filter.tags,
     filter.members,
+    filter.sprints,
   ].reduce((n, list) => n + (list?.length ? 1 : 0), (filter.archived ? 1 : 0) + propertyFilterCount(filter.properties));
 }
 

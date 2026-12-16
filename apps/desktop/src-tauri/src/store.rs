@@ -135,6 +135,9 @@ pub struct Project {
     /// Its own properties of tasks and services, Notion-style (`properties.rs`); none written when it has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub properties: Vec<crate::properties::Property>,
+    /// Its sprints, when it uses them (`sprints.rs`); nothing written for a project that never turned them on.
+    #[serde(default, skip_serializing_if = "crate::sprints::Sprints::is_unused")]
+    pub sprints: crate::sprints::Sprints,
     /// The project's website.
     #[serde(default)]
     pub website: Option<String>,
@@ -613,6 +616,7 @@ mod tests {
                     services: vec![],
                     tasks: vec![],
                     workflow: Vec::new(),
+                    sprints: Default::default(),
                     website: None,
                     icon: None,
                     logo: None,

@@ -511,6 +511,7 @@ export function useProjects() {
             version: task.version ?? null,
             due: null,
             properties: task.properties ?? parent?.properties ?? {},
+            sprintId: task.sprintId ?? parent?.sprintId ?? null,
           };
           return { ...p, tasks: [...p.tasks, staffed(p, created)] };
         },

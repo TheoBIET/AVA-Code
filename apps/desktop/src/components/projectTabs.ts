@@ -4,6 +4,7 @@ import {
   FileCodeIcon,
   FlowArrowIcon,
   KanbanIcon,
+  PersonSimpleRunIcon,
   PenNibIcon,
   PlugIcon,
   RocketIcon,
@@ -17,6 +18,7 @@ import { useState } from 'react';
 import type { Project } from '@/lib/api';
 import { CloudflareIcon, DockerIcon, RailwayIcon } from '@/lib/brandIcons';
 import { useCloudflareShown } from '@/lib/cloudflare';
+import { sprintsOn } from '@/lib/sprints';
 import { addonsShown, arrangeWithAddons, landingView, type ViewSlot } from '@/lib/viewLayout';
 
 import type { TabOption } from './Tabs';
@@ -25,6 +27,7 @@ export type ProjectTab =
   | 'overview'
   | 'inbox'
   | 'tasks'
+  | 'sprint'
   | 'releases'
   | 'railway'
   | 'cloudflare'
@@ -45,6 +48,7 @@ export const PROJECT_TABS: TabOption<ProjectTab>[] = [
   { id: 'overview', label: 'Overview', icon: SquaresFourIcon },
   { id: 'inbox', label: 'Inbox', icon: TrayIcon },
   { id: 'tasks', label: 'Tasks', icon: KanbanIcon },
+  { id: 'sprint', label: 'Sprint', icon: PersonSimpleRunIcon },
   { id: 'code', label: 'Code', icon: FileCodeIcon },
   { id: 'design', label: 'Design', icon: PenNibIcon },
   { id: 'releases', label: 'Releases', icon: RocketIcon },
@@ -60,7 +64,7 @@ export const PROJECT_TABS: TabOption<ProjectTab>[] = [
 /**
  * The add-ons: views a project adds from the gallery (the views' +) and removes there, their data kept; what each is
  * for, as the gallery says it. Every other view is a core one, which every project has: Overview, Inbox, Tasks, Code
- * and Team.
+ * and Team; Sprint too, in a project that uses sprints.
  */
 export const PROJECT_ADDONS: Partial<Record<ProjectTab, string>> = {
   releases: 'Its versions, their notes and what ships next.',
@@ -105,7 +109,8 @@ export type ProjectViews = {
  */
 export function useProjectAddons(project: Project | null): ProjectViews {
   const cloudflare = useCloudflareShown(project);
-  const all = PROJECT_TABS.map((t) => t.id);
+  // Sprint is not a view at all of a project that doesn't use sprints.
+  const all = PROJECT_TABS.map((t) => t.id).filter((id) => id !== 'sprint' || sprintsOn(project));
   let added: ProjectTab[];
   if (project?.addons) {
     added = project.addons.filter(isProjectAddon);

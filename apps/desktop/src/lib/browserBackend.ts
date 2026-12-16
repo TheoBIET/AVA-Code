@@ -54,6 +54,7 @@ import {
   type VsCodeTheme,
   type Task,
   type TaskFields,
+  type TaskActivity,
   type RailEntry,
   type Scm,
   type Bot,
@@ -168,6 +169,7 @@ import {
 import { SAMPLE_E2E_MORE, sampleSubagents } from './sampleSubagents';
 import { joinGlobals, sampleBots, sampleEvents, sampleMessages, withTeams } from './sampleWorkforce';
 import { markWorking } from './sessionActivity';
+import { closedIn, sprintProblem } from './sprints';
 import {
   CATEGORIES as COLUMN_KINDS,
   DEFAULT_WORKFLOW,
@@ -175,8 +177,10 @@ import {
   columnOf,
   firstOf,
   isDone,
+  pointsOf,
   pullsOfTask,
   staffed,
+  today,
 } from './tasks';
 import { deriveStates } from './workforce';
 
@@ -1407,6 +1411,19 @@ function find(id: string): Project {
 function save(project: Project): Project {
   projects = projects.map((p) => (p.id === project.id ? project : p));
   return structuredClone(project);
+}
+
+/** What an edit changes that the activity feed and the sprints read: the status and the sprint. */
+function changesOf(project: Project, task: Task, fields: Partial<Pick<Task, 'status' | 'sprintId'>>): TaskActivity[] {
+  const out: TaskActivity[] = [];
+  const at = Date.now();
+  if (fields.status !== undefined && fields.status !== task.status)
+    out.push({ at, actor: 'you', action: 'status', from: task.status, to: fields.status });
+  if (fields.sprintId !== undefined && (fields.sprintId ?? null) !== (task.sprintId ?? null)) {
+    const name = (id: string | null | undefined) => project.sprints?.list.find((s) => s.id === id)?.name ?? null;
+    out.push({ at, actor: 'you', action: 'sprint', from: name(task.sprintId), to: name(fields.sprintId) });
+  }
+  return out;
 }
 
 function required(value: string, what: string): string {
@@ -3557,7 +3574,21 @@ const sampleBackend: Backend = {
   },
   createTask: async (
     projectId,
-    { title, parentId, status, serviceId, priority, version, type, description, tags, assignees, size, properties },
+    {
+      title,
+      parentId,
+      status,
+      serviceId,
+      priority,
+      version,
+      type,
+      description,
+      tags,
+      assignees,
+      size,
+      properties,
+      sprintId,
+    },
   ) => {
     const project = find(projectId);
     const parent = project.tasks.find((t) => t.id === parentId);
@@ -3582,6 +3613,12 @@ const sampleBackend: Backend = {
       // A sub-task is about what its parent is about, as the backend has it (`tasks::create`).
       tags: tags?.length ? tags : (parent?.tags ?? []),
       properties: properties && Object.keys(properties).length ? properties : (parent?.properties ?? {}),
+      // Its parent's sprint unless it says otherwise and that sprint is still open (`tasks::create`).
+      sprintId:
+        sprintId ??
+        (parent?.sprintId && project.sprints?.list.some((s) => s.id === parent.sprintId && s.state !== 'closed')
+          ? parent.sprintId
+          : null),
     };
     return save({ ...project, tasks: [...project.tasks, staffed(project, created)] });
   },
@@ -3606,6 +3643,7 @@ const sampleBackend: Backend = {
             serviceId: fields.serviceIds[0] ?? null,
             title: required(fields.title, 'task title'),
             description: fields.description.trim(),
+            activity: [...(t.activity ?? []), ...changesOf(project, t, fields)],
           })
         : t,
     );
@@ -3638,7 +3676,15 @@ const sampleBackend: Backend = {
     if (!moved) throw new Error('Not found: it may have been deleted.');
     const tasks = project.tasks.filter((t) => t.id !== taskId);
     const at = beforeId === null ? tasks.length : tasks.findIndex((t) => t.id === beforeId);
-    tasks.splice(at, 0, staffed(project, { ...moved, status }));
+    tasks.splice(
+      at,
+      0,
+      staffed(project, {
+        ...moved,
+        status,
+        activity: [...(moved.activity ?? []), ...changesOf(project, moved, { status })],
+      }),
+    );
     return save({ ...project, tasks });
   },
   setWorkflow: async (projectId, given, moves) => {
@@ -3713,6 +3759,80 @@ const sampleBackend: Backend = {
       s.id === serviceId ? { ...s, properties: knownValues(project, values) } : s,
     );
     return save({ ...project, services });
+  },
+  setSprintsEnabled: async (projectId, enabled) => {
+    const project = find(projectId);
+    const next = save({ ...project, sprints: { list: project.sprints?.list ?? [], enabled } });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
+  },
+  saveSprint: async (projectId, given) => {
+    const project = find(projectId);
+    const problem = sprintProblem(project, given);
+    if (problem) throw new Error(problem);
+    const list = project.sprints?.list ?? [];
+    const sprint = { ...given, name: given.name.trim(), goal: given.goal.trim() };
+    const next = save({
+      ...project,
+      sprints: {
+        enabled: project.sprints?.enabled ?? true,
+        list: given.id
+          ? list.map((s) =>
+              s.id === given.id
+                ? {
+                    ...s,
+                    name: sprint.name,
+                    start: sprint.start,
+                    end: sprint.end,
+                    goal: sprint.goal,
+                    capacity: sprint.capacity,
+                  }
+                : s,
+            )
+          : [...list, { ...sprint, id: crypto.randomUUID().slice(0, 8), state: 'planned' as const, result: null }],
+      },
+    });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
+  },
+  startSprint: async (projectId, sprintId) => {
+    const project = find(projectId);
+    const list = project.sprints?.list ?? [];
+    const running = list.find((s) => s.state === 'active' && s.id !== sprintId);
+    if (running) throw new Error(`${running.name} is still running: close it first.`);
+    const scope = project.tasks
+      .filter((t) => !t.archived && t.sprintId === sprintId)
+      .reduce((n, t) => n + pointsOf(t.size), 0);
+    const next = save({
+      ...project,
+      sprints: {
+        enabled: project.sprints?.enabled ?? true,
+        list: list.map((s) =>
+          s.id === sprintId && s.state === 'planned'
+            ? { ...s, state: 'active' as const, startedAt: Date.now(), committed: scope }
+            : s,
+        ),
+      },
+    });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
+  },
+  closeSprint: async (projectId, sprintId, rollover) => {
+    const next = save(closedIn(find(projectId), sprintId, rollover, today()));
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
+  },
+  deleteSprint: async (projectId, sprintId) => {
+    const project = find(projectId);
+    const list = project.sprints?.list ?? [];
+    const tasks = project.tasks.map((t) => (t.sprintId === sprintId ? { ...t, sprintId: null } : t));
+    const next = save({
+      ...project,
+      tasks,
+      sprints: { enabled: project.sprints?.enabled ?? true, list: list.filter((s) => s.id !== sprintId) },
+    });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
   },
   saveTaskView: async (projectId, view) => {
     const project = find(projectId);

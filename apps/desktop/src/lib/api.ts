@@ -450,6 +450,75 @@ export type Property = {
   options: PropertyOption[];
 };
 
+/** Where a sprint is: being planned, under way (one at a time), or over. */
+export type SprintState = 'planned' | 'active' | 'closed';
+
+/** What a member takes on in a sprint, in points. */
+export type SprintLoad = {
+  /** `you`, a person's id or a bot member's. */
+  id: string;
+  /** The points set for them; null when none was. */
+  capacity: number | null;
+  /** Their share of the sprint's points: a task's points split between its assignees. */
+  planned: number;
+  completed: number;
+};
+
+/** A day of a sprint's burndown. */
+export type BurnDay = {
+  /** `YYYY-MM-DD`. */
+  day: string;
+  /** The points not done at the day's end; null for a day still to come. */
+  remaining: number | null;
+  /** The straight line from the committed points to none on the last day. */
+  ideal: number;
+};
+
+/** A sprint's numbers, in points from the tasks' sizes (XS 1, S 2, M 3, L 5, XL 8). */
+export type SprintStats = {
+  /** The points it held when it started; its points now until then. */
+  committed: number;
+  scope: number;
+  completed: number;
+  tasks: number;
+  doneTasks: number;
+  /** Its tasks without a size: they count for nothing. */
+  unsizedTasks: number;
+  /** The capacity set for its members, together. */
+  capacity: number;
+  members: SprintLoad[];
+  unassigned: number;
+  burndown: BurnDay[];
+  /** Its tasks; for a closed sprint, those it had when it closed. */
+  taskIds: string[];
+};
+
+export type Sprint = {
+  /** Empty for a new sprint: the backend makes one. */
+  id: string;
+  name: string;
+  /** `YYYY-MM-DD`, the first and the last day. */
+  start: string;
+  end: string;
+  /** Markdown. */
+  goal: string;
+  state: SprintState;
+  startedAt?: number | null;
+  closedAt?: number | null;
+  /** The points it held when it started. */
+  committed?: number | null;
+  /** Member id → the points they can take on. */
+  capacity: Record<string, number>;
+  /** Its numbers as they were when it closed. */
+  result?: SprintStats | null;
+};
+
+/** A project's sprints and whether it uses them. */
+export type Sprints = { enabled: boolean; list: Sprint[] };
+
+/** Where a closed sprint's unfinished tasks go: a sprint, a new one that follows, or out of sprints. */
+export type SprintRollover = { to: 'sprint'; sprintId: string } | { to: 'new' } | { to: 'none' };
+
 /** Property id → the ids of the options picked, in the options' order. */
 export type PropertyValues = Record<string, string[]>;
 
@@ -618,6 +687,8 @@ export type Task = {
   number?: number;
   /** Its values of the project's properties; its services' show beside them, read-only (`rollupOf`). */
   properties?: PropertyValues;
+  /** The sprint it is planned into (`sprints.rs`); null or absent for none. */
+  sprintId?: string | null;
   comments?: TaskComment[];
   /** What happened to the task, oldest first. */
   activity?: TaskActivity[];
@@ -705,6 +776,8 @@ export type TaskFilter = {
    * property through the task's services (the rollup).
    */
   properties?: Record<string, string[]>;
+  /** Sprint ids, `current` for the one under way (whichever it is then), `none` for tasks in no sprint. */
+  sprints?: string[];
   /** The archived tasks only, in place of the others. */
   archived?: boolean;
 };
@@ -757,6 +830,7 @@ export type NewTask = {
   assignees?: string[];
   size?: TaskSize;
   properties?: PropertyValues;
+  sprintId?: string | null;
 };
 
 export type TaskFields = Pick<
@@ -779,6 +853,7 @@ export type TaskFields = Pick<
   | 'assignees'
   | 'size'
   | 'properties'
+  | 'sprintId'
 >;
 
 /** A column of a project's board (`workflow.rs`). */
@@ -807,6 +882,8 @@ export type Project = {
   workflow?: WorkflowColumn[];
   /** Its own properties of tasks and services; absent for none. */
   properties?: Property[];
+  /** Its sprints, when it uses them (`sprints.rs`); absent for a project that never turned them on. */
+  sprints?: Sprints;
   website: string | null;
   /** The linked Railway project: its tab shows the environments, services and usage. */
   railwayProjectId?: string | null;
@@ -3160,6 +3237,16 @@ export type Backend = CloudflareBackend & {
   setProperties: (projectId: string, properties: Property[]) => Promise<Project>;
   /** Sets a service's values of the project's properties. */
   setServiceProperties: (projectId: string, serviceId: string, values: PropertyValues) => Promise<Project>;
+  /** Turns the project's sprints on or off; off, they are kept out of sight. */
+  setSprintsEnabled: (projectId: string, enabled: boolean) => Promise<Project>;
+  /** Adds a sprint (an empty id) or changes one's name, dates, goal and capacity. */
+  saveSprint: (projectId: string, sprint: Sprint) => Promise<Project>;
+  /** Starts a planned sprint: its points become its commitment. One runs at a time. */
+  startSprint: (projectId: string, sprintId: string) => Promise<Project>;
+  /** Closes a sprint, keeping its numbers; its unfinished tasks go where `rollover` says. */
+  closeSprint: (projectId: string, sprintId: string, rollover: SprintRollover) => Promise<Project>;
+  /** Deletes a sprint; its tasks are planned into none. */
+  deleteSprint: (projectId: string, sprintId: string) => Promise<Project>;
   /** Deletes the task and its sub-tasks. */
   deleteTask: (projectId: string, taskId: string) => Promise<Project>;
   addTaskComment: (projectId: string, taskId: string, body: string) => Promise<Project>;
@@ -3738,6 +3825,11 @@ const tauriBackend: Backend = {
   setProperties: (projectId, properties) => invoke('set_properties', { projectId, properties }),
   setServiceProperties: (projectId, serviceId, values) =>
     invoke('set_service_properties', { projectId, serviceId, values }),
+  setSprintsEnabled: (projectId, enabled) => invoke('set_sprints_enabled', { projectId, enabled }),
+  saveSprint: (projectId, sprint) => invoke('save_sprint', { projectId, sprint }),
+  startSprint: (projectId, sprintId) => invoke('start_sprint', { projectId, sprintId }),
+  closeSprint: (projectId, sprintId, rollover) => invoke('close_sprint', { projectId, sprintId, rollover }),
+  deleteSprint: (projectId, sprintId) => invoke('delete_sprint', { projectId, sprintId }),
   deleteTask: (projectId, taskId) => invoke('delete_task', { projectId, taskId }),
   addTaskComment: (projectId, taskId, body) => invoke('add_task_comment', { projectId, taskId, body }),
   deleteTaskComment: (projectId, taskId, commentId) => invoke('delete_task_comment', { projectId, taskId, commentId }),
