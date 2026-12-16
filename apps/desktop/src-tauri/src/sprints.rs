@@ -47,6 +47,53 @@ impl Sprints {
     pub fn is_unused(&self) -> bool {
         !self.enabled && self.list.is_empty()
     }
+
+    /// What a shared board's server keeps of them: each copy's own left out, as the tasks' assignees are
+    /// (`sync::OWN_FIELDS`). The capacity and a closed sprint's members' loads go by ids of this copy's people and bots
+    /// (`you` is whoever reads it), which mean nothing on a teammate's AVA.
+    pub fn shared(&self) -> Self {
+        let mut out = self.clone();
+        for sprint in &mut out.list {
+            sprint.capacity.clear();
+            if let Some(result) = &mut sprint.result {
+                result.members.clear();
+                result.unassigned = 0.0;
+                result.capacity = 0;
+            }
+        }
+        out
+    }
+}
+
+/// A teammate's sprints (`theirs`, as the server keeps them) with this copy's own put back: each sprint's capacity,
+/// and a closed sprint's members' loads, this copy's when it closed here, else read from its tasks here.
+pub fn with_own(project: &Project, theirs: &Sprints) -> Sprints {
+    let mut out = theirs.clone();
+    for sprint in &mut out.list {
+        let ours = project.sprints.list.iter().find(|s| s.id == sprint.id);
+        sprint.capacity = ours.map(|s| s.capacity.clone()).unwrap_or_default();
+        let Some(result) = &sprint.result else { continue };
+        let (members, unassigned) = match ours.and_then(|s| s.result.as_ref()) {
+            Some(mine) => (mine.members.clone(), mine.unassigned),
+            None => {
+                let tasks: Vec<&Task> = project
+                    .tasks
+                    .iter()
+                    .filter(|t| result.task_ids.contains(&t.id))
+                    .collect();
+                let on = sprint.closed_at.map_or_else(today, day_of);
+                let mine = compute(project, sprint, &tasks, on);
+                (mine.members, mine.unassigned)
+            }
+        };
+        let capacity = sprint.capacity.values().sum();
+        if let Some(result) = &mut sprint.result {
+            result.members = members;
+            result.unassigned = unassigned;
+            result.capacity = capacity;
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -964,6 +1011,32 @@ mod tests {
         );
         assert_eq!(read(json!({ "to": "new" })), Rollover::New);
         assert_eq!(read(json!({ "to": "none" })), Rollover::None);
+    }
+
+    #[test]
+    fn a_shared_board_keeps_each_copys_capacity_and_loads() {
+        let mut p = project();
+        let mut s = sprint("Sprint 1", "2026-12-01", "2026-12-14");
+        s.capacity.insert("you".into(), 8);
+        let one = save(&mut p, s).unwrap();
+        plan(&mut p, "a", Some(&one));
+        plan(&mut p, "b", Some(&one));
+        // A teammate's copy closed it: the server's has no capacity and no members' loads.
+        let mut theirs = p.clone();
+        theirs.sprints.list[0].capacity.clear();
+        start(&mut theirs, &one).unwrap();
+        close(&mut theirs, &one, Rollover::None, day("2026-12-14"), "bob").unwrap();
+        let theirs = theirs.sprints.shared();
+        let result = theirs.list[0].result.as_ref().unwrap();
+        assert!(result.members.is_empty() && theirs.list[0].capacity.is_empty());
+        // Here, the capacity set here stays and the loads are read from the tasks here.
+        let taken = with_own(&p, &theirs);
+        assert_eq!(taken.list[0].capacity.get("you"), Some(&8));
+        let result = taken.list[0].result.as_ref().unwrap();
+        assert_eq!((result.committed, result.capacity), (5, 8));
+        let you = result.members.iter().find(|m| m.id == "you").unwrap();
+        assert_eq!((you.capacity, you.planned), (Some(8), 5.0));
+        assert_eq!(taken.shared(), theirs);
     }
 
     #[test]

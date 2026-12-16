@@ -1295,23 +1295,29 @@ fn take_properties(app: &impl Host, project_id: &str, base: Option<&[Property]>,
 /// cannot read counts as none.
 fn sprints_in(value: &Value) -> Option<Sprints> {
     let sprints = value.get("sprints")?;
-    Some(serde_json::from_value(sprints.clone()).unwrap_or_default())
+    Some(
+        serde_json::from_value::<Sprints>(sprints.clone())
+            .unwrap_or_default()
+            .shared(),
+    )
 }
 
 /// The server's sprints, unless the ones here changed since the server last said them (`base`): those are sent with
-/// the next push instead, the latest write winning as a whole. Without a base, the server's win over none.
+/// the next push instead, the latest write winning as a whole. Without a base, the server's win over none. Each
+/// copy's own (capacity, a closed sprint's members' loads: `Sprints::shared`) is never sent and stays.
 fn take_sprints(app: &impl Host, project_id: &str, base: Option<&Sprints>, theirs: &Sprints) {
     let store = app.store();
     let project = store.write(|d| {
         let project = d.projects.iter_mut().find(|p| p.id == project_id).ok_or("gone")?;
+        let mine = project.sprints.shared();
         let unchanged = match base {
-            Some(base) => &project.sprints == base,
+            Some(base) => mine == base.shared(),
             None => project.sprints.is_unused(),
         };
-        if !unchanged || &project.sprints == theirs {
+        if !unchanged || mine == theirs.shared() {
             return Err("nothing to take".to_owned());
         }
-        project.sprints = theirs.clone();
+        project.sprints = crate::sprints::with_own(project, theirs);
         Ok(project.clone())
     });
     if let Ok(project) = project {
@@ -1789,10 +1795,10 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
             d.projects
                 .iter()
                 .find(|p| p.id == id)
-                .map(|p| p.sprints.clone())
+                .map(|p| p.sprints.shared())
                 .unwrap_or_default()
         });
-        if ours != theirs {
+        if ours != theirs.shared() {
             let path = format!("/projects/{}/sprints", link.id);
             match http(
                 reqwest::Method::PUT,
@@ -3521,7 +3527,8 @@ mod shared_tests {
             .write(|d| {
                 let p = crate::projects::find(d, &id)?;
                 p.sprints.enabled = true;
-                let sprint = crate::sprints::following(p, None, crate::sprints::today());
+                let mut sprint = crate::sprints::following(p, None, crate::sprints::today());
+                sprint.capacity.insert(crate::tasks::YOU.into(), 8);
                 let sprint_id = crate::sprints::save(p, sprint)?;
                 let mut fields = crate::tasks::TaskFields::of(&p.tasks[0]);
                 fields.sprint_id = Some(Some(sprint_id.clone()));
@@ -3534,6 +3541,8 @@ mod shared_tests {
         assert_eq!(snapshot["sprints"]["enabled"], true);
         assert_eq!(snapshot["sprints"]["list"][0]["id"], json!(sprint_id));
         assert_eq!(snapshot["tasks"][0]["sprintId"], json!(sprint_id));
+        // Capacity goes by this copy's ids (`you` is whoever reads it): it stays here.
+        assert_eq!(snapshot["sprints"]["list"][0]["capacity"], json!({}));
         // Bob renames it there: the change reaches this board.
         let mut theirs = snapshot["sprints"].clone();
         theirs["list"][0]["name"] = json!("Launch");
@@ -3548,6 +3557,20 @@ mod shared_tests {
             .list
             .first()
             .is_some_and(|s| s.name == "Launch")));
+        assert_eq!(project(&host).sprints.list[0].capacity.get("you"), Some(&8));
+        // A change of capacity here is no change for the server: nothing is sent.
+        host.store()
+            .write(|d| {
+                crate::projects::find(d, &id)?.sprints.list[0]
+                    .capacity
+                    .insert(crate::tasks::YOU.into(), 5);
+                Ok::<_, String>(())
+            })
+            .unwrap();
+        push(&host, &id, &link);
+        let snapshot = bob(&server, reqwest::Method::GET, &format!("/projects/{}", link.id), None);
+        assert_eq!(snapshot["sprints"]["list"][0]["name"], "Launch");
+        assert_eq!(snapshot["sprints"]["list"][0]["capacity"], json!({}));
         // Bob takes the task out of it: the cleared sprint reaches this board too.
         bob(
             &server,
