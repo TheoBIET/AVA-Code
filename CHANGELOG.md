@@ -20,6 +20,17 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.35 (2026-12-16)
+
+### Improved
+
+- **Windows: AVA now has its own server inside WSL, as VS Code does.** It installs itself in your distro the first time and then runs your programs, git and agents there. Starting a separate `wsl.exe` for each command is gone, so AVA is much faster and stays responsive.
+- **Windows: terminals run in a real Linux terminal** inside WSL rather than through the Windows console. Output appears at once, and keys and redraws behave as they do on Linux.
+
+### Fixed
+
+- **Windows: no more firewall prompt, and agents reach AVA even where the firewall blocks it.** Agents in WSL now reach AVA at `127.0.0.1` through AVA's server, over a connection AVA opens itself. AVA no longer listens on WSL's network, so there is no Windows Firewall rule to allow and no admin rights to ask for.
+
 ## 0.7.0-exp.34 (2026-12-16)
 
 ### New

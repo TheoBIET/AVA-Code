@@ -126,7 +126,7 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   process given by id opened with SIGUSR1), `dap_task.rs`: a `preLaunchTask` that runs on (tasks.json `isBackground`,
   ready by its `endsPattern`), `test_debug.rs`: the launch configuration that debugs one test, `dap_real.rs`: tests
   against the real adapters (ignored), `editorconfig.rs`: `.editorconfig` for a file, `testing.rs`: the Tests view (Vitest, Jest, pytest and cargo test
-  found, listed, run and stopped), `themes.rs`: VS Code colour themes (installed ones listed, imported into `themes/`), `watch.rs`: the open folder's changes on disk, `wsl.rs`: Windows, where AVA runs its tools in WSL (the `Command`
+  found, listed, run and stopped), `themes.rs`: VS Code colour themes (installed ones listed, imported into `themes/`), `watch.rs`: the open folder's changes on disk, `wsl.rs`: Windows, where AVA runs its tools in WSL (`wsl/server.rs`, `process.rs`, `pty.rs`: AVA's server in the distro, `apps/wsl-server`, built for Linux into the app by `build.rs` with `pnpm build:wsl-server`, running programs, terminals in Linux ptys and carrying AVA's ports to `127.0.0.1` there so Windows never listens on WSL's network; a `wsl.exe` each when it cannot run; the `Command`
   every module spawns with, path translation between `\\wsl.localhost\...` and Linux), `scripts.rs`: the Run view (package.json scripts, Cargo, Makefile, justfile, Deno, `.vscode/tasks.json`), `updates.rs`: AVA's own updates (stable or experimental
   channel) and its GitHub releases as patch notes), `companion.rs`: the companion (AVA: the app icon's or one of its own,
   the desktop window it roams, time spent with it), `popout.rs`: pop-out windows (a session or a chat in a window of its
