@@ -715,6 +715,7 @@ pub fn run() {
             profile::home_layout,
             profile::save_home_layout,
             pages::page_templates,
+            pages::page_template,
             pages::project_pages,
             pages::create_project_page,
             pages::save_project_page,

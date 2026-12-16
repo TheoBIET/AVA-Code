@@ -636,7 +636,6 @@ pub fn template_doc(id: &str) -> Option<PageDoc> {
     let info = TEMPLATES.iter().find(|t| t.id == id)?;
     let list = match id {
         "weekly" => vec![
-            b("heading", 6, 1).text("This week"),
             b("taskCount", 1, 1)
                 .title("In progress")
                 .filter(json!({ "statuses": ["inProgress"] })),
@@ -662,7 +661,6 @@ pub fn template_doc(id: &str) -> Option<PageDoc> {
             b("shipped", 2, 2),
         ],
         "sprintPlanning" => vec![
-            b("heading", 6, 1).text("Sprint planning"),
             b("taskCount", 1, 1)
                 .title("Ready")
                 .filter(json!({ "statuses": ["todo"] })),
@@ -696,7 +694,6 @@ pub fn template_doc(id: &str) -> Option<PageDoc> {
                 .chart("member", "donut"),
         ],
         "sprintReview" => vec![
-            b("heading", 6, 1).text("Sprint review"),
             b("taskCount", 1, 1)
                 .title("Shipped")
                 .filter(json!({ "statuses": ["done"], "doneWithin": 14 })),
@@ -725,7 +722,6 @@ pub fn template_doc(id: &str) -> Option<PageDoc> {
                 .filter(json!({ "statuses": ["done"], "doneWithin": 14 })),
         ],
         "servicesHealth" => vec![
-            b("heading", 6, 1).text("Services health"),
             b("services", 6, 2),
             b("taskChart", 3, 2)
                 .title("Open bugs by service")
@@ -772,6 +768,12 @@ pub fn page_templates() -> Vec<Template> {
             about: t.about,
         })
         .collect()
+}
+
+/// A template's page, to put a page's blocks back as its template had them.
+#[tauri::command]
+pub fn page_template(template: String) -> Result<PageDoc> {
+    template_doc(&template).ok_or_else(|| format!("There is no template “{template}”."))
 }
 
 #[tauri::command]
