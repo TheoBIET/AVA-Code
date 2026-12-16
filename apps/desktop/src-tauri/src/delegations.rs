@@ -7,8 +7,9 @@
 //! 0) and RETURNS TO (who hears the result). AVA writes it into the child's prompt; when the child ends it lists the
 //! files changed in the worktree against the commit it started from, checks them against OWNS and MUST NOT TOUCH,
 //! runs DONE MEANS itself and keeps the exit code and the last lines. When that passes, an agent of the other family
-//! (Claude for Codex's work, Codex for Claude's) reviews the diff, read-only; asked for changes, the child gets another
-//! round. Caps in settings.json (`team.maxReviewRounds`, `team.maxHandoffs`) stop agents handing work to each other
+//! (Claude for Codex's work, Codex for Claude's) reviews the diff, read-only; OpenCode's and Kilo's work is reviewed by
+//! the same CLI on the same model, so a diff made on an internal LLM never goes to another provider. Asked for changes,
+//! the child gets another round. Caps in settings.json (`team.maxReviewRounds`, `team.maxHandoffs`) stop agents handing work to each other
 //! forever: past them the delegation waits in the inbox for the user. The result goes back to the lead as a team
 //! message (kind `result`) and a comment on its task, and stays in `list_delegations`.
 //!
@@ -610,12 +611,20 @@ pub(crate) fn parse_target(text: &str) -> Target {
     }
 }
 
-/// The family that reviews another's work: Claude's by Codex, Codex's (and the rest's) by Claude.
+/// The family that reviews another's work: Claude's by Codex, Codex's (and the rest's) by Claude. OpenCode and Kilo
+/// review their own: their provider may be one of the user's own (an internal LLM), where the code must stay.
 pub(crate) fn reviewer_for(kind: AgentKind) -> AgentKind {
     match kind {
         AgentKind::Claude => AgentKind::Codex,
+        kind if kind.opencode_family() => kind,
         _ => AgentKind::Claude,
     }
+}
+
+/// The model a review runs on: the child's own when the reviewer is its CLI (OpenCode's `provider/model`), else the
+/// reviewer's default.
+fn reviewer_model(d: &Delegation) -> Option<String> {
+    (reviewer_for(d.agent) == d.agent).then(|| d.model.clone()).flatten()
 }
 
 /// The verdict a review ends on: its last `VERDICT:` line.
@@ -1710,7 +1719,7 @@ fn start_review(app: &AppHandle, d: &Delegation) {
             spec: RunSpec {
                 agent: reviewer,
                 account: None,
-                model: None,
+                model: reviewer_model(d),
                 effort: None,
                 place: Place::Session,
                 fallback: false,
@@ -2331,6 +2340,23 @@ mod tests {
         assert_eq!(parse_target("Developer"), Target::Member("Developer".into()));
         assert_eq!(reviewer_for(AgentKind::Claude), AgentKind::Codex);
         assert_eq!(reviewer_for(AgentKind::Codex), AgentKind::Claude);
+        // An internal LLM's work stays with it.
+        assert_eq!(reviewer_for(AgentKind::Opencode), AgentKind::Opencode);
+        assert_eq!(reviewer_for(AgentKind::Kilo), AgentKind::Kilo);
+        assert_eq!(
+            parse_target("opencode:internal/llm-1"),
+            Target::Agent {
+                kind: AgentKind::Opencode,
+                model: Some("internal/llm-1".into())
+            }
+        );
+        assert_eq!(
+            parse_target("kilo:kilo/~deepseek/deepseek-flash-latest:tee"),
+            Target::Agent {
+                kind: AgentKind::Kilo,
+                model: Some("kilo/~deepseek/deepseek-flash-latest:tee".into())
+            }
+        );
         assert_eq!(parse_verdict("- a bug\n\nVERDICT: approve"), Verdict::Approve);
         assert_eq!(parse_verdict("**Verdict:** changes"), Verdict::Changes);
         assert_eq!(parse_verdict("Looks fine to me."), Verdict::Unclear);
