@@ -20,6 +20,33 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.1-exp.2 (2026-12-16)
+
+### New
+
+- **Usage and costs** show OpenCode's and Kilo's tokens and cost, at the cost each of them recorded.
+- **Go on with OpenCode or Kilo** when a usage limit stops you: turn them on in Settings → Agents → Usage limits (off by
+  default). They are offered after your Claude Code and Codex accounts, on the default model you set for that runtime.
+
+### Improved
+
+- A chat you open again goes on with the model, effort and mode it last used, even when you set a default permission
+  mode in Settings.
+- Open OpenCode or Kilo from Sessions starts it in Terminal with AVA's board tools, the project's rules, its environment
+  and the session's ports.
+- The model pickers of a project, its members and its automations list the providers of the project's own `kilo.json`
+  or `opencode.json`, and its sessions get those files too. Kilo skips a project `kilo.json` that uses `{env:…}`: the
+  model field says so.
+- While OpenCode or Kilo waits on you in a terminal, the session's badge says what for (for example "bash: touch …"), and
+  goes back to working once you answer.
+- The texts about headless runs, automations and delegations name every agent, not only Claude Code and Codex.
+
+### Fixed
+
+- The script that opens OpenCode in Terminal holds your integrations' keys: it is now private from the moment it is
+  written and removed if Terminal never ran it.
+- With OpenCode or Kilo installed but never used, AVA no longer starts them every minute to read their usage.
+
 ## 0.7.0 (2026-12-16)
 
 ### Breaking
