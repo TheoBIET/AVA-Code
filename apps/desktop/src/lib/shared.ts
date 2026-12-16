@@ -97,6 +97,7 @@ const AGENTS: Record<string, string> = {
   cursor: 'Cursor',
   antigravity: 'Antigravity',
   kilo: 'Kilo',
+  opencode: 'OpenCode',
 };
 
 /** `claude` → Claude; an unknown agent keeps its name. */

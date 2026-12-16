@@ -1,26 +1,31 @@
-import { getOriginalDoc } from '@codemirror/merge';
+import { getChunks, getOriginalDoc, goToNextChunk, goToPreviousChunk } from '@codemirror/merge';
 import { Text } from '@codemirror/state';
-import type { EditorView } from '@codemirror/view';
-import { revealItemInDir } from '@tauri-apps/plugin-opener';
+import { EditorView } from '@codemirror/view';
 import {
-  Code2,
-  Columns2,
-  Eye,
-  FileSearch,
-  GitCompare,
-  Globe,
-  MessagesSquare,
-  Smartphone,
-  LayoutGrid,
-  Plus,
-  Rows2,
-  Search,
-  Sparkles,
-  SquareTerminal,
-  X,
-  Pin,
-  PinOff,
-} from 'lucide-react';
+  ArrowsLeftRightIcon,
+  ChatsIcon,
+  CircleNotchIcon,
+  CodeIcon,
+  DeviceMobileIcon,
+  EyeIcon,
+  FileMagnifyingGlassIcon,
+  GitDiffIcon,
+  GitMergeIcon,
+  GlobeIcon,
+  MagnifyingGlassIcon,
+  PictureInPictureIcon,
+  PlusIcon,
+  PushPinIcon,
+  PushPinSlashIcon,
+  PuzzlePieceIcon,
+  SparkleIcon,
+  SquareSplitHorizontalIcon,
+  SquareSplitVerticalIcon,
+  SquaresFourIcon,
+  TerminalWindowIcon,
+  XIcon,
+} from '@getnothing/icons';
+import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import {
   type CSSProperties,
   type DragEvent,
@@ -34,9 +39,10 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
-import { CHAT_AGENTS, useAgentInterface } from '@/lib/agentInterface';
+import { CHAT_AGENTS, SWITCH_AGENTS, useAgentInterface } from '@/lib/agentInterface';
 import { type AiChoice, ghostSource, useAiProviders, useAiSettings } from '@/lib/ai';
 import {
   AGENT_NAMES,
@@ -45,23 +51,60 @@ import {
   type Bot,
   ENCODINGS,
   type FileContent,
+  type LineChange,
   type Project,
   api,
   errorMessage,
   logFailure,
 } from '@/lib/api';
-import { MARKDOWN_VIEW_KEY, setSetting, useSettingValue } from '@/lib/appearance';
+import {
+  INLINE_BLAME_KEY,
+  inlineBlameOn,
+  MARKDOWN_VIEW_KEY,
+  setSetting,
+  useInlineBlame,
+  useSettingValue,
+} from '@/lib/appearance';
 import { BRAND_COLORS, DockerIcon } from '@/lib/brandIcons';
 import { browserHomePage } from '@/lib/browserNav';
+import { addQuote, fenceLanguage, type Quote, quotedEditor, quoteMention, selectedLines } from '@/lib/chatQuote';
+import { openCodeActions, runSourceAction } from '@/lib/codeActions';
 import { runCommand, commandShortcut, useCommand } from '@/lib/commands';
+import { parseConflicts, resolveAll } from '@/lib/conflicts';
+import { goToConflict } from '@/lib/conflictView';
+import { outsideText, useDebugPart } from '@/lib/debug';
 import { type LintResult, setProblems } from '@/lib/diagnostics';
-import { WORD_WRAP_KEY, editorConfigOf, indentationOf, useEditorConfig, useEditorOptions } from '@/lib/editorOptions';
+import { DICTATION_EVENT } from '@/lib/dictation';
+import { SIDE_BY_SIDE_KEY } from '@/lib/diffLayout';
+import { editorPath } from '@/lib/editorCommands';
+import {
+  DEFAULT_OPTIONS,
+  MINIMAP_KEY,
+  STICKY_SCROLL_KEY,
+  WORD_WRAP_KEY,
+  editorConfigOf,
+  indentationOf,
+  useEditorConfig,
+  useEditorOptions,
+} from '@/lib/editorOptions';
 import { watchFolder } from '@/lib/folderWatch';
 import { baseName, formatBytes } from '@/lib/format';
 import type { GhostSource } from '@/lib/ghostText';
+import { goToChange, gutterChanges, showBlameCard } from '@/lib/gitGutter';
 import { COMMIT_AGENT_KEY, quickAgent, COMMIT_MODEL_KEY, quickModel } from '@/lib/gitmoji';
+import { selectedChanges } from '@/lib/hunks';
 import { languageName } from '@/lib/languages';
-import { type LspSession, setLspOpener } from '@/lib/lsp';
+import { MAX_OPENED, firstLines, plainReason } from '@/lib/largeFile';
+import {
+  dismissInstall,
+  installServer,
+  installState,
+  installsChanged,
+  isDismissed,
+  type LspSession,
+  onInstalls,
+  setLspOpener,
+} from '@/lib/lsp';
 import {
   browserGo,
   ideAtMention,
@@ -74,12 +117,15 @@ import {
   serveFile,
   simulatorOverview,
 } from '@/lib/native';
+import { notify } from '@/lib/notify';
 import { keyLabel, modKey, FILE_MANAGER, MACHINE } from '@/lib/platform';
 import { reportActivity } from '@/lib/presence';
 import { noteOpened } from '@/lib/recent';
 import { claudeLaunch, resumeArgs } from '@/lib/resume';
 import { CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, agentArgs } from '@/lib/sessionAgent';
 import { agentName } from '@/lib/shared';
+import { useSnippets } from '@/lib/snippets';
+import { focusedEditor, trackFileView } from '@/lib/symbols';
 import { setEditing } from '@/lib/timeTracking';
 import {
   dirty,
@@ -87,20 +133,27 @@ import {
   type EditorGroup,
   type EditorTab,
   FILE_DRAG,
+  editsFile,
   isFile,
   isFilePath,
   MAX_GROUPS,
   type SplitDirection,
 } from '@/lib/useEditor';
 import { useMemberBot } from '@/lib/workforce';
+import { setEditTarget } from '@/lib/workspaceEdit';
 
 import { AgentMark } from './AgentMark';
 import { AvaPet } from './ava/AvaPet';
+import { Breadcrumbs } from './Breadcrumbs';
 import { type AgentTarget, BrowserPane } from './BrowserPane';
 import { ChatPane, stopChat } from './ChatPane';
 import { CodeEditor } from './CodeEditor';
+import { CompareBody } from './CompareBody';
+import { ComparePicker } from './ComparePicker';
+import { DebugConsole } from './DebugConsole';
 import { DockerDashboard } from './DockerMonitor';
 import { FileIcon } from './FileExplorer';
+import { ChangesBody, MergeBody } from './GitViews';
 import { MarkdownPreview } from './MarkdownPreview';
 import { type MenuItem, useOverlay } from './Overlay';
 import { proposalReview } from './ProposalReview';
@@ -108,16 +161,35 @@ import { ProviderIcon } from './ProviderIcon';
 import { SimulatorPane } from './SimulatorPane';
 import { SkeletonCode } from './Skeleton';
 import { StatusBarSlot } from './statusbar/StatusBar';
+import { SubagentsPanel } from './SubagentsPanel';
 import { type TabOption, Tabs } from './Tabs';
 import { TerminalPane, clearFocusedTerminal, findInFocusedTerminal, stopTerminal } from './TerminalPane';
 import { type PanelState, TerminalPanel } from './TerminalPanel';
 import { Button } from './ui';
+import { usePopouts } from './usePopouts';
 
 /**
  * The Code tab, VS Code-like: the files opened from the explorer in tabs (a preview tab in italics gives way to the
  * next one until you edit it or double-click), a path above the text, line and column below. ⌘S saves, ⌘W closes,
  * ⌃Tab moves between files.
  */
+/** How long the Code tab stays out of sight before its file editors are let go. */
+const DORMANT_AFTER = 10 * 60_000;
+
+/** True once `visible` has been false for `DORMANT_AFTER`; false again as soon as it shows. */
+function useDormant(visible: boolean): boolean {
+  const [dormant, setDormant] = useState(false);
+  useEffect(() => {
+    if (visible) {
+      setDormant(false);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setDormant(true), DORMANT_AFTER);
+    return () => window.clearTimeout(timer);
+  }, [visible]);
+  return dormant;
+}
+
 export function CodeView({
   project,
   editor,
@@ -164,6 +236,10 @@ export function CodeView({
 
   // Claude Code's IDE link: the folder and open files, the selection, and the files it asks to open.
   const root = project.workspace ?? project.path;
+  useSnippets(project.id, project.name, root, visible);
+  // Out of sight for a while: its file editors go (their language servers stop two minutes later), its terminals and
+  // chats stay. The text is kept in `buffers`; coming back opens the files again.
+  const dormant = useDormant(visible);
   // A `file:line` ⌘-clicked in a terminal: opened when it is in the project.
   const openFromTerminal = useCallback(
     (path: string, line: number, chat?: string) => {
@@ -207,6 +283,24 @@ export function CodeView({
     });
     return () => setLspOpener(null);
   }, [visible, root, editor]);
+  // A server's edit of other files (a quick fix, organize imports): open tabs change in place, unsaved work kept;
+  // the rest on disk.
+  useEffect(() => {
+    if (!visible || !root) return undefined;
+    const relative = (path: string) => (path.startsWith(`${root}/`) ? path.slice(root.length + 1) : null);
+    setEditTarget({
+      text: (path) => {
+        const rel = relative(path);
+        return rel === null ? null : editor.textOf(rel);
+      },
+      setText: (path, text) => {
+        const rel = relative(path);
+        if (rel !== null) editor.edit(rel, text);
+      },
+      apply: (operations) => api.lspApplyEdit(project.id, operations),
+    });
+    return () => setEditTarget(null);
+  }, [visible, root, editor, project.id]);
   useEffect(() => {
     if (!visible || !root) return undefined;
     return onIdeOpenFile((path) => {
@@ -234,14 +328,15 @@ export function CodeView({
   // On save, as VS Code's settings say.
   const formatOnSave = useSettingValue('editor.formatOnSave') === true;
   const wordWrap = useSettingValue(WORD_WRAP_KEY) === 'on';
+  const { minimap, stickyScroll } = useEditorOptions();
   const trimSetting = useSettingValue('files.trimTrailingWhitespace') === true;
   const finalSetting = useSettingValue('files.insertFinalNewline') === true;
   const [formatError, setFormatError] = useState<string | null>(null);
 
   /** The file's text formatted by the project's formatter, put in the editor; null when it could not. */
   async function format(path: string): Promise<string | null> {
-    const text = buffers.get(path)?.text;
-    if (text === null || text === undefined) return null;
+    const text = editor.textOf(path);
+    if (text === null) return null;
     setFormatError(null);
     try {
       const formatted = await api.formatFile(project.id, path, text);
@@ -255,9 +350,9 @@ export function CodeView({
 
   /** The text to save: formatted, trailing spaces trimmed, a final newline, as settings.json asks. */
   async function prepared(path: string): Promise<string | undefined> {
-    let text = buffers.get(path)?.text;
-    if (text === null || text === undefined) return undefined;
-    if (formatOnSave) text = (await format(path)) ?? text;
+    let text = editor.textOf(path);
+    if (text === null) return undefined;
+    if (formatOnSave && !plainReason(text)) text = (await format(path)) ?? text;
     // .editorconfig over settings.json, as its extension does in VS Code.
     const config = await editorConfigOf(project.id, path);
     const trimTrailing = config?.trimTrailingWhitespace ?? trimSetting;
@@ -300,7 +395,8 @@ export function CodeView({
     // Closing a diff rejects it: Claude Code stops waiting.
     if (path.startsWith('diff:')) ideDiff(path.slice(5), null);
     // A working tree diff edits its file: the same question as closing the file.
-    const file = path.startsWith('changes:') ? path.slice(8) : path;
+    const tab = tabs.find((t) => t.path === path);
+    const file = (tab && editsFile(tab)) ?? path;
     // A file another group, or another tab, still shows loses nothing.
     const elsewhere =
       editor.groups.some((g, i) => i !== (at ?? editor.focus) && g.paths.includes(path)) ||
@@ -355,6 +451,10 @@ export function CodeView({
     editor.open(to.path, { pin: true, line: to.line });
   }
   const markdown = fileActive && isMarkdown(active);
+  const sideBySide = useSettingValue(SIDE_BY_SIDE_KEY) !== false;
+  const compared = tabs.find((t) => t.path === active && t.kind === 'compare')?.file;
+  // "Compare the open file with…": the file waiting for the other one.
+  const [comparing, setComparing] = useState<string | null>(null);
 
   useCommand(
     [
@@ -362,6 +462,8 @@ export function CodeView({
       'saveAll',
       'formatDocument',
       'toggleWordWrap',
+      'toggleMinimap',
+      'toggleStickyScroll',
       'reopenClosedEditor',
       'navigateBack',
       'navigateForward',
@@ -376,9 +478,121 @@ export function CodeView({
       'splitRight',
       'splitDown',
       'sendToClaude',
+      'addToChat',
+      'quickFix',
+      'organizeImports',
+      'fixAll',
+      'nextConflict',
+      'previousConflict',
+      'acceptAllCurrent',
+      'acceptAllIncoming',
+      'openMergeEditor',
+      'toggleDiffSideBySide',
+      'compareFileWith',
+      'nextChange',
+      'previousChange',
+      'stageSelectedRanges',
+      'blameLine',
+      'toggleInlineBlame',
     ],
     (id) => {
       if (!visible) return;
+      if (id === 'nextChange' || id === 'previousChange') {
+        const view = focusedEditor();
+        const step = id === 'nextChange' ? 1 : -1;
+        // A file: its changes against the index; a diff tab: its chunks.
+        const moved =
+          view &&
+          (goToChange(view, step) ||
+            (getChunks(view.state) !== null && (step === 1 ? goToNextChunk : goToPreviousChunk)(view)));
+        if (view && !moved) notify.info('No changes', 'This file matches what is staged.');
+        return;
+      }
+      if (id === 'toggleInlineBlame') {
+        void setSetting(INLINE_BLAME_KEY, !inlineBlameOn());
+        return;
+      }
+      if (id === 'toggleDiffSideBySide') {
+        void setSetting(SIDE_BY_SIDE_KEY, !sideBySide);
+        return;
+      }
+      if (id === 'compareFileWith') {
+        if (active && fileActive) setComparing(active);
+        return;
+      }
+      if (id === 'openMergeEditor' && active && fileActive) {
+        editor.openMerge(active);
+        return;
+      }
+      if (id === 'stageSelectedRanges' && active && fileActive) {
+        const view = focusedEditor();
+        const changes = view ? gutterChanges(view.state) : null;
+        if (!view || !changes) return;
+        const doc = view.state.doc;
+        const picked = selectedChanges(
+          changes,
+          view.state.selection.ranges.map((r) => ({
+            from: doc.lineAt(r.from).number - 1,
+            to: Math.max(doc.lineAt(r.from).number, doc.lineAt(r.to).number),
+          })),
+        );
+        if (picked.length === 0) {
+          notify.info('Nothing to stage here', 'The selected lines have no changes against what is staged.');
+          return;
+        }
+        void api
+          .scmStageChanges(project.id, active, picked, doc.toString(), false)
+          .catch((error: unknown) => notify.error('Couldn’t stage the lines', error));
+        return;
+      }
+      if (id === 'blameLine' && active && fileActive) {
+        const view = focusedEditor();
+        if (!view) return;
+        if (dirty(buffers.get(active))) {
+          notify.info('Save the file first', 'Blame reads the lines of the file as saved.');
+          return;
+        }
+        const file = active;
+        const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+        void api.scmBlame(project.id, file, line).then(
+          (blame) => showBlameCard(view, blame, (b) => editor.openCommit(file, { hash: b.commit, subject: b.summary })),
+          (error: unknown) => notify.error('Couldn’t read who changed the line', error),
+        );
+        return;
+      }
+      if (id === 'nextConflict' || id === 'previousConflict') {
+        const view = focusedEditor();
+        if (view && fileActive && !goToConflict(view, id === 'nextConflict' ? 1 : -1)) {
+          notify.info('No merge conflicts', 'This file has no conflict markers left.');
+        }
+        return;
+      }
+      if ((id === 'acceptAllCurrent' || id === 'acceptAllIncoming') && active && fileActive) {
+        const text = editor.textOf(active);
+        if (text !== null) editor.edit(active, resolveAll(text, id === 'acceptAllCurrent' ? 'current' : 'incoming'));
+        return;
+      }
+      if (id === 'quickFix' || id === 'organizeImports' || id === 'fixAll') {
+        const view = focusedEditor();
+        if (!view || !fileActive) return;
+        if (id === 'quickFix') {
+          openCodeActions(view);
+          return;
+        }
+        const [kind, label] =
+          id === 'organizeImports'
+            ? ['source.organizeImports', 'imports to organize']
+            : ['source.fixAll', 'problems to fix'];
+        void runSourceAction(view, kind).then(
+          (ran) => !ran && notify.info(`No ${label}`, 'The language server has nothing to do in this file.'),
+          (error: unknown) => notify.error('Couldn’t run the action', error),
+        );
+        return;
+      }
+      if (id === 'addToChat') {
+        addToChat();
+        return;
+      }
       if (id === 'sendToClaude' && active && fileActive) {
         const filePath = `${root}/${active}`;
         const lines = lastSelection.current?.filePath === filePath ? lastSelection.current.lines : null;
@@ -393,10 +607,14 @@ export function CodeView({
       if (id === 'closeAllEditors') editor.closeWhere(editor.focus, () => true);
       if (id === 'pinEditor' && active) editor.togglePinned(active);
       if (id === 'toggleWordWrap') void setSetting(WORD_WRAP_KEY, wordWrap ? 'off' : 'on');
+      if (id === 'toggleMinimap') void setSetting(MINIMAP_KEY, !minimap);
+      if (id === 'toggleStickyScroll') void setSetting(STICKY_SCROLL_KEY, !stickyScroll);
       if (id === 'revertFile' && active && fileActive) editor.revert(active);
       if (id === 'markdownPreview' && markdown) showMarkdown(mdMode === 'preview' ? 'code' : 'preview');
       if (id === 'save' && active && fileActive) void saveAndReload(active);
       if (id === 'save' && active?.startsWith('changes:')) void saveAndReload(active.slice(8));
+      if (id === 'save' && active?.startsWith('merge:')) void saveAndReload(active.slice(6));
+      if (id === 'save' && compared) void saveAndReload(compared);
       if (id === 'closeEditor' && active) void close(active);
       if (id === 'nextEditor') editor.cycle(1);
       if (id === 'previousEditor') editor.cycle(-1);
@@ -460,6 +678,13 @@ export function CodeView({
   const claudeMode = own(CLAUDE_PERMISSIONS_KEY, useSettingValue(CLAUDE_PERMISSIONS_KEY));
   const codexMode = own(CODEX_APPROVAL_KEY, useSettingValue(CODEX_APPROVAL_KEY));
 
+  /** The permission setting a chat starts with: Claude Code's mode or Codex's approval; the others have their own modes. */
+  const chatMode = (kind: AgentKind) => {
+    if (kind === 'claude') return String(claudeMode ?? '') || null;
+    if (kind === 'codex') return String(codexMode ?? '') || null;
+    return null;
+  };
+
   const interfaceOf = useAgentInterface();
   /** An agent in a new chat or terminal tab (as its interface setting says) of the focused group, in the current folder. */
   function openAgent(kind: AgentKind) {
@@ -478,7 +703,7 @@ export function CodeView({
    * never runs twice. A Codex terminal learns its conversation from Codex's own files.
    */
   async function switchInterface(tab: EditorTab, to: 'chat' | 'terminal') {
-    if (!tab.agent || !CHAT_AGENTS.includes(tab.agent as AgentKind)) return;
+    if (!tab.agent || !SWITCH_AGENTS.includes(tab.agent as AgentKind)) return;
     const kind = tab.agent as AgentKind;
     let conversation = tab.conversation ?? null;
     if (!conversation && kind === 'codex' && tab.started) {
@@ -495,22 +720,113 @@ export function CodeView({
     editor.setInterface(tab.path, to, conversation, resumeArgs(kind, mode, '', conversation).args);
   }
 
+  // The agent tab used last (a chat, or an agent's terminal): "Add to chat" goes there.
+  const focusedTab = editor.groups[editor.focus]?.active ?? null;
+  const lastAgentTab = useRef<string | null>(null);
+  useEffect(() => {
+    const tab = tabs.find((t) => t.path === focusedTab);
+    if (tab && (tab.kind === 'chat' || tab.kind === 'terminal') && tab.agent) lastAgentTab.current = tab.path;
+  }, [focusedTab, tabs]);
+
+  /**
+   * "Add to chat" (⌥⌘L, the editor's menu): the selected lines, whole, to the agent used last among the tabs on
+   * screen. A chat gets a chip in its composer; an agent's terminal an `@path#L12-30` mention (Claude Code's, through
+   * its IDE link, when it is linked); with no agent open, a new chat starts with the quote.
+   */
+  function addToChat() {
+    if (!visible) return;
+    const view = quotedEditor();
+    const file = view && editorPath(view);
+    if (!view || !file) {
+      notify.info('Nothing to add', 'Select lines in a file first, then add them to the chat.');
+      return;
+    }
+    const doc = view.state.doc;
+    const { from, to } = view.state.selection.main;
+    const [first, last] = selectedLines(from, to, (pos) => doc.lineAt(pos));
+    const absolute = file.startsWith('/') ? file : `${root ?? ''}/${file}`;
+    const path = root && absolute.startsWith(`${root}/`) ? absolute.slice(root.length + 1) : absolute;
+    const quote: Quote = {
+      path,
+      from: first,
+      to: last,
+      language: fenceLanguage(path),
+      code: doc.sliceString(doc.line(first).from, doc.line(last).to),
+    };
+    const shown = new Set(editor.groups.flatMap((g) => g.paths));
+    const agents = tabs.filter((t) => (t.kind === 'chat' || t.kind === 'terminal') && t.agent && shown.has(t.path));
+    const onScreen = new Set(editor.groups.map((g) => g.active));
+    const target =
+      agents.find((t) => t.path === lastAgentTab.current) ??
+      agents.find((t) => onScreen.has(t.path)) ??
+      agents.find((t) => t.kind === 'chat') ??
+      agents[0];
+    if (!target) {
+      const kind = installedAgents.find((k) => CHAT_AGENTS.includes(k)) ?? null;
+      if (!kind) {
+        notify.info(
+          'No agent to talk to',
+          'Install an agent (Claude Code, Codex, OpenCode…), then add the lines again.',
+        );
+        return;
+      }
+      const name = (root ?? '').split('/').pop() ?? '';
+      const chat = editor.openChat(`${AGENT_NAMES[kind]} · ${name}`, kind, root ?? null);
+      addQuote(chat.slice('chat:'.length), quote);
+      return;
+    }
+    editor.setActive(target.path);
+    if (target.kind === 'chat') {
+      addQuote(target.path.slice('chat:'.length), quote);
+      return;
+    }
+    const mention = `${quoteMention(quote)} `;
+    const typeIt = () => {
+      const pane = document.querySelector(`[data-tab-pane="${CSS.escape(target.path)}"]`);
+      const host = pane?.querySelector('.xterm')?.parentElement;
+      host?.dispatchEvent(new CustomEvent(DICTATION_EVENT, { detail: mention }));
+      pane?.querySelector<HTMLElement>('.xterm-helper-textarea')?.focus();
+    };
+    if (target.agent !== 'claude') {
+      typeIt();
+      return;
+    }
+    // Claude Code linked to AVA takes it as VS Code's ⌥⌘K would (lines from 0); else it is typed at its prompt.
+    void ideAtMention(absolute, first - 1, last - 1).then((told) => {
+      if (told === 0) typeIt();
+    });
+  }
+  const popOut = usePopouts(project, root ?? null, tabs, editor.describe);
+  // ⌘⇧N: the focused agent tab's session in a window, else the current session's agents.
+  useCommand('popOutSession', () => {
+    const shown = tabs.find((t) => t.path === active);
+    const folder = shown?.agent ? (shown.workspace ?? project.path ?? null) : (root ?? null);
+    if (!popOut({ projectId: project.id, session: folder })) {
+      notify.info(
+        'Nothing to open in a window',
+        'Start an agent in this session: its terminal or chat can then have a window of its own.',
+      );
+    }
+  });
+
   /** What a new tab can be: the + menu, and the launcher of an empty group. */
   function newTabItems(): MenuItem[] {
     return [
       {
         label: 'New terminal',
-        icon: SquareTerminal,
+        icon: TerminalWindowIcon,
         shortcut: commandShortcut('newTerminal'),
         onSelect: () => editor.openTerminal(),
       },
       {
         label: 'New browser tab',
-        icon: Globe,
+        icon: GlobeIcon,
         shortcut: commandShortcut('newBrowser'),
         onSelect: () => editor.openBrowser(browserHomePage(), 'New tab'),
       },
-      ...(hasSimulators ? [{ label: 'New simulator', icon: Smartphone, onSelect: () => editor.openSimulator() }] : []),
+      ...(hasSimulators
+        ? [{ label: 'New simulator', icon: DeviceMobileIcon, onSelect: () => editor.openSimulator() }]
+        : []),
       ...(installedAgents.length > 0 ? ['separator' as const] : []),
       ...installedAgents.map((kind) => ({
         label: AGENT_NAMES[kind],
@@ -531,21 +847,21 @@ export function CodeView({
     openMenu(event, [
       {
         label: 'Split right',
-        icon: Columns2,
+        icon: SquareSplitHorizontalIcon,
         shortcut: commandShortcut('splitRight'),
         disabled: full,
         onSelect: () => editor.split('columns'),
       },
       {
         label: 'Split down',
-        icon: Rows2,
+        icon: SquareSplitVerticalIcon,
         shortcut: commandShortcut('splitDown'),
         disabled: full,
         onSelect: () => editor.split('rows'),
       },
-      { label: 'Grid of four', icon: LayoutGrid, disabled: full, onSelect: () => editor.split('grid') },
+      { label: 'Grid of four', icon: SquaresFourIcon, disabled: full, onSelect: () => editor.split('grid') },
       ...(editor.groups.length > 1
-        ? ['separator' as const, { label: 'Close this group', icon: X, onSelect: () => void closeGroup(at) }]
+        ? ['separator' as const, { label: 'Close this group', icon: XIcon, onSelect: () => void closeGroup(at) }]
         : []),
     ]);
   }
@@ -585,7 +901,7 @@ export function CodeView({
         ? [
             {
               label: 'Open to the side',
-              icon: Columns2,
+              icon: SquareSplitHorizontalIcon,
               onSelect: () => {
                 editor.activate(at, path);
                 editor.split('columns');
@@ -604,16 +920,16 @@ export function CodeView({
     ];
     const pinning = {
       label: tab?.pinned ? 'Unpin' : 'Pin',
-      icon: tab?.pinned ? PinOff : Pin,
+      icon: tab?.pinned ? PushPinSlashIcon : PushPinIcon,
       onSelect: () => editor.togglePinned(path),
     };
     if (tab && !isFilePath(path)) {
       const switching =
-        (tab.kind === 'chat' || tab.kind === 'terminal') && tab.agent && CHAT_AGENTS.includes(tab.agent as AgentKind)
+        (tab.kind === 'chat' || tab.kind === 'terminal') && tab.agent && SWITCH_AGENTS.includes(tab.agent as AgentKind)
           ? [
               {
                 label: tab.kind === 'chat' ? 'Open as terminal' : 'Open as chat',
-                icon: tab.kind === 'chat' ? SquareTerminal : MessagesSquare,
+                icon: tab.kind === 'chat' ? TerminalWindowIcon : ChatsIcon,
                 disabled: !tab.conversation && !(tab.agent === 'codex' && tab.started),
                 hint:
                   !tab.conversation && !(tab.agent === 'codex' && tab.started)
@@ -624,8 +940,33 @@ export function CodeView({
               'separator' as const,
             ]
           : [];
+      const windowed =
+        tab.kind === 'chat' || tab.kind === 'terminal'
+          ? [
+              {
+                label: 'Open in new window',
+                icon: PictureInPictureIcon,
+                onSelect: () => {
+                  if (!popOut({ projectId: project.id, tab: path }))
+                    notify.info('Nothing to open in a window', 'This tab has no running process yet.');
+                },
+              },
+              ...(tab.agent
+                ? [
+                    {
+                      label: 'Open its session in new window',
+                      shortcut: commandShortcut('popOutSession'),
+                      onSelect: () =>
+                        void popOut({ projectId: project.id, session: tab.workspace ?? project.path ?? null }),
+                    },
+                  ]
+                : []),
+              'separator' as const,
+            ]
+          : [];
       return [
         ...switching,
+        ...windowed,
         { label: 'Close', onSelect: () => editor.close(path, at) },
         ...closing,
         pinning,
@@ -655,12 +996,20 @@ export function CodeView({
   }
 
   const buffer = active ? buffers.get(active) : undefined;
+  // The open file's merge conflicts, counted in the status bar.
+  const bufferText = buffer?.text ?? null;
+  const heavy = useMemo(() => plainReason(bufferText) !== null, [bufferText]);
+  const conflictCount = useMemo(
+    () => (bufferText && !heavy ? parseConflicts(bufferText).length : 0),
+    [bufferText, heavy],
+  );
+  const measured = useMemo(() => measure(bufferText), [bufferText]);
   const saved = buffer?.saved;
   const [lint, setLint] = useState<{ path: string; result: LintResult; running: boolean } | null>(null);
 
   // The linters run on the file as saved: when it opens and after each save. Fast ones first, then the types.
   useEffect(() => {
-    if (!active || saved === null || saved === undefined || !project.path) return;
+    if (!active || saved === null || saved === undefined || !project.path || heavy) return;
     // An object, so the check after each await reads its value then.
     const run = { cancelled: false };
     const live = () => !run.cancelled;
@@ -679,7 +1028,7 @@ export function CodeView({
     return () => {
       run.cancelled = true;
     };
-  }, [active, saved, project.id, project.path]);
+  }, [active, saved, project.id, project.path, heavy]);
 
   // The time card says which files and languages the time went to.
   useEffect(() => {
@@ -746,11 +1095,11 @@ export function CodeView({
       line: fileActive ? (cursor?.line ?? 1) : null,
       column: fileActive ? (cursor?.column ?? 1) : null,
       editing: fileActive && dirty(buffers.get(active)),
-      ...measure(fileActive ? buffers.get(active)?.text : undefined),
+      ...(fileActive ? measured : measure(null)),
       terminal: activeTab.kind === 'terminal' ? { agent: activeTab.agent ? agentLabel(activeTab.agent) : null } : null,
       browser: activeTab.kind === 'browser',
     });
-  }, [visible, activeTab, fileActive, active, cursor, buffers]);
+  }, [visible, activeTab, fileActive, active, cursor, buffers, measured]);
   useEffect(() => () => reportActivity({ file: null, terminal: null, browser: false }), []);
 
   // The groups in one grid: a row for each group's tabs, a row for what it shows. Terminals and pages are children of
@@ -941,9 +1290,35 @@ export function CodeView({
                   key={shown.path}
                   projectId={project.id}
                   tab={shown}
-                  text={shown.staged ? null : (buffers.get(shown.file ?? '')?.text ?? null)}
+                  text={shown.staged || shown.commit ? null : (buffers.get(shown.file ?? '')?.text ?? null)}
                   onEdit={(text) => editor.edit(shown.file ?? '', text)}
                   onOpenFile={() => editor.open(shown.file ?? '', { pin: true })}
+                />
+              )}
+              {shown?.kind === 'merge' && (
+                <MergeBody
+                  key={shown.path}
+                  projectId={project.id}
+                  tab={shown}
+                  text={buffers.get(shown.file ?? '')?.text ?? null}
+                  onEdit={(text) => editor.edit(shown.file ?? '', text)}
+                  onSave={async () => {
+                    const target = shown.file ?? '';
+                    if (!dirty(buffers.get(target))) return true;
+                    return editor.save(target, false, await prepared(target));
+                  }}
+                  onOpenFile={() => editor.open(shown.file ?? '', { pin: true })}
+                />
+              )}
+              {shown?.kind === 'compare' && (
+                <CompareBody
+                  key={shown.path}
+                  projectId={project.id}
+                  tab={shown}
+                  left={buffers.get(shown.against ?? '')}
+                  right={buffers.get(shown.file ?? '')}
+                  onEdit={(text) => editor.edit(shown.file ?? '', text)}
+                  onOpenFile={(path) => editor.open(path, { pin: true })}
                 />
               )}
               {shown?.kind === 'outside' && <OutsideBody key={shown.path} tab={shown} />}
@@ -967,7 +1342,7 @@ export function CodeView({
                   }}
                 />
               )}
-              {file !== null && (
+              {file !== null && !dormant && (
                 <FileBody
                   proposal={tabs.find((t) => t.kind === 'diff' && t.file === file)}
                   onAnswerProposal={(tab, contents) => {
@@ -989,6 +1364,8 @@ export function CodeView({
                   diagnostics={lint?.path === file ? lint.result.diagnostics : undefined}
                   complete={ghostSource(ai, project.id, file)}
                   onChange={(text) => editor.edit(file, text)}
+                  onTyping={(read) => editor.editLater(file, read)}
+                  onSettle={editor.settle}
                   onCursor={(line, column) => focused && setCursor({ line, column })}
                   onSelect={(view) => reportSelection(view, file)}
                   onOpenFile={(path) => editor.open(path, { pin: true })}
@@ -1042,11 +1419,15 @@ export function CodeView({
                 resume={tab.resume ?? false}
                 prompt={tab.prompt ?? null}
                 notice={tab.notice ?? null}
-                mode={String((tab.agent === 'claude' ? claudeMode : codexMode) ?? '') || null}
+                mode={chatMode(tab.agent as AgentKind)}
                 visible={shown}
                 onConversation={(id) => editor.setConversation(tab.path, id)}
                 onOpenFile={(file) => openFromTerminal(file, 1, tab.path.slice('chat:'.length))}
-                onSwitch={() => void switchInterface(tab, 'terminal')}
+                onSwitch={
+                  SWITCH_AGENTS.includes(tab.agent as AgentKind)
+                    ? () => void switchInterface(tab, 'terminal')
+                    : undefined
+                }
               />
             );
           } else if (tab.kind === 'terminal') {
@@ -1058,6 +1439,8 @@ export function CodeView({
                 dir={tab.dir ?? null}
                 agent={tab.agent ?? null}
                 member={tab.member ?? null}
+                account={tab.account ?? null}
+                designServer={tab.designServer ?? false}
                 workspace={tab.workspace ?? project.path ?? null}
                 visible={shown}
                 onTitle={(title) => editor.describe(tab.path, { title })}
@@ -1083,6 +1466,7 @@ export function CodeView({
           return (
             <div
               key={tab.path}
+              data-tab-pane={tab.path}
               style={{ gridColumn: cell.column, gridRow: cell.top + 1 }}
               onMouseDownCapture={() => editor.focusGroup(at)}
               onFocusCapture={() => editor.focusGroup(at)}
@@ -1090,16 +1474,31 @@ export function CodeView({
               className={`relative min-h-0 min-w-0 flex-col overflow-hidden rounded-b-plate ${shown ? 'flex' : 'hidden'}`}
             >
               {at >= 0 && dropHint(at)}
+              {shown &&
+                (tab.kind === 'terminal' || tab.kind === 'chat') &&
+                tab.agent &&
+                SWITCH_AGENTS.includes(tab.agent as AgentKind) && (
+                  <SubagentsPanel folder={tab.workspace ?? project.path ?? null} tab={tab.path} />
+                )}
               {pane}
             </div>
           );
         })}
       </div>
 
+      {comparing && (
+        <ComparePicker
+          project={project}
+          file={comparing}
+          onPick={(other) => editor.openCompare(comparing, other)}
+          onClose={() => setComparing(null)}
+        />
+      )}
+
       {/* The file's state joins the window's quiet status line, as in the editors people know. */}
       {visible && active && buffer?.text !== null && buffer && (
         <StatusBarSlot>
-          <span className="flex min-w-0 items-center gap-3 px-1.5 whitespace-nowrap tabular-nums">
+          <span className="flex min-w-0 items-center gap-3 overflow-hidden px-1.5 whitespace-nowrap tabular-nums">
             {/* Saved is the quiet default; only unsaved changes say so. */}
             {dirty(buffer) && <span>Unsaved changes</span>}
             {editor.error && <span className="text-danger">{editor.error}</span>}
@@ -1113,6 +1512,16 @@ export function CodeView({
                 {formatError}
               </button>
             )}
+            {conflictCount > 0 && (
+              <button
+                type="button"
+                title="Go to the next merge conflict (⌥F7)"
+                onClick={() => runCommand('nextConflict')}
+                className="text-warning hover:underline"
+              >
+                {conflictCount === 1 ? '1 merge conflict' : `${conflictCount} merge conflicts`}
+              </button>
+            )}
             {many && <span>Group {focus + 1}</span>}
             {cursor && <span>{`Ln ${cursor.line}, Col ${cursor.column}`}</span>}
             {indents.get(active) && (
@@ -1120,10 +1529,7 @@ export function CodeView({
             )}
             {/* The finer details wait for a wide window: the line stays one line. */}
             <span className="hidden items-center gap-3 min-[1280px]:flex">
-              <ServerStatus
-                session={servers.get(active)}
-                onInstall={(name, install) => editor.openTerminal(['/bin/zsh', '-ilc', install], `Install ${name}`)}
-              />
+              <ServerStatus session={servers.get(active)} />
               {buffer.encoding && (
                 <StatusSelect
                   label="Encoding, applied at the next save"
@@ -1151,6 +1557,7 @@ export function CodeView({
           </span>
         </StatusBarSlot>
       )}
+      <DebugConsole visible={visible} />
       <TerminalPanel
         projectId={project.id}
         dir={null}
@@ -1455,7 +1862,7 @@ function GroupStrip({
                     }}
                     className="grid size-5 shrink-0 place-items-center rounded-chip text-muted hover:bg-active hover:text-foreground"
                   >
-                    <Pin className="size-3.5" />
+                    <PushPinIcon className="size-3.5" />
                   </button>
                 ) : (
                   <button
@@ -1470,7 +1877,7 @@ function GroupStrip({
                     }`}
                   >
                     {changed ? <span className="size-1.5 rounded-full bg-foreground/60 group-hover:hidden" /> : null}
-                    <X className={`size-3.5 ${changed ? 'hidden group-hover:block' : ''}`} />
+                    <XIcon className={`size-3.5 ${changed ? 'hidden group-hover:block' : ''}`} />
                   </button>
                 )}
               </div>
@@ -1485,7 +1892,7 @@ function GroupStrip({
             onClick={onAdd}
             className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
           >
-            <Plus className="size-4" />
+            <PlusIcon className="size-4" />
           </button>
         </div>
       </div>
@@ -1497,7 +1904,7 @@ function GroupStrip({
           onClick={onSplit}
           className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
         >
-          <Columns2 className="size-4" />
+          <SquareSplitHorizontalIcon className="size-4" />
         </button>
         {onCloseGroup && (
           <button
@@ -1507,7 +1914,7 @@ function GroupStrip({
             onClick={onCloseGroup}
             className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
           >
-            <X className="size-4" />
+            <XIcon className="size-4" />
           </button>
         )}
         {tools && (
@@ -1532,6 +1939,8 @@ function FileBody({
   diagnostics,
   complete,
   onChange,
+  onTyping,
+  onSettle,
   onCursor,
   onSelect,
   onOpenFile,
@@ -1560,13 +1969,23 @@ function FileBody({
   diagnostics: LintResult['diagnostics'] | undefined;
   complete: GhostSource | undefined;
   onChange: (text: string) => void;
+  /** A large file's edit: its text, when it is wanted; and the moment to take it (the editor lost the focus, or goes). */
+  onTyping: (read: () => string) => void;
+  onSettle: (path: string) => void;
   onCursor: (line: number, column: number) => void;
   onSelect: (view: EditorView) => void;
   onOpenFile: (path: string) => void;
   onInlineEdit: (view: EditorView) => void;
 }) {
-  const gitGutterOn = useSettingValue('scm.diffDecorations') !== 'none';
-  const blameOn = useSettingValue('git.blame.editorDecoration.enabled') !== false;
+  // Decided when the file opens: a file growing past the limit keeps its colours, and its undo history.
+  const opened = useRef<{ path: string; plain: string | null } | null>(null);
+  if (opened.current?.path !== path) opened.current = null;
+  if (!opened.current && buffer && buffer.text !== null) opened.current = { path, plain: plainReason(buffer.text) };
+  const plain = opened.current?.plain ?? null;
+  const gitGutterOn = useSettingValue('scm.diffDecorations') !== 'none' && plain === null;
+  const blameOn = useInlineBlame() && plain === null;
+  useEffect(() => () => onSettle(path), [path, onSettle]);
+  const onLeave = useMemo(() => [EditorView.domEventHandlers({ blur: () => onSettle(path) })], [path, onSettle]);
   // The staged text, read again when git's state moves (staging, a commit) or the window comes back.
   const [base, setBase] = useState<string | null>(null);
   const [baseRead, setBaseRead] = useState(0);
@@ -1594,6 +2013,14 @@ function FileBody({
       // Lines of the file as saved: no blame while it has unsaved changes.
       blame: blameOn && saved ? (line: number) => api.scmBlame(projectId, path, line) : null,
       onChanges: () => onOpenChanges(path),
+      // One change of the editor's text into the index; the gutter reads the staged text again after.
+      stage: (change: LineChange, text: string) =>
+        api.scmStageChanges(projectId, path, [change], text, false).then(
+          () => setBaseRead((n) => n + 1),
+          (error: unknown) => {
+            notify.error('Couldn’t stage the change', error);
+          },
+        ),
     }),
     [gitGutterOn, base, blameOn, saved, projectId, path, onOpenChanges],
   );
@@ -1602,16 +2029,30 @@ function FileBody({
   const savedText = buffer?.saved ?? null;
   const indentLabel = useMemo(() => {
     if (savedText === null) return null;
-    const indent = indentationOf(options, editorConfig, Text.of(savedText.split('\n')));
+    const indent = indentationOf(options, editorConfig, Text.of(firstLines(savedText, 2000)));
     return indent.tabs ? `Tab size: ${indent.size || options.tabSize}` : `Spaces: ${indent.size}`;
   }, [savedText, options, editorConfig]);
   useEffect(() => {
     if (indentLabel) onIndent(indentLabel);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- onIndent is a new function each render
   }, [indentLabel]);
-  const parts = path.split('/');
+  // A large Markdown file is not rendered.
+  const shownMode = plain ? 'code' : mode;
+  // The file's language server, for the notice offering to install a missing one.
+  const [server, setServer] = useState<LspSession | null>(null);
+  const onServer = useCallback(
+    (session: LspSession) => {
+      setServer(session);
+      onLsp(session);
+    },
+    [onLsp],
+  );
   // The proposal under review, answered as a whole from the path's row.
   const proposalView = useRef<EditorView | null>(null);
+  // This file's editor, for the explorer's Outline.
+  const fileViewRef = useRef<EditorView | null>(null);
+  // The same, for the breadcrumbs of this group.
+  const [fileEditor, setFileEditor] = useState<EditorView | null>(null);
   const reviewing = proposal !== undefined && buffer !== undefined && buffer.text !== null;
   const answerAll = (how: 'accept' | 'reject') => {
     const view = proposalView.current;
@@ -1625,13 +2066,21 @@ function FileBody({
         aria-label="Path"
         className="flex h-8 shrink-0 items-center gap-1.5 overflow-hidden px-4 font-mono text-[11.5px] whitespace-nowrap text-faint"
       >
-        {parts.map((part, i) => (
-          <span key={`${i}-${part}`} className="flex items-center gap-1.5">
-            {i > 0 && <span aria-hidden="true">›</span>}
-            <span className={i === parts.length - 1 ? 'font-medium text-muted' : ''}>{part}</span>
+        <Breadcrumbs
+          projectId={projectId}
+          path={path}
+          view={isMarkdown(path) || reviewing || plain ? null : fileEditor}
+          onOpenFile={onOpenFile}
+        />
+        {plain && (
+          <span
+            className="ml-auto shrink-0 font-sans"
+            title="Colours, the language server, AI suggestions, git marks and linters are off, so it stays quick to edit."
+          >
+            {plain} · plain text
           </span>
-        ))}
-        {isMarkdown(path) && (
+        )}
+        {isMarkdown(path) && !plain && (
           <Tabs
             label="Markdown view"
             value={mode}
@@ -1652,6 +2101,7 @@ function FileBody({
           </span>
         )}
       </nav>
+      {server?.kind === 'missing' && buffer?.text != null && <ServerNotice session={server} />}
       {buffer?.loading && <SkeletonCode label={`Opening ${baseName(path)}`} />}
       {buffer?.error && <p className="px-4 py-3 text-danger">{buffer.error}</p>}
       {buffer && (buffer.binary || buffer.tooLarge) && isImage(path) && (
@@ -1662,7 +2112,7 @@ function FileBody({
           <p className="max-w-sm">
             {buffer.binary
               ? `${baseName(path)} is a binary file: open it with its own app from the explorer’s menu.`
-              : `${baseName(path)} is too large to open here (over ${formatBytes(4 * 1024 * 1024)}).`}
+              : `${baseName(path)} is too large to open here (over ${formatBytes(MAX_OPENED)}).`}
           </p>
         </div>
       )}
@@ -1679,27 +2129,39 @@ function FileBody({
               onAnswer={(contents) => onAnswerProposal(proposal, contents)}
             />
           )}
-          <div className={`min-h-0 min-w-0 flex-1 flex-col ${mode === 'preview' || reviewing ? 'hidden' : 'flex'}`}>
+          <div
+            className={`min-h-0 min-w-0 flex-1 flex-col ${shownMode === 'preview' || reviewing ? 'hidden' : 'flex'}`}
+          >
             <CodeEditor
               key={path}
               path={path}
               text={buffer.text}
+              plain={plain !== null}
               reveal={focused ? reveal : null}
-              diagnostics={diagnostics}
+              diagnostics={plain ? undefined : diagnostics}
               onChange={onChange}
+              onTyping={onTyping}
               onCursor={onCursor}
               onSelect={onSelect}
               complete={complete}
               onInlineEdit={onInlineEdit}
-              lsp={projectId}
-              onLsp={onLsp}
-              options={options}
+              lsp={plain ? undefined : projectId}
+              onLsp={onServer}
+              options={plain ? { ...options, indentGuides: false } : options}
+              extensions={onLeave}
               editorConfig={editorConfig}
               git={git}
+              onReady={(view) => {
+                trackFileView(path, view, fileViewRef.current);
+                fileViewRef.current = view;
+                setFileEditor(view);
+              }}
             />
           </div>
-          {mode !== 'code' && !reviewing && (
-            <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${mode === 'split' ? 'border-l border-border' : ''}`}>
+          {shownMode !== 'code' && !reviewing && (
+            <div
+              className={`flex min-h-0 min-w-0 flex-1 flex-col ${shownMode === 'split' ? 'border-l border-border' : ''}`}
+            >
               <MarkdownPreview projectId={projectId} text={buffer.text} path={path} onOpenFile={onOpenFile} />
             </div>
           )}
@@ -1760,13 +2222,13 @@ function Empty({ canOpen, items }: { canOpen: boolean; items: MenuItem[] }) {
     ? [
         {
           label: 'Go to file',
-          icon: FileSearch,
+          icon: FileMagnifyingGlassIcon,
           shortcut: commandShortcut('quickOpen'),
           onSelect: () => runCommand('quickOpen'),
         },
         {
           label: 'Search in files',
-          icon: Search,
+          icon: MagnifyingGlassIcon,
           shortcut: commandShortcut('search'),
           onSelect: () => runCommand('search'),
         },
@@ -1822,7 +2284,8 @@ function measure(text: string | null | undefined): { lines: number | null; size:
   if (text === undefined || text === null) return { lines: null, size: null };
   let lines = 1;
   for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) lines += 1;
-  return { lines, size: new TextEncoder().encode(text).length };
+  // Counting the bytes of a large file means writing it all again: its characters are close enough.
+  return { lines, size: text.length > 4_000_000 ? text.length : new TextEncoder().encode(text).length };
 }
 
 const EMPTY: LintResult = { linters: [], diagnostics: [] };
@@ -1830,9 +2293,9 @@ const EMPTY: LintResult = { linters: [], diagnostics: [] };
 type MarkdownMode = 'code' | 'split' | 'preview';
 
 const MARKDOWN_MODES: TabOption<MarkdownMode>[] = [
-  { id: 'code', label: 'Code', icon: Code2 },
-  { id: 'split', label: 'Side by side', icon: Columns2 },
-  { id: 'preview', label: 'Preview', icon: Eye },
+  { id: 'code', label: 'Code', icon: CodeIcon },
+  { id: 'split', label: 'Side by side', icon: SquareSplitHorizontalIcon },
+  { id: 'preview', label: 'Preview', icon: EyeIcon },
 ];
 
 let simulatorProbe: Promise<boolean> | null = null;
@@ -1842,13 +2305,16 @@ function tabLabel(tab: EditorTab): string {
   if (tab.kind === 'simulator') return 'Simulator';
   if (tab.kind === 'terminal' || tab.kind === 'chat') return tab.title || (tab.kind === 'chat' ? 'Chat' : 'Terminal');
   if (tab.kind === 'browser') return tab.title || tab.url || 'New tab';
-  if (tab.kind === 'diff') return tab.title || baseName(tab.file ?? tab.path);
+  if (tab.kind === 'diff' || tab.kind === 'merge' || tab.kind === 'compare' || (tab.kind === 'changes' && tab.commit)) {
+    return tab.title || baseName(tab.file ?? tab.path);
+  }
   return baseName(tab.path);
 }
 
 function tabTitle(tab: EditorTab): string {
   if (tab.kind === 'browser') return `${tab.title ?? ''}\n${tab.url ?? ''}`.trim();
   if (tab.kind === 'terminal') return tab.command?.join(' ') ?? tab.title ?? 'Terminal';
+  if (tab.kind === 'compare') return `${tab.against ?? ''} ↔ ${tab.file ?? ''}`;
   if (tab.kind === 'outside') return `${tab.file ?? ''}\nOutside the project’s folder, read only`;
   return tab.path;
 }
@@ -1858,13 +2324,15 @@ function TabIcon({ tab, botOf }: { tab: EditorTab; botOf: (memberId: string | nu
   const agent = Object.values(AGENT_KINDS).find((kind) => kind === tab.agent) ?? null;
   const bot = tab.kind === 'terminal' || tab.kind === 'chat' ? botOf(tab.member) : null;
   if (agent || bot) return <AgentMark kind={agent} bot={bot} size={16} />;
-  if (tab.kind === 'terminal') return <SquareTerminal className="size-4 shrink-0 text-muted" />;
-  if (tab.kind === 'chat') return <MessagesSquare className="size-4 shrink-0 text-muted" />;
-  if (tab.kind === 'simulator') return <Smartphone className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'terminal') return <TerminalWindowIcon className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'chat') return <ChatsIcon className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'simulator') return <DeviceMobileIcon className="size-4 shrink-0 text-muted" />;
   if (tab.kind === 'docker') return <DockerIcon className="size-4 shrink-0" style={{ color: BRAND_COLORS.docker }} />;
-  if (tab.kind === 'browser') return <Globe className="size-4 shrink-0 text-muted" />;
-  if (tab.kind === 'diff') return <GitCompare className="size-4 shrink-0 text-accent" />;
-  if (tab.kind === 'changes') return <GitCompare className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'browser') return <GlobeIcon className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'diff') return <GitDiffIcon className="size-4 shrink-0 text-accent" />;
+  if (tab.kind === 'changes') return <GitDiffIcon className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'compare') return <ArrowsLeftRightIcon className="size-4 shrink-0 text-muted" />;
+  if (tab.kind === 'merge') return <GitMergeIcon className="size-4 shrink-0 text-muted" />;
   return <FileIcon name={baseName(tab.path)} className="size-4" />;
 }
 
@@ -1875,6 +2343,7 @@ const AGENT_KINDS: Record<AgentKind, AgentKind> = {
   cursor: 'cursor',
   antigravity: 'antigravity',
   kilo: 'kilo',
+  opencode: 'opencode',
 };
 
 function agentLabel(kind: string): string {
@@ -2018,7 +2487,7 @@ function InlineEdit({
       style={{ top: request.top, left: request.left }}
     >
       <div className="flex items-center gap-2 px-1.5">
-        <Sparkles className={`size-3.5 shrink-0 ${busy ? 'animate-pulse text-accent' : 'text-muted'}`} />
+        <SparkleIcon className={`size-3.5 shrink-0 ${busy ? 'animate-pulse text-accent' : 'text-muted'}`} />
         <input
           ref={input}
           autoFocus
@@ -2103,7 +2572,7 @@ function DiffBody({
   return (
     <>
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-accent/5 px-3 text-[13px]">
-        <GitCompare className="size-4 shrink-0 text-accent" />
+        <GitDiffIcon className="size-4 shrink-0 text-accent" />
         <span className="min-w-0 truncate">
           <span className="text-muted">Claude Code proposes changes to </span>
           <span className="font-medium">{file}</span>
@@ -2136,99 +2605,21 @@ function DiffBody({
 }
 
 /**
- * A file's git changes, as VS Code's diff: the staged text against HEAD (read only), or the working tree against the
- * index, edited in place (the file's own buffer, ⌘S saves it) with a button on each change to revert it.
- */
-function ChangesBody({
-  projectId,
-  tab,
-  text,
-  onEdit,
-  onOpenFile,
-}: {
-  projectId: string;
-  tab: EditorTab;
-  /** The working tree's text (the file's buffer); null for staged changes or while it loads. */
-  text: string | null;
-  onEdit: (text: string) => void;
-  onOpenFile: () => void;
-}) {
-  const file = tab.file ?? '';
-  const staged = Boolean(tab.staged);
-  const [sides, setSides] = useState<{ original: string; staged: string | null; read: number } | null>(null);
-  const [version, setVersion] = useState(0);
-  useEffect(() => {
-    let live = true;
-    // HEAD against the index for staged changes; the index against the working tree otherwise.
-    void Promise.all([api.scmShow(projectId, file, !staged), staged ? api.scmShow(projectId, file, true) : null]).then(
-      ([original, index]) => {
-        if (!live) return;
-        setSides((s) =>
-          s?.original === original && s.staged === index ? s : { original, staged: index, read: Date.now() },
-        );
-      },
-      () => live && setSides({ original: '', staged: staged ? '' : null, read: Date.now() }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [projectId, file, staged, version]);
-  // Staging or a commit elsewhere moves the index: read it again.
-  useEffect(() => watchFolder(projectId, (change) => change.git && setVersion((v) => v + 1)), [projectId]);
-  useEffect(() => {
-    const onFocus = () => setVersion((v) => v + 1);
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, []);
-  const modified = staged ? (sides?.staged ?? null) : text;
-  return (
-    <>
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 text-[13px]">
-        <GitCompare className="size-4 shrink-0 text-muted" />
-        <span className="min-w-0 truncate">
-          <span className="font-medium">{file}</span>
-          <span className="text-muted">
-            {staged ? ' · staged changes, against HEAD' : ' · changes, against what is staged'}
-          </span>
-        </span>
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          <Button variant="ghost" onClick={onOpenFile}>
-            Open the file
-          </Button>
-        </div>
-      </div>
-      {sides === null || modified === null ? (
-        <SkeletonCode label={`Opening the changes to ${baseName(file)}`} />
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <CodeEditor
-            key={sides.read}
-            path={file}
-            text={modified}
-            original={sides.original}
-            readOnly={staged}
-            controls={staged ? 'none' : 'revert'}
-            reveal={null}
-            onChange={staged ? () => {} : onEdit}
-            onCursor={() => {}}
-          />
-        </div>
-      )}
-    </>
-  );
-}
-
-/**
  * A file outside the project's folder that a chat's agent read or wrote, read only under its full path: the backend
- * opens it only if the chat's transcript has it.
+ * opens it only if the chat's transcript has it. Without a chat, a source of the program being debugged (a library's,
+ * Node's own), shown at the frame's line.
  */
 function OutsideBody({ tab }: { tab: EditorTab }) {
   const file = tab.file ?? '';
-  const [content, setContent] = useState<FileContent | null>(null);
+  const [content, setContent] = useState<Pick<FileContent, 'text' | 'binary'> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const frame = useDebugPart((s) => (!tab.chat && s.outside?.file === file ? s.outside : null));
   useEffect(() => {
     let live = true;
-    void api.chatFile(tab.chat ?? '', file).then(
+    const reading: Promise<Pick<FileContent, 'text' | 'binary'>> = tab.chat
+      ? api.chatFile(tab.chat, file)
+      : outsideText(file).then((text) => ({ text, binary: false }));
+    void reading.then(
       (read) => live && setContent(read),
       (e: unknown) => live && setError(errorMessage(e)),
     );
@@ -2236,6 +2627,7 @@ function OutsideBody({ tab }: { tab: EditorTab }) {
       live = false;
     };
   }, [tab.chat, file]);
+  const plain = useMemo(() => plainReason(content?.text), [content]);
   let body: ReactNode;
   if (error) body = <p className="px-4 py-3 text-danger">{error}</p>;
   else if (content === null) body = <SkeletonCode label={`Opening ${baseName(file)}`} />;
@@ -2245,14 +2637,23 @@ function OutsideBody({ tab }: { tab: EditorTab }) {
         <p className="max-w-sm">
           {content.binary
             ? `${baseName(file)} is a binary file.`
-            : `${baseName(file)} is too large to open here (over ${formatBytes(4 * 1024 * 1024)}).`}
+            : `${baseName(file)} is too large to open here (over ${formatBytes(MAX_OPENED)}).`}
         </p>
       </div>
     );
   else
     body = (
       <div className="flex min-h-0 flex-1 flex-col">
-        <CodeEditor path={file} text={content.text} readOnly reveal={null} onChange={() => {}} onCursor={() => {}} />
+        <CodeEditor
+          path={file}
+          text={content.text}
+          plain={plain !== null}
+          readOnly
+          reveal={frame}
+          onChange={() => {}}
+          onCursor={() => {}}
+          {...(plain ? { options: { ...DEFAULT_OPTIONS, indentGuides: false } } : {})}
+        />
       </div>
     );
   return (
@@ -2263,7 +2664,9 @@ function OutsideBody({ tab }: { tab: EditorTab }) {
         <span className="min-w-0 truncate font-mono text-[12px]" dir="rtl" title={file}>
           <bdi>{file}</bdi>
         </span>
-        <span className="ml-auto shrink-0 text-muted">Outside the project’s folder · read only</span>
+        <span className="ml-auto shrink-0 text-muted">
+          {plain && `${plain} · plain text · `}Outside the project’s folder · read only
+        </span>
       </div>
       {body}
     </>
@@ -2307,30 +2710,102 @@ function ImagePreview({ projectId, path }: { projectId: string; path: string }) 
   );
 }
 
-/** The file's language server in the status bar: its name, or a button that installs the missing one. */
-function ServerStatus({
-  session,
-  onInstall,
-}: {
-  session: LspSession | undefined;
-  onInstall: (name: string, install: string) => void;
-}) {
+/** Where the install of a language's server is, and whether its notice was put away: follows every step. */
+function useInstall(language: string | null) {
+  useSyncExternalStore(onInstalls, installsChanged);
+  const install = language ? installState(language) : undefined;
+  return {
+    state: install?.state ?? null,
+    message: install?.message ?? '',
+    dismissed: language ? isDismissed(language) : false,
+  };
+}
+
+/**
+ * A file whose language server is missing: a quiet line over the code offering to install it into AVA's own folder,
+ * never a modal. Its progress and failures show in place; "Not now" puts it away until AVA restarts.
+ */
+function ServerNotice({ session }: { session: Extract<LspSession, { kind: 'missing' }> }) {
+  const install = useInstall(session.language);
+  if (install.state === 'done' || (install.dismissed && install.state !== 'running')) return null;
+  const blocked = session.plan.blocked;
+  return (
+    <div
+      role="status"
+      className="flex h-8 shrink-0 items-center gap-2 border-y border-border bg-plate-2 px-4 text-xs text-muted"
+    >
+      {install.state === 'running' ? (
+        <CircleNotchIcon className="size-3.5 shrink-0 animate-spin text-accent-text motion-reduce:animate-none" />
+      ) : (
+        <PuzzlePieceIcon className={`size-3.5 shrink-0 ${install.state === 'failed' ? 'text-danger' : 'text-faint'}`} />
+      )}
+      <span className={`min-w-0 flex-1 truncate ${install.state === 'failed' ? 'text-danger' : ''}`}>
+        {noticeText(session, install)}
+      </span>
+      {install.state !== 'running' && !blocked && (
+        <Button
+          className="h-6 px-2 text-xs"
+          title={`Installs into AVA’s own folder, not globally (${session.plan.how})`}
+          onClick={() => void installServer(session.language, session.name)}
+        >
+          {install.state === 'failed' ? 'Retry' : 'Install'}
+        </Button>
+      )}
+      {install.state !== 'running' && (
+        <Button
+          variant="ghost"
+          className="h-6 px-2 text-xs"
+          title={`Turn it off for good in settings.json: "languageServers.${session.language}": false`}
+          onClick={() => dismissInstall(session.language)}
+        >
+          Not now
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function noticeText(
+  session: Extract<LspSession, { kind: 'missing' }>,
+  install: { state: string | null; message: string },
+) {
+  if (install.state === 'running') return install.message;
+  if (install.state === 'failed') return `Couldn’t install ${session.name}: ${install.message}`;
+  if (session.plan.blocked) return `No ${session.label} language server. ${session.plan.blocked}`;
+  return `No ${session.label} language server: install ${session.name} for completions, problems and quick fixes.`;
+}
+
+/** The file's language server in the status bar: its name, its install as it runs, or a button that installs it. */
+function ServerStatus({ session }: { session: LspSession | undefined }) {
+  const install = useInstall(session?.kind === 'missing' ? session.language : null);
   if (session?.kind === 'ready') {
     return (
-      <span title="The language server: hover, F12 to go to the definition, ⇧F12 for references, F2 to rename">
+      <span title="The language server: hover, F12 to go to the definition, ⇧F12 for references, F2 to rename, ⌘. for quick fixes">
         {session.name}
       </span>
     );
   }
+  if (session?.kind === 'off') {
+    return <span title={`Turned off in settings.json (languageServers)`}>{session.label}: no server</span>;
+  }
   if (session?.kind !== 'missing') return null;
+  if (install.state === 'running') {
+    return (
+      <span className="flex items-center gap-1.5" title={install.message}>
+        <CircleNotchIcon className="size-3 animate-spin motion-reduce:animate-none" />
+        Installing {session.name}
+      </span>
+    );
+  }
+  if (session.plan.blocked) return <span title={session.plan.blocked}>No {session.name}</span>;
   return (
     <button
       type="button"
-      title={`No ${session.name} on this ${MACHINE}: runs “${session.install}” in a terminal; reopen the file after`}
-      onClick={() => onInstall(session.name, session.install)}
-      className="text-accent-text hover:underline"
+      title={`No ${session.name} on this ${MACHINE}: installs it into AVA’s own folder (${session.plan.how})`}
+      onClick={() => void installServer(session.language, session.name)}
+      className={`hover:underline ${install.state === 'failed' ? 'text-danger' : 'text-accent-text'}`}
     >
-      Install {session.name}
+      {install.state === 'failed' ? `Retry installing ${session.name}` : `Install ${session.name}`}
     </button>
   );
 }

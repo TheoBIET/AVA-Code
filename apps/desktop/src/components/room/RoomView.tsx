@@ -1,17 +1,26 @@
+import {
+  ArrowCounterClockwiseIcon,
+  ListChecksIcon,
+  PlayIcon,
+  PlusIcon,
+  QuestionIcon,
+  TerminalWindowIcon,
+  XIcon,
+} from '@getnothing/icons';
 import { OrbitControls, OrthographicCamera } from '@react-three/drei';
 import { Canvas, useThree } from '@react-three/fiber';
-import { CircleHelp, ListTodo, Play, Plus, RotateCcw, SquareTerminal, X } from 'lucide-react';
 import { type ComponentRef, type MouseEvent, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AgentEvent, Member, Project } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
 import { ROOMS, ROOM_DOES } from '@/lib/room';
-import { taskFields } from '@/lib/tasks';
+import { taskFields, isDone } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import { describeEvent, PRESENCE_DOT, PRESENCE_LABEL } from '@/lib/workforce';
 
 import { AgentMark, presenceState } from '../AgentMark';
+import { useReducedMotion } from '../Motion';
 import { useOverlay } from '../Overlay';
 import { BotAvatar } from '../team/BotAvatar';
 import { Button, IconButton } from '../ui';
@@ -26,17 +35,6 @@ type Controls = ComponentRef<typeof OrbitControls>;
 const START: [number, number, number] = [20, 18, 20];
 const AZIMUTH = Math.PI / 4;
 const SPREAD = (35 * Math.PI) / 180;
-
-function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  useEffect(() => {
-    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const change = () => setReduced(query.matches);
-    query.addEventListener('change', change);
-    return () => query.removeEventListener('change', change);
-  }, []);
-  return reduced;
-}
 
 /** The camera and its orbit: it fits the island to the window, turns 35 degrees each way and zooms 0.7 to 2 times. */
 function Rig({ reset, controls }: { reset: number; controls: RefObject<Controls | null> }) {
@@ -178,11 +176,11 @@ export function RoomView({
         <div className="pointer-events-auto flex items-center gap-0.5">
           {agents.length > 0 && (
             <IconButton label="How the room works" onClick={() => (guide ? closeGuide() : setGuide(true))}>
-              <CircleHelp className="size-4" />
+              <QuestionIcon className="size-4" />
             </IconButton>
           )}
           <IconButton label="Reset the view" onClick={() => setReset((n) => n + 1)}>
-            <RotateCcw className="size-4" />
+            <ArrowCounterClockwiseIcon className="size-4" />
           </IconButton>
         </div>
       </div>
@@ -265,7 +263,7 @@ function RoomGuide({
         </div>
         {onClose && (
           <IconButton label="Close the guide" onClick={onClose}>
-            <X className="size-4" />
+            <XIcon className="size-4" />
           </IconButton>
         )}
       </header>
@@ -296,10 +294,10 @@ function RoomGuide({
       </div>
       <footer className="flex flex-wrap items-center gap-2">
         <Button variant="primary" onClick={onAssign}>
-          <ListTodo /> Assign a task
+          <ListChecksIcon /> Assign a task
         </Button>
         <Button onClick={onAddBot}>
-          <Plus /> Add a bot
+          <PlusIcon /> Add a bot
         </Button>
         {onClose && (
           <Button variant="ghost" className="ml-auto" onClick={onClose}>
@@ -333,7 +331,7 @@ function AgentCard({
   onStart: (member: Member, taskId: string | null) => void;
 }) {
   const overlay = useOverlay();
-  const open = project.tasks.filter((t) => t.status !== 'done' && !t.archived);
+  const open = project.tasks.filter((t) => !isDone(project, t.status) && !t.archived);
   const mine = member ? open.filter((t) => t.assignees?.includes(member.id)) : [];
   const room = ROOMS.find((r) => r.id === agent.room);
   const idle = agent.memberId ? 'Not started yet.' : 'Nothing yet.';
@@ -371,7 +369,7 @@ function AgentCard({
           <p className="truncate text-muted">{agent.role || (agent.memberId ? 'Team member' : 'Session')}</p>
         </div>
         <IconButton label="Close" onClick={onClose}>
-          <X className="size-4" />
+          <XIcon className="size-4" />
         </IconButton>
       </header>
 
@@ -406,7 +404,7 @@ function AgentCard({
                     onClick={() => onStart(member, task.id)}
                     title={`Start ${agent.name} on this task, in a session of its own`}
                   >
-                    <Play /> Start
+                    <PlayIcon /> Start
                   </Button>
                 </li>
               ))}
@@ -434,12 +432,12 @@ function AgentCard({
       <footer className="mt-auto flex flex-col gap-1.5">
         {agent.sessionPath ? (
           <Button variant="primary" onClick={onOpenSession}>
-            <SquareTerminal /> Open its session
+            <TerminalWindowIcon /> Open its session
           </Button>
         ) : (
           member && (
             <Button variant="primary" disabled={!member.enabled} onClick={() => onStart(member, null)}>
-              <Play /> Start a session
+              <PlayIcon /> Start a session
             </Button>
           )
         )}

@@ -1,4 +1,4 @@
-import { Check, Plus } from 'lucide-react';
+import { CheckIcon, PlusIcon } from '@getnothing/icons';
 import { useState } from 'react';
 
 import type { ProfileBlock, ProfileBlockKind } from '@/lib/api';
@@ -177,11 +177,11 @@ function GalleryCard({
         >
           {present ? (
             <>
-              <Check /> {where}
+              <CheckIcon /> {where}
             </>
           ) : (
             <>
-              <Plus /> {there ? 'Show' : 'Add'}
+              <PlusIcon /> {there ? 'Show' : 'Add'}
             </>
           )}
         </Button>

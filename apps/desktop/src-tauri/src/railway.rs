@@ -2,8 +2,8 @@
 //! else the Railway CLI's login, read from its session (`~/.railway/config.json`) on every call. Only the id of the
 //! linked Railway project is kept, on the project.
 
+use crate::wsl::Command;
 use std::path::PathBuf;
-use std::process::Command;
 
 use serde::Serialize;
 use serde_json::{Value, json};

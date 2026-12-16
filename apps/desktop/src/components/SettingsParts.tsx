@@ -1,4 +1,4 @@
-import { Minus, Plus } from 'lucide-react';
+import { MinusIcon, PlusIcon } from '@getnothing/icons';
 import { type ComponentProps, type ReactNode, useEffect, useState } from 'react';
 
 import { setSetting } from '@/lib/appearance';
@@ -129,7 +129,7 @@ export function Stepper({
         className="[&_svg]:size-3.5!"
         onClick={() => onChange(Math.max(min, value - step))}
       >
-        <Minus />
+        <MinusIcon />
       </IconButton>
       <span className="min-w-10 px-1 text-center tabular-nums">
         {value}
@@ -141,7 +141,7 @@ export function Stepper({
         className="[&_svg]:size-3.5!"
         onClick={() => onChange(Math.min(max, value + step))}
       >
-        <Plus />
+        <PlusIcon />
       </IconButton>
     </span>
   );

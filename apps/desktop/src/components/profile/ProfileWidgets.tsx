@@ -1,40 +1,37 @@
 import {
-  Award,
-  Bot,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  Factory,
-  Flame,
-  GitFork,
-  Languages,
-  type LucideIcon,
-  Moon,
-  Quote as QuoteIcon,
-  Rocket,
-  Shuffle,
-  Star,
-  Sunrise,
-  Timer,
-  Zap,
-} from 'lucide-react';
+  CaretLeftIcon,
+  CaretRightIcon,
+  ClockIcon,
+  FactoryIcon,
+  FlameIcon,
+  GitForkIcon,
+  LightningIcon,
+  MedalMilitaryIcon,
+  MoonIcon,
+  QuotesIcon,
+  RobotIcon,
+  RocketIcon,
+  ShuffleIcon,
+  StarIcon,
+  SunHorizonIcon,
+  TimerIcon,
+  TranslateIcon,
+} from '@getnothing/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { type GitHubRepoCard, type Project, type Task } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
 import { formatCount } from '@/lib/format';
+import type { IconComponent } from '@/lib/icons';
 import { type Achievement, STREAK_MINIMUM, gameOf, hoursLabel } from '@/lib/stats';
-import { STATUSES, isStarted } from '@/lib/tasks';
+import { isStarted, statusLabel } from '@/lib/tasks';
 import { localDay } from '@/lib/timeTracking';
 
 import { MarkdownEditor } from '../MarkdownEditor';
+import { reducesMotion } from '../Motion';
 import { ProjectLogo } from '../ProjectLogo';
 import type { BlockProps } from './ProfileBlocks';
 import { Markdown, Title, useOpen } from './ProfileKit';
-
-export function reducedMotion() {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
 
 /** True one frame after mount, so a ring or a bar can grow from nothing. */
 export function useMounted() {
@@ -73,19 +70,19 @@ function usePage(projects: Project[]) {
 
 // Level: experience, streak and badges.
 
-export const BADGE_ICONS: Record<string, LucideIcon> = {
-  'first-hour': Clock,
-  marathon: Timer,
-  'week-streak': Flame,
-  'month-streak': Zap,
-  century: Award,
-  shipper: Rocket,
-  factory: Factory,
-  polyglot: Languages,
-  'night-owl': Moon,
-  'early-bird': Sunrise,
-  juggler: Shuffle,
-  conductor: Bot,
+export const BADGE_ICONS: Record<string, IconComponent> = {
+  'first-hour': ClockIcon,
+  marathon: TimerIcon,
+  'week-streak': FlameIcon,
+  'month-streak': LightningIcon,
+  century: MedalMilitaryIcon,
+  shipper: RocketIcon,
+  factory: FactoryIcon,
+  polyglot: TranslateIcon,
+  'night-owl': MoonIcon,
+  'early-bird': SunHorizonIcon,
+  juggler: ShuffleIcon,
+  conductor: RobotIcon,
 };
 
 function LevelRing({ pct, level, size }: { pct: number; level: number; size: number }) {
@@ -108,7 +105,7 @@ function LevelRing({ pct, level, size }: { pct: number; level: number; size: num
 }
 
 function BadgeChip({ badge }: { badge: Achievement }) {
-  const Icon = BADGE_ICONS[badge.id] ?? Award;
+  const Icon = BADGE_ICONS[badge.id] ?? MedalMilitaryIcon;
   const earned = badge.progress >= 1;
   return (
     <span
@@ -134,7 +131,7 @@ function StreakLine({ current, counts }: { current: number; counts: boolean }) {
   if (current > 0) tone = counts ? 'text-warning' : 'text-muted';
   return (
     <span className="flex items-center gap-1.5 text-xs text-muted tabular-nums">
-      <Flame className={`size-3.5 ${tone}`} />
+      <FlameIcon className={`size-3.5 ${tone}`} />
       <span>
         <b className="font-semibold text-foreground">{current}</b> day{current === 1 ? '' : 's'}
       </span>
@@ -145,7 +142,7 @@ function StreakLine({ current, counts }: { current: number; counts: boolean }) {
 /** The badge closest to being earned: the next reward. */
 function NextReward({ badge }: { badge: Achievement | undefined }) {
   if (!badge) return null;
-  const Icon = BADGE_ICONS[badge.id] ?? Award;
+  const Icon = BADGE_ICONS[badge.id] ?? MedalMilitaryIcon;
   return (
     <span title={badge.goal} className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted">
       <Icon className="size-3.5 shrink-0 text-accent-text" />
@@ -343,7 +340,7 @@ function startedTasks(projects: Project[]): Started[] {
   return projects
     .flatMap((project) =>
       project.tasks
-        .filter((t) => isStarted(t.status) && !t.archived)
+        .filter((t) => isStarted(project, t.status) && !t.archived)
         .map((task) => ({
           task,
           project,
@@ -352,8 +349,6 @@ function startedTasks(projects: Project[]): Started[] {
     )
     .sort((a, b) => b.at - a.at);
 }
-
-const statusLabel = (task: Task) => STATUSES.find((s) => s.id === task.status)?.label ?? task.status;
 
 export function Now({ block, projects, onOpenProject, editing }: BlockProps) {
   const started = useMemo(() => startedTasks(projects), [projects]);
@@ -393,7 +388,7 @@ export function Now({ block, projects, onOpenProject, editing }: BlockProps) {
               <ProjectLogo project={first.project} className="size-5 shrink-0 bg-active text-[10px]" />
               <span className="truncate">{first.project.name}</span>
               <span className="rounded-full border border-border px-1.5 py-px text-[11px] whitespace-nowrap">
-                {statusLabel(first.task)}
+                {statusLabel(first.project, first.task.status)}
               </span>
               {today >= 60 && <span className="ml-auto shrink-0 tabular-nums">{hoursLabel(today)} today</span>}
             </span>
@@ -440,7 +435,7 @@ export function Carousel({ block, gh, editing }: BlockProps) {
   const swipe = useRef<number | null>(null);
   const count = slides.length;
   const at = count === 0 ? 0 : index % count;
-  const autoplay = count > 1 && !editing && !reducedMotion();
+  const autoplay = count > 1 && !editing && !reducesMotion();
   const go = (to: number) => setIndex((to + count) % Math.max(count, 1));
 
   if (count === 0)
@@ -448,7 +443,8 @@ export function Carousel({ block, gh, editing }: BlockProps) {
       <div className="flex h-full flex-col gap-2">
         <Title>{block.title ?? 'Carousel'}</Title>
         <p className="my-auto text-xs text-muted">
-          Pin repositories on GitHub, or add pictures in the widget’s settings, and they turn here.
+          Pin repositories on GitHub (or star projects on GitLab), or add pictures in the widget’s settings, and they
+          turn here.
         </p>
       </div>
     );
@@ -535,8 +531,8 @@ export function Carousel({ block, gh, editing }: BlockProps) {
           </div>
           <div className="absolute top-2 right-2 flex gap-1 opacity-0 transition-opacity duration-100 group-hover/carousel:opacity-100">
             {[
-              { label: 'Previous', Icon: ChevronLeft, to: at - 1 },
-              { label: 'Next', Icon: ChevronRight, to: at + 1 },
+              { label: 'Previous', Icon: CaretLeftIcon, to: at - 1 },
+              { label: 'Next', Icon: CaretRightIcon, to: at + 1 },
             ].map(({ label, Icon, to }) => (
               <button
                 key={label}
@@ -609,12 +605,12 @@ function RepoSlide({
           </span>
         )}
         <span className="flex items-center gap-1">
-          <Star className="size-3" />
+          <StarIcon className="size-3" />
           {formatCount(repo.stars)}
         </span>
         {repo.forks > 0 && (
           <span className="flex items-center gap-1">
-            <GitFork className="size-3" />
+            <GitForkIcon className="size-3" />
             {formatCount(repo.forks)}
           </span>
         )}
@@ -644,7 +640,7 @@ export function Quote({ block, selected, editing, onUpdate }: BlockProps) {
     );
   return (
     <figure className="flex h-full flex-col">
-      <QuoteIcon className="size-4 shrink-0 text-faint" aria-hidden="true" />
+      <QuotesIcon className="size-4 shrink-0 text-faint" aria-hidden="true" />
       <blockquote
         className={`my-auto min-h-0 overflow-hidden font-medium tracking-[-0.01em] ${big ? 'text-[20px] leading-snug' : 'text-[15px] leading-snug'}`}
       >

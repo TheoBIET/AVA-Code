@@ -55,7 +55,7 @@ const claude: Step[] = [
   { text: tool('Read', 'apps/web/src/checkout/CheckoutForm.tsx') + result('Read 142 lines'), wait: 500 },
   { text: tool('Read', 'apps/web/src/checkout/pay.ts') + result('Read 38 lines'), wait: 500 },
   {
-    text: `${tool('ava-boards - update_task', 'status: "inProgress"')}${result('Moved "Wire Stripe Elements into the checkout form" to In progress')}`,
+    text: `${tool('ava-board - update_task', 'status: "inProgress"')}${result('Moved "Wire Stripe Elements into the checkout form" to In progress')}`,
     wait: 900,
   },
   {
@@ -214,7 +214,7 @@ function memberWork(projectId: string, memberId: string, taskId: string, folder:
     { text: task.title, wait: 700, typed: true },
     { text: nl, wait: 600 },
     {
-      text: `${nl}${tool('ava-boards - claim_task', `task: "${task.key}"`)}${result(`${task.key} is yours, moved to In progress`)}`,
+      text: `${nl}${tool('ava-board - claim_task', `task: "${task.key}"`)}${result(`${task.key} is yours, moved to In progress`)}`,
       wait: 1400,
       act: () => {
         demoAgents.update(projectId, taskId, { status: 'inProgress' }, who);
@@ -265,7 +265,7 @@ function memberWork(projectId: string, memberId: string, taskId: string, folder:
       },
     },
     {
-      text: `${tool('ava-boards - update_task', `task: "${task.key}", status: "inReview"`)}${result(`Moved ${task.key} to In review`)}`,
+      text: `${tool('ava-board - update_task', `task: "${task.key}", status: "inReview"`)}${result(`Moved ${task.key} to In review`)}`,
       wait: 900,
       act: () => {
         demoAgents.update(projectId, taskId, { status: 'inReview' }, who);
@@ -292,7 +292,7 @@ function orchestration(projectId: string): Step[] {
   if (plan.length === 0) {
     return [
       { text: say('I’ll look at the board first.'), wait: 700 },
-      { text: tool('ava-boards - list_tasks', 'status: "todo"') + result('Nothing is ready to start.'), wait: 700 },
+      { text: tool('ava-board - list_tasks', 'status: "todo"') + result('Nothing is ready to start.'), wait: 700 },
       { text: say('Every open task is held or blocked: nothing to start for now.'), wait: 300 },
       { text: `${bold('>')} `, wait: 0 },
     ];
@@ -301,12 +301,13 @@ function orchestration(projectId: string): Step[] {
     { text: say('I’ll look at the board and the team first.'), wait: 800 },
     {
       text:
-        tool('ava-boards - list_tasks', 'status: "todo", version: "2.5.0"') +
+        tool('ava-board - list_tasks', 'status: "todo", version: "2.5.0"') +
         result(`5 tasks: ${['t4', 't16', 't17', 't8', 't9'].map(key).join(', ')}`),
       wait: 800,
     },
     {
-      text: tool('ava-boards - list_team', '') + result('Developer, Code Reviewer, QA Engineer, Payments Specialist'),
+      text:
+        tool('ava-orchestrator - list_team', '') + result('Developer, Code Reviewer, QA Engineer, Payments Specialist'),
       wait: 900,
     },
     {
@@ -319,8 +320,10 @@ function orchestration(projectId: string): Step[] {
   for (const [memberId, taskId] of plan) {
     steps.push({
       text:
-        tool('ava-boards - start_member', `member: "${demoAgents.name(projectId, memberId)}", task: "${key(taskId)}"`) +
-        result(`Started on “${demoAgents.task(projectId, taskId)?.title ?? taskId}”`),
+        tool(
+          'ava-orchestrator - start_member',
+          `member: "${demoAgents.name(projectId, memberId)}", task: "${key(taskId)}"`,
+        ) + result(`Started on “${demoAgents.task(projectId, taskId)?.title ?? taskId}”`),
       wait: 1100,
       act: () => demoAgents.start(projectId, memberId, taskId),
     });
@@ -328,7 +331,7 @@ function orchestration(projectId: string): Step[] {
   steps.push(
     {
       text:
-        tool('ava-boards - send_message', 'to: "Code Reviewer", kind: "handoff"') +
+        tool('ava-orchestrator - send_message', 'to: "Code Reviewer", kind: "handoff"') +
         result(`Sent: “Three pull requests are coming: ${key('t17')} first, it touches money.”`),
       wait: 900,
     },

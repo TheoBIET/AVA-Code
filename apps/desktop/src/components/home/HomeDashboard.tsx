@@ -1,4 +1,4 @@
-import { Pencil, RotateCcw, Sparkles } from 'lucide-react';
+import { ArrowCounterClockwiseIcon, PencilSimpleIcon, SparkleIcon } from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import {
@@ -11,6 +11,7 @@ import {
   api,
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { runCommand } from '@/lib/commands';
 import { optimistic } from '@/lib/optimistic';
 import { keyLabel } from '@/lib/platform';
 import {
@@ -24,7 +25,10 @@ import {
   stackOnto,
   unstack,
   withoutBlock,
+  accountProfile,
+  profileOf,
 } from '@/lib/profile';
+import { useAccounts } from '@/lib/useAccounts';
 
 import { useOverlay } from '../Overlay';
 import { EditBar, useLayoutEditor } from '../profile/LayoutEditor';
@@ -38,7 +42,7 @@ import { Button } from '../ui';
 const DEFAULT: HomeLayout = { origin: 'user', columns: 6, blocks: null };
 const today = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 
-/** The kinds that read the GitHub account: Home loads it only when one of them is on the dashboard. */
+/** The kinds that read the primary account (GitHub or GitLab): Home loads it only when one is on the dashboard. */
 const GITHUB_KINDS = new Set<ProfileBlockKind>([
   'stats',
   'contributions',
@@ -50,7 +54,7 @@ const GITHUB_KINDS = new Set<ProfileBlockKind>([
 
 /**
  * Home's dashboard: the user's page's widgets on a six-column grid across the canvas, arranged the same way (Customize,
- * ⌘E or a long press: drag, resize, add from the gallery, remove). The layout is data in settings, so Hermes can lay
+ * ⌘E or a long press: drag, resize, add from the gallery, remove). The layout is data in settings, so your agent can lay
  * out the morning's Home one day; `origin` then says so.
  */
 export function HomeDashboard({
@@ -83,24 +87,32 @@ export function HomeDashboard({
     );
   }, [latest, load]);
 
-  // The page's own words (a location, a quote) and GitHub's data, for the widgets Home borrows from the page.
+  // The page's own words (a location, a quote) and the account's data, for the widgets Home borrows from the page.
   const [profile] = useState<Profile>(() => peek<Profile>('profile') ?? EMPTY_PROFILE);
   const [gh, setGh] = useState<GitHubProfile | null>(() => peek('profile.github'));
   const layout = doc ?? DEFAULT;
   const blocks = homeBlocksOf(layout);
   const wantsGitHub = blocks.some((b) => GITHUB_KINDS.has(b.kind) || b.items.some((i) => GITHUB_KINDS.has(i.kind)));
-  const loadGitHub = () =>
-    void api.gitHubProfile().then(
+  // The blocks read the primary account, GitHub's or a GitLab's: read again when it changes.
+  const { primary } = useAccounts();
+  const shownGh = profileOf(gh, primary) ? gh : null;
+  const loadGitHub = () => {
+    if (!primary) {
+      runCommand('settings');
+      return;
+    }
+    void accountProfile(primary).then(
       (p) => setGh(keep('profile.github', p)),
       () => {},
     );
+  };
   useEffect(() => {
-    if (!wantsGitHub || gh) return;
-    void api.gitHubProfile().then(
+    if (!wantsGitHub || !primary || profileOf(gh, primary)) return;
+    void accountProfile(primary).then(
       (p) => setGh(keep('profile.github', p)),
       () => {},
     );
-  }, [wantsGitHub, gh]);
+  }, [wantsGitHub, gh, primary]);
 
   // A change of the user's is theirs, whoever arranged the dashboard before.
   const change = (update: (blocks: ProfileBlock[]) => ProfileBlock[]) =>
@@ -142,8 +154,8 @@ export function HomeDashboard({
 
   const settingsBlock = typeof sheet === 'object' && sheet ? findBlock(blocks, sheet.block) : null;
   const shared = {
-    gh,
-    linked: gh !== null,
+    gh: shownGh,
+    linked: Boolean(primary),
     profile,
     projects,
     onOpenProject: (id: string) => onOpen(id, 'overview'),
@@ -164,9 +176,9 @@ export function HomeDashboard({
         <div className={`flex flex-col gap-2 pt-2 pr-8 pl-6 ${editing ? 'pb-40' : 'pb-14'}`}>
           <div className="flex h-7 items-center gap-3 pl-1 text-xs text-faint">
             <span className="num">{today.format(new Date())}</span>
-            {layout.origin === 'hermes' && (
-              <span className="flex items-center gap-1 text-muted" title="Hermes arranged this morning’s Home">
-                <Sparkles className="size-3.5 text-accent-text" /> Arranged by Hermes
+            {layout.origin === 'agent' && (
+              <span className="flex items-center gap-1 text-muted" title="Your agent arranged this morning’s Home">
+                <SparkleIcon className="size-3.5 text-accent-text" /> Arranged by your agent
               </span>
             )}
             {!editing && (
@@ -176,7 +188,7 @@ export function HomeDashboard({
                 onClick={startEditing}
                 title={keyLabel('Customize Home (⌘E)')}
               >
-                <Pencil /> Customize
+                <PencilSimpleIcon /> Customize
               </Button>
             )}
           </div>
@@ -238,7 +250,7 @@ export function HomeDashboard({
           onDone={finish}
         >
           <Button variant="ghost" onClick={() => void reset()}>
-            <RotateCcw /> Reset
+            <ArrowCounterClockwiseIcon /> Reset
           </Button>
         </EditBar>
       )}
@@ -262,7 +274,7 @@ export function HomeDashboard({
       {settingsBlock && (
         <ProfileInspector
           profile={asPage(blocks)}
-          gh={gh}
+          gh={shownGh}
           blocks={blocks}
           selected={settingsBlock}
           onChange={(update) => change((list) => update(asPage(list)).blocks ?? list)}

@@ -101,9 +101,9 @@ events. Its words go in the tooltip; under reduced motion the spinner stands sti
 ## Brand marks
 
 Brands are shown by their own logos, never a stand-in pictogram: the agents' marks (`ProviderIcon`), GitHub's
-(`GitHubMark`), and Simple Icons for the rest (`lib/brandIcons.ts` makes them Lucide icons: Docker, Discord, Railway,
-Ollama, Copilot; services and integrations read Simple Icons directly). In navigation and menus they take the text
-colour like their neighbours; in an editor tab or a list of providers they may keep the brand's colour.
+(`GitHubMark`), and Simple Icons for the rest (`lib/brandIcons.ts` draws them like `@getnothing/icons`'s: Docker,
+Discord, Railway, Ollama, Copilot; services and integrations read Simple Icons directly). In navigation and menus they
+take the text colour like their neighbours; in an editor tab or a list of providers they may keep the brand's colour.
 
 ## Type
 
@@ -145,15 +145,20 @@ Short and small, never in the way; all of it off under reduced motion (only colo
 
 - **Sidebar**: a 248 px glass pane floating 8 px from the window's edges. From the top: the traffic lights' row with
   **Home**, a labelled pill with AVA, the character, alone, without a ground (the AVA picked in Appearance; never one
-  more squircle among the projects), and Fold (⌥⌘B); the projects as a row of logos on tiles (drag to reorder, onto another to make a folder).
+  more squircle among the projects), and Fold (⌥⌘B); the projects as logos on tiles, five to a row (drag to reorder, onto another to make a folder).
   One size scale for every mark of the sidebar and the rail (`styles.css`, `MARK` in `SidebarSlot.tsx`): `mark-sm`,
-  28 px on a 34 px `target-sm`, in the sidebar (Home's logo, the projects' logos, the sessions' marks in grid and
-  list, the rings, the New project tile, you); `mark-md`, 28 px on a 40 px `target-md`, in the rail (the same, plus
-  the + and ⌘K as 28 px squircles). Logos fill their squircle edge to edge; badges are 14 px in the sidebar, 16 in
-  the rail. The current one's tile is filled with its own colour, a soft gradient from the top left and a hairline of
+  28 px on a 34 px `target-sm`, in the sidebar's rows (Home's logo, the sessions' marks in the list, the rings, you);
+  `mark-md`, 28 px on a 40 px `target-md`, in the rail (the same, plus the + and ⌘K as 28 px squircles). The full
+  sidebar's grids (the projects, the views, the sessions, Home's conversations) share one tile (`SIDEBAR_GRID`,
+  `GRID_TILE`): `mark-lg`, 32 px on a 40 px `tile`, five to a row 8 px (`tile-gap`) apart, which fill the pane's
+  232 px exactly, so icons sit the same distance apart in every grid. Logos fill their squircle edge to edge; badges
+  are 16 px. The current one's tile is filled with its own colour, a soft gradient from the top left and a hairline of
   it (Home's in iris); a logo lifts a little on hover, 150 ms. **New session** (New project on Home), the one primary
-  action; Search or jump to (⌘K); the views, every one of a project's, always listed (no More menu), or Home's own (Overview, Team, Hermes's Chat, Dashboard, Automations, Logs, then Memory and
-  Configuration); the arrow keys move between them. Then the project's sessions, a grid of agent marks or a list (a 36 px
+  action; Search or jump to (⌘K); the views, every one of a project's (its Inbox among them, that project's items alone), or Home's own (Overview, Inbox, Team, Automations, Chat, then
+  Memory), under a Views header like the sessions' (grid or list, a + for the add-ons' gallery, whose foot leads to Customize
+  views; Customize views also on a view's right-click): a list of rows, or icons five to a row, names in the tooltip; dragged to their place in both; the hidden ones in a folded Hidden
+  section, each shown again in a click; the arrow keys move between them. A section header's buttons show only while
+  the pointer is over the section or the focus is in it, as VS Code's view headers. Then the project's sessions, a grid of agent marks five to a row (names in the tooltip) or a list (a 36 px
   row: agent mark, name, branch in mono, the state in a word and its colour), chosen in the Sessions header and
   remembered; worktrees made outside AVA are one faint line under them. At the foot, the agents' limits: a 24 px ring per
   provider in its colour (amber from 80 %, coral from 90 %), its logo inside, the figure under it, then today's time as
@@ -176,7 +181,7 @@ Short and small, never in the way; all of it off under reduced motion (only colo
   It drags the window.
 - **Status bar**: one 28 px line in faint text under the canvas: branch and problems left, the Mac's state right.
 - **Canvas**: no panel; views sit on the ground and put their content on plates.
-- **A main column and a side column** (the overview, Hermes, the profile) are one piece, `SideLayout`: the shorter
+- **A main column and a side column** (the overview, the profile) are one piece, `SideLayout`: the shorter
   column sticks just under the title bar while the other scrolls, scrolls on its own when taller than the window, and
   lets go at the end. Never `sticky` by hand.
 
@@ -191,7 +196,7 @@ Short and small, never in the way; all of it off under reduced motion (only colo
 - Selected rows on glass are a lifted chip (`selected` with a hairline drop), never a coloured side bar.
 - Links off the app open in the system browser, wherever they are (`lib/externalLinks.ts`, and the backend refuses
   any navigation of the app's page off the app); the built-in browser opens a page only when asked.
-- A page embedded full size (the Hermes dashboard) sits on a plate like the rest: rounded 12, its hairline kept.
+- A page embedded full size (a web page in a tab) sits on a plate like the rest: rounded 12, its hairline kept.
 
 ## Rich text
 
@@ -227,8 +232,8 @@ gallery, remove, ⌘Z) and the same cards. A new widget joins the registry; it i
 in a sentence and the one thing that waits on you, as an "Up next" button), then plates: today against the goal as a
 ring, the streak's flame, the level and its next badge, tasks shipped, the agents at work as creatures, what needs you,
 the projects in flight with their two weeks as sparklines, coding activity, the agents' usage, the year, the
-companion, the badges and the hours. Its layout is data in settings (`home` in `ava.json`, `origin: user | hermes`),
-so Hermes can arrange the morning's Home; when it has, the date line says so.
+companion, the badges and the hours. Its layout is data in settings (`home` in `ava.json`, `origin: user | agent`),
+so the user's agent can arrange the morning's Home; when it has, the date line says so.
 
 - **Charts**: projects take the categorical series in the project list's order (accent, then `series-2` to `series-5`,
   the rest in "Other"), so a project keeps its colour whatever the range; providers take `series-claude` and

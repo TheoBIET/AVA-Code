@@ -8,8 +8,8 @@
 //! the Cursor app's state database). It is sent to cursor.com and nowhere else, and never stored, logged or returned:
 //! only the figures are cached.
 
+use crate::wsl::Command;
 use std::path::Path;
-use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 

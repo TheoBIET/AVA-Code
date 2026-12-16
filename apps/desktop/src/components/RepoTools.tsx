@@ -1,16 +1,18 @@
-import { ArrowRight, Download, Folder, FolderPlus } from 'lucide-react';
+import { ArrowRightIcon, CheckIcon, CopyIcon, DownloadSimpleIcon, FolderIcon, FolderPlusIcon } from '@getnothing/icons';
 import { useEffect, useMemo, useState } from 'react';
 
+import { followLabel } from '@/lib/accounts';
 import { api, type FolderPlan, type GitHubRepo, type Project } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { shortPath } from '@/lib/format';
 import { notify } from '@/lib/notify';
 import { MACHINE } from '@/lib/platform';
-import { clonedServices, focusedService, missingClones } from '@/lib/repos';
+import { clonedServices, focusedService, missingClones, splitHints } from '@/lib/repos';
+import { useAccounts } from '@/lib/useAccounts';
 import type { ProjectActions } from '@/lib/useProjects';
 
-import { GitHubMark } from './GitHubMark';
-import { OwnerList } from './NewProjectDialog';
+import { ProviderMark } from './GitLabMark';
+import { OwnerList, type OwnerRef } from './NewProjectDialog';
 import { Sheet } from './SessionsView';
 import { Tabs } from './Tabs';
 import { Button } from './ui';
@@ -67,7 +69,7 @@ export function FolderPlanDialog({
               <span className="truncate text-muted" title={plan.current ?? undefined}>
                 {plan.current ? shortPath(plan.current) : 'None'}
               </span>
-              <ArrowRight className="size-3.5 shrink-0 text-faint" />
+              <ArrowRightIcon className="size-3.5 shrink-0 text-faint" />
               <span className="truncate text-foreground" title={target}>
                 {shortPath(target)}
               </span>
@@ -82,7 +84,7 @@ export function FolderPlanDialog({
               }
               return (
                 <li key={r.serviceId} className="flex items-center gap-3 px-3.5 py-2">
-                  <Folder className="size-3.5 shrink-0 text-faint" />
+                  <FolderIcon className="size-3.5 shrink-0 text-faint" />
                   <span className="min-w-0 flex-1 truncate font-medium">{r.name}</span>
                   <span className="truncate text-xs text-muted" title={r.folder ?? undefined}>
                     {where}
@@ -112,7 +114,7 @@ export function FolderPlanDialog({
             )
           }
         >
-          <FolderPlus className="size-3.5" /> Another folder…
+          <FolderPlusIcon className="size-3.5" /> Another folder…
         </Button>
         <Button className="ml-auto" onClick={onClose}>
           Not now
@@ -125,23 +127,23 @@ export function FolderPlanDialog({
   );
 }
 
-/** Picks the GitHub organization (or account) the project follows; its repositories are offered next. */
+/** Picks the GitHub organization (or account), or the GitLab group, the project follows; its repositories are offered
+ * next. */
 export function FollowOrgDialog({
-  connected,
   onFollow,
   onOpenSettings,
   onClose,
 }: {
-  connected: boolean;
-  onFollow: (login: string) => Promise<unknown>;
+  onFollow: (owner: OwnerRef) => Promise<unknown>;
   onOpenSettings: () => void;
   onClose: () => void;
 }) {
-  const [login, setLogin] = useState<string | null>(null);
+  const [login, setLogin] = useState<OwnerRef | null>(null);
   const [busy, setBusy] = useState(false);
+  const title = followLabel(useAccounts().accounts);
   return (
     <Sheet
-      title="Follow a GitHub organization"
+      title={title}
       onClose={onClose}
       onSubmit={() => {
         if (!login) return;
@@ -153,7 +155,7 @@ export function FollowOrgDialog({
         Its repositories are listed to add as services. Repositories it makes later show on the overview, to add if you
         want: nothing comes in on its own.
       </p>
-      <OwnerList connected={connected} value={login} onChange={setLogin} onOpenSettings={onOpenSettings} />
+      <OwnerList value={login} onChange={setLogin} onOpenSettings={onOpenSettings} />
       <div className="flex justify-end gap-2">
         <Button onClick={onClose}>Cancel</Button>
         <Button type="submit" variant="primary" disabled={!login || busy}>
@@ -164,21 +166,23 @@ export function FollowOrgDialog({
   );
 }
 
-/** The followed organization's repositories, read once per visit and kept while the app runs. */
-function useOrgRepos(login: string | null): GitHubRepo[] | null {
-  const key = `org-repos:${login ?? ''}`;
+/** The followed organization's (or GitLab group's) repositories, read once per visit and kept while the app runs. */
+function useOrgRepos(org: Project['org']): GitHubRepo[] | null {
+  const login = org?.login ?? null;
+  const host = org?.provider === 'gitlab' ? (org.host ?? 'gitlab.com') : null;
+  const key = `org-repos:${host ?? ''}:${login ?? ''}`;
   const [repos, setRepos] = useState<GitHubRepo[] | null>(() => (login ? peek<GitHubRepo[]>(key) : null));
   useEffect(() => {
     if (!login) return;
     let live = true;
-    api.gitHubOwnerRepos(login).then(
+    (host ? api.gitLabGroupRepos(host, login) : api.gitHubOwnerRepos(login)).then(
       (list) => live && setRepos(keep(key, list)),
       () => {},
     );
     return () => {
       live = false;
     };
-  }, [login, key]);
+  }, [login, host, key]);
   return login ? repos : null;
 }
 
@@ -188,7 +192,7 @@ function useOrgRepos(login: string | null): GitHubRepo[] | null {
  */
 export function OrgSuggestions({ project, actions }: { project: Project; actions: ProjectActions }) {
   const org = project.org ?? null;
-  const repos = useOrgRepos(org?.login ?? null);
+  const repos = useOrgRepos(org);
   const fresh = useMemo(() => {
     if (!org || !repos) return [];
     const added = new Set(project.services.flatMap((s) => (s.repo ? [s.repo.url.toLowerCase()] : [])));
@@ -206,7 +210,7 @@ export function OrgSuggestions({ project, actions }: { project: Project; actions
   const names = fresh.map((r) => r.name);
   return (
     <div className="mt-2 flex items-center gap-2.5 rounded-plate bg-plate-2 px-3.5 py-2 text-xs text-muted">
-      <GitHubMark className="size-3.5! shrink-0" />
+      <ProviderMark provider={org.provider} className="size-3.5! shrink-0" />
       <span className="min-w-0 flex-1 truncate" title={names.join(', ')}>
         {fresh.length === 1 ? 'A new repository' : `${fresh.length} new repositories`} in{' '}
         <span className="text-foreground">{org.login}</span>: {names.join(', ')}
@@ -239,21 +243,131 @@ export function OrgSuggestions({ project, actions }: { project: Project; actions
   );
 }
 
-/** Clones the repositories not on this Mac yet, one after the other, into the project's folder. */
+/** A clone that failed: the service, and the backend's whole error (each way tried, what it said, hints). */
+export type CloneFailure = { serviceId: string; name: string; error: string };
+
+/**
+ * Clones the repositories not on this Mac yet, one after the other, into the project's folder. The failures stay in
+ * `failures` until dismissed, for `CloneFailures` to show whole.
+ */
 export function useCloning(project: Project, actions: ProjectActions) {
   const [cloning, setCloning] = useState<ReadonlySet<string>>(new Set());
+  const [failures, setFailures] = useState<CloneFailure[]>([]);
   async function clone(ids: string[]) {
     setCloning((s) => new Set([...s, ...ids]));
+    setFailures((list) => list.filter((f) => !ids.includes(f.serviceId)));
+    const failed: CloneFailure[] = [];
     for (const id of ids) {
-      await actions.cloneService(project.id, id);
+      const error = await actions.cloneService(project.id, id);
+      if (error !== null) {
+        const name = project.services.find((s) => s.id === id)?.name ?? 'The repository';
+        failed.push({ serviceId: id, name, error });
+      }
       setCloning((s) => {
         const next = new Set(s);
         next.delete(id);
         return next;
       });
     }
+    if (failed.length > 0) setFailures((list) => [...list, ...failed]);
   }
-  return { cloning, clone, missing: missingClones(project) };
+  return { cloning, clone, missing: missingClones(project), failures, dismiss: () => setFailures([]) };
+}
+
+/**
+ * Clones that failed, each error whole: what to do first, then every way tried with what git said, selectable, with
+ * Copy (to paste in an issue). Retry clones them again.
+ */
+export function CloneFailures({
+  failures,
+  onRetry,
+  onParentFolder,
+  onClose,
+}: {
+  failures: CloneFailure[];
+  onRetry: (ids: string[]) => void;
+  /** The project's folder is a repository itself: offers to use a parent folder. */
+  onParentFolder?: () => void;
+  onClose: () => void;
+}) {
+  const [copied, setCopied] = useState<string | null>(null);
+  const first = failures[0];
+  if (!first) return null;
+  function copy(key: string, text: string) {
+    void navigator.clipboard.writeText(text);
+    setCopied(key);
+    window.setTimeout(() => setCopied(null), 1400);
+  }
+  const all = failures.map((f) => `${f.name}\n${f.error}`).join('\n\n');
+  const parentFolder = onParentFolder && failures.some((f) => f.error.includes('is a repository itself'));
+  return (
+    <Sheet
+      title={failures.length === 1 ? `Couldn’t clone ${first.name}` : `Couldn’t clone ${failures.length} repositories`}
+      onClose={onClose}
+      onSubmit={() => {
+        onRetry(failures.map((f) => f.serviceId));
+        onClose();
+      }}
+    >
+      <div className="-mx-1 flex max-h-[60vh] flex-col gap-4 overflow-y-auto px-1">
+        {failures.map((f) => {
+          const { hints, log } = splitHints(f.error);
+          return (
+            <section key={f.serviceId} className="flex flex-col gap-2">
+              {failures.length > 1 && <h3 className="text-xs font-medium text-foreground">{f.name}</h3>}
+              {hints.length > 0 && (
+                <ul className="flex flex-col gap-1 text-[13px] text-foreground">
+                  {hints.map((h) => (
+                    <li key={h}>{h}</li>
+                  ))}
+                </ul>
+              )}
+              <div className="relative">
+                <pre className="max-h-64 overflow-auto rounded-plate bg-panel px-3 py-2.5 pr-9 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted shadow-[inset_0_0_0_1px_var(--color-border)] select-text">
+                  {log}
+                </pre>
+                <button
+                  type="button"
+                  aria-label="Copy the error"
+                  title="Copy the error"
+                  onClick={() => copy(f.serviceId, f.error)}
+                  className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
+                >
+                  {copied === f.serviceId ? (
+                    <CheckIcon className="size-3.5 text-success" />
+                  ) : (
+                    <CopyIcon className="size-3.5" />
+                  )}
+                </button>
+              </div>
+            </section>
+          );
+        })}
+      </div>
+      <div className="flex items-center gap-2">
+        <Button variant="ghost" className="-ml-2" onClick={() => copy('all', all)}>
+          {copied === 'all' ? <CheckIcon className="size-3.5 text-success" /> : <CopyIcon className="size-3.5" />}{' '}
+          {failures.length === 1 ? 'Copy' : 'Copy all'}
+        </Button>
+        {parentFolder && (
+          <Button
+            onClick={() => {
+              onClose();
+              onParentFolder();
+            }}
+          >
+            Use a parent folder…
+          </Button>
+        )}
+        <Button className="ml-auto" onClick={onClose}>
+          Close
+        </Button>
+        <Button type="submit" variant="primary">
+          Retry
+        </Button>
+      </div>
+    </Sheet>
+  );
 }
 
 /** The "All repositories" choice of a view, kept per project on this Mac; picking one repository turns it off. */
@@ -279,16 +393,19 @@ export function RepoSwitcher({
   actions,
   services,
   all,
+  focus: given,
 }: {
   project: Project;
   actions: ProjectActions;
   /** The services to offer, the clones by default. */
   services?: Project['services'];
   all?: { on: boolean; onChange: (on: boolean) => void };
+  /** The one picked, when not the project's (a multi-repo session's member in focus); `null`, the first. */
+  focus?: string | null;
 }) {
   const options = services ?? clonedServices(project);
   if (options.length < 2) return null;
-  const focus = project.repoFocus ?? focusedService(project)?.id;
+  const focus = given !== undefined ? given : (project.repoFocus ?? focusedService(project)?.id);
   const current = options.find((s) => s.id === focus) ?? options[0];
   return (
     <Tabs
@@ -313,7 +430,7 @@ const ALL = '@all';
 export function CloneButton({ busy, onClone }: { busy: boolean; onClone: () => void }) {
   return (
     <Button variant="ghost" className="h-6 px-2 text-xs" disabled={busy} onClick={onClone}>
-      <Download className="size-3.5!" /> {busy ? 'Cloning…' : 'Clone'}
+      <DownloadSimpleIcon className="size-3.5!" /> {busy ? 'Cloning…' : 'Clone'}
     </Button>
   );
 }

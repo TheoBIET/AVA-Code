@@ -1,8 +1,8 @@
 //! The Source control tab, as VS Code's: staged and unstaged changes, staging, discarding, the file at HEAD or in the
 //! index for a diff, branches, and fetch / pull / push against the upstream.
 
+use crate::wsl::Command;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 use tauri::State;
@@ -185,7 +185,7 @@ fn prefix(scm: &mut Scm, prefix: &str) {
 
 /// The repository a path below the explorer's root is in, and the path in it: the root itself when it is one, else
 /// the first folder on the way that is one (a clone in a project's parent folder).
-fn locate(root: &Path, path: &str) -> (PathBuf, String) {
+pub(crate) fn locate(root: &Path, path: &str) -> (PathBuf, String) {
     if crate::repos::is_repo(root) {
         return (root.to_path_buf(), path.to_owned());
     }
@@ -318,51 +318,52 @@ pub async fn scm_base(store: State<'_, Store>, project_id: String, path: String)
 
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct Blame {
-    pub hash: String,
-    pub author: String,
-    /// Unix seconds.
-    pub time: i64,
-    pub summary: String,
+pub struct MergeSides {
+    /// The common ancestor (stage 1), the current side (2, HEAD) and the incoming one (3); None when a side has no
+    /// such file (added on one side only, or deleted).
+    pub base: Option<String>,
+    pub current: Option<String>,
+    pub incoming: Option<String>,
+    /// The current branch, and what is coming in: the branch merged, or the commit picked or rebased.
+    pub current_label: String,
+    pub incoming_label: String,
 }
 
-/// Who last changed a line (from 1) of the file as saved, and in which commit; None for a line not committed yet.
+/// A conflicted file's three versions, for the merge editor: base, current and incoming, from the index's stages.
 #[tauri::command]
-pub async fn scm_blame(store: State<'_, Store>, project_id: String, path: String, line: u32) -> Result<Option<Blame>> {
+pub async fn scm_merge_sides(store: State<'_, Store>, project_id: String, path: String) -> Result<MergeSides> {
     let root = root(&store, &project_id)?;
     inside(&root, &path)?;
     let (root, path) = locate(&root, &path);
     crate::github::blocking(move || {
-        let range = format!("{line},{line}");
-        Ok(git(&root, &["blame", "--porcelain", "-L", &range, "--", &path])
+        let stage = |n: u8| git(&root, &["show", &format!(":{n}:{path}")]).ok();
+        let current_label = git(&root, &["rev-parse", "--abbrev-ref", "HEAD"])
+            .map(|b| b.trim().to_owned())
             .ok()
-            .and_then(|t| parse_blame(&t)))
+            .filter(|b| !b.is_empty() && b != "HEAD")
+            .unwrap_or_else(|| "HEAD".into());
+        let incoming_label = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REBASE_HEAD", "REVERT_HEAD"]
+            .iter()
+            .find_map(|name| {
+                git(&root, &["rev-parse", "--verify", "-q", name]).ok()?;
+                let named = git(
+                    &root,
+                    &["name-rev", "--name-only", "--no-undefined", "--exclude=tags/*", name],
+                )
+                .ok();
+                let short = git(&root, &["rev-parse", "--short", name]).ok();
+                named.or(short).map(|n| n.trim().to_owned())
+            })
+            .unwrap_or_else(|| "incoming".into());
+        Ok(MergeSides {
+            base: stage(1),
+            current: stage(2),
+            incoming: stage(3),
+            current_label,
+            incoming_label,
+        })
     })
     .await
-}
-
-fn parse_blame(text: &str) -> Option<Blame> {
-    let mut lines = text.lines();
-    let hash = lines.next()?.split(' ').next()?.to_owned();
-    if hash.chars().all(|c| c == '0') {
-        return None;
-    }
-    let mut blame = Blame {
-        hash: hash[..hash.len().min(8)].to_owned(),
-        author: String::new(),
-        time: 0,
-        summary: String::new(),
-    };
-    for line in lines {
-        if let Some(author) = line.strip_prefix("author ") {
-            blame.author = author.to_owned();
-        } else if let Some(time) = line.strip_prefix("author-time ") {
-            blame.time = time.parse().unwrap_or(0);
-        } else if let Some(summary) = line.strip_prefix("summary ") {
-            blame.summary = summary.to_owned();
-        }
-    }
-    Some(blame)
 }
 
 /// Commits what is staged (`all`: stages everything first); `amend` rewrites the last commit. The new short hash.
@@ -516,18 +517,6 @@ mod tests {
             .collect();
         assert_eq!(changes, [("edited.ts", "M"), ("both.ts", "M"), ("new.md", "U")]);
         assert_eq!(scm.conflicts[0].path, "clash.txt");
-    }
-
-    #[test]
-    fn reads_a_blame() {
-        let text = "8d3a1b2c4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b 12 12 1\nauthor Ada\nauthor-mail <a@b>\nauthor-time 1765000000\nsummary ✨ add pay\nfilename pay.ts\n\tcode\n";
-        let blame = parse_blame(text).unwrap();
-        assert_eq!(
-            (blame.hash.as_str(), blame.author.as_str(), blame.time),
-            ("8d3a1b2c", "Ada", 1_765_000_000)
-        );
-        assert_eq!(blame.summary, "✨ add pay");
-        assert!(parse_blame("0000000000000000000000000000000000000000 3 3 1\nauthor Not Committed Yet\n").is_none());
     }
 
     #[test]

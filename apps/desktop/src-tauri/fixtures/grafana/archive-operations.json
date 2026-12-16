@@ -1,0 +1,1106 @@
+{
+  "__requires": [
+    {
+      "type": "datasource",
+      "id": "grafana-postgresql-datasource",
+      "name": "PostgreSQL",
+      "version": "1.0.0"
+    }
+  ],
+  "uid": "archive-ops",
+  "title": "Archive operations",
+  "version": 42,
+  "schemaVersion": 39,
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "refresh": "1m",
+  "timezone": "browser",
+  "templating": {
+    "list": [
+      {
+        "name": "collection",
+        "label": "Collection",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "P1809F7CD0C75ACF3"
+        },
+        "definition": "SELECT id FROM pgstac.collections ORDER BY 1",
+        "query": "SELECT id FROM pgstac.collections ORDER BY 1",
+        "refresh": 1,
+        "regex": "",
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": null,
+        "current": {
+          "selected": true,
+          "text": ["S2_MSIL1C", "S1_GRD"],
+          "value": ["S2_MSIL1C", "S1_GRD"]
+        },
+        "options": [],
+        "hide": 0
+      },
+      {
+        "name": "month",
+        "label": "Month",
+        "type": "custom",
+        "query": "all,2026-12,2026-11,2026-10,2026-09",
+        "multi": false,
+        "includeAll": false,
+        "current": {
+          "selected": true,
+          "text": "all",
+          "value": "all"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "all",
+            "value": "all"
+          },
+          {
+            "selected": false,
+            "text": "2026-12",
+            "value": "2026-12"
+          },
+          {
+            "selected": false,
+            "text": "2026-11",
+            "value": "2026-11"
+          },
+          {
+            "selected": false,
+            "text": "2026-10",
+            "value": "2026-10"
+          },
+          {
+            "selected": false,
+            "text": "2026-09",
+            "value": "2026-09"
+          }
+        ],
+        "hide": 0
+      },
+      {
+        "name": "stuck_minutes",
+        "label": "Stuck after (min)",
+        "type": "textbox",
+        "query": "30",
+        "current": {
+          "text": "30",
+          "value": "30"
+        },
+        "hide": 0
+      },
+      {
+        "name": "retention_days",
+        "type": "constant",
+        "query": "90",
+        "hide": 2
+      },
+      {
+        "name": "filters",
+        "type": "adhoc",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "P1809F7CD0C75ACF3"
+        },
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "row",
+      "title": "Archive",
+      "id": 100,
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "title": "Total archived",
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: TB",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "P1809F7CD0C75ACF3"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT archived_tb FROM archive_monthly ORDER BY month DESC LIMIT 1",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "id": 1,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "P1809F7CD0C75ACF3"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Items in catalog",
+      "gridPos": {
+        "x": 6,
+        "y": 1,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"]
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "P1809F7CD0C75ACF3"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS items FROM pgstac.items WHERE collection IN (${collection:sqlstring})",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "id": 2,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "P1809F7CD0C75ACF3"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Conform collections",
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "/.*/"
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "P1809F7CD0C75ACF3"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH latest AS (\n  SELECT DISTINCT ON (c.id) c.id, m.obtained_count - m.expected_count AS delta\n  FROM collections c\n  JOIN collection_monitoring m ON m.collection_id = c.id\n  WHERE c.collection IN (${collection:sqlstring})\n     OR c.product_types && ARRAY[${collection:sqlstring}]::text[]\n  ORDER BY c.id, m.created_at DESC\n)\nSELECT count(*) FILTER (WHERE delta = 0) || ' / ' || count(*) AS conform FROM latest",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "id": 3,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "P1809F7CD0C75ACF3"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Rate (last 30 min)",
+      "gridPos": {
+        "x": 18,
+        "y": 1,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 20
+              },
+              {
+                "color": "green",
+                "value": 60
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["mean"]
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "P1809F7CD0C75ACF3"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT (SELECT count(*) * 2 FROM job j WHERE j.status = 'done' AND j.\"endedAt\" > now() - interval '30 minutes') AS \"products/h\"",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "id": 4,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "P1809F7CD0C75ACF3"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Volume per month",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: TB",
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Archived"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/In.*/"
+            },
+            "properties": [
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              }
+            ]
+          }
+        ]
+      },
+      "timeFrom": "400d",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "P1809F7CD0C75ACF3"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT month::timestamp AS time, ingested_tb AS \"Ingested\", archived_tb AS \"Archived\"\nFROM archive_monthly\nORDER BY month",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "id": 5,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "P1809F7CD0C75ACF3"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Monthly figures per mission",
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ingested_tb"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: TB"
+              },
+              {
+                "id": "displayName",
+                "value": "Ingested"
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "platform_id": true
+            },
+            "renameByName": {
+              "platform": "Mission",
+              "products": "Products",
+              "archived_tb": "Archived (TB)"
+            },
+            "indexByName": {}
+          }
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "P1809F7CD0C75ACF3"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT to_char(d.month, 'YYYY-MM') AS month, d.platform, d.platform_id, sum(d.products) AS products,\n       sum(d.ingested_tb) AS ingested_tb, sum(d.archived_tb) AS archived_tb\nFROM archive_monthly_collection d\nWHERE ${month:sqlstring} IN ('all', to_char(d.month, 'YYYY-MM'))\nGROUP BY d.month, d.platform, d.platform_id\nORDER BY d.month DESC, d.platform",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "id": 6,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "P1809F7CD0C75ACF3"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Delta per collection",
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "P1809F7CD0C75ACF3"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT m.created_at AS time, c.collection AS metric, m.obtained_count - m.expected_count AS value\nFROM collection_monitoring m\nJOIN collections c ON c.id = m.collection_id\nWHERE $__timeFilter(m.created_at)\n  AND c.collection IN (${collection:sqlstring})\nORDER BY 1",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "id": 7,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "P1809F7CD0C75ACF3"
+      }
+    },
+    {
+      "type": "row",
+      "title": "Production",
+      "id": 101,
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Products per 5 minutes",
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "failed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "red",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "Failed"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "succeeded"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Succeeded"
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "P1809F7CD0C75ACF3"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(j.\"endedAt\", '5m', 0), count(*) AS succeeded\nFROM job j\nJOIN product_type pt ON pt.id = j.product_type_id\nWHERE j.status = 'done' AND $__timeFilter(j.\"endedAt\")\n  AND pt.acronym IN (${collection:sqlstring})\nGROUP BY 1 ORDER BY 1",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        },
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "P1809F7CD0C75ACF3"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(j.\"updatedAt\", '5m', 0), count(*) AS failed\nFROM job j\nJOIN product_type pt ON pt.id = j.product_type_id\nWHERE j.status = 'failed' AND $__timeFilter(j.\"updatedAt\")\n  AND pt.acronym IN (${collection:sqlstring})\nGROUP BY 1 ORDER BY 1",
+          "refId": "B",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "id": 8,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "P1809F7CD0C75ACF3"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "INGEST job duration",
+      "gridPos": {
+        "x": 12,
+        "y": 22,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "P1809F7CD0C75ACF3"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(j.\"endedAt\", '5m'),\n       avg(extract(epoch FROM j.\"endedAt\" - j.\"startedAt\")) AS mean,\n       percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM j.\"endedAt\" - j.\"startedAt\")) AS p95\nFROM job j\nJOIN processing_chain pc ON pc.id = j.chain_id\nWHERE pc.name = 'INGEST' AND j.status = 'done' AND $__timeFilter(j.\"endedAt\")\nGROUP BY 1 ORDER BY 1",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "id": 9,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "P1809F7CD0C75ACF3"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Failures by cause",
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "P1809F7CD0C75ACF3"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(j.\"updatedAt\", '10m'),\n       pc.name || ': ' || left(coalesce(j.\"lastError\", '?'), 60) AS metric,\n       count(*) AS value\nFROM job j\nJOIN processing_chain pc ON pc.id = j.chain_id\nWHERE j.status = 'failed' AND $__timeFilter(j.\"updatedAt\")\nGROUP BY 1, 2 ORDER BY 1",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "id": 10,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "P1809F7CD0C75ACF3"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Stuck jobs",
+      "gridPos": {
+        "x": 12,
+        "y": 30,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "running_for"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "displayName",
+                "value": "Running for"
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "P1809F7CD0C75ACF3"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT j.id AS job, pc.name AS chain, coalesce(pt.acronym, t.parameters->>'productType') AS product_type,\n       j.\"startedAt\" AS started, extract(epoch FROM now() - j.\"startedAt\") AS running_for\nFROM job j\nJOIN processing_chain pc ON pc.id = j.chain_id\nJOIN task t ON t.id = j.task_id\nLEFT JOIN product_type pt ON pt.id = j.product_type_id\nWHERE j.status = 'running'\n  AND j.\"startedAt\" < now() - (${stuck_minutes} || ' minutes')::interval\n  AND coalesce(pt.acronym, t.parameters->>'productType') IN (${collection:sqlstring})\nORDER BY j.\"startedAt\"",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "id": 11,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "P1809F7CD0C75ACF3"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Latest failures",
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 24,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "error"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Error"
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "chain": "Chain",
+              "product": "Product"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "time",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "P1809F7CD0C75ACF3"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT j.\"updatedAt\" AS \"time\", j.id AS job, pc.name AS chain,\n       coalesce(p.name, t.parameters->>'productId', '?') AS product, j.\"lastError\" AS error\nFROM job j\nJOIN processing_chain pc ON pc.id = j.chain_id\nJOIN task t ON t.id = j.task_id\nLEFT JOIN product p ON p.id = j.product_id\nWHERE j.status = 'failed'\nORDER BY j.\"updatedAt\" DESC\nLIMIT 50",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "id": 12,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "P1809F7CD0C75ACF3"
+      }
+    },
+    {
+      "type": "row",
+      "title": "Catalog lint",
+      "id": 102,
+      "collapsed": true,
+      "gridPos": {
+        "x": 0,
+        "y": 47,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [
+        {
+          "type": "stat",
+          "title": "Last lint",
+          "gridPos": {
+            "x": 0,
+            "y": 48,
+            "w": 8,
+            "h": 4
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "dateTimeFromNow"
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "P1809F7CD0C75ACF3"
+              },
+              "editorMode": "code",
+              "format": "table",
+              "rawQuery": true,
+              "rawSql": "SELECT max(created_at) AS last FROM collection_lint",
+              "refId": "A",
+              "sql": {
+                "columns": [
+                  {
+                    "parameters": [],
+                    "type": "function"
+                  }
+                ],
+                "groupBy": [
+                  {
+                    "property": {
+                      "type": "string"
+                    },
+                    "type": "groupBy"
+                  }
+                ],
+                "limit": 50
+              }
+            }
+          ],
+          "id": 13,
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "P1809F7CD0C75ACF3"
+          }
+        },
+        {
+          "type": "text",
+          "title": "About lint",
+          "gridPos": {
+            "x": 8,
+            "y": 48,
+            "w": 16,
+            "h": 4
+          },
+          "options": {
+            "mode": "markdown",
+            "content": "Lint runs every night on **$collection** and the other collections: see the runbook."
+          },
+          "id": 14,
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "P1809F7CD0C75ACF3"
+          }
+        }
+      ]
+    }
+  ]
+}

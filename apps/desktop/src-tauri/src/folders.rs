@@ -1,8 +1,9 @@
 //! A project's folder on this Mac: found among the developer folders of the home folder, or picked by the person.
 
+#[cfg(not(windows))]
+use crate::wsl::Command;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use tauri::State;
 
@@ -66,6 +67,7 @@ pub fn detect_paths(store: &Store) {
             for service in project.services.iter_mut() {
                 if let Some(s) = done.services.iter().find(|s| s.id == service.id) {
                     service.folder.clone_from(&s.folder);
+                    service.place.clone_from(&s.place);
                 }
             }
         }
@@ -120,9 +122,49 @@ pub async fn open_project_folder(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "Project".to_owned());
+    // A folder of several repositories, in any layout: a project of all of them.
+    let several = {
+        let dir = PathBuf::from(&path);
+        crate::github::blocking(move || Ok(!crate::repos::is_repo(&dir) && !crate::repos::find_clones(&dir).is_empty()))
+            .await?
+    };
     let project = crate::projects::new_project(&store, name, Some(path))?;
     crate::memory::project_added(&settings.0, &project.name);
+    if several {
+        return open_clones(&store, &project.id).await.map(Some);
+    }
     link_repo(&store, &project.id).await.map(Some)
+}
+
+/// Gives the project a service for each clone below its folder (see [`crate::repos::adopt_clones`]), then reads what
+/// each one is from its clone: name, version, stack.
+async fn open_clones(store: &Store, project_id: &str) -> Result<Project> {
+    let project = store.read(|d| d.projects.iter().find(|p| p.id == project_id).cloned());
+    let mut project = project.ok_or_else(crate::projects::not_found)?;
+    let mut project = crate::github::blocking(move || {
+        crate::repos::adopt_clones(&mut project);
+        Ok(project)
+    })
+    .await?;
+    for service in project.services.iter_mut() {
+        let Some(folder) = service.folder.clone() else {
+            continue;
+        };
+        if let Ok((manifest, _)) = crate::manifest::read_folder(Path::new(&folder), "").await {
+            service.manifest = manifest;
+            service.inspected_at = Some(now());
+        }
+    }
+    store.write(|d| {
+        let saved = find(d, project_id)?;
+        saved.parent_folder |= project.parent_folder;
+        for service in &project.services {
+            if !saved.services.iter().any(|s| s.id == service.id) {
+                saved.services.push(service.clone());
+            }
+        }
+        Ok(saved.clone())
+    })
 }
 
 /// Links the project to the repository its folder pushes to (see [`link_repo`]).
@@ -139,7 +181,7 @@ pub fn folder_repo(dir: &Path) -> Option<Repo> {
 }
 
 /// The `url` of the `[remote "origin"]` section.
-fn origin_url(config: &str) -> Option<String> {
+pub(crate) fn origin_url(config: &str) -> Option<String> {
     let mut in_origin = false;
     for line in config.lines().map(str::trim) {
         if line.starts_with('[') {
@@ -168,6 +210,7 @@ pub async fn link_repo(store: &Store, project_id: &str) -> Result<Project> {
     if linked {
         return Ok(project);
     }
+    let repo = crate::repo::resolve(repo).await;
     // Read before writing, so the project gets its services in one step; offline, the service still gets added.
     // GitHub through its API; another host from the folder itself.
     let read = if repo.provider == Provider::Github {
@@ -186,6 +229,7 @@ pub async fn link_repo(store: &Store, project_id: &str) -> Result<Project> {
             .map(|w| w.packages.iter().map(|m| m.path.clone()).collect())
             .unwrap_or_default();
         project.services.push(Service {
+            properties: Default::default(),
             extra: Default::default(),
             id: service_id.clone(),
             name,
@@ -198,6 +242,8 @@ pub async fn link_repo(store: &Store, project_id: &str) -> Result<Project> {
             inspected_at: inspected,
             icon: None,
             folder: None,
+            place: None,
+            remote: None,
         });
         if !paths.is_empty() {
             crate::manifest::split(project, &service_id, &paths)?;
@@ -220,14 +266,15 @@ pub(crate) fn default_root() -> PathBuf {
     ROOTS.iter().map(|r| home.join(r)).find(|p| p.is_dir()).unwrap_or(home)
 }
 
-/// `choose folder` through AppleScript, which needs no plugin.
-#[cfg(target_os = "macos")]
-pub(crate) fn choose_folder(start: &Path) -> Option<String> {
-    let script = format!(
-        "POSIX path of (choose folder with prompt \"Choose the project's folder\" default location (POSIX file \"{}\"))",
-        start.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"")
-    );
-    let output = Command::new("/usr/bin/osascript").args(["-e", &script]).output().ok()?;
+/// A path as an AppleScript string's content: backslashes and quotes escaped.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn applescript_text(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// The path a picker printed, without its trailing newline and slash; `None` when it was cancelled.
+#[cfg(not(windows))]
+fn picked(output: std::process::Output) -> Option<String> {
     if !output.status.success() {
         return None;
     }
@@ -236,8 +283,77 @@ pub(crate) fn choose_folder(start: &Path) -> Option<String> {
     (!path.is_empty()).then(|| path.to_owned())
 }
 
+/// `choose folder` through AppleScript, which needs no plugin.
+#[cfg(target_os = "macos")]
+pub(crate) fn choose_folder(start: &Path) -> Option<String> {
+    let script = format!(
+        "POSIX path of (choose folder with prompt \"Choose the project's folder\" default location (POSIX file \"{}\"))",
+        applescript_text(start)
+    );
+    picked(Command::new("/usr/bin/osascript").args(["-e", &script]).output().ok()?)
+}
+
+/// `choose file` of an image type through AppleScript, for an image of a design.
+#[cfg(target_os = "macos")]
+pub(crate) fn choose_image(start: &Path) -> Option<String> {
+    let script = format!(
+        "POSIX path of (choose file with prompt \"Choose an image\" of type {{\"public.image\"}} default location (POSIX file \"{}\"))",
+        applescript_text(start)
+    );
+    picked(Command::new("/usr/bin/osascript").args(["-e", &script]).output().ok()?)
+}
+
+/// Windows' own folder dialog, which reaches the WSL distros' shares (`\\wsl.localhost\...`).
+#[cfg(windows)]
+pub(crate) fn choose_folder(start: &Path) -> Option<String> {
+    let folder = rfd::FileDialog::new()
+        .set_title("Choose the project's folder")
+        .set_directory(start)
+        .pick_folder()?;
+    Some(folder.to_string_lossy().into_owned())
+}
+
+/// Windows' own file dialog, for an image of a design.
+#[cfg(windows)]
+pub(crate) fn choose_image(start: &Path) -> Option<String> {
+    let file = rfd::FileDialog::new()
+        .set_title("Choose an image")
+        .set_directory(start)
+        .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "svg"])
+        .pick_file()?;
+    Some(file.to_string_lossy().into_owned())
+}
+
+/// An image file through `zenity` (or KDE's `kdialog`), as `choose_folder` does.
+#[cfg(not(any(target_os = "macos", windows)))]
+pub(crate) fn choose_image(start: &Path) -> Option<String> {
+    let start = format!("{}/", start.to_string_lossy());
+    let output = match agents::find_program("zenity") {
+        Some(zenity) => Command::new(zenity)
+            .args([
+                "--file-selection",
+                "--title=Choose an image",
+                "--file-filter=Images | *.png *.jpg *.jpeg *.gif *.webp *.svg",
+            ])
+            .arg(format!("--filename={start}"))
+            .output()
+            .ok()?,
+        None => Command::new(agents::find_program("kdialog")?)
+            .args([
+                "--getopenfilename",
+                &start,
+                "image/png image/jpeg image/gif image/webp image/svg+xml",
+                "--title",
+                "Choose an image",
+            ])
+            .output()
+            .ok()?,
+    };
+    picked(output)
+}
+
 /// GNOME's `zenity` on Linux (KDE's `kdialog` when it is missing), which needs no plugin either.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) fn choose_folder(start: &Path) -> Option<String> {
     let start = format!("{}/", start.to_string_lossy());
     let output = match agents::find_program("zenity") {
@@ -256,12 +372,7 @@ pub(crate) fn choose_folder(start: &Path) -> Option<String> {
             .output()
             .ok()?,
     };
-    if !output.status.success() {
-        return None;
-    }
-    let path = String::from_utf8(output.stdout).ok()?;
-    let path = path.trim().trim_end_matches('/');
-    (!path.is_empty()).then(|| path.to_owned())
+    picked(output)
 }
 
 struct Folder {
@@ -376,6 +487,15 @@ pub fn remote_urls(config: &str) -> Vec<String> {
 
 /// `git@github.com:acme/web.git` and `https://github.com/acme/web` are the same repository.
 pub fn same_repo(remote: &str, repo: &Repo) -> bool {
+    // A port is not part of the repository: an SSH URL names the SSH one, an HTTPS URL the web one, or none.
+    let name = |h: &str| h.split(':').next().unwrap_or(h).to_ascii_lowercase();
+    if remote.starts_with("ssh://") {
+        return repo::parse(remote)
+            .is_ok_and(|r| name(&r.host) == name(&repo.host) && r.path.eq_ignore_ascii_case(&repo.path));
+    }
+    if repo::parse(remote).is_ok_and(|r| name(&r.host) == name(&repo.host) && r.path.eq_ignore_ascii_case(&repo.path)) {
+        return true;
+    }
     let rest = remote
         .strip_prefix("https://")
         .or_else(|| remote.strip_prefix("http://"))
@@ -390,6 +510,14 @@ pub fn same_repo(remote: &str, repo: &Repo) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn applescript_text_escapes_quotes_and_backslashes() {
+        assert_eq!(
+            applescript_text(Path::new("/Users/a/My \"Pics\"\\x")),
+            "/Users/a/My \\\"Pics\\\"\\\\x"
+        );
+    }
 
     #[test]
     fn reads_the_origin_remote() {
@@ -410,6 +538,7 @@ mod tests {
 
     fn project(name: &str, website: Option<&str>) -> Project {
         Project {
+            properties: Default::default(),
             extra: Default::default(),
             id: "p".into(),
             name: name.into(),
@@ -417,12 +546,15 @@ mod tests {
             created_at: 0,
             services: vec![],
             tasks: vec![],
+            workflow: Vec::new(),
+            sprints: Default::default(),
             website: website.map(Into::into),
             icon: None,
             logo: None,
             path: None,
             banner: None,
             sessions: vec![],
+            session_groups: Vec::new(),
             workspace: None,
             time: Default::default(),
             time_detail: Default::default(),
@@ -441,6 +573,11 @@ mod tests {
             parent_folder: false,
             cloudflare_zone_id: None,
             tab_layout: None,
+            addons: None,
+            design_server: None,
+            pages: Vec::new(),
+            metrics: None,
+            sources: Vec::new(),
         }
     }
 
@@ -459,6 +596,13 @@ mod tests {
         assert!(same_repo("https://github.com/acme/web", &r));
         assert!(same_repo("https://user@github.com/acme/web.git/", &r));
         assert!(same_repo("ssh://git@github.com/acme/web.git", &r));
+        let corp = repo::parse("https://git.acme.lan/team/api").unwrap();
+        assert!(same_repo("ssh://git@git.acme.lan:2222/team/api.git", &corp));
+        // A self-hosted GitLab on another port, cloned over HTTPS or SSH.
+        let port = repo::parse("https://git.acme.lan:8443/team/api").unwrap();
+        assert!(same_repo("https://git.acme.lan:8443/team/api.git", &port));
+        assert!(same_repo("git@git.acme.lan:team/api.git", &port));
+        assert!(!same_repo("https://git.acme.lan:8443/team/web.git", &port));
         assert!(!same_repo("git@github.com:acme/web-admin.git", &r));
         assert!(!same_repo("git@gitlab.com:acme/web.git", &r));
     }
@@ -479,6 +623,7 @@ mod tests {
         ];
         let mut matepedia = project("Wiki", None);
         matepedia.services.push(crate::store::Service {
+            properties: Default::default(),
             extra: Default::default(),
             id: "s".into(),
             name: "web".into(),
@@ -489,6 +634,8 @@ mod tests {
             manifest: None,
             workspace: None,
             inspected_at: None,
+            place: None,
+            remote: None,
             icon: None,
             folder: None,
         });

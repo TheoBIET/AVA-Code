@@ -6,7 +6,7 @@
     <title>AVA Code: the collaborative agentic OS</title>
     <meta
       name="description"
-      content="Any agent, one board, one memory. Put a task on the board: Claude Code, Codex, Cursor or Kilo picks it up in its own worktree and comes back for your review. Hermes leads them all. For macOS and Linux."
+      content="Any agent, one board, one memory. Put a task on the board: Claude Code, Codex, Cursor, OpenCode or Kilo picks it up in its own worktree and comes back for your review. Chat with your own agent across every project, your company's own models included. For macOS and Linux."
     />
     <link rel="canonical" href="https://meetava.dev/" />
     <link rel="icon" type="image/png" sizes="32x32" href="favicon.png" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="AVA Code: the collaborative agentic OS" />
     <meta
       property="og:description"
-      content="Any agent, one board, one memory. Give a task to Claude Code, Codex, Cursor or Kilo; it works in its own worktree and comes back for your review."
+      content="Any agent, one board, one memory. Give a task to Claude Code, Codex, Cursor, OpenCode or Kilo; it works in its own worktree and comes back for your review."
     />
     <meta property="og:url" content="https://meetava.dev/" />
     <meta property="og:image" content="https://meetava.dev/media/card.png" />
@@ -71,6 +71,7 @@
         --codex: #10a37f;
         --cursor: light-dark(#2b2c31, #c9cad1);
         --kilo: #e3b341;
+        --opencode: #3d9a8b;
         --antigravity: #3d7bf5;
 
         --glass: light-dark(rgb(255 255 255 / 0.62), rgb(30 31 37 / 0.6));
@@ -80,10 +81,9 @@
         --depth: light-dark(rgb(30 34 48 / 0.16), rgb(0 0 0 / 0.5));
         --contact: light-dark(rgb(16 18 24 / 0.05), rgb(0 0 0 / 0.3));
 
-        /* The project lights: iris on Home, Halden Store's teal, Hermes's amber, the vault's violet, mint. */
+        /* The project lights: iris on Home, Halden Store's teal, the chat's amber, the vault's violet, mint. */
         --iris: #6e73f0;
         --teal: #14a394;
-        --amber: #e39a2d;
         --violet: #8b5cf6;
         --blue: #3d8bfd;
         --mint: #2fb67c;
@@ -420,50 +420,101 @@
         padding-top: clamp(32px, 4vw, 52px);
         text-align: center;
       }
+      /* AVA, 3D: its body and eyes are two layers (the app's kit), so CSS alone breathes, blinks, hops and smiles. */
+      .ava3d {
+        position: relative;
+        display: block;
+        aspect-ratio: 1;
+        transform: translate(var(--lx, 0), var(--ly, 0));
+        transition: transform 600ms var(--ease-out);
+      }
+      span.ava3d > img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        max-width: none;
+        aspect-ratio: auto;
+        object-fit: contain;
+        background: none;
+        user-select: none;
+        -webkit-user-drag: none;
+      }
+      .ava3d .happy-eyes {
+        opacity: 0;
+      }
       .mascot {
         position: relative;
-        width: clamp(76px, 7vw, 96px);
-        margin: 0 auto 22px;
-        aspect-ratio: 989 / 930;
-        animation: float 6s ease-in-out infinite;
+        width: clamp(112px, 11vw, 144px);
+        margin: 0 auto 18px;
+        aspect-ratio: 1;
+        cursor: pointer;
       }
       .mascot::before {
         content: '';
         position: absolute;
-        inset: 18% 8% -10%;
+        inset: 18% 8% -4%;
         z-index: -1;
         border-radius: 50%;
         background: radial-gradient(closest-side, color-mix(in oklab, var(--violet) 45%, transparent), transparent);
         filter: blur(18px);
       }
-      .mascot img,
-      .mascot .ava-anim {
-        width: 100%;
-        height: 100%;
-        transform: translate(var(--lx, 0), var(--ly, 0));
-        transition: transform 600ms var(--ease-out);
-      }
-      /* The animation takes the picture's place once it has drawn; happy shows over idle while it plays. */
-      .mascot .ava-anim {
+      .mascot .hop {
         position: absolute;
-        inset: -8% -6% -4%;
-        width: auto;
-        height: auto;
+        inset: 0;
+        transform-origin: 50% 92%;
+      }
+      .mascot .hop .ava3d {
+        position: absolute;
+        inset: 0;
+      }
+      .mascot .body {
+        animation: breathe 4.2s ease-in-out infinite;
+        transform-origin: 50% 92%;
+      }
+      .mascot .eyes {
+        animation: blink 5.5s infinite;
+        transform-origin: 50% 54%;
+      }
+      .mascot.hopping .hop {
+        animation: hop 760ms var(--ease-out);
+      }
+      .mascot.happy .eyes {
         opacity: 0;
       }
-      .mascot.animated img {
-        opacity: 0;
-      }
-      .mascot.animated .ava-anim:first-of-type,
-      .mascot.happy .ava-anim:last-of-type {
+      .mascot.happy .happy-eyes {
         opacity: 1;
       }
-      .mascot.happy .ava-anim:first-of-type {
-        opacity: 0;
-      }
-      @keyframes float {
+      @keyframes breathe {
         50% {
-          transform: translateY(-6px) rotate(-1.5deg);
+          transform: scale(1.025, 0.975);
+        }
+      }
+      @keyframes blink {
+        0%,
+        93%,
+        100% {
+          transform: scaleY(1);
+        }
+        96% {
+          transform: scaleY(0.1);
+        }
+      }
+      @keyframes hop {
+        0% {
+          transform: scale(1.06, 0.92);
+        }
+        30% {
+          transform: translateY(-22%) scale(0.96, 1.06);
+        }
+        60% {
+          transform: translateY(0) scale(1.07, 0.92);
+        }
+        80% {
+          transform: scale(0.98, 1.02);
+        }
+        100% {
+          transform: none;
         }
       }
       .hero h1 {
@@ -972,6 +1023,9 @@
       .m-kilo {
         --c: var(--kilo);
       }
+      .m-opencode {
+        --c: var(--opencode);
+      }
       .m-antigravity {
         --c: var(--antigravity);
       }
@@ -1046,11 +1100,9 @@
         text-align: center;
         white-space: normal;
       }
-      .term .empty img {
+      .term .empty .ava3d {
         width: 64px;
-        height: 60px;
-        margin: 0 auto 12px;
-        opacity: 0.9;
+        margin: 0 auto 8px;
       }
       .ln {
         display: block;
@@ -1364,8 +1416,8 @@
         width: 16px;
         height: 16px;
       }
-      .slab img.face {
-        width: 44px;
+      .slab .ava3d.face {
+        width: 52px;
       }
 
       /* ---- For everyone: one app, three depths ---- */
@@ -1483,7 +1535,7 @@
       /* ---- Every agent ---- */
       .agents {
         display: grid;
-        grid-template-columns: repeat(5, minmax(0, 1fr));
+        grid-template-columns: repeat(6, minmax(0, 1fr));
         gap: 12px;
       }
       .agent {
@@ -1649,7 +1701,7 @@
         );
       }
       .download .mascot {
-        width: 96px;
+        width: 112px;
       }
       .download h2 {
         max-width: none;
@@ -1959,15 +2011,24 @@
 
     <main>
       <div class="hero wrap" data-light="iris">
-        <!-- AVA, the mascot. A Lottie animation can take this slot's place later. -->
-        <div class="mascot" data-ava>
-          <img src="ava.svg" alt="AVA, a soft violet creature with big starry eyes" width="128" height="120" />
+        <!-- AVA, the mascot: the app's 3D kit as stacked layers, moved by CSS (see .mascot). -->
+        <div class="mascot" data-ava role="img" aria-label="AVA, a soft violet creature with big starry eyes">
+          <div class="hop">
+            <span class="ava3d" aria-hidden="true"
+              ><img class="body" src="ava/body.webp" alt="" width="420" height="420" /><img
+                class="eyes"
+                src="ava/eyes.webp"
+                alt=""
+                width="420"
+                height="420" /><img class="happy-eyes" src="ava/happy.webp" alt="" width="420" height="420"
+            /></span>
+          </div>
         </div>
         <h1>The collaborative agentic&nbsp;OS.</h1>
         <p class="lede">
-          <strong>Any agent, one board, one memory.</strong> Put a task on the board: Claude Code, Codex, Cursor or Kilo
-          picks it up in a worktree of its own and comes back for your review. Hermes leads them all, even from your
-          phone.
+          <strong>Any agent, one board, one memory.</strong> Put a task on the board: Claude Code, Codex, Cursor,
+          OpenCode or Kilo picks it up in a worktree of its own and comes back for your review. Chat with your own agent
+          across every project.
         </p>
         <div class="actions">
           <a class="button primary" href="https://github.com/TheoBIET/AVA-Code/releases/latest">
@@ -2003,7 +2064,9 @@
               <span class="mark m-codex" data-state="working"
                 ><svg aria-hidden="true"><use href="icons.svg#i-openai" /></svg
               ></span>
-              <img class="ava" src="ava.svg" alt="" />
+              <span class="ava3d ava" aria-hidden="true"
+                ><img src="ava/body.webp" alt="" /><img src="ava/eyes.webp" alt=""
+              /></span>
             </nav>
 
             <div class="board-pane">
@@ -2023,6 +2086,11 @@
                   </button>
                   <button type="button" data-agent="cursor" aria-pressed="false" aria-label="Cursor">
                     <span class="mark m-cursor"><img src="agents/cursor.png" alt="" /></span>
+                  </button>
+                  <button type="button" data-agent="opencode" aria-pressed="false" aria-label="OpenCode">
+                    <span class="mark m-opencode"
+                      ><svg aria-hidden="true"><use href="icons.svg#i-opencode" /></svg
+                    ></span>
                   </button>
                   <button type="button" data-agent="kilo" aria-pressed="false" aria-label="Kilo">
                     <span class="mark m-kilo"><i class="kilo"></i></span>
@@ -2090,7 +2158,7 @@
               <pre
                 class="term"
                 aria-live="polite"
-              ><span class="empty"><span><img src="ava.svg" alt="" />No session yet. Drag a task to In progress, or press its Start button: the agent you picked opens one here.</span></span></pre>
+              ><span class="empty"><span><span class="ava3d" aria-hidden="true"><img src="ava/body.webp" alt="" /><img src="ava/eyes.webp" alt="" /></span>No session yet. Drag a task to In progress, or press its Start button: the agent you picked opens one here.</span></span></pre>
             </div>
           </div>
           <p class="hint">
@@ -2107,6 +2175,9 @@
             ><svg class="icon"><use href="icons.svg#i-openai" /></svg>Codex</span
           >
           <span><img src="agents/cursor.png" alt="" />Cursor</span>
+          <span
+            ><svg class="icon" style="color: var(--opencode)"><use href="icons.svg#i-opencode" /></svg>OpenCode</span
+          >
           <span><i class="kilo" style="color: var(--kilo)"></i>Kilo</span>
           <span><img src="agents/antigravity.png" alt="" />Antigravity</span>
           <span
@@ -2114,9 +2185,6 @@
           >
           <span
             ><svg class="icon" style="color: #7c3aed"><use href="icons.svg#i-obsidian" /></svg>Obsidian</span
-          >
-          <span
-            ><svg class="icon" style="color: #26a5e4"><use href="icons.svg#i-telegram" /></svg>Telegram</span
           >
         </div>
       </div>
@@ -2126,7 +2194,7 @@
         <div class="head center" data-reveal>
           <h2 id="features-title">Hand over the work. Keep the say.</h2>
           <p class="lede">
-            Five things AVA does that a terminal and a chat window cannot. Each clip is the app, start to finish, on the
+            Four things AVA does that a terminal and a chat window cannot. Each clip is the app, start to finish, on the
             demo projects of Halden, a made-up company.
           </p>
         </div>
@@ -2145,18 +2213,18 @@
               <span class="tag"><i style="--c: var(--teal)"></i>Orchestrators</span>
               <h3>An orchestrator per project, or one for all.</h3>
               <p>
-                Each project gets an Orchestrator session on main. It leads the board and the team:
+                Start an Orchestrator session on main for a project. It leads the board and the team:
                 <strong>creates and gives tasks</strong>, starts, stops and restarts the members who work them, and
                 writes to other boards only where you allow it.
               </p>
             </article>
-            <article class="step" id="hermes" data-light="amber" data-step="2">
-              <span class="tag"><i style="--c: var(--amber)"></i>Hermes</span>
-              <h3>Hermes, chief of all your projects.</h3>
+            <article class="step" id="chat" data-light="amber" data-step="2">
+              <span class="tag"><i style="--c: var(--amber)"></i>Chat</span>
+              <h3>Chat with your own agent across every project.</h3>
               <p>
-                Hermes Agent runs in Docker beside AVA, works across every board and keeps the memory. Ask it
-                <strong>from the app, Telegram or Discord</strong>: what moved, what is blocked, start the next task.
-                Your sidekick, or your associate.
+                Home's chat runs your Claude Code or Codex across every board and the memory vault: what moved, what is
+                blocked, start the next task. Automations run it headless on a schedule or when a board moves; the
+                nightly memory consolidation is one. <strong>No Docker, no API key</strong>: your own subscription.
               </p>
             </article>
             <article class="step" data-light="blue" data-step="3">
@@ -2168,11 +2236,11 @@
                 <strong>diffs you accept or reject</strong>.
               </p>
             </article>
-            <article class="step" data-light="violet" data-step="4">
+            <article class="step" data-light="violet" data-step="3">
               <span class="tag"><i style="--c: var(--violet)"></i>Memory and skills</span>
               <h3>One memory. One harness.</h3>
               <p>
-                An Obsidian vault with a folder per project, kept by Hermes and read by every agent: what one learns,
+                An Obsidian vault with a folder per project, kept every night and read by every agent: what one learns,
                 the next one already knows. AVA's skills and MCP servers keep each agent on the rails:
                 <strong>the task, the conventions, the open file</strong>.
               </p>
@@ -2186,7 +2254,7 @@
               <figure class="window" data-clip="demo-orchestrator" data-fallback="team">
                 <video muted loop playsinline preload="none"></video>
               </figure>
-              <figure class="window" data-clip="demo-hermes" data-fallback="hermes">
+              <figure class="window" data-clip="demo-chat" data-fallback="chat">
                 <video muted loop playsinline preload="none"></video>
               </figure>
               <figure class="window" data-clip="demo-code-ctrlk" data-fallback="code">
@@ -2198,7 +2266,7 @@
             </div>
             <div class="pin-caption">
               <span data-caption>The board: a task becomes a pull request</span>
-              <span class="ticks"><i class="on"></i><i></i><i></i><i></i><i></i></span>
+              <span class="ticks"><i class="on"></i><i></i><i></i><i></i></span>
             </div>
           </div>
         </div>
@@ -2210,16 +2278,16 @@
           <div>
             <h2 id="stack-title">An operating system for your agents.</h2>
             <p class="lede">
-              Six layers in one window, so each agent knows the task, the rules and what the last one learned.
+              Five layers in one window, so each agent knows the task, the rules and what the last one learned.
             </p>
             <ol class="layers">
               <li data-layer="5">
                 <i style="--c: var(--fg)"></i><b>You</b
-                ><span>Write a task, read a diff, or text Hermes from your phone.</span>
+                ><span>Write a task, read a diff, or ask your agent where everything stands.</span>
               </li>
               <li data-layer="4">
-                <i style="--c: var(--amber)"></i><b>Hermes</b
-                ><span>The chief of all your projects, on Telegram and Discord too.</span>
+                <i style="--c: var(--amber)"></i><b>Your agent</b
+                ><span>Your own Claude Code or Codex in Home's chat, across every project.</span>
               </li>
               <li data-layer="3">
                 <i style="--c: var(--teal)"></i><b>Orchestrators</b
@@ -2269,6 +2337,9 @@
                     ><svg><use href="icons.svg#i-openai" /></svg
                   ></span>
                   <span class="mark m-cursor"><img src="agents/cursor.png" alt="" /></span>
+                  <span class="mark m-opencode"
+                    ><svg><use href="icons.svg#i-opencode" /></svg
+                  ></span>
                   <span class="mark m-kilo"><i class="kilo"></i></span>
                   <span class="mark m-antigravity"><img src="agents/antigravity.png" alt="" /></span>
                 </div>
@@ -2278,22 +2349,14 @@
                 <div class="row"><span>Halden Store</span><span>Tide</span><span>Docs</span><span>Global</span></div>
               </div>
               <div class="slab" style="--i: 4; --c: var(--amber)">
-                <b>Hermes</b>
-                <div class="row">
-                  <span
-                    ><svg class="icon" style="color: #26a5e4"><use href="icons.svg#i-telegram" /></svg>Telegram</span
-                  >
-                  <span
-                    ><svg class="icon" style="color: #5865f2"><use href="icons.svg#i-discord" /></svg>Discord</span
-                  >
-                  <span
-                    ><svg class="icon" style="color: #2496ed"><use href="icons.svg#i-docker" /></svg>Docker</span
-                  >
-                </div>
+                <b>Your agent</b>
+                <div class="row"><span>Home chat</span><span>Automations</span><span>Every board</span></div>
               </div>
               <div class="slab" style="--i: 5; --c: var(--fg)">
                 <b>You</b>
-                <img class="face" src="ava.svg" alt="" />
+                <span class="ava3d face" aria-hidden="true"
+                  ><img src="ava/body.webp" alt="" /><img src="ava/eyes.webp" alt=""
+                /></span>
               </div>
             </div>
           </div>
@@ -2450,7 +2513,7 @@
                       stroke-linecap="round"
                       stroke-linejoin="round"
                     /></svg
-                  ><span>Dictation, and Hermes on your phone</span>
+                  ><span>Dictation, and one chat across every project</span>
                 </li>
               </ul>
             </div>
@@ -2518,11 +2581,17 @@
             <span class="mark"><img src="agents/cursor.png" alt="" /></span>
             <b>Cursor</b><code>cursor-agent</code>
           </div>
-          <div class="agent m-kilo" data-reveal style="--d: 3">
+          <div class="agent m-opencode" data-reveal style="--d: 3">
+            <span class="mark"
+              ><svg aria-hidden="true"><use href="icons.svg#i-opencode" /></svg
+            ></span>
+            <b>OpenCode</b><code>opencode</code>
+          </div>
+          <div class="agent m-kilo" data-reveal style="--d: 4">
             <span class="mark"><i class="kilo"></i></span>
             <b>Kilo</b><code>kilo</code>
           </div>
-          <div class="agent m-antigravity" data-reveal style="--d: 4">
+          <div class="agent m-antigravity" data-reveal style="--d: 5">
             <span class="mark"><img src="agents/antigravity.png" alt="" /></span>
             <b>Antigravity</b><code>agy</code>
           </div>
@@ -2605,7 +2674,16 @@
       <!-- Download -->
       <section class="wrap" style="padding-top: 0" aria-labelledby="download-title">
         <div class="download" id="download" data-light="iris" data-reveal>
-          <div class="mascot"><img src="ava.svg" alt="" width="96" height="90" /></div>
+          <div class="mascot" aria-hidden="true">
+            <div class="hop">
+              <span class="ava3d"
+                ><img class="body" src="ava/body.webp" alt="" /><img class="eyes" src="ava/eyes.webp" alt="" /><img
+                  class="happy-eyes"
+                  src="ava/happy.webp"
+                  alt=""
+              /></span>
+            </div>
+          </div>
           <h2 id="download-title">Meet AVA.</h2>
           <p class="lede" style="margin-inline: auto">
             Free, and it updates itself. Switch to the experimental channel in Settings for the newest work first.
@@ -2647,9 +2725,12 @@
           <details>
             <summary>Is it free? Do I need an API key?</summary>
             <p>
-              AVA Code is free. It runs the agents you already have, Claude Code, Codex, Cursor, Kilo or Antigravity,
-              signed in with your own accounts, so they use your subscriptions. AVA stores no token: GitHub calls take
-              one from <code>gh auth token</code> each time.
+              AVA Code is free. It runs the agents you already have, Claude Code, Codex, Cursor, OpenCode, Kilo or
+              Antigravity, signed in with your own accounts, so they use your subscriptions; Home's chat runs any of
+              them, the automations your own Claude Code, Codex, OpenCode or Kilo. Through OpenCode, the models your
+              company serves itself work too: any provider its config declares. AVA stores no token: GitHub calls take
+              one from
+              <code>gh auth token</code> each time.
             </p>
           </details>
           <details>
@@ -2668,11 +2749,11 @@
             </p>
           </details>
           <details>
-            <summary>What is Hermes?</summary>
+            <summary>What are the AVAs?</summary>
             <p>
-              <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a>, by Nous Research, is an agent
-              that remembers and runs on its own. AVA installs it in Docker, mounts the memory vault, connects it to
-              your boards, Telegram and Discord, and lets it lead the teams of every project.
+              AVA is the creature you see here, in 3D. Every agent of a team gets its own, dressed from a kit of bodies,
+              eyes and accessories, and it works, reads, waits or celebrates with the agent. Yours is the companion that
+              walks along the bottom of the window and follows the agents' mood.
             </p>
           </details>
           <details>

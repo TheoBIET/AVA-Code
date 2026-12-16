@@ -1,4 +1,4 @@
-import { GitBranch } from 'lucide-react';
+import { GitBranchIcon } from '@getnothing/icons';
 
 import { BotAvatar } from './BotAvatar';
 import { ProviderIcon } from './ProviderIcon';
@@ -32,6 +32,7 @@ const HUES: Record<AgentKind | 'none', string> = {
   cursor: 'var(--ava-agent-cursor)',
   antigravity: 'var(--ava-agent-antigravity)',
   kilo: 'var(--ava-agent-kilo)',
+  opencode: 'var(--ava-agent-opencode)',
   none: 'var(--ava-agent-none)',
 };
 
@@ -51,7 +52,7 @@ const RING_COLOURS: Record<Exclude<AgentState, 'idle'>, string> = {
 
 /**
  * Who an agent is and what it does, wherever one appears. An agent shows its provider's logo (Claude, Codex, Cursor,
- * Antigravity, Kilo) on a squircle tinted with the provider's colour; a bot (a Team identity running on an agent) shows
+ * Antigravity, Kilo, OpenCode) on a squircle tinted with the provider's colour; a bot (a Team identity running on an agent) shows
  * its own face, emoji or picture, with the provider's logo in a small badge. The state is a dot at the bottom right (a
  * bot's badge takes it as its ring): iris working, amber waiting for you, mint done, none idle. Only waiting pulses,
  * and only where `pulse` asks: one call for attention per screen. Under 24 px the logo stands alone, without its tile.
@@ -126,7 +127,7 @@ export function AgentMark({
         {kind ? (
           <ProviderIcon kind={kind} className={tile ? 'size-[56%]' : 'size-full'} />
         ) : (
-          <GitBranch className={`text-muted ${tile ? 'size-[50%]' : 'size-full'}`} />
+          <GitBranchIcon className={`text-muted ${tile ? 'size-[50%]' : 'size-full'}`} />
         )}
       </span>
     );

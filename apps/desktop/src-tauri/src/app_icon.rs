@@ -169,7 +169,8 @@ pub async fn generate_icon_background(
     let dir = backgrounds_dir(&app)?;
     crate::github::blocking(move || {
         use std::io::Write;
-        use std::process::{Command, Stdio};
+        use crate::wsl::Command;
+        use crate::wsl::Stdio;
 
         let scratch = std::env::temp_dir().join(format!("ava-icon-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;

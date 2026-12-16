@@ -229,7 +229,7 @@ mod tests {
     fn page_picker_builds_short_unique_selectors() {
         let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/lib/annotator.js");
         let harness = concat!(env!("CARGO_MANIFEST_DIR"), "/resources/annotator-test.mjs");
-        let Ok(out) = std::process::Command::new("node").arg(harness).arg(script).output() else {
+        let Ok(out) = crate::wsl::Command::new("node").arg(harness).arg(script).output() else {
             eprintln!("No Node on this machine: the page picker's selectors are not tested.");
             return;
         };

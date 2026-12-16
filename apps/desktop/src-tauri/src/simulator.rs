@@ -2,8 +2,9 @@
 //! shut down, a URL opened in their browser, and their screen read as a screenshot (the pane polls it for a live view).
 //! Every command runs on a worker thread. Without Xcode or the Android SDK, the overview says what to install.
 
+use crate::wsl::Command;
+use crate::wsl::Stdio;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 
 use base64::Engine;
 use serde::Serialize;

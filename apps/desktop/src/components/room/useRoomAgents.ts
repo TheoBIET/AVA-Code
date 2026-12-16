@@ -1,6 +1,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { useEffect, useMemo, useState } from 'react';
 
+import { GOAL_CHANGED } from '@/lib/agentInput';
 import { type AgentEvent, type AgentKind, api, type Bot, type Presence, type Project, type Session } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { foregroundInterval } from '@/lib/interval';
@@ -67,9 +68,13 @@ export function useSessionsWithAgent(projectId: string): Session[] {
       );
     void load();
     const stop = foregroundInterval(() => void load(), 30_000);
+    // A goal set or moved on: its chip shows it at once.
+    const changed = () => void load();
+    window.addEventListener(GOAL_CHANGED, changed);
     return () => {
       live = false;
       stop();
+      window.removeEventListener(GOAL_CHANGED, changed);
     };
   }, [projectId]);
   return sessions;

@@ -48,6 +48,7 @@ pub fn create_project(
 pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> Result<Project> {
     store.write(|d| {
         let project = Project {
+            properties: Default::default(),
             extra: Default::default(),
             id: Uuid::new_v4().to_string(),
             key: crate::tasks::key_from(&name),
@@ -56,12 +57,15 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             created_at: now(),
             services: vec![],
             tasks: vec![],
+            workflow: Vec::new(),
+            sprints: Default::default(),
             website: None,
             icon: None,
             logo: None,
             path,
             banner: None,
             sessions: vec![],
+            session_groups: Vec::new(),
             workspace: None,
             time: Default::default(),
             time_detail: Default::default(),
@@ -79,6 +83,12 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             parent_folder: false,
             cloudflare_zone_id: None,
             tab_layout: None,
+            // A new project starts with its core views; the rest it adds from the gallery.
+            addons: Some(Vec::new()),
+            design_server: None,
+            pages: Vec::new(),
+            metrics: None,
+            sources: Vec::new(),
         };
         let id = project.id.clone();
         d.projects.push(project);
@@ -107,7 +117,7 @@ fn new_folder(root: &std::path::Path, name: &str, init: bool) -> Result<std::pat
         return Ok(dir);
     }
     let git = crate::agents::find_program("git").unwrap_or_else(|| "/usr/bin/git".into());
-    let status = std::process::Command::new(git)
+    let status = crate::wsl::Command::new(git)
         .args(["init", "--quiet"])
         .current_dir(&dir)
         .status()
@@ -160,7 +170,29 @@ pub fn update_project(store: State<'_, Store>, id: String, name: String, descrip
 }
 
 #[tauri::command]
-pub fn delete_project(store: State<'_, Store>, id: String) -> Result<()> {
+pub fn delete_project(app: tauri::AppHandle, store: State<'_, Store>, id: String) -> Result<()> {
+    // Its design servers stop and its canvases are forgotten: its main folder and every session's.
+    let folders = store.read(|d| {
+        d.projects.iter().find(|p| p.id == id).map(|p| {
+            let mut folders: Vec<std::path::PathBuf> = crate::repos::roots(p.path.as_deref(), &p.services)
+                .into_iter()
+                .map(|r| r.path)
+                .collect();
+            folders.extend(p.path.as_deref().map(std::path::PathBuf::from));
+            folders.extend(p.sessions.iter().map(|s| std::path::PathBuf::from(&s.path)));
+            folders
+        })
+    });
+    for folder in folders.unwrap_or_default() {
+        crate::design::forget_folder(&app, &folder);
+    }
+    let sources = store.read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.sources.clone())
+            .unwrap_or_default()
+    });
     store.write(|d| {
         let before = d.projects.len();
         d.projects.retain(|p| p.id != id);
@@ -170,22 +202,26 @@ pub fn delete_project(store: State<'_, Store>, id: String) -> Result<()> {
             d.workforce.messages.retain(|m| m.project_id != id);
             Ok(())
         }
-    })
+    })?;
+    // Its data sources' tokens and passwords go with it.
+    crate::datasources::forget_secrets(&id, &sources);
+    Ok(())
 }
 
 #[tauri::command]
-pub fn add_service(
+pub async fn add_service(
     store: State<'_, Store>,
     project_id: String,
     name: String,
     repo_url: Option<String>,
 ) -> Result<Project> {
     let name = required(name, "service name")?;
-    let repo = parse_repo(repo_url)?;
+    let repo = resolve_repo(parse_repo(repo_url)?).await;
     store.write(|d| {
         let project = find(d, &project_id)?;
         record(project, "serviceAdded", None, Some(name.clone()));
         project.services.push(Service {
+            properties: Default::default(),
             extra: Default::default(),
             id: Uuid::new_v4().to_string(),
             name,
@@ -198,6 +234,8 @@ pub fn add_service(
             inspected_at: None,
             icon: None,
             folder: None,
+            place: None,
+            remote: None,
         });
         crate::repos::locate(project);
         Ok(project.clone())
@@ -214,11 +252,12 @@ pub struct NewService {
 
 /// Adds several services at once, saved together: all of them or none.
 #[tauri::command]
-pub fn add_services(store: State<'_, Store>, project_id: String, services: Vec<NewService>) -> Result<Project> {
-    let services = services
+pub async fn add_services(store: State<'_, Store>, project_id: String, services: Vec<NewService>) -> Result<Project> {
+    let mut services = services
         .into_iter()
         .map(|s| {
             Ok(Service {
+                properties: Default::default(),
                 extra: Default::default(),
                 id: Uuid::new_v4().to_string(),
                 name: required(s.name, "service name")?,
@@ -229,11 +268,30 @@ pub fn add_services(store: State<'_, Store>, project_id: String, services: Vec<N
                 manifest: None,
                 workspace: None,
                 inspected_at: None,
+                place: None,
+                remote: None,
                 icon: None,
                 folder: None,
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    // One answer per host: a GitHub Enterprise's (or an unreachable host's) repositories are not asked about one by
+    // one.
+    let mut hosts: std::collections::HashMap<String, repo::Provider> = std::collections::HashMap::new();
+    for service in &mut services {
+        let Some(found) = service.repo.take() else {
+            continue;
+        };
+        let resolved = match hosts.get(&found.host) {
+            Some(&provider) => repo::parse_as(&found.url, Some(provider)).unwrap_or(found),
+            None => {
+                let resolved = repo::resolve(found).await;
+                hosts.insert(resolved.host.clone(), resolved.provider);
+                resolved
+            }
+        };
+        service.repo = Some(resolved);
+    }
     store.write(|d| {
         let project = find(d, &project_id)?;
         for service in &services {
@@ -313,6 +371,27 @@ pub fn set_project_logo(
     })
 }
 
+/// Saves the project's add-ons: the views beyond its core ones that it shows, in no particular order (the layout
+/// orders them). Removing one keeps its data.
+#[tauri::command]
+pub fn set_project_addons(store: State<'_, Store>, project_id: String, addons: Vec<String>) -> Result<Project> {
+    save_addons(&store, &project_id, addons)
+}
+
+fn save_addons(store: &Store, project_id: &str, addons: Vec<String>) -> Result<Project> {
+    store.write(|d| {
+        let project = find(d, project_id)?;
+        let mut unique = Vec::new();
+        for id in addons {
+            if !unique.contains(&id) {
+                unique.push(id);
+            }
+        }
+        project.addons = Some(unique);
+        Ok(project.clone())
+    })
+}
+
 /// Saves how the project's views are arranged; `None` goes back to the default.
 #[tauri::command]
 pub fn set_project_tabs(
@@ -328,7 +407,7 @@ pub fn set_project_tabs(
 }
 
 #[tauri::command]
-pub fn update_service(
+pub async fn update_service(
     store: State<'_, Store>,
     project_id: String,
     service_id: String,
@@ -336,7 +415,7 @@ pub fn update_service(
     repo_url: Option<String>,
 ) -> Result<Project> {
     let name = required(name, "service name")?;
-    let repo = parse_repo(repo_url)?;
+    let repo = resolve_repo(parse_repo(repo_url)?).await;
     store.write(|d| {
         let project = find(d, &project_id)?;
         let before = project
@@ -429,6 +508,14 @@ fn parse_repo(url: Option<String>) -> Result<Option<repo::Repo>> {
     match url.as_deref().map(str::trim) {
         None | Some("") => Ok(None),
         Some(url) => repo::parse(url).map(Some),
+    }
+}
+
+/// A self-hosted host that answers as GitHub is a GitHub Enterprise, not a GitLab.
+async fn resolve_repo(repo: Option<repo::Repo>) -> Option<repo::Repo> {
+    match repo {
+        Some(repo) => Some(repo::resolve(repo).await),
+        None => None,
     }
 }
 
@@ -587,6 +674,18 @@ pub(crate) fn now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_project_has_no_add_ons_and_saves_each_once() {
+        let dir = std::env::temp_dir().join(format!("ava-addons-{}", uuid::Uuid::new_v4()));
+        let store = Store::open(dir.join("ava.json")).unwrap();
+        let project = new_project(&store, "P".into(), None).unwrap();
+        assert_eq!(project.addons, Some(Vec::new()));
+        let addons = vec!["railway".to_string(), "memory".to_string(), "railway".to_string()];
+        let saved = save_addons(&store, &project.id, addons).unwrap();
+        assert_eq!(saved.addons, Some(vec!["railway".to_string(), "memory".to_string()]));
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     #[test]
     fn checks_icons() {

@@ -10,7 +10,7 @@ import {
   type Task,
 } from './api';
 import type { SessionState } from './sessionActivity';
-import { subTasks } from './tasks';
+import { categoryOf, isDone, reviewColumn, startColumn, subTasks } from './tasks';
 import { botOf, runtimeOf } from './workforce';
 
 /**
@@ -44,7 +44,6 @@ const WAITS = ['waiting', 'blocked'];
 const FINISHED = 12 * 60 * 60_000;
 /** An agent process above this share of one core is busy, whatever its terminal says. */
 const BUSY_CPU = 5;
-const ACTIVE: Task['status'][] = ['inProgress', 'inTesting', 'inReview'];
 
 const inside = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
 
@@ -61,6 +60,7 @@ export function taskAgents({
   states,
   terminals,
   processes,
+  runtime = null,
   now = Date.now(),
 }: {
   project: Project;
@@ -70,6 +70,8 @@ export function taskAgents({
   states: Record<string, MemberState>;
   terminals: ReadonlyMap<string, SessionState>;
   processes: AgentProcess[];
+  /** The project's (else the user's) default runtime, for members without one of their own. */
+  runtime?: AgentKind | null;
   now?: number;
 }): Map<string, TaskAgent[]> {
   const out = new Map<string, TaskAgent[]>();
@@ -99,9 +101,9 @@ export function taskAgents({
         status = 'working';
     }
     const task = project.tasks.find((t) => t.id === session.taskId);
-    if (status === 'done' && member && task?.status === 'inProgress' && last?.kind === 'ended' && !process)
+    if (status === 'done' && member && task?.status === startColumn(project) && last?.kind === 'ended' && !process)
       status = 'stopped';
-    const kind = session.agent ?? (member ? runtimeOf(member, bot) : (process?.kind ?? null));
+    const kind = session.agent ?? (member ? runtimeOf(member, bot, runtime) : (process?.kind ?? null));
     if (member) covered.add(`${member.id}|${session.taskId}`);
     add({
       key: `session:${session.path}`,
@@ -131,8 +133,13 @@ export function taskAgents({
     if (!live && now - lastAt > FINISHED) continue;
     let taskId = run.find((e) => e.taskId && tasks.has(e.taskId))?.taskId ?? null;
     if (!taskId && live) {
-      const mine = project.tasks.filter((t) => !t.archived && t.status !== 'done' && t.assignees?.includes(member.id));
-      const active = mine.filter((t) => ACTIVE.includes(t.status));
+      const mine = project.tasks.filter(
+        (t) => !t.archived && !isDone(project, t.status) && t.assignees?.includes(member.id),
+      );
+      // Being worked on: started, or just sent to review.
+      const active = mine.filter(
+        (t) => categoryOf(project, t.status) === 'started' || t.status === reviewColumn(project),
+      );
       if (active.length === 1) taskId = active[0]?.id ?? null;
       else if (mine.length === 1) taskId = mine[0]?.id ?? null;
     }
@@ -141,14 +148,14 @@ export function taskAgents({
     let status: TaskAgentStatus = 'done';
     if (state.state === 'working') status = 'working';
     else if (state.state === 'waiting' || state.state === 'blocked') status = 'waiting';
-    else if (run[0]?.kind === 'ended' && project.tasks.find((t) => t.id === taskId)?.status === 'inProgress')
+    else if (run[0]?.kind === 'ended' && project.tasks.find((t) => t.id === taskId)?.status === startColumn(project))
       status = 'stopped';
     const cwd = run[0]?.cwd ?? null;
     add({
       key: `member:${member.id}`,
       taskId,
       name: bot?.name ?? 'An agent',
-      kind: runtimeOf(member, bot),
+      kind: runtimeOf(member, bot, runtime),
       bot,
       detail: member.model,
       status,

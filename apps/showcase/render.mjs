@@ -28,7 +28,7 @@ const only = process.argv.slice(2);
 const DEMO_POSTERS = {
   'demo-board-to-agents': ['back', 2.6],
   'demo-orchestrator': ['board', 6],
-  'demo-hermes': ['answer', 5],
+  'demo-chat': ['answer', 5],
   'demo-code-ctrlk': ['ctrlk', 4],
   'demo-memory-skills': ['graph', 3],
   'demo-built-with-ava': ['notes', 6],
@@ -115,7 +115,7 @@ for (const clip of clips) {
 const demos = [
   'demo-board-to-agents',
   'demo-orchestrator',
-  'demo-hermes',
+  'demo-chat',
   'demo-code-ctrlk',
   'demo-memory-skills',
   'demo-built-with-ava',

@@ -1,12 +1,25 @@
+import {
+  ArrowSquareOutIcon,
+  ArrowsClockwiseIcon,
+  ArrowsInLineVerticalIcon,
+  BrainIcon,
+  CloudArrowUpIcon,
+  CloudIcon,
+  FolderOpenIcon,
+  XIcon,
+} from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Brain, Cloud, CloudUpload, ExternalLink, FolderOpen, ListCollapse, RefreshCw, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
+import { accountSite } from '@/lib/accounts';
 import { type Project, type ProjectMemory, type VaultSync, api, errorMessage } from '@/lib/api';
 import { setSetting, useSettingValue } from '@/lib/appearance';
+import { type Forge, forgeName, forgeOfUrl } from '@/lib/forge';
 import { optimistic } from '@/lib/optimistic';
-import { newNotePath, ownedByHermes, resolveNote } from '@/lib/vaultLinks';
+import { useAccounts } from '@/lib/useAccounts';
+import { newNotePath, resolveNote } from '@/lib/vaultLinks';
 
+import { ClaudeMemoryImport } from './ClaudeMemoryImport';
 import { NoteEditor } from './NoteEditor';
 import { NotesPanel, NoteTree, noteMenu } from './NoteTree';
 import { useOverlay } from './Overlay';
@@ -17,7 +30,7 @@ export const VAULT_KEY = 'memory.vault';
 
 /**
  * A project's memory: its folder in the agents' Obsidian vault, `projects/<slug>/` (Home, Memory, for the whole
- * vault). Its index (MEMORY.md, kept by Hermes), notes and daily log, newest first, and the chosen one to read and
+ * vault). Its index (MEMORY.md, kept by the nightly consolidation), notes and daily log, newest first, and the chosen one to read and
  * edit. Agents follow the vault's AGENTS.md.
  */
 export function MemoryView({ project, showNotes = true }: { project: Project; showNotes?: boolean }) {
@@ -103,15 +116,16 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
       <div className="grid flex-1 animate-enter place-items-center p-10">
         <div className="flex max-w-md flex-col items-center gap-3 text-center">
           <div className="grid size-11 place-items-center rounded-xl bg-accent/12 text-accent">
-            <Brain className="size-5" />
+            <BrainIcon className="size-5" />
           </div>
           <h1 className="font-medium">A memory for every project</h1>
           <p className="text-muted">
-            One Obsidian vault, owned by Hermes, holds a folder per project: its index, notes and daily log, written by
-            you and by the agents. Pick a vault, or an empty folder to start one; Home, Memory shows all of it.
+            One Obsidian vault, shared by every agent, holds a folder per project: its index, notes and daily log,
+            written by you and by the agents. Pick a vault, or an empty folder to start one; Home, Memory shows all of
+            it.
           </p>
           <Button variant="primary" onClick={() => void choose()}>
-            <FolderOpen /> Choose the vault…
+            <FolderOpenIcon /> Choose the vault…
           </Button>
         </div>
       </div>
@@ -121,30 +135,27 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
   return (
     <div className="flex min-h-0 flex-1 animate-enter">
       <div className="min-w-0 flex-1 overflow-y-auto">
+        <ClaudeMemoryImport projectId={project.id} onMoved={load} />
         {error && <p className="px-8 pt-6 text-danger">{error}</p>}
         {open && (
           <div key={open.path} className="mx-auto flex max-w-3xl flex-col gap-3 px-8 py-6">
             {prefix && !open.path.startsWith(prefix) && <p className="font-mono text-xs text-faint">{open.path}</p>}
-            {ownedByHermes(open.path) ? (
-              <HermesEntries text={open.text} />
-            ) : (
-              <NoteEditor
-                path={open.path}
-                text={open.text}
-                onWikilink={(target) => void followLink(target)}
-                wikilinkExists={exists}
-                onSave={(text) => {
-                  setOpen({ path: open.path, text });
-                  // What was typed stays in the editor; Retry saves it again.
-                  void optimistic({
-                    call: () => api.writeVaultNote(vault, open.path, text),
-                    commit: load,
-                    error: 'Couldn’t save the note',
-                    id: `note:${open.path}`,
-                  });
-                }}
-              />
-            )}
+            <NoteEditor
+              path={open.path}
+              text={open.text}
+              onWikilink={(target) => void followLink(target)}
+              wikilinkExists={exists}
+              onSave={(text) => {
+                setOpen({ path: open.path, text });
+                // What was typed stays in the editor; Retry saves it again.
+                void optimistic({
+                  call: () => api.writeVaultNote(vault, open.path, text),
+                  commit: load,
+                  error: 'Couldn’t save the note',
+                  id: `note:${open.path}`,
+                });
+              }}
+            />
           </div>
         )}
       </div>
@@ -155,7 +166,7 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
               {memory ? memory.relative : <Skeleton className="h-2.5 w-32" />}
             </span>
             <IconButton label="Collapse folders" size="sm" onClick={() => setCollapse((n) => n + 1)}>
-              <ListCollapse />
+              <ArrowsInLineVerticalIcon />
             </IconButton>
             {memory && (
               <IconButton
@@ -167,7 +178,7 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
                   )
                 }
               >
-                <ExternalLink />
+                <ArrowSquareOutIcon />
               </IconButton>
             )}
           </div>
@@ -187,7 +198,7 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
                 onClick={() => setFilter('')}
                 className="absolute top-1/2 right-1.5 -translate-y-1/2 text-faint hover:text-foreground"
               >
-                <X className="size-3.5" />
+                <XIcon className="size-3.5" />
               </button>
             )}
           </div>
@@ -221,27 +232,14 @@ export function MemoryView({ project, showNotes = true }: { project: Project; sh
   );
 }
 
-/** Hermes's core memory, written by its memory tool alone: its `§`-separated entries, to read. */
-export function HermesEntries({ text }: { text: string }) {
-  return (
-    <ul className="flex flex-col gap-2">
-      {text
-        .split('§')
-        .map((entry) => entry.trim())
-        .filter(Boolean)
-        .map((entry) => (
-          <li key={entry} className="border-l-2 border-border pl-2.5 text-[13px] text-muted">
-            {entry}
-          </li>
-        ))}
-    </ul>
-  );
-}
-
-/** The vault on GitHub: backed up in a private repository, and synced between Macs in one click. */
+/**
+ * The vault on GitHub or GitLab: backed up in a private repository of the primary account, and synced between Macs in
+ * one click. Without any account, the button says to connect one.
+ */
 export function VaultSyncBar({ vault }: { vault: string }) {
   const [sync, setSync] = useState<VaultSync | null>(null);
   const [busy, setBusy] = useState(false);
+  const { primary } = useAccounts();
   useEffect(() => {
     void api.vaultSyncStatus(vault).then(setSync, () => {});
   }, [vault]);
@@ -261,22 +259,46 @@ export function VaultSyncBar({ vault }: { vault: string }) {
           onClick={() => void run(() => api.vaultSync(vault), 'Couldn’t sync the vault')}
           className="flex items-center gap-2 text-left text-xs text-muted hover:text-foreground disabled:opacity-60"
         >
-          {busy ? <RefreshCw className="size-3.5 animate-spin" /> : <Cloud className="size-3.5" />}
-          <span className="flex-1 truncate">{busy ? 'Syncing…' : 'Sync with GitHub'}</span>
+          {busy ? <ArrowsClockwiseIcon className="size-3.5 animate-spin" /> : <CloudIcon className="size-3.5" />}
+          <span className="flex-1 truncate">{busy ? 'Syncing…' : `Sync with ${remoteSite(sync.remote)}`}</span>
           {!busy && pending > 0 && <span className="text-warning tabular-nums">{pending}</span>}
         </button>
       ) : (
         <button
           type="button"
-          disabled={busy}
-          title="Creates a private repository on your GitHub account, through the GitHub CLI"
-          onClick={() => void run(() => api.vaultPublish(vault, 'obsidian-vault'), 'Couldn’t back up the vault')}
+          disabled={busy || !primary}
+          title={
+            primary
+              ? `Creates a private repository on your ${accountSite(primary)} account (@${primary.login}), through the ${primary.forge === 'gitlab' ? 'GitLab' : 'GitHub'} CLI`
+              : 'Connect a GitHub or GitLab account in Settings to back the vault up'
+          }
+          onClick={() =>
+            primary &&
+            void run(
+              () => api.vaultPublish(vault, 'obsidian-vault', primary.forge === 'gitlab' ? primary.host : null),
+              'Couldn’t back up the vault',
+            )
+          }
           className="flex items-center gap-2 text-left text-xs text-muted hover:text-foreground disabled:opacity-60"
         >
-          {busy ? <RefreshCw className="size-3.5 animate-spin" /> : <CloudUpload className="size-3.5" />}
-          <span className="truncate">{busy ? 'Backing up…' : 'Back up on GitHub (private)'}</span>
+          {busy ? <ArrowsClockwiseIcon className="size-3.5 animate-spin" /> : <CloudArrowUpIcon className="size-3.5" />}
+          <span className="truncate">{busy ? 'Backing up…' : backUpLabel(primary?.forge ?? null)}</span>
         </button>
       )}
     </div>
   );
+}
+
+/** Where the vault's remote lives, by its address (`git@gitlab.com:…` too): "GitHub", "GitLab", else its host. */
+function remoteSite(remote: string | null): string {
+  if (!remote) return 'its remote';
+  const url = remote.replace(/^git@([^:]+):/, 'https://$1/');
+  const forge = forgeOfUrl(url);
+  if (forge) return forgeName(forge);
+  return /^https?:\/\/([^/]+)/.exec(url)?.[1] ?? 'its remote';
+}
+
+/** The backup button's words: on the primary account's site, or what to connect first. */
+function backUpLabel(forge: Forge | null): string {
+  return forge ? `Back up on ${forgeName(forge)} (private)` : 'Back up: connect GitHub or GitLab';
 }

@@ -1,26 +1,26 @@
 import {
-  Boxes,
-  ChevronRight,
-  Copy,
-  FileCode2,
-  FileSearch,
-  Hammer,
-  HardDrive,
-  Layers,
-  LayoutDashboard,
-  type LucideIcon,
-  Network,
-  Pause,
-  Play,
-  RotateCw,
-  Square,
-  SquareTerminal,
-  Trash2,
-} from 'lucide-react';
+  ArrowClockwiseIcon,
+  CaretRightIcon,
+  CopyIcon,
+  FileCodeIcon,
+  FileMagnifyingGlassIcon,
+  HammerIcon,
+  HardDriveIcon,
+  LayoutIcon,
+  PackageIcon,
+  PauseIcon,
+  PlayIcon,
+  SquareIcon,
+  StackIcon,
+  TerminalWindowIcon,
+  TrashIcon,
+  TreeStructureIcon,
+} from '@getnothing/icons';
 import { type MouseEvent, type ReactNode, useState } from 'react';
 
 import { DockerIcon } from '@/lib/brandIcons';
 import { useDockerStats } from '@/lib/dockerStats';
+import type { IconComponent } from '@/lib/icons';
 import type { DockerContainer, DockerOverview } from '@/lib/native';
 
 import { ContainerCard, useDockerActions, useDockerOverview } from './DockerMonitor';
@@ -88,7 +88,7 @@ export function DockerPanel({
           <p className="text-faint">Start Docker Desktop (or colima), then reload.</p>
         )}
         <IconButton label="Reload" size="sm" onClick={() => void load()} className="self-start">
-          <RotateCw />
+          <ArrowClockwiseIcon />
         </IconButton>
       </div>
     );
@@ -148,10 +148,10 @@ export function DockerPanel({
         </div>
         <div className="ml-auto flex">
           <IconButton label="Open the dashboard" size="sm" onClick={onDashboard}>
-            <LayoutDashboard />
+            <LayoutIcon />
           </IconButton>
           <IconButton label="Reload" size="sm" onClick={() => void load()}>
-            <RotateCw />
+            <ArrowClockwiseIcon />
           </IconButton>
         </div>
       </div>
@@ -159,7 +159,7 @@ export function DockerPanel({
       {mine && (
         <>
           <Header
-            icon={FileCode2}
+            icon={FileCodeIcon}
             title="Docker files"
             count={files.length}
             open={open.has('files')}
@@ -174,9 +174,9 @@ export function DockerPanel({
                   depth={1}
                   icon={
                     f.kind === 'compose' ? (
-                      <Boxes className="size-4 text-muted" />
+                      <PackageIcon className="size-4 text-muted" />
                     ) : (
-                      <FileCode2 className="size-4 text-muted" />
+                      <FileCodeIcon className="size-4 text-muted" />
                     )
                   }
                   label={f.path.split('/').pop() ?? f.path}
@@ -185,24 +185,24 @@ export function DockerPanel({
                   onOpen={() => onOpenFile(f.path)}
                   onMenu={(e) =>
                     openMenu(e, [
-                      { label: 'Open', icon: FileCode2, onSelect: () => onOpenFile(f.path) },
+                      { label: 'Open', icon: FileCodeIcon, onSelect: () => onOpenFile(f.path) },
                       ...(f.kind === 'compose'
                         ? ([
                             'separator',
                             {
                               label: 'Compose up',
-                              icon: Play,
+                              icon: PlayIcon,
                               onSelect: () => void act('composefile', absolute, 'up'),
                             },
                             {
                               label: 'Compose up, in a terminal',
-                              icon: SquareTerminal,
+                              icon: TerminalWindowIcon,
                               onSelect: () =>
                                 onTerminal(['docker', 'compose', '--file', absolute, 'up'], `up ${f.path}`),
                             },
                             {
                               label: 'Compose down',
-                              icon: Square,
+                              icon: SquareIcon,
                               onSelect: () => void act('composefile', absolute, 'down'),
                             },
                           ] as const)
@@ -210,7 +210,7 @@ export function DockerPanel({
                             'separator',
                             {
                               label: 'Build',
-                              icon: Hammer,
+                              icon: HammerIcon,
                               onSelect: () => {
                                 const folder = absolute.slice(0, absolute.lastIndexOf('/'));
                                 const tag = (folder.split('/').pop() ?? 'image')
@@ -268,7 +268,7 @@ export function DockerPanel({
               <div key={key}>
                 <Row
                   depth={1}
-                  icon={<Boxes className="size-4 text-muted" />}
+                  icon={<PackageIcon className="size-4 text-muted" />}
                   label={project}
                   detail={`${running}/${list.length} running`}
                   chevron={open.has(key) ? 'open' : 'closed'}
@@ -286,7 +286,7 @@ export function DockerPanel({
       )}
 
       <Header
-        icon={Layers}
+        icon={StackIcon}
         title="Images"
         count={images.length}
         open={open.has('images')}
@@ -299,7 +299,7 @@ export function DockerPanel({
             <div key={key}>
               <Row
                 depth={1}
-                icon={<Layers className="size-4 text-muted" />}
+                icon={<StackIcon className="size-4 text-muted" />}
                 label={repository}
                 detail={tags.length > 1 ? `${tags.length} tags` : undefined}
                 chevron={open.has(key) ? 'open' : 'closed'}
@@ -322,15 +322,19 @@ export function DockerPanel({
                         openMenu(e, [
                           {
                             label: 'Inspect',
-                            icon: FileSearch,
+                            icon: FileMagnifyingGlassIcon,
                             onSelect: () => onTerminal(['docker', 'image', 'inspect', name], `inspect ${name}`),
                           },
-                          { label: 'Pull', icon: RotateCw, onSelect: () => void act('image', name, 'pull') },
-                          { label: 'Copy name', icon: Copy, onSelect: () => void navigator.clipboard.writeText(name) },
+                          { label: 'Pull', icon: ArrowClockwiseIcon, onSelect: () => void act('image', name, 'pull') },
+                          {
+                            label: 'Copy name',
+                            icon: CopyIcon,
+                            onSelect: () => void navigator.clipboard.writeText(name),
+                          },
                           'separator',
                           {
                             label: 'Remove',
-                            icon: Trash2,
+                            icon: TrashIcon,
                             danger: true,
                             disabled: image.inUse,
                             onSelect: () => void act('image', name, 'remove', `Remove ${name}?`),
@@ -345,7 +349,7 @@ export function DockerPanel({
         })}
 
       <Header
-        icon={HardDrive}
+        icon={HardDriveIcon}
         title="Volumes"
         count={volumes.length}
         open={open.has('volumes')}
@@ -356,7 +360,7 @@ export function DockerPanel({
           <Row
             key={v.name}
             depth={1}
-            icon={<HardDrive className="size-4 text-muted" />}
+            icon={<HardDriveIcon className="size-4 text-muted" />}
             label={v.name}
             detail={v.composeProject ?? v.driver}
             busy={busy === `volume:${v.name}`}
@@ -364,13 +368,13 @@ export function DockerPanel({
               openMenu(e, [
                 {
                   label: 'Inspect',
-                  icon: FileSearch,
+                  icon: FileMagnifyingGlassIcon,
                   onSelect: () => onTerminal(['docker', 'volume', 'inspect', v.name], `inspect ${v.name}`),
                 },
                 'separator',
                 {
                   label: 'Remove',
-                  icon: Trash2,
+                  icon: TrashIcon,
                   danger: true,
                   onSelect: () => void act('volume', v.name, 'remove', `Remove the volume ${v.name} and its data?`),
                 },
@@ -380,7 +384,7 @@ export function DockerPanel({
         ))}
 
       <Header
-        icon={Network}
+        icon={TreeStructureIcon}
         title="Networks"
         count={networks.length}
         open={open.has('networks')}
@@ -391,7 +395,7 @@ export function DockerPanel({
           <Row
             key={n.id}
             depth={1}
-            icon={<Network className="size-4 text-muted" />}
+            icon={<TreeStructureIcon className="size-4 text-muted" />}
             label={n.name}
             detail={n.driver}
             faded={n.builtin}
@@ -400,13 +404,13 @@ export function DockerPanel({
               openMenu(e, [
                 {
                   label: 'Inspect',
-                  icon: FileSearch,
+                  icon: FileMagnifyingGlassIcon,
                   onSelect: () => onTerminal(['docker', 'network', 'inspect', n.name], `inspect ${n.name}`),
                 },
                 'separator',
                 {
                   label: 'Remove',
-                  icon: Trash2,
+                  icon: TrashIcon,
                   danger: true,
                   disabled: n.builtin,
                   onSelect: () => void act('network', n.name, 'remove', `Remove the network ${n.name}?`),
@@ -427,7 +431,7 @@ function Header({
   onToggle,
   actions,
 }: {
-  icon: LucideIcon;
+  icon: IconComponent;
   title: string;
   count: number;
   open: boolean;
@@ -442,7 +446,7 @@ function Header({
         onClick={onToggle}
         className="flex min-w-0 flex-1 items-center gap-1 text-xs font-medium text-muted hover:text-foreground"
       >
-        <ChevronRight className={`size-3.5 shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+        <CaretRightIcon className={`size-3.5 shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
         <Icon className="size-3.5 shrink-0" />
         <span className="truncate">{title}</span>
         <span className="font-normal text-faint tabular-nums">{count}</span>
@@ -491,7 +495,7 @@ function Row({
       className={`flex h-6 w-full items-center gap-1.5 pr-2 text-left hover:bg-hover ${faded ? 'text-muted' : 'text-foreground'} ${busy ? 'animate-pulse' : ''}`}
     >
       {chevron ? (
-        <ChevronRight
+        <CaretRightIcon
           className={`size-3.5 shrink-0 text-muted transition-transform duration-150 ${chevron === 'open' ? 'rotate-90' : ''}`}
         />
       ) : (
@@ -506,10 +510,10 @@ function Row({
 }
 
 function StateIcon({ state }: { state: string }) {
-  if (state === 'running') return <Play className="size-3.5 fill-success text-success" />;
-  if (state === 'paused') return <Pause className="size-3.5 text-warning" />;
-  if (state === 'restarting') return <RotateCw className="size-3.5 animate-spin text-warning" />;
-  return <Square className="size-3 fill-danger/70 text-danger/70" />;
+  if (state === 'running') return <PlayIcon variant="fill" className="size-3.5 text-success" />;
+  if (state === 'paused') return <PauseIcon className="size-3.5 text-warning" />;
+  if (state === 'restarting') return <ArrowClockwiseIcon className="size-3.5 animate-spin text-warning" />;
+  return <SquareIcon variant="fill" className="size-3 text-danger/70" />;
 }
 
 function Empty({ children }: { children: ReactNode }) {

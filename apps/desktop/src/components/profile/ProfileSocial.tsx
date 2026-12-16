@@ -1,24 +1,20 @@
-import { CalendarCheck, MapPin, Music, Play } from 'lucide-react';
+import { CalendarCheckIcon, MapPinIcon, MusicNotesIcon, PlayIcon } from '@getnothing/icons';
 import { useEffect, useRef, useState } from 'react';
 import { siSpotify, siYoutube } from 'simple-icons';
 
 import type { ProfileBlock } from '@/lib/api';
-import { THEMES, shownTheme, useAppearance } from '@/lib/appearance';
+import { shownScheme, useAppearance } from '@/lib/appearance';
 import { useInterval } from '@/lib/interval';
 import { coordsOf, isBare, shortUrl, spotifyKind, youtubeId } from '@/lib/profile';
 
+import { reducesMotion } from '../Motion';
 import { type BlockProps, BlockBody, BrandMark } from './ProfileBlocks';
 import { useOpen } from './ProfileKit';
-
-function reducedMotion() {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
 
 /** Whether the page is drawn in a dark theme: the map picks its tiles from it. */
 function useDark() {
   const [appearance] = useAppearance();
-  const id = shownTheme(appearance);
-  return THEMES.find((t) => t.id === id)?.scheme === 'dark';
+  return shownScheme(appearance) === 'dark';
 }
 
 /** A brand's mark as a bare glyph in its colour. */
@@ -62,7 +58,7 @@ function Cover({ src, className = '' }: { src: string | null; className?: string
   if (!src || failed === src)
     return (
       <span className={`grid place-items-center bg-hover text-faint ${className}`}>
-        <Music className="size-1/3" />
+        <MusicNotesIcon className="size-1/3" />
       </span>
     );
   return (
@@ -77,14 +73,14 @@ function PlayButton({ size = 'size-9' }: { size?: string }) {
       className={`grid shrink-0 place-items-center rounded-full text-black transition-transform duration-150 ease-[var(--ease-out-soft)] group-hover/music:scale-105 ${size}`}
       style={{ background: `#${siSpotify.hex}` }}
     >
-      <Play className="size-[42%] translate-x-[6%] fill-current" />
+      <PlayIcon variant="fill" className="size-[42%] translate-x-[6%]" />
     </span>
   );
 }
 
 export function MusicTile({ block, editing }: BlockProps) {
   const open = useOpen(editing);
-  if (!block.url) return <Empty icon={<Music />}>Paste a Spotify link in the panel.</Empty>;
+  if (!block.url) return <Empty icon={<MusicNotesIcon />}>Paste a Spotify link in the panel.</Empty>;
   const url = block.url;
   const kind = spotifyKind(url) ?? 'Spotify';
   const title = block.title ?? 'On Spotify';
@@ -159,7 +155,7 @@ export function MusicTile({ block, editing }: BlockProps) {
 export function VideoTile({ block, editing }: BlockProps) {
   const open = useOpen(editing);
   const id = youtubeId(block.url);
-  if (!block.url || !id) return <Empty icon={<Play />}>Paste a YouTube link in the panel.</Empty>;
+  if (!block.url || !id) return <Empty icon={<PlayIcon />}>Paste a YouTube link in the panel.</Empty>;
   const url = block.url;
   const thumb = block.image ?? `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
   const small = block.w === 1 && block.h === 1;
@@ -211,7 +207,7 @@ function handleOf(url: string): string | null {
 
 export function PostTile({ block, editing }: BlockProps) {
   const open = useOpen(editing);
-  if (!block.url) return <Empty icon={<Play />}>Paste the address of a post on X or Bluesky in the panel.</Empty>;
+  if (!block.url) return <Empty icon={<PlayIcon />}>Paste the address of a post on X or Bluesky in the panel.</Empty>;
   const url = block.url;
   const handle = handleOf(url);
   return (
@@ -266,7 +262,7 @@ function DateMark() {
 
 export function BookingTile({ block, editing }: BlockProps) {
   const open = useOpen(editing);
-  if (!block.url) return <Empty icon={<CalendarCheck />}>Paste your Calendly or Cal.com link in the panel.</Empty>;
+  if (!block.url) return <Empty icon={<CalendarCheckIcon />}>Paste your Calendly or Cal.com link in the panel.</Empty>;
   const url = block.url;
   const small = block.w === 1;
   const days = nextDays(block.h > 1 ? 15 : 5);
@@ -329,7 +325,8 @@ export function MapTile({ block, profile, gh, editing }: BlockProps) {
   useInterval(() => setNow(new Date()), 30_000);
   const coords = coordsOf(block.url);
   const place = block.text ?? profile.location ?? gh?.location ?? null;
-  if (!coords || !block.url) return <Empty icon={<MapPin />}>Name a place in the panel and it shows on a map.</Empty>;
+  if (!coords || !block.url)
+    return <Empty icon={<MapPinIcon />}>Name a place in the panel and it shows on a map.</Empty>;
   const url = block.url;
   const zoom = (block.w * block.h >= 4 ? 12 : 11) + 1;
   const { x, y, n } = tileOf(coords.lat, coords.lon, zoom);
@@ -407,11 +404,11 @@ export function StackTile(props: BlockProps) {
     const el = scroller.current;
     if (!el || count === 0) return;
     const index = (to + count) % count;
-    el.scrollTo({ left: index * el.clientWidth, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    el.scrollTo({ left: index * el.clientWidth, behavior: reducesMotion() ? 'auto' : 'smooth' });
   };
 
   useEffect(() => {
-    if (editing || paused || count < 2 || reducedMotion()) return;
+    if (editing || paused || count < 2 || reducesMotion()) return;
     const timer = setTimeout(() => {
       const el = scroller.current;
       if (!el) return;

@@ -1,0 +1,2 @@
+{"type":"error","timestamp":1797415034949,"sessionID":"ses_d81b72240ffeZcutVyvHMmc4bR","error":{"name":"UnknownError","data":{"message":"Unexpected server error. Check server logs for details.","ref":"err_b269a25d"}}}
+{"type":"error","timestamp":1797415034950,"sessionID":"ses_d81b72240ffeZcutVyvHMmc4bR","error":{"name":"UnknownError","data":{"message":"Model not found: nope/nothing. Did you mean: standardcompute?"}}}

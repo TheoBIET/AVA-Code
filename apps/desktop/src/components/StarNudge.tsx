@@ -1,5 +1,5 @@
+import { StarIcon, XIcon } from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Star, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import type { Project } from '@/lib/api';
@@ -50,12 +50,13 @@ export function StarNudge({ projects }: { projects: Project[] }) {
 
   return (
     <aside
+      data-covers-browser
       aria-label="Star AVA Code on GitHub"
       className="fixed right-4 bottom-10 z-50 flex w-80 animate-pop flex-col gap-2.5 rounded-lg border border-border-strong bg-panel p-3 text-[13px] shadow-[0_4px_16px_rgb(0_0_0/0.18)]"
       onKeyDown={(e) => e.key === 'Escape' && later()}
     >
       <div className="flex items-start gap-2.5">
-        <Star className="mt-0.5 size-4 shrink-0 text-warning" fill="currentColor" fillOpacity={0.2} />
+        <StarIcon className="mt-0.5 size-4 shrink-0 text-warning" variant="duotone" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="leading-5 font-medium">Enjoying AVA Code?</span>
           <span className="text-xs leading-[18px] text-muted">
@@ -63,7 +64,7 @@ export function StarNudge({ projects }: { projects: Project[] }) {
           </span>
         </div>
         <IconButton label="Close" size="sm" className="-mt-1 -mr-1" onClick={later}>
-          <X className="size-3.5" />
+          <XIcon className="size-3.5" />
         </IconButton>
       </div>
       <div className="flex gap-2 pl-[26px]">

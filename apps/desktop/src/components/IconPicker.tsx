@@ -1,25 +1,27 @@
-import { useVirtualizer } from '@tanstack/react-virtual';
 import {
-  Briefcase,
-  Cpu,
-  Ellipsis,
-  Flag,
-  Hand,
-  Heart,
-  ImageUp,
-  Leaf,
-  Lightbulb,
-  type LucideIcon,
-  Pizza,
-  Plane,
-  Search,
-  Shapes,
-  Shuffle,
-  Smile,
-  Trophy,
-  User,
-  Volleyball,
-} from 'lucide-react';
+  AirplaneIcon,
+  ArrowRightIcon,
+  BriefcaseIcon,
+  ChatIcon,
+  CpuIcon,
+  DotsThreeIcon,
+  FlagIcon,
+  GameControllerIcon,
+  HandIcon,
+  HeartIcon,
+  ImageSquareIcon,
+  LeafIcon,
+  LightbulbIcon,
+  MagnifyingGlassIcon,
+  PizzaIcon,
+  ShapesIcon,
+  ShuffleIcon,
+  SmileyIcon,
+  StorefrontIcon,
+  UserIcon,
+  VolleyballIcon,
+} from '@getnothing/icons';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   type ChangeEvent,
   type CSSProperties,
@@ -35,9 +37,12 @@ import { createPortal } from 'react-dom';
 import type { SimpleIcon } from 'simple-icons';
 
 import type { PickedIcon } from '@/lib/api';
+import type { IconComponent } from '@/lib/icons';
+import { type IconMeta, loadIconMeta } from '@/lib/iconSet';
 import { keyLabel } from '@/lib/platform';
 import { logoColor } from '@/lib/techIcons';
 
+import { LoadedIcon, NamedIcon } from './NamedIcon';
 import { Skeleton } from './Skeleton';
 import { type TabOption, Tabs } from './Tabs';
 import { Button, IconButton } from './ui';
@@ -61,12 +66,6 @@ let emojis: Promise<EmojiGroup[]> | null = null;
 function loadEmojis() {
   emojis ??= import('unicode-emoji-json/data-by-group.json').then((m) => m.default as EmojiGroup[]);
   return emojis;
-}
-
-let symbols: Promise<Record<string, LucideIcon>> | null = null;
-function loadSymbols() {
-  symbols ??= import('lucide-react').then((m) => m.icons);
-  return symbols;
 }
 
 function useLoaded<T>(load: (() => Promise<T>) | null): T | null {
@@ -103,12 +102,13 @@ function EmojiSvg({ emoji, className }: { emoji: string; className: string }) {
 /** A picked icon, whatever its kind, once its set is loaded. */
 export function IconView({ icon, className }: { icon: PickedIcon; className: string }) {
   const logo = useLoaded(icon.kind === 'tech' ? loadLogos : null)?.get(icon.value);
-  const Symbol = useLoaded(icon.kind === 'symbol' ? loadSymbols : null)?.[icon.value];
   if (icon.kind === 'emoji') return <EmojiSvg emoji={icon.value} className={className} />;
   if (icon.kind === 'image')
     return <img src={icon.value} alt="" draggable={false} className={`${className} squircle object-cover`} />;
   if (logo) return <LogoSvg icon={logo} color={icon.color} className={className} />;
-  if (Symbol) return <Symbol className={className} style={{ color: icon.color ?? undefined }} />;
+  if (icon.kind === 'symbol') {
+    return <NamedIcon name={icon.value} className={className} style={{ color: icon.color ?? undefined }} />;
+  }
   return <span className={className} />;
 }
 
@@ -145,71 +145,34 @@ const FIRST = new Set(
 );
 
 /** The emoji groups of Unicode, each with the icon of its button at the bottom. */
-const EMOJI_GROUPS: Record<string, { label: string; icon: LucideIcon }> = {
-  'Smileys & Emotion': { label: 'Smileys', icon: Smile },
-  'People & Body': { label: 'People', icon: Hand },
-  'Animals & Nature': { label: 'Nature', icon: Leaf },
-  'Food & Drink': { label: 'Food', icon: Pizza },
-  'Travel & Places': { label: 'Travel', icon: Plane },
-  Activities: { label: 'Activities', icon: Volleyball },
-  Objects: { label: 'Objects', icon: Lightbulb },
-  Symbols: { label: 'Symbols', icon: Heart },
-  Flags: { label: 'Flags', icon: Flag },
+const EMOJI_GROUPS: Record<string, { label: string; icon: IconComponent }> = {
+  'Smileys & Emotion': { label: 'Smileys', icon: SmileyIcon },
+  'People & Body': { label: 'People', icon: HandIcon },
+  'Animals & Nature': { label: 'Nature', icon: LeafIcon },
+  'Food & Drink': { label: 'Food', icon: PizzaIcon },
+  'Travel & Places': { label: 'Travel', icon: AirplaneIcon },
+  Activities: { label: 'Activities', icon: VolleyballIcon },
+  Objects: { label: 'Objects', icon: LightbulbIcon },
+  Symbols: { label: 'Symbols', icon: HeartIcon },
+  Flags: { label: 'Flags', icon: FlagIcon },
 };
 
 /**
- * Lucide ships no categories: these sort its icons by the start of their names, the first match winning, the rest
- * under More. Good enough to jump near what you look for; search finds the rest.
+ * getnothing's categories, a few run together so their buttons fit along the bottom, in the order they show; the
+ * rest under More.
  */
-const SYMBOL_GROUPS: { label: string; icon: LucideIcon; match: RegExp }[] = [
-  {
-    label: 'People',
-    icon: User,
-    match:
-      /^(User|Users|Person|Baby|Smile|Frown|Meh|Laugh|Angry|Annoyed|Hand|Accessibility|Contact|Ghost|Skull|Ear|Eye|Brain|Heart|Footprints|Shirt|Glasses|Speech|Venus|Mars|Bot)/,
-  },
-  {
-    label: 'Nature',
-    icon: Leaf,
-    match:
-      /^(Sun|Moon|Cloud|Leaf|Tree|Flower|Sprout|Mountain|Waves|Snow|Wind|Droplet|Flame|Bird|Cat|Dog|Fish|Bug|Rabbit|Squirrel|Turtle|Shell|Feather|PawPrint|Rainbow|Tornado|Thermometer|Umbrella|Shrub|Clover|Earth|Globe|Rat|Snail|Worm|Panda|Bone|Haze|Sunrise|Sunset|Zap)/,
-  },
-  {
-    label: 'Food',
-    icon: Pizza,
-    match:
-      /^(Pizza|Coffee|Cup|Beer|Wine|Martini|Milk|Cake|Cookie|Croissant|Sandwich|Salad|Soup|Egg|Beef|Drumstick|Ham|Carrot|Citrus|Banana|Grape|Apple|Cherry|Popcorn|Candy|Lollipop|IceCream|Utensils|ChefHat|CookingPot|Wheat|Vegan|Dessert|Donut|Hamburger|GlassWater|Bottle|Bean|Nut)/,
-  },
-  {
-    label: 'Activity',
-    icon: Trophy,
-    match:
-      /^(Trophy|Medal|Award|Dumbbell|Bike|Volleyball|Gamepad|Dice|Puzzle|Music|Guitar|Drum|Piano|Mic|Headphones|Film|Clapperboard|Camera|Palette|Brush|Paintbrush|Tent|Goal|Swords|Target|Ticket|PartyPopper|Gift|Club|Spade|Joystick|Drama|Crown|Gem)/,
-  },
-  {
-    label: 'Travel',
-    icon: Plane,
-    match:
-      /^(Plane|Car|Bus|Train|Tram|Ship|Sailboat|Rocket|Truck|Fuel|Map|Navigation|Compass|Building|House|Home|Hotel|Hospital|School|Store|Castle|Church|Landmark|Factory|Warehouse|Anchor|TrafficCone|Signpost|Route|Milestone|Luggage|Ambulance|Caravan|Tractor|Forklift|Bed|Armchair|Sofa|Lamp)/,
-  },
-  {
-    label: 'Work',
-    icon: Briefcase,
-    match:
-      /^(Briefcase|Calendar|Clock|Timer|Alarm|Hourglass|Clipboard|File|Folder|Book|Notebook|Newspaper|Pen|Pencil|Highlighter|Eraser|Paperclip|Pin|Archive|Inbox|Mail|Send|Phone|Message|Presentation|Chart|Kanban|Table|Calculator|Banknote|Wallet|CreditCard|Receipt|Coins|DollarSign|Euro|Scale|Stamp|Signature|Printer|Library|GraduationCap|Flag|Bookmark|Tag)/,
-  },
-  {
-    label: 'Tech',
-    icon: Cpu,
-    match:
-      /^(Monitor|Laptop|Smartphone|Tablet|Server|Database|Cpu|HardDrive|Keyboard|Mouse|Wifi|Bluetooth|Battery|Plug|Cable|Terminal|Code|Git|Binary|Braces|Brackets|Webhook|Network|Router|Satellite|Radio|Tv|Watch|Usb|Gpu|MemoryStick|Container|Blocks|Box|Package|Shield|Lock|Key|Fingerprint|Scan|QrCode|Sparkles|Bolt|Cog|Settings|Wrench|Hammer|Drill)/,
-  },
-  {
-    label: 'Shapes',
-    icon: Shapes,
-    match:
-      /^(Circle|Square|Triangle|Hexagon|Octagon|Pentagon|Diamond|Star|Shapes|Cone|Cylinder|Torus|Pyramid|Spline|Asterisk|Hash|Infinity|Plus|Minus|Check|Arrow|Chevron|Move|Corner)/,
-  },
+const SYMBOL_GROUPS: { label: string; icon: IconComponent; categories: string[] }[] = [
+  { label: 'People', icon: UserIcon, categories: ['people', 'health-wellness'] },
+  { label: 'Nature', icon: LeafIcon, categories: ['nature', 'weather'] },
+  { label: 'Travel', icon: AirplaneIcon, categories: ['maps-travel'] },
+  { label: 'Shopping', icon: StorefrontIcon, categories: ['commerce'] },
+  { label: 'Work', icon: BriefcaseIcon, categories: ['office', 'finances'] },
+  { label: 'Talk', icon: ChatIcon, categories: ['communications'] },
+  { label: 'Tech', icon: CpuIcon, categories: ['technology-development', 'system'] },
+  { label: 'Design', icon: ShapesIcon, categories: ['design', 'editor'] },
+  { label: 'Play', icon: GameControllerIcon, categories: ['media', 'games'] },
+  { label: 'Objects', icon: LightbulbIcon, categories: ['objects'] },
+  { label: 'Arrows', icon: ArrowRightIcon, categories: ['arrows'] },
 ];
 
 const WIDTH = 392;
@@ -219,7 +182,7 @@ const HEADER = 30;
 const COLUMNS = Math.floor((WIDTH - 16) / CELL);
 
 type Cell = { key: string; label: string; icon: PickedIcon; render: ReactNode };
-type Group = { label: string | null; icon?: LucideIcon; cells: Cell[] };
+type Group = { label: string | null; icon?: IconComponent; cells: Cell[] };
 type Row = { kind: 'header'; label: string } | { kind: 'cells'; cells: Cell[] };
 
 function rows(groups: Group[]): Row[] {
@@ -289,7 +252,7 @@ export function IconPicker({
 
   const logoSet = useLoaded(tab === 'tech' ? loadLogos : null);
   const emojiSet = useLoaded(tab === 'emoji' ? loadEmojis : null);
-  const symbolSet = useLoaded(tab === 'symbol' ? loadSymbols : null);
+  const symbolSet = useLoaded(tab === 'symbol' ? loadIconMeta : null);
 
   useLayoutEffect(() => {
     const r = anchor.getBoundingClientRect();
@@ -346,19 +309,27 @@ export function IconPicker({
       }));
     }
     if (tab === 'symbol' && symbolSet) {
-      const flat = q.replaceAll(' ', '');
+      const words = q.split(/[\s-]+/).filter(Boolean);
       const sorted: Group[] = [
         ...SYMBOL_GROUPS.map((g) => ({ label: g.label, icon: g.icon, cells: [] as Cell[] })),
-        { label: 'More', icon: Ellipsis, cells: [] },
+        { label: 'More', icon: DotsThreeIcon, cells: [] },
       ];
-      for (const [name, Symbol] of Object.entries(symbolSet)) {
-        if (flat && !name.toLowerCase().includes(flat)) continue;
-        const at = SYMBOL_GROUPS.findIndex((g) => g.match.test(name));
+      const matches = (i: IconMeta) => words.every((w) => i.name.includes(w) || i.tags.some((t) => t.includes(w)));
+      for (const i of symbolSet) {
+        if (words.length > 0 && !matches(i)) continue;
+        const at = SYMBOL_GROUPS.findIndex((g) => g.categories.includes(i.category));
         sorted[at === -1 ? SYMBOL_GROUPS.length : at]?.cells.push({
-          key: name,
-          label: name.replace(/([a-z])([A-Z0-9])/g, '$1 $2'),
-          icon: { kind: 'symbol', value: name, color },
-          render: <Symbol className="size-[18px]" style={{ color: color ?? undefined }} />,
+          key: i.name,
+          label: i.name.replaceAll('-', ' '),
+          icon: { kind: 'symbol', value: i.name, color },
+          render: (
+            <LoadedIcon
+              name={i.name}
+              className="size-[18px]"
+              style={{ color: color ?? undefined }}
+              fallback={<span className="size-[18px]" />}
+            />
+          ),
         });
       }
       // A search shows one list: the categories would only split the few results.
@@ -495,7 +466,7 @@ export function IconPicker({
         <div className="flex shrink-0 flex-col gap-2 px-2.5 pb-2">
           <div className="flex items-center gap-1.5">
             <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-control bg-panel px-2.5 shadow-[inset_0_0_0_1px_var(--color-border-strong)] transition-shadow duration-[120ms] focus-within:shadow-[inset_0_0_0_1px_var(--color-accent),0_0_0_3px_color-mix(in_oklab,var(--color-accent)_20%,transparent)]">
-              <Search className="size-3.5 shrink-0 text-faint" />
+              <MagnifyingGlassIcon className="size-3.5 shrink-0 text-faint" />
               <input
                 ref={search}
                 // oxlint-disable-next-line jsx-a11y/no-autofocus -- the picker opens to search
@@ -513,7 +484,7 @@ export function IconPicker({
               />
             </label>
             <IconButton label="Shuffle" className="size-8!" disabled={loading} onClick={shuffle}>
-              <Shuffle className="size-4" />
+              <ShuffleIcon className="size-4" />
             </IconButton>
             {tinted && (
               <IconButton
@@ -634,7 +605,7 @@ export function IconPicker({
           className="flex h-11 shrink-0 items-center justify-between px-2 shadow-[0_-1px_0_var(--color-border)]"
         >
           {categories.map((g) => {
-            const Icon = g.icon ?? Ellipsis;
+            const Icon = g.icon ?? DotsThreeIcon;
             const on = g.label === here;
             return (
               <button
@@ -697,7 +668,7 @@ function UploadPane({
           <img src={current} alt="The current picture" className="size-16 squircle object-cover shadow-sm" />
         ) : (
           <span className="grid size-12 place-items-center rounded-full bg-hover text-muted">
-            <ImageUp className="size-5" />
+            <ImageSquareIcon className="size-5" />
           </span>
         )}
         <div className="flex flex-col gap-1">

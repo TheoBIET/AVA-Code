@@ -1,5 +1,15 @@
+import {
+  ArrowLeftIcon,
+  ArrowSquareOutIcon,
+  CheckIcon,
+  CopyIcon,
+  EyeIcon,
+  EyeSlashIcon,
+  GlobeIcon,
+  KeyIcon,
+  MagnifyingGlassIcon,
+} from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { ArrowLeft, Check, Copy, ExternalLink, Eye, EyeOff, Globe, KeyRound, Search } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { SimpleIcon } from 'simple-icons';
 
@@ -170,30 +180,32 @@ export function IntegrationsSettings({ project }: { project: Project | null }) {
   return (
     <div className="flex flex-col gap-7">
       <div className="flex flex-col gap-3">
-        <p className="max-w-[68ch] text-muted">
-          {project ? (
-            <>
-              The services {project.name} is connected to. It inherits those connected for all projects, and can use
-              keys of its own instead. Its agents get the keys in their terminals. Keys stay in ~/.ava/config.json,
-              readable by you only.
-            </>
-          ) : (
-            <>
-              Connect a service once for all your projects, with its API key: every project inherits it, and its agents
-              get the key in their terminals. A project can still use a key of its own. Keys stay in ~/.ava/config.json,
-              readable by you only.
-            </>
-          )}
-        </p>
-        <label className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
-          <Input
-            className="w-full pl-8"
-            placeholder="Search integrations"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
+        <div className="flex flex-col gap-3 @3xl:flex-row @3xl:items-end @3xl:gap-10">
+          <p className="max-w-[68ch] text-muted @3xl:flex-1">
+            {project ? (
+              <>
+                The services {project.name} is connected to. It inherits those connected for all projects, and can use
+                keys of its own instead. Its agents get the keys in their terminals. Keys stay in ~/.ava/config.json,
+                readable by you only.
+              </>
+            ) : (
+              <>
+                Connect a service once for all your projects, with its API key: every project inherits it, and its
+                agents get the key in their terminals. A project can still use a key of its own. Keys stay in
+                ~/.ava/config.json, readable by you only.
+              </>
+            )}
+          </p>
+          <label className="relative @3xl:ml-auto @3xl:w-72 @3xl:shrink-0">
+            <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
+            <Input
+              className="w-full pl-8"
+              placeholder="Search integrations"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+        </div>
         <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Categories">
           {[{ id: 'all' as const, label: 'All' }, ...CATEGORIES].map((c) => (
             <button
@@ -219,7 +231,7 @@ export function IntegrationsSettings({ project }: { project: Project | null }) {
           <h3 className="text-[14px] font-semibold">
             Connected <span className="num font-normal text-faint">{mine.length}</span>
           </h3>
-          <div className={`flex flex-col divide-y divide-border ${PLATE}`}>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-2.5">
             {mine.map((item) => {
               const source = sources.get(item.id) ?? null;
               return (
@@ -227,16 +239,18 @@ export function IntegrationsSettings({ project }: { project: Project | null }) {
                   key={item.id}
                   type="button"
                   onClick={() => setOpen(item.id)}
-                  className="flex min-h-row items-center gap-3 px-3.5 py-2 text-left transition-colors duration-[120ms] first:rounded-t-plate last:rounded-b-plate hover:bg-hover"
+                  className={`flex press flex-col gap-2.5 p-3 text-left hover:bg-hover ${PLATE}`}
                 >
-                  <Logo item={item} logos={logos} />
-                  <span className="flex min-w-0 flex-col">
-                    <span className="font-medium">{item.name}</span>
-                    <span className="truncate text-[12.5px] text-muted">{item.description}</span>
+                  <span className="flex items-start gap-3">
+                    <Logo item={item} logos={logos} />
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="font-medium">{item.name}</span>
+                      <span className="line-clamp-2 text-[12.5px] leading-snug text-muted">{item.description}</span>
+                    </span>
                   </span>
-                  <span className="ml-auto flex shrink-0 items-center gap-2.5">
-                    {source && <SourceBadge source={source} />}
+                  <span className="mt-auto flex items-center gap-2.5">
                     <ConnectedDot />
+                    {source && <SourceBadge source={source} />}
                   </span>
                 </button>
               );
@@ -266,10 +280,10 @@ export function IntegrationsSettings({ project }: { project: Project | null }) {
                       <span className="flex items-center gap-2 font-medium">
                         {item.name}
                         {source === 'inherited' && (
-                          <Globe className="ml-auto size-3.5 shrink-0 text-muted" aria-label="Inherited" />
+                          <GlobeIcon className="ml-auto size-3.5 shrink-0 text-muted" title="Inherited" />
                         )}
                         {source !== undefined && source !== 'inherited' && (
-                          <Check className="ml-auto size-4 shrink-0 text-success" aria-label="Connected" />
+                          <CheckIcon className="ml-auto size-4 shrink-0 text-success" title="Connected" />
                         )}
                       </span>
                       <span className="line-clamp-2 text-[12.5px] leading-snug text-muted">{item.description}</span>
@@ -366,7 +380,7 @@ function Detail({
         onClick={onBack}
         className="flex w-fit items-center gap-1.5 text-[13px] text-muted transition-colors hover:text-foreground"
       >
-        <ArrowLeft className="size-4" />
+        <ArrowLeftIcon className="size-4" />
         Integrations
       </button>
 
@@ -385,14 +399,14 @@ function Detail({
             className="flex w-fit items-center gap-1 text-[12.5px] text-faint transition-colors hover:text-foreground"
           >
             {item.domain}
-            <ExternalLink className="size-3" />
+            <ArrowSquareOutIcon className="size-3" />
           </button>
         </div>
       </header>
 
       {source === 'inherited' && !overriding && (
         <p className="flex items-start gap-2.5 rounded-plate bg-plate-2 px-3.5 py-3 text-[13px] text-muted">
-          <Globe className="mt-0.5 size-4 shrink-0" />
+          <GlobeIcon className="mt-0.5 size-4 shrink-0" />
           <span>
             Inherited from the integrations of all projects: its keys are read-only here. Override it to give{' '}
             {project?.name} keys of its own.
@@ -401,7 +415,7 @@ function Detail({
       )}
       {source === 'override' && (
         <p className="flex items-start gap-2.5 rounded-plate bg-plate-2 px-3.5 py-3 text-[13px] text-muted">
-          <Globe className="mt-0.5 size-4 shrink-0" />
+          <GlobeIcon className="mt-0.5 size-4 shrink-0" />
           <span>{project?.name} uses keys of its own in place of those for all projects.</span>
         </p>
       )}
@@ -551,12 +565,12 @@ function KeyField({
             className="ml-auto flex items-center gap-1 text-[12.5px] font-normal text-accent-text hover:underline"
           >
             Create one
-            <ExternalLink className="size-3" />
+            <ArrowSquareOutIcon className="size-3" />
           </button>
         )}
       </span>
       <span className="relative flex items-center">
-        <KeyRound className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
+        <KeyIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
         <Input
           type={shown !== null ? 'text' : 'password'}
           autoComplete="off"
@@ -575,10 +589,10 @@ function KeyField({
               disabled={busy}
               onClick={() => void toggle()}
             >
-              {shown !== null ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+              {shown !== null ? <EyeSlashIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
             </IconButton>
             <IconButton size="sm" label={copied ? 'Copied' : 'Copy'} disabled={busy} onClick={() => void copy()}>
-              {copied ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
+              {copied ? <CheckIcon className="size-3.5 text-success" /> : <CopyIcon className="size-3.5" />}
             </IconButton>
           </span>
         )}

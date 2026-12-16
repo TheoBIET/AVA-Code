@@ -1,12 +1,25 @@
-import { Download, Plus, TriangleAlert } from 'lucide-react';
+import { PlusIcon, WarningIcon } from '@getnothing/icons';
 import { useEffect, useMemo, useState } from 'react';
 
-import { AGENT_NAMES, api, type Bot, type BotInput, type Project, type TeamMessage, logFailure } from '@/lib/api';
+import {
+  AGENT_NAMES,
+  api,
+  type Bot,
+  type BotInput,
+  type Member,
+  type Project,
+  type TeamMessage,
+  logFailure,
+} from '@/lib/api';
+import { useUserSettingValue } from '@/lib/appearance';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
+import { startColumn } from '@/lib/tasks';
 import {
   BOTS_ARE,
   botOf,
+  DEFAULT_RUNTIME_KEY,
+  defaultRuntime,
   describeEvent,
   PRESENCE_LABEL,
   runtimeOf,
@@ -24,7 +37,6 @@ import { SkeletonList } from '../Skeleton';
 import { Button } from '../ui';
 import { BotAvatar } from './BotAvatar';
 import { BotEditor, blankBot } from './BotEditor';
-import { HermesImport } from './HermesImport';
 
 /**
  * Home › Team: the global bots (made once, on in every project unless a project turns one off) and the orchestration
@@ -38,11 +50,14 @@ export function WorkforceView({
   onOpen: (projectId: string, tab: ProjectTab) => void;
 }) {
   const { bots, setBots } = useBots();
+  // What a member runs on in its project: its own runtime, else the project's or the user's default.
+  const userRuntime = useUserSettingValue(DEFAULT_RUNTIME_KEY);
+  const runtimeIn = (project: Project, member: Member, bot: Bot | null) =>
+    runtimeOf(member, bot, defaultRuntime(project, userRuntime));
   const states = useMemberStates();
   const events = useAgentEvents(null, null, 40);
   const overlay = useOverlay();
   const [editing, setEditing] = useState<BotInput | Bot | null>(null);
-  const [importing, setImporting] = useState(false);
   const [blockers, setBlockers] = useState<TeamMessage[]>([]);
 
   // Blockers are messages: the unanswered ones of every project.
@@ -133,7 +148,7 @@ export function WorkforceView({
         {blockers.length > 0 && (
           <section className="flex flex-col gap-2">
             <h2 className="flex items-center gap-2 font-medium">
-              <TriangleAlert className="size-4 text-danger" /> Blocked
+              <WarningIcon className="size-4 text-danger" /> Blocked
             </h2>
             <ul className="divide-y divide-border rounded-lg border border-border">
               {blockers.map((m) => {
@@ -168,13 +183,14 @@ export function WorkforceView({
           </h2>
           {active.length === 0 ? (
             <p className="rounded-lg border border-border px-4 py-3 text-muted">
-              No member is at work. Start one from a project’s Team tab, or let Hermes hand out the tasks.
+              No member is at work. Start one from a project’s Team tab, or ask your agent in Home’s chat to hand out
+              the tasks.
             </p>
           ) : (
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(18rem,1fr))] gap-3">
               {active.map(({ project, member, bot, state }) => {
                 const task = project.tasks.find(
-                  (t) => t.assignees?.includes(member.id) && t.status === 'inProgress' && !t.archived,
+                  (t) => t.assignees?.includes(member.id) && t.status === startColumn(project) && !t.archived,
                 );
                 return (
                   <li key={member.id}>
@@ -185,10 +201,10 @@ export function WorkforceView({
                     >
                       <span className="flex items-center gap-2.5">
                         <AgentMark
-                          kind={runtimeOf(member, bot)}
+                          kind={runtimeIn(project, member, bot)}
                           bot={bot}
                           state={presenceState(state?.state)}
-                          title={`${bot?.name ?? 'A bot'}, on ${AGENT_NAMES[runtimeOf(member, bot)]}`}
+                          title={`${bot?.name ?? 'A bot'}, on ${AGENT_NAMES[runtimeIn(project, member, bot)]}`}
                         />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-medium">{bot?.name}</span>
@@ -217,28 +233,20 @@ export function WorkforceView({
             <h2 className="flex-1 font-medium">
               Bots <span className="text-muted tabular-nums">{bots?.length ?? ''}</span>
             </h2>
-            <Button onClick={() => setImporting(true)}>
-              <Download /> Import from Hermes…
-            </Button>
             <Button onClick={() => setEditing(blankBot())}>
-              <Plus /> New bot
+              <PlusIcon /> New bot
             </Button>
           </div>
           {bots === null && <SkeletonList rows={3} label="Loading the bots" />}
           {bots !== null && bots.length === 0 && (
             <div className="flex flex-col items-start gap-3 rounded-lg border border-border px-4 py-4 text-muted">
               <p>
-                No bots yet. A bot is a name, a face and a role, such as a reviewer, that any agent can take on. Make
-                one, or bring in the ones you made in Hermes: each is on in every project, with its own memory there.
+                No bots yet. A bot is a name, a face and a role, such as a reviewer, that any agent can take on. Each is
+                on in every project, with its own memory there.
               </p>
-              <div className="flex gap-2">
-                <Button onClick={() => setEditing(blankBot())}>
-                  <Plus /> New bot
-                </Button>
-                <Button onClick={() => setImporting(true)}>
-                  <Download /> Import from Hermes…
-                </Button>
-              </div>
+              <Button onClick={() => setEditing(blankBot())}>
+                <PlusIcon /> New bot
+              </Button>
             </div>
           )}
           {bots !== null && bots.length > 0 && (
@@ -269,7 +277,10 @@ export function WorkforceView({
                       </span>
                       <span className="flex w-56 shrink-0 items-center justify-end gap-1">
                         {using.slice(0, 5).map(({ project, member }) => (
-                          <span key={project.id} title={`${project.name}, on ${AGENT_NAMES[runtimeOf(member, bot)]}`}>
+                          <span
+                            key={project.id}
+                            title={`${project.name}, on ${AGENT_NAMES[runtimeIn(project, member, bot)]}`}
+                          >
                             <ProjectLogo project={project} className="size-[18px]" />
                           </span>
                         ))}
@@ -329,7 +340,6 @@ export function WorkforceView({
           onClose={() => setEditing(null)}
         />
       )}
-      {importing && <HermesImport onImported={setBots} onClose={() => setImporting(false)} />}
     </div>
   );
 }

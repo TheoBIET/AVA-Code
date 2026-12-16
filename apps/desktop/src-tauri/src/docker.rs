@@ -3,9 +3,9 @@
 //! project's or not, from the project's Dockerfiles and Compose files and from Compose's labels; `docker_stats` reads
 //! what the running containers use, for the monitoring cards.
 
+use crate::wsl::Command;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 use serde_json::Value;

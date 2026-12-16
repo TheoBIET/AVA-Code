@@ -8,7 +8,7 @@ description: Turn an idea the user dumps in bulk into a clean draft task on the 
 The user throws an idea as it comes: one line or ten, typos, several ideas mixed. Put it on the AVA board of the
 project as `draft` tasks, rewritten clearly, without spending a big model on it. Do not start the work.
 
-1. **The project.** Call `list_projects` (the `ava-boards` MCP server) and take the one whose `folder` is the current
+1. **The project.** Call `list_projects` (AVA's `ava-board` MCP server, `ava-boards` in older setups) and take the one whose `folder` is the current
    directory or contains it; a session worktree belongs to the project its repository comes from. If none matches, ask
    which project, once.
 2. **The rewrite, by Haiku.** Launch one subagent with the Agent tool, `model: "haiku"`, and the prompt below with the

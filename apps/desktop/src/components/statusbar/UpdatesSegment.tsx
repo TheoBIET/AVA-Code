@@ -1,4 +1,4 @@
-import { ArrowDownToLine } from 'lucide-react';
+import { ArrowLineDownIcon } from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import { type AgentKind, api, type CliUpdate } from '@/lib/api';
@@ -42,7 +42,7 @@ export function UpdatesSegment() {
       width={360}
       button={
         <>
-          <ArrowDownToLine className="size-3.5" />
+          <ArrowLineDownIcon className="size-3.5" />
           {title}
         </>
       }

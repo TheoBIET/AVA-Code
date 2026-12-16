@@ -1,4 +1,4 @@
-import type { TaskPriority, TaskStatus, TaskType } from '@ava/ui';
+import type { ColumnCategory, TaskPriority, TaskStatus, TaskType } from '@ava/ui';
 
 /**
  * The sync server's admin API (`apps/sync-server/src/console.rs`): `/api/admin/*`, JSON, the admin session in a
@@ -13,12 +13,16 @@ export type ServerState = {
   csrf?: string;
   owner?: string | null;
   version: string;
+  /** The GitLab instance admins may sign in with too, when the server has an application on it. */
+  gitlab?: string | null;
 };
 
-/** A GitHub sign-in under way: the code to enter on GitHub, then done or failed. */
+export type Provider = 'github' | 'gitlab';
+
+/** A GitHub (or GitLab) sign-in under way: the code to enter there, then done or failed. */
 export type DeviceStep =
   | { status: 'none' }
-  | { status: 'waiting'; userCode: string; verificationUri: string }
+  | { status: 'waiting'; userCode: string; verificationUri: string; provider?: Provider }
   | { status: 'failed'; error: string }
   | { status: 'done'; login: string };
 
@@ -112,11 +116,22 @@ export type BoardTask = {
   updatedAt: number | null;
 };
 
+/** A column of a shared board's own workflow (AVA's `workflow.rs`). */
+export type BoardColumn = {
+  id: string;
+  name: string;
+  colour?: string | null;
+  category: ColumnCategory;
+  hidden?: boolean;
+};
+
 export type ProjectDetail = {
   project: { id: string; name: string; repo: string | null; createdAt: number };
   members: { login: string; role: Role }[];
   requests: { login: string; canPush: boolean; at: number }[];
   tasks: BoardTask[];
+  /** The board's columns as its members' AVA keeps them; empty for the default eight. */
+  workflow?: BoardColumn[];
   byStatus: ByStatus;
   working: Claim[];
   activity: ActivityItem[];
@@ -209,8 +224,9 @@ async function request<T>(method: string, path: string, options: { query?: Query
 
 export const api = {
   state: () => request<ServerState>('GET', 'state'),
-  setup: (code: string) => request<DeviceStep>('POST', 'setup', { body: { code } }),
-  login: () => request<DeviceStep>('POST', 'login'),
+  setup: (code: string, provider: Provider = 'github') =>
+    request<DeviceStep>('POST', 'setup', { body: { code, provider } }),
+  login: (provider: Provider = 'github') => request<DeviceStep>('POST', 'login', { body: { provider } }),
   device: () => request<DeviceStep>('GET', 'device'),
   logout: () => request<void>('POST', 'logout'),
   overview: () => request<Overview>('GET', 'overview'),

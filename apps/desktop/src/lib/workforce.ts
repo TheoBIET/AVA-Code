@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AGENT_NAMES,
   type AgentEvent,
-  type AgentKind,
   api,
   type Bot,
   type Member,
@@ -16,6 +15,8 @@ import {
 import { keep, peek } from './cache';
 import { native } from './native';
 
+export { DEFAULT_RUNTIME_KEY, MEMBER_RUNTIMES, defaultRuntime, modelKey, runtimeOf } from './memberRuntime';
+
 /**
  * The workforce in the UI: bots (identities), the members of a project's team, their live state from the agents'
  * event stream, and their messages. The backend owns all of it; these hooks follow its events.
@@ -26,14 +27,9 @@ export function botOf(project: Project, bots: Bot[], member: Member): Bot | null
   return project.team?.bots.find((b) => b.id === member.botId) ?? bots.find((b) => b.id === member.botId) ?? null;
 }
 
-/** The agent a member runs on. */
-export function runtimeOf(member: Member, bot: Bot | null): AgentKind {
-  return member.runtime ?? bot?.runtimes[0] ?? 'claude';
-}
-
 export function memberName(project: Project, bots: Bot[], id: string | null | undefined): string {
   if (!id) return 'Nobody';
-  if (id === 'hermes') return 'Hermes';
+  if (id === 'lead') return 'Lead';
   if (id === 'you') return 'You';
   const member = project.team?.members.find((m) => m.id === id);
   return (member && botOf(project, bots, member)?.name) ?? 'An agent';
@@ -42,7 +38,7 @@ export function memberName(project: Project, bots: Bot[], id: string | null | un
 /** Who a message goes to, in words. */
 export function recipientName(project: Project, bots: Bot[], to: string): string {
   if (to === 'team') return 'the team';
-  if (to === 'hermes') return 'Hermes';
+  if (to === 'lead') return 'the lead';
   if (to === 'you') return 'you';
   if (to.startsWith('member:')) return memberName(project, bots, to.slice('member:'.length));
   if (to.startsWith('bot:')) {
@@ -135,8 +131,7 @@ export function deriveStates(events: AgentEvent[], now = Date.now()): Record<str
 }
 
 /** What a bot is, said wherever bots are listed. */
-export const BOTS_ARE =
-  'Bots are AVA’s: an identity any agent can run, Claude Code, Codex or another. Hermes can run them too.';
+export const BOTS_ARE = 'Bots are AVA’s: an identity any agent can run, Claude Code, Codex or another.';
 
 /** Every `useBots` on screen: a bot saved in one view shows at once in the others (the list, a card, the room). */
 const botViews = new Set<(bots: Bot[]) => void>();

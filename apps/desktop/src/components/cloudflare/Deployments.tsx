@@ -1,4 +1,4 @@
-import { Boxes, ExternalLink, FileStack, GitBranch } from 'lucide-react';
+import { ArrowSquareOutIcon, FilesIcon, GitBranchIcon, PackageIcon } from '@getnothing/icons';
 
 import { api } from '@/lib/api';
 import type { CloudflareWorker, CloudflareZone, PagesProject } from '@/lib/cloudflare';
@@ -74,7 +74,7 @@ function PagesRow({ project: p }: { project: PagesProject }) {
   const state = pagesState(p);
   return (
     <div className={`${ROW} group hover:bg-hover`}>
-      <FileStack className="size-4 shrink-0 text-faint" />
+      <FilesIcon className="size-4 shrink-0 text-faint" />
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="flex items-center gap-2">
           <span className="truncate font-medium">{p.name}</span>
@@ -84,7 +84,7 @@ function PagesRow({ project: p }: { project: PagesProject }) {
       </div>
       {p.branch && (
         <span className="flex shrink-0 items-center gap-1 font-mono text-xs text-muted">
-          <GitBranch className="size-3" />
+          <GitBranchIcon className="size-3" />
           {p.branch}
         </span>
       )}
@@ -104,7 +104,7 @@ function PagesRow({ project: p }: { project: PagesProject }) {
         <span className="w-40" />
       )}
       <IconButton size="sm" label="Open in Cloudflare" onClick={() => open(p.dashboard)}>
-        <ExternalLink />
+        <ArrowSquareOutIcon />
       </IconButton>
     </div>
   );
@@ -113,7 +113,7 @@ function PagesRow({ project: p }: { project: PagesProject }) {
 function WorkerRow({ worker: w }: { worker: CloudflareWorker }) {
   return (
     <div className={`${ROW} hover:bg-hover`}>
-      <Boxes className="size-4 shrink-0 text-faint" />
+      <PackageIcon className="size-4 shrink-0 text-faint" />
       <span className="w-40 shrink-0 truncate font-medium">{w.name}</span>
       <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={w.routes.join('\n')}>
         {w.routes.join(', ')}
@@ -122,7 +122,7 @@ function WorkerRow({ worker: w }: { worker: CloudflareWorker }) {
         {w.modifiedAt ? `Changed ${timeAgo(w.modifiedAt)}` : ''}
       </span>
       <IconButton size="sm" label="Open in Cloudflare" onClick={() => open(w.dashboard)}>
-        <ExternalLink />
+        <ArrowSquareOutIcon />
       </IconButton>
     </div>
   );

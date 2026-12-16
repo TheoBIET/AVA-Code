@@ -1,33 +1,44 @@
 import {
-  Archive,
-  ArrowDown,
-  ArrowUp,
-  ChevronDown,
-  ChevronRight,
-  CircleDashed,
-  CircleDot,
-  GitBranch,
-  GitPullRequest,
-  Plus,
-  Settings2,
-  Shapes,
-  SignalHigh,
-  Shirt,
-  Tag,
-  Trash2,
-  User,
-  X,
-} from 'lucide-react';
-import { type CSSProperties, type MouseEvent, type ReactNode, useState } from 'react';
+  ArchiveIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
+  CaretDownIcon,
+  CaretRightIcon,
+  CellSignalHighIcon,
+  CircleDashedIcon,
+  GitBranchIcon,
+  GitPullRequestIcon,
+  PlusIcon,
+  RecordIcon,
+  ShapesIcon,
+  SlidersHorizontalIcon,
+  PersonSimpleRunIcon,
+  TShirtIcon,
+  TagIcon,
+  TrashIcon,
+  TreeStructureIcon,
+  UserIcon,
+  XIcon,
+} from '@getnothing/icons';
+import { type CSSProperties, type MouseEvent, type ReactNode, useContext, useState } from 'react';
 
-import type { NewTask, Project, Task, TaskFields, TaskGroupBy } from '@/lib/api';
+import type { NewTask, Project, PropertyOption, SubTaskMode, Task, TaskFields, TaskGroupBy } from '@/lib/api';
 import { TASK_LIST_COLUMNS_KEY, setSetting, useSettingValue } from '@/lib/appearance';
+import { showsParent, taskName } from '@/lib/boardTasks';
+import { pullOfTask, usePulls } from '@/lib/ci';
+import { VIA, optionColour, propertyOfKey, rollupOf, valuesOf } from '@/lib/properties';
+import { pullNoun } from '@/lib/pulls';
 import { useClaim, useReadOnly } from '@/lib/shared';
+import { sprintsOn } from '@/lib/sprints';
 import {
   PRIORITIES,
-  STATUSES,
   TASK_TYPES,
   assigneesOf,
+  columnsOf as workflowColumns,
+  isDone,
+  ownColumn,
+  shownColumns,
+  statusLabel,
   dueLabel,
   formatPoints,
   keyOf,
@@ -54,13 +65,22 @@ import {
   useTaskAssignees,
 } from './Assignees';
 import { AvaRig } from './ava/AvaRig';
-import { GitHubMark } from './GitHubMark';
+import { CiDot } from './CiStatus';
+import { ProviderMark } from './GitLabMark';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
-import { StatusIcon, statusColor } from './StatusIcon';
+import { ColumnIcon } from './StatusIcon';
 import { TagChip, tagsOf } from './TaskActivity';
-import { ClaimChip, sizeTitle } from './TaskBoard';
-import { AgentsPill, ProgressEdge, sizeItems, useCardDisplay, useTaskMenu } from './TaskCardParts';
+import { ClaimChip, pointsTitle, sizeTitle } from './TaskBoard';
+import {
+  AgentsPill,
+  FocusContext,
+  ProgressEdge,
+  sizeItems,
+  sprintItems,
+  useCardDisplay,
+  useTaskMenu,
+} from './TaskCardParts';
 import { TaskTypeIcon } from './TaskTypeIcon';
 import { IconButton } from './ui';
 
@@ -69,6 +89,13 @@ type Props = {
   actions: ProjectActions;
   /** The board tasks that pass the filters. */
   tasks: Task[];
+  /**
+   * How the view shows sub-tasks: folded under their parent (hidden), as rows of their own (cards) or indented under
+   * it and open (nested).
+   */
+  subTasks?: SubTaskMode;
+  /** What shows under a row when it opens; every sub-task by default. */
+  subsOf?: (id: string) => Task[];
   groupBy: TaskGroupBy;
   onOpen: (id: string) => void;
   /** Opens the creation dialog with what the group starts its tasks with; null on a board that takes no change. */
@@ -84,6 +111,8 @@ export type Group = {
   add: Omit<NewTask, 'title'>;
   /** What a task dropped in the group takes on, for the fields the grouping reads. */
   set?: Partial<TaskFields>;
+  /** A property's group: the option a task dropped in it takes first (null: none). */
+  property?: { id: string; option: string | null };
 };
 
 type ColumnId = 'priority' | 'estimate' | 'version' | 'service' | 'tags' | 'assignees' | 'links' | 'due';
@@ -190,7 +219,16 @@ function sortTasks(tasks: Task[], sort: Sort, rowOf: (task: Task) => Row): Task[
 }
 
 /** The tasks as rows, ClickUp-like: in collapsible groups, sub-tasks folded under their task. */
-export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }: Props) {
+export function TaskList({
+  project,
+  actions,
+  tasks,
+  subTasks: mode = 'hidden',
+  subsOf = (id) => subTasks(project.tasks, id),
+  groupBy,
+  onOpen,
+  onNewTask,
+}: Props) {
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const toggle = (id: string) =>
     setFolded((set) => {
@@ -200,7 +238,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }
       return next;
     });
   const nameOf = useAssigneeOf(project);
-  const groups = groupsOf(project, tasks, groupBy, nameOf);
+  const groups = groupsOf(project, tasks, groupingOf(project, groupBy), nameOf);
   // Tasks ticked for a change to all of them at once.
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const select = (id: string) =>
@@ -258,7 +296,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }
           className={`-ml-1 flex h-6 items-center gap-1 rounded px-1 hover:bg-hover hover:text-foreground ${active ? 'text-foreground' : ''}`}
         >
           {label}
-          {active && (sort.desc ? <ArrowDown className="size-3" /> : <ArrowUp className="size-3" />)}
+          {active && (sort.desc ? <ArrowDownIcon className="size-3" /> : <ArrowUpIcon className="size-3" />)}
         </button>
       </span>
     );
@@ -268,7 +306,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }
     <div className="@container relative flex min-h-0 flex-1 flex-col gap-5 overflow-auto px-4 pt-1 pb-6">
       {groups.map((group) => {
         const closed = folded.has(group.id);
-        const points = pointsTotal(group.tasks, project.tasks);
+        const points = pointsTotal(group.tasks, project.tasks, mode === 'cards');
         return (
           <section key={group.id} aria-label={group.label} className="flex flex-col gap-1.5">
             <header className="group/header flex h-8 items-center gap-2 pl-1">
@@ -279,14 +317,14 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }
                 onClick={() => toggle(group.id)}
                 className="flex h-7 press items-center gap-2 rounded-control pr-2 pl-1 text-[13px] font-semibold hover:bg-hover"
               >
-                <ChevronRight
+                <CaretRightIcon
                   className={`size-3.5 text-faint transition-transform duration-150 ${closed ? '' : 'rotate-90'}`}
                 />
                 {group.icon}
                 {group.label}
                 <span className="num font-normal text-faint">{group.tasks.length}</span>
                 {points !== null && (
-                  <span className="num font-normal text-faint" title="Sizes as points, with the sub-tasks">
+                  <span className="num font-normal text-faint" title={pointsTitle(mode === 'cards')}>
                     {formatPoints(points)}
                   </span>
                 )}
@@ -298,7 +336,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }
                   onClick={() => onNewTask(group.add)}
                   className="opacity-0 group-hover/header:opacity-100 focus-visible:opacity-100"
                 >
-                  <Plus />
+                  <PlusIcon />
                 </IconButton>
               )}
             </header>
@@ -324,15 +362,18 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }
                       onClick={columnsMenu}
                       className="absolute right-1 grid size-6 place-items-center rounded-control text-faint opacity-0 group-hover/columns:opacity-100 hover:bg-hover hover:text-foreground focus-visible:opacity-100"
                     >
-                      <Settings2 className="size-3.5" />
+                      <SlidersHorizontalIcon className="size-3.5" />
                     </button>
                   </div>
                 )}
                 {order(group.tasks).map((task) => (
                   <Rows
-                    key={task.id}
+                    // A row opens its sub-tasks as the mode says when it comes: another mode, another row.
+                    key={`${task.id}:${mode}`}
                     columns={columns}
                     order={order}
+                    subsOf={subsOf}
+                    opened={mode === 'nested'}
                     project={project}
                     actions={actions}
                     task={task}
@@ -389,11 +430,11 @@ export function BulkBar({
         onClick={(e) =>
           openMenu(
             e,
-            STATUSES.map((s) => ({ label: s.label, onSelect: () => void all({ status: s.id }) })),
+            shownColumns(project).map((s) => ({ label: s.name, onSelect: () => void all({ status: s.id }) })),
           )
         }
       >
-        <CircleDashed className="size-3.5" /> Status
+        <CircleDashedIcon className="size-3.5" /> Status
       </button>
       <button
         type="button"
@@ -406,7 +447,7 @@ export function BulkBar({
           ])
         }
       >
-        <SignalHigh className="size-3.5" /> Priority
+        <CellSignalHighIcon className="size-3.5" /> Priority
       </button>
       <button
         type="button"
@@ -418,8 +459,22 @@ export function BulkBar({
           )
         }
       >
-        <Shirt className="size-3.5" /> Size
+        <TShirtIcon className="size-3.5" /> Size
       </button>
+      {sprintsOn(project) && (
+        <button
+          type="button"
+          className={button}
+          onClick={(e) =>
+            openMenu(
+              e,
+              sprintItems(project, null, (sprintId) => void all({ sprintId })),
+            )
+          }
+        >
+          <PersonSimpleRunIcon className="size-3.5" /> Sprint
+        </button>
+      )}
       <button
         type="button"
         className={button}
@@ -434,7 +489,7 @@ export function BulkBar({
           )
         }
       >
-        <Shapes className="size-3.5" /> Type
+        <ShapesIcon className="size-3.5" /> Type
       </button>
       <button
         type="button"
@@ -460,7 +515,7 @@ export function BulkBar({
           ])
         }
       >
-        <User className="size-3.5" /> Assignees
+        <UserIcon className="size-3.5" /> Assignees
       </button>
       <button
         type="button"
@@ -473,7 +528,7 @@ export function BulkBar({
           ])
         }
       >
-        <Tag className="size-3.5" /> Version
+        <TagIcon className="size-3.5" /> Version
       </button>
       <button
         type="button"
@@ -483,7 +538,7 @@ export function BulkBar({
           void all({ archived }).then(onDone);
         }}
       >
-        <Archive className="size-3.5" /> {tasks.every((t) => t.archived) ? 'Restore' : 'Archive'}
+        <ArchiveIcon className="size-3.5" /> {tasks.every((t) => t.archived) ? 'Restore' : 'Archive'}
       </button>
       <button
         type="button"
@@ -501,7 +556,7 @@ export function BulkBar({
           })
         }
       >
-        <Trash2 className="size-3.5" /> Delete
+        <TrashIcon className="size-3.5" /> Delete
       </button>
       <button
         type="button"
@@ -509,7 +564,7 @@ export function BulkBar({
         onClick={onDone}
         className="grid size-7 press place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
       >
-        <X className="size-3.5" />
+        <XIcon className="size-3.5" />
       </button>
     </div>
   );
@@ -519,6 +574,8 @@ export function BulkBar({
 function Rows({
   columns,
   order,
+  subsOf,
+  opened,
   project,
   actions,
   task,
@@ -529,6 +586,9 @@ function Rows({
 }: {
   columns: ColumnId[];
   order: (tasks: Task[]) => Task[];
+  subsOf: (id: string) => Task[];
+  /** Its sub-tasks show from the start. */
+  opened: boolean;
   project: Project;
   actions: ProjectActions;
   task: Task;
@@ -541,13 +601,18 @@ function Rows({
   const readOnly = useReadOnly();
   const claim = useClaim(task.id);
   const agents = useCardDisplay().agentsOf(task.id);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(opened);
   const { openMenu, menuKey } = useOverlay();
-  const subs = order(subTasks(project.tasks, task.id));
+  const subs = order(subsOf(task.id));
+  // A top row that is a sub-task names its parent (a list of sub-tasks as rows, or focused on several parents).
+  const focus = useContext(FocusContext)?.focus ?? [];
+  const parent =
+    depth === 0 && showsParent(task, focus) ? project.tasks.find((t) => t.id === task.parentId) : undefined;
   const people = useTaskAssignees(project, task);
   const size = sizeOf(project.tasks, task);
-  const due = dueLabel(task);
+  const due = dueLabel(task, project);
   const services = servicesOf(project, task);
+  const pull = pullOfTask(usePulls(), task);
   const service = services[0];
   const save = (changes: Partial<Task>) =>
     void actions.updateTask(project.id, task.id, { ...taskFields(task), ...changes });
@@ -558,7 +623,11 @@ function Rows({
     e.stopPropagation();
     openMenu(
       e,
-      STATUSES.map((s) => ({ label: s.label, checked: task.status === s.id, onSelect: () => save({ status: s.id }) })),
+      shownColumns(project, task.status).map((s) => ({
+        label: s.name,
+        checked: task.status === s.id,
+        onSelect: () => save({ status: s.id }),
+      })),
     );
   };
   const priorityMenu = (e: MouseEvent) => {
@@ -610,10 +679,10 @@ function Rows({
       <span key="service" role="cell" className="flex min-w-0 items-center gap-1.5 text-muted">
         {service ? (
           <>
-            {service.repo?.provider === 'github' ? (
-              <GitHubMark className="size-3.5 shrink-0" />
+            {service.repo ? (
+              <ProviderMark provider={service.repo.provider} className="size-3.5 shrink-0" />
             ) : (
-              <GitBranch className="size-3.5 shrink-0" />
+              <GitBranchIcon className="size-3.5 shrink-0" />
             )}
             <span className="truncate" title={services.map((s) => s.name).join(', ')}>
               {services.map((s) => s.name).join(', ')}
@@ -640,8 +709,11 @@ function Rows({
     ),
     links: (
       <span key="links" role="cell" className="flex items-center gap-1.5 text-muted">
-        {task.issue && <CircleDot className="size-3.5" aria-label="Linked issue" />}
-        {task.pullRequest && <GitPullRequest className="size-3.5 text-accent" aria-label="Linked pull request" />}
+        {task.issue && <RecordIcon className="size-3.5" title="Linked issue" />}
+        {task.pullRequest && (
+          <GitPullRequestIcon className="size-3.5 text-accent" title={`Linked ${pullNoun(task.pullRequest)}`} />
+        )}
+        {pull && <CiDot pull={pull} />}
         {!task.issue && !task.pullRequest && <span className="text-faint">—</span>}
       </span>
     ),
@@ -692,27 +764,43 @@ function Rows({
               }}
               className="grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-active hover:text-foreground"
             >
-              {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+              {open ? <CaretDownIcon className="size-3.5" /> : <CaretRightIcon className="size-3.5" />}
             </button>
           ) : (
             <span className="size-5 shrink-0" />
           )}
           <button
             type="button"
-            aria-label={`Status: ${STATUSES.find((s) => s.id === task.status)?.label ?? task.status}`}
+            aria-label={`Status: ${statusLabel(project, task.status)}`}
             onClick={statusMenu}
             className="grid size-5 shrink-0 place-items-center rounded hover:bg-active"
           >
-            <StatusIcon status={task.status} className={`size-3.5 ${statusColor(task.status)}`} />
+            <ColumnIcon project={project} status={task.status} className="size-3.5" />
           </button>
           <AgentsPill agents={agents} compact />
           <TaskTypeIcon type={typeOf(task)} />
           {task.number ? (
             <span className="num shrink-0 font-mono text-[11.5px] text-faint">{keyOf(project, task)}</span>
           ) : null}
-          <span className={`min-w-16 truncate font-medium ${task.status === 'done' ? 'text-muted line-through' : ''}`}>
+          <span
+            className={`min-w-16 truncate font-medium ${isDone(project, task.status) ? 'text-muted line-through' : ''}`}
+          >
             {task.title}
           </span>
+          {parent && (
+            <button
+              type="button"
+              title={`Sub-task of ${parent.title}: open it`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpen(parent.id);
+              }}
+              className="flex max-w-[45%] min-w-0 shrink-[4] items-center gap-1 rounded px-1 text-xs text-muted hover:bg-active hover:text-foreground"
+            >
+              <TreeStructureIcon className="size-3.5 shrink-0" />
+              <span className="truncate">{taskName(project, parent, 40)}</span>
+            </button>
+          )}
           {claim && (
             // The title keeps its room first: the claim shrinks to its holder's face in a narrow column.
             <span className="ml-auto flex max-w-[45%] min-w-4 pl-2">
@@ -730,6 +818,8 @@ function Rows({
             key={sub.id}
             columns={columns}
             order={order}
+            subsOf={subsOf}
+            opened={opened}
             project={project}
             actions={actions}
             task={sub}
@@ -743,6 +833,12 @@ function Rows({
   );
 }
 
+/** The grouping as the board can make it: one by a property the project no longer has is by status. */
+export function groupingOf(project: Project, by: TaskGroupBy): TaskGroupBy {
+  if (!by.startsWith('property:') && !by.startsWith(VIA)) return by;
+  return propertyOfKey(project, by.replace(/^property:/, '')) ? by : 'status';
+}
+
 /** The groups a grouping makes of the tasks: the board's lanes, and the list's sections. */
 export function groupsOf(
   project: Project,
@@ -752,6 +848,40 @@ export function groupsOf(
 ): Group[] {
   const none = (label: string, list: Task[], add: Group['add'], set?: Group['set']): Group[] =>
     list.length ? [{ id: 'none', label, icon: null, tasks: list, add, set }] : [];
+  const byProperty =
+    by.startsWith('property:') || by.startsWith(VIA) ? propertyOfKey(project, by.replace(/^property:/, '')) : null;
+  if (byProperty) {
+    // A task goes in the group of its first option (as a tag's or an assignee's); the rollup's groups are read-only.
+    const { property, via } = byProperty;
+    const first = (t: Task) => (via ? rollupOf(project, t) : valuesOf(project, t))[property.id]?.[0];
+    const mark = (o: PropertyOption) => (
+      <span aria-hidden className={`size-2.5 shrink-0 rounded-full bg-current ${optionColour(o)}`} />
+    );
+    return [
+      ...property.options
+        .map((o) => ({
+          id: o.id,
+          label: o.name,
+          icon: mark(o),
+          tasks: tasks.filter((t) => first(t) === o.id),
+          add: via ? {} : { properties: { [property.id]: [o.id] } },
+          ...(via ? {} : { property: { id: property.id, option: o.id } }),
+        }))
+        .filter((g) => g.tasks.length > 0),
+      ...(tasks.some((t) => !first(t))
+        ? [
+            {
+              id: 'none',
+              label: via ? `No ${property.name} from its services` : `No ${property.name}`,
+              icon: null,
+              tasks: tasks.filter((t) => !first(t)),
+              add: {},
+              ...(via ? {} : { property: { id: property.id, option: null } }),
+            },
+          ]
+        : []),
+    ];
+  }
   if (by === 'tag') {
     const first = (t: Task) => t.tags?.[0];
     return [
@@ -759,7 +889,7 @@ export function groupsOf(
         .map((tag) => ({
           id: tag,
           label: tag,
-          icon: <Tag className="size-3.5 text-muted" />,
+          icon: <TagIcon className="size-3.5 text-muted" />,
           tasks: tasks.filter((t) => first(t) === tag),
           add: {},
         }))
@@ -858,7 +988,7 @@ export function groupsOf(
         .map((s) => ({
           id: s.id,
           label: s.name,
-          icon: <GitBranch className="size-3.5 text-muted" />,
+          icon: <GitBranchIcon className="size-3.5 text-muted" />,
           tasks: tasks.filter((t) => t.serviceIds.includes(s.id)),
           add: { serviceId: s.id },
         }))
@@ -870,11 +1000,13 @@ export function groupsOf(
       ),
     ];
   }
-  return STATUSES.map((s) => ({
-    id: s.id,
-    label: s.label,
-    icon: <StatusIcon status={s.id} className={`size-3.5 ${statusColor(s.id)}`} />,
-    tasks: tasks.filter((t) => t.status === s.id),
-    add: { status: s.id },
-  })).filter((g) => g.tasks.length > 0);
+  return workflowColumns(project)
+    .map((s) => ({
+      id: s.id,
+      label: s.name,
+      icon: <ColumnIcon project={project} status={s.id} className="size-3.5" />,
+      tasks: tasks.filter((t) => ownColumn(project, t.status) === s.id),
+      add: { status: s.id },
+    }))
+    .filter((g) => g.tasks.length > 0);
 }

@@ -1,8 +1,20 @@
-import { ArrowDown, ArrowUp, Eye, EyeOff, LogOut, Plus, RotateCcw, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import {
+  ArrowCounterClockwiseIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
+  EyeIcon,
+  EyeSlashIcon,
+  PlusIcon,
+  SignOutIcon,
+  SlidersHorizontalIcon,
+  TrashIcon,
+  XIcon,
+} from '@getnothing/icons';
 import { type ReactNode, useEffect, useState } from 'react';
 
 import { type GitHubProfile, type Profile, type ProfileBlock, type ProfileLink, api } from '@/lib/api';
 import { BLOCKS, blocksOf, brandOf, findBlock, mapLink, newId, patchBlock, toUrl } from '@/lib/profile';
+import { useAccounts } from '@/lib/useAccounts';
 
 import { MarkdownEditor } from '../MarkdownEditor';
 import { COLORS, inkFor } from '../ProjectBanner';
@@ -26,6 +38,8 @@ type Props = {
   onUnstack: (id: string) => void;
   onReset: () => void;
   onClose: () => void;
+  /** The grid's own settings for a block, after its content (a project page's task filter). */
+  extra?: (block: ProfileBlock) => ReactNode;
 };
 
 /** The settings sheet of edit mode: the page (words and look) or, from a block's toolbar, that block's content. */
@@ -42,7 +56,7 @@ export function ProfileInspector(props: Props) {
   );
 }
 
-function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
+export function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
   return (
     <section className="flex flex-col gap-3 border-b border-border px-4 py-4 last:border-b-0">
       <h3 className="flex items-center text-xs font-medium text-muted">
@@ -141,7 +155,7 @@ function PageSettings({ profile, gh, onChange, onReset }: Props) {
                 className="ml-auto hover:text-foreground"
                 onClick={() => onChange((p) => ({ ...p, bio: null }))}
               >
-                Use GitHub’s
+                Use {gh.provider === 'gitlab' ? 'GitLab' : 'GitHub'}’s
               </button>
             )}
           </span>
@@ -211,7 +225,7 @@ function PageSettings({ profile, gh, onChange, onReset }: Props) {
 
       <Section title="Blocks">
         <Button variant="danger" onClick={onReset} className="self-start">
-          <RotateCcw /> Reset the blocks
+          <ArrowCounterClockwiseIcon /> Reset the blocks
         </Button>
       </Section>
     </>
@@ -255,6 +269,7 @@ function BlockSettings({
   onRemove,
   onOpen,
   onUnstack,
+  extra,
 }: Props & { block: ProfileBlock }) {
   const spec = BLOCKS[block.kind];
   const update = (patch: Partial<ProfileBlock>) => onUpdate(block.id, patch);
@@ -461,7 +476,7 @@ function BlockSettings({
             addressPlaceholder={block.kind === 'carousel' ? 'https://…/picture.jpg' : 'https://… or name@example.com'}
             hint={
               {
-                socials: 'Your GitHub accounts show first; add others here.',
+                socials: 'Your GitHub or GitLab accounts show first; add others here.',
                 carousel: 'Pictures by their address, with a caption. Without any, it shows your pinned repositories.',
               }[block.kind as string] ?? null
             }
@@ -484,12 +499,14 @@ function BlockSettings({
         )}
       </Section>
 
+      {extra?.(block)}
+
       <Section title={stack ? 'In a stack' : 'Block'}>
         <div className="flex flex-wrap gap-1.5">
           {stack && (
             <>
               <Button onClick={() => onOpen(stack.id)}>
-                <ArrowUp /> Back to the stack
+                <ArrowUpIcon /> Back to the stack
               </Button>
               <Button
                 onClick={() => {
@@ -497,7 +514,7 @@ function BlockSettings({
                   onClose();
                 }}
               >
-                <LogOut /> Take out
+                <SignOutIcon /> Take out
               </Button>
             </>
           )}
@@ -505,11 +522,11 @@ function BlockSettings({
             <Button onClick={() => update({ hidden: !block.hidden })}>
               {block.hidden ? (
                 <>
-                  <Eye /> Show
+                  <EyeIcon /> Show
                 </>
               ) : (
                 <>
-                  <EyeOff /> Hide
+                  <EyeSlashIcon /> Hide
                 </>
               )}
             </Button>
@@ -521,7 +538,7 @@ function BlockSettings({
               onClose();
             }}
           >
-            <Trash2 /> Remove
+            <TrashIcon /> Remove
           </Button>
         </div>
       </Section>
@@ -540,16 +557,20 @@ function RepoField({
   onCommit: (path: string | null) => void;
 }) {
   const [all, setAll] = useState<string[]>([]);
+  // The primary account's repositories: a GitLab's named with their host (`gitlab.com/group/project`), as AVA reads them.
+  const { primary } = useAccounts();
+  const gitlabHost = primary?.forge === 'gitlab' ? primary.host : null;
   useEffect(() => {
+    if (primary === undefined) return undefined;
     let current = true;
-    api.gitHubRepos().then(
-      (repos) => current && setAll(repos.map((r) => r.fullName)),
+    (gitlabHost ? api.gitLabRepos(gitlabHost) : api.gitHubRepos()).then(
+      (repos) => current && setAll(repos.map((r) => (gitlabHost ? `${gitlabHost}/${r.fullName}` : r.fullName))),
       () => {},
     );
     return () => {
       current = false;
     };
-  }, []);
+  }, [primary, gitlabHost]);
   const suggestions = [...new Set([...(gh?.pinned ?? []), ...(gh?.topRepos ?? [])].map((r) => r.fullName).concat(all))];
   const listId = `repos-${block.id}`;
   return (
@@ -560,7 +581,12 @@ function RepoField({
           value={block.url}
           listId={listId}
           onCommit={(value) => {
-            const path = value?.replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, '') ?? null;
+            // A GitHub link as `owner/name`, any other (a GitLab's) as `host/path`.
+            const path =
+              value
+                ?.replace(/^https?:\/\/github\.com\//, '')
+                .replace(/^https?:\/\//, '')
+                .replace(/\/$/, '') ?? null;
             onCommit(path);
           }}
         />
@@ -647,10 +673,10 @@ function LinksEditor({
                 {l.label && <span className="truncate font-mono text-[11px] text-faint">{l.url}</span>}
               </span>
               <IconButton size="sm" label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
-                <ArrowUp className="size-3.5" />
+                <ArrowUpIcon className="size-3.5" />
               </IconButton>
               <IconButton size="sm" label="Move down" disabled={i === links.length - 1} onClick={() => move(i, 1)}>
-                <ArrowDown className="size-3.5" />
+                <ArrowDownIcon className="size-3.5" />
               </IconButton>
               <IconButton
                 size="sm"
@@ -658,7 +684,7 @@ function LinksEditor({
                 label="Remove link"
                 onClick={() => onChange(links.filter((x) => x.id !== l.id))}
               >
-                <X className="size-3.5" />
+                <XIcon className="size-3.5" />
               </IconButton>
             </li>
           ))}
@@ -680,7 +706,7 @@ function LinksEditor({
             onChange={(e) => setUrl(e.target.value)}
           />
           <Button type="submit" disabled={url.trim() === ''}>
-            <Plus /> Add
+            <PlusIcon /> Add
           </Button>
         </div>
       </form>
@@ -729,10 +755,10 @@ function StackEditor({
                 {item.title && <span className="truncate text-[11px] text-muted">{spec.label}</span>}
               </button>
               <IconButton size="sm" label="Settings" onClick={() => onOpen(item.id)}>
-                <SlidersHorizontal className="size-3.5" />
+                <SlidersHorizontalIcon className="size-3.5" />
               </IconButton>
               <IconButton size="sm" label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
-                <ArrowUp className="size-3.5" />
+                <ArrowUpIcon className="size-3.5" />
               </IconButton>
               <IconButton
                 size="sm"
@@ -740,13 +766,13 @@ function StackEditor({
                 disabled={i === stack.items.length - 1}
                 onClick={() => move(i, 1)}
               >
-                <ArrowDown className="size-3.5" />
+                <ArrowDownIcon className="size-3.5" />
               </IconButton>
               <IconButton size="sm" label="Take out of the stack" onClick={() => onUnstack(item.id)}>
-                <LogOut className="size-3.5" />
+                <SignOutIcon className="size-3.5" />
               </IconButton>
               <IconButton size="sm" variant="danger" label="Remove" onClick={() => onRemove(item)}>
-                <X className="size-3.5" />
+                <XIcon className="size-3.5" />
               </IconButton>
             </li>
           );

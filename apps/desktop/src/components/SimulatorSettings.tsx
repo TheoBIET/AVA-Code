@@ -1,4 +1,4 @@
-import { ExternalLink, RefreshCw } from 'lucide-react';
+import { ArrowSquareOutIcon, ArrowsClockwiseIcon } from '@getnothing/icons';
 import { useEffect, useState } from 'react';
 
 import { useSettingValue } from '@/lib/appearance';
@@ -74,7 +74,7 @@ export function SimulatorSettings() {
         detail="The Simulator tab shows iPhone and iPad simulators from Xcode, and Android emulators from the Android SDK."
         action={
           <Button onClick={check} disabled={checking}>
-            <RefreshCw className={`size-3.5 ${checking ? 'animate-spin' : ''}`} />
+            <ArrowsClockwiseIcon className={`size-3.5 ${checking ? 'animate-spin' : ''}`} />
             Check again
           </Button>
         }
@@ -100,7 +100,7 @@ export function SimulatorSettings() {
               onClick={() => void simulatorOpenApp().catch((e: unknown) => notify.error('Couldn’t open Simulator', e))}
               disabled={!overview?.xcode}
             >
-              <ExternalLink className="size-3.5" />
+              <ArrowSquareOutIcon className="size-3.5" />
               Open Simulator
             </Button>
           </Row>

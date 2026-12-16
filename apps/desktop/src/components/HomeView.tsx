@@ -1,19 +1,16 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
 import {
-  Brain,
-  CalendarClock,
-  ChevronRight,
-  Gauge,
-  GitPullRequest,
-  LayoutGrid,
-  type LucideIcon,
-  MessagesSquare,
-  Plus,
-  ScrollText,
-  SlidersHorizontal,
-  Users,
-  Workflow,
-} from 'lucide-react';
+  BrainIcon,
+  CalendarDotsIcon,
+  CaretRightIcon,
+  ChatsIcon,
+  FlowArrowIcon,
+  GitPullRequestIcon,
+  PlusIcon,
+  SquaresFourIcon,
+  TrayIcon,
+  UsersIcon,
+} from '@getnothing/icons';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { END_EVENTS, WAIT_EVENTS, type Doing, doingOf, lastEventIn } from '@/lib/agentDoing';
@@ -30,26 +27,32 @@ import {
 import { keep, peek } from '@/lib/cache';
 import { commandShortcut, useCommand, VIEW_SLOTS } from '@/lib/commands';
 import { baseName } from '@/lib/format';
+import type { IconComponent } from '@/lib/icons';
+import { useInboxCount } from '@/lib/inbox';
 import { useInterval } from '@/lib/interval';
+import { refOfUrl } from '@/lib/pulls';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { hoursLabel } from '@/lib/stats';
-import { keyOf } from '@/lib/tasks';
+import { keyOf, isDone, reviewColumn } from '@/lib/tasks';
 import { localDay } from '@/lib/timeTracking';
-import { arrangeViews, layoutOf, stepIndex, useHomeLayout } from '@/lib/viewLayout';
+import type { ProjectActions } from '@/lib/useProjects';
+import {
+  addonsShown,
+  arrangeWithAddons,
+  landingView,
+  layoutOf,
+  stepIndex,
+  useHomeAddons,
+  useHomeLayout,
+} from '@/lib/viewLayout';
 import { botOf, useBots } from '@/lib/workforce';
 
 import { AGENT_STATE_NAMES, AgentMark, type AgentState } from './AgentMark';
-import {
-  HermesAutomations,
-  HermesChat,
-  HermesDashboard,
-  HermesLogs,
-  HermesStarting,
-  useHermesState,
-} from './HermesTabs';
-import { HermesConfiguration } from './HermesView';
+import { AutomationsView } from './AutomationsView';
 import { HomeDashboard } from './home/HomeDashboard';
 import { HomeContext, type HomeData } from './home/homeData';
+import { HomeChat } from './HomeChat';
+import { InboxView } from './InboxView';
 import { ProjectLogo } from './ProjectLogo';
 import type { ProjectTab } from './ProjectView';
 import { SidebarNav } from './Sidebar';
@@ -71,31 +74,47 @@ type HomeProps = {
   user?: string | null;
   projects: Project[];
   loadingIcons: ReadonlySet<string>;
+  /** The projects' changes, for the inbox's actions (moving a task on, commenting, opening a session). */
+  actions: ProjectActions;
   onOpen: (projectId: string, tab: ProjectTab) => void;
   onCreate: () => void;
 };
 
-type HomeTab = 'overview' | 'team' | 'chat' | 'dashboard' | 'automations' | 'logs' | 'memory' | 'configuration';
-type HomeTabOption = { id: HomeTab; label: string; icon: LucideIcon; disabled?: boolean };
+type HomeTab = 'overview' | 'inbox' | 'team' | 'automations' | 'chat' | 'memory';
+type HomeTabOption = { id: HomeTab; label: string; icon: IconComponent; disabled?: boolean };
 const HOME_TABS: HomeTabOption[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutGrid },
-  { id: 'team', label: 'Team', icon: Users },
-  { id: 'chat', label: 'Chat', icon: MessagesSquare },
-  { id: 'dashboard', label: 'Dashboard', icon: Gauge },
-  { id: 'automations', label: 'Automations', icon: Workflow },
-  { id: 'logs', label: 'Logs', icon: ScrollText },
-  { id: 'memory', label: 'Memory', icon: Brain },
-  { id: 'configuration', label: 'Configuration', icon: SlidersHorizontal },
+  { id: 'overview', label: 'Overview', icon: SquaresFourIcon },
+  { id: 'inbox', label: 'Inbox', icon: TrayIcon },
+  { id: 'team', label: 'Team', icon: UsersIcon },
+  { id: 'automations', label: 'Automations', icon: FlowArrowIcon },
+  { id: 'chat', label: 'Chat', icon: ChatsIcon },
+  { id: 'memory', label: 'Memory', icon: BrainIcon },
 ];
-/** Tabs saved before Hermes's tabs were split. */
-const RENAMED: Record<string, HomeTab> = { conversations: 'chat', hermes: 'configuration' };
-const HOME_TAB_KEY = 'ava.home.tab';
-/** The tabs that show a running Hermes: hidden without one, closed while it starts. */
-const HERMES_TABS = new Set<HomeTab>(['chat', 'dashboard', 'automations', 'logs']);
+/** Home's add-ons, added from the views' gallery, and what each is for; Overview, Inbox and Chat are its core views. */
+const HOME_ADDONS: Partial<Record<HomeTab, string>> = {
+  team: "Every project's agents: who works on what, and their bots.",
+  automations: 'Runs started on a schedule or by a board event, across the projects.',
+  memory: "The agents' shared vault: every project's notes.",
+};
+const HOME_ADDON_IDS = new Set(HOME_TABS.map((t) => t.id).filter((id) => HOME_ADDONS[id] !== undefined));
+/**
+ * Tabs saved under older names: Hermes's, before it was removed (2026-12-12). Its dashboard is the overview, its jobs
+ * and logs the automations and their runs; its configuration went to Settings, so the overview.
+ */
+const RENAMED: Record<string, HomeTab> = {
+  conversations: 'chat',
+  hermes: 'overview',
+  dashboard: 'overview',
+  hermesJobs: 'automations',
+  logs: 'automations',
+  configuration: 'overview',
+};
+/** Home's open view, on this Mac: the inbox command (⇧⌘I) sets it before Home shows. */
+export const HOME_TAB_KEY = 'ava.home.tab';
 
 /**
- * The home's tabs: what happens across the projects, then Hermes, the agent that orchestrates them: its conversations,
- * the memory vault it owns and every agent shares, and its configuration.
+ * The home's tabs: what happens across the projects, the chat with the lead (the user's own agent, across every
+ * project), and the memory vault every agent shares.
  */
 export function HomeView(props: HomeProps) {
   const [tab, setTab] = useState<HomeTab>(() => {
@@ -106,34 +125,56 @@ export function HomeView(props: HomeProps) {
     localStorage.setItem(HOME_TAB_KEY, next);
     setTab(next);
   };
-  const hermes = useHermesState();
   // The views as their user arranged them: the order and what the sidebar lists, kept on this Mac.
   const [layout, setLayout] = useHomeLayout();
-  const available = HOME_TABS.filter((t) => hermes.present || !HERMES_TABS.has(t.id)).map((t) =>
-    HERMES_TABS.has(t.id) && hermes.state !== 'ready' ? { ...t, disabled: true } : t,
-  );
-  const slots = arrangeViews(
-    available.map((t) => t.id),
-    layout,
-    new Set<HomeTab>(),
-    'overview',
-  );
+  // Its add-ons; until the user first adds or removes one, the ones it lists (all of them unless hidden).
+  const [savedAddons, setAddons] = useHomeAddons();
+  const available = HOME_TABS;
+  const all = available.map((t) => t.id);
+  const added = savedAddons
+    ? HOME_TABS.map((t) => t.id).filter((id) => HOME_ADDON_IDS.has(id) && savedAddons.includes(id))
+    : addonsShown(all, layout, new Set<HomeTab>(), HOME_ADDON_IDS, 'overview');
+  const slots = arrangeWithAddons(all, layout, HOME_ADDON_IDS, new Set(added), 'overview');
   const items = slots.flatMap((slot) => {
     const tab = available.find((t) => t.id === slot.id);
-    return tab ? [{ ...slot, label: tab.label, icon: tab.icon }] : [];
+    return tab ? [{ ...slot, label: tab.label, icon: tab.icon, addon: HOME_ADDON_IDS.has(slot.id) }] : [];
   });
+  const keepAddons = () => !savedAddons && setAddons(added);
   const options = items.filter((i) => i.shown).flatMap((i) => available.filter((t) => t.id === i.id));
   const arrange: Arrange = {
     items,
     locked: 'overview',
     custom: layout !== null,
-    onChange: (next) => setLayout(layoutOf(next)),
-    onReset: () => setLayout(null),
+    onChange: (next) => {
+      keepAddons();
+      setLayout(layoutOf(next));
+    },
+    onReset: () => {
+      keepAddons();
+      setLayout(null);
+    },
+    addons: {
+      catalog: available.flatMap((tab) => {
+        const description = HOME_ADDONS[tab.id];
+        return description ? [{ ...tab, description, added: added.includes(tab.id) }] : [];
+      }),
+      onAdd: (id) => {
+        const tab = available.find((t) => t.id === id);
+        if (!tab) return;
+        setAddons([...added.filter((a) => a !== tab.id), tab.id]);
+        choose(tab.id);
+      },
+      onRemove: (id) => {
+        setAddons(added.filter((a) => a !== id));
+        if (tab === id) choose('overview');
+      },
+    },
   };
-  // A Hermes tab saved while Hermes was there, now gone: the overview.
-  const shown = hermes.present === false && HERMES_TABS.has(tab) ? 'overview' : tab;
-  const waiting = HERMES_TABS.has(shown) && hermes.state !== 'ready';
+  // A view saved as open but removed since shows the overview.
+  const shown = landingView(savedAddons, HOME_ADDON_IDS, tab, 'overview');
   const newProject = commandShortcut('newProject');
+  const waiting = useInboxCount(props.projects);
+  useCommand('inbox', () => choose('inbox'));
   // ⌘⇧] and ⌘⇧[ go through Home's views as through a project's, and ⌃1…⌃9 to the nth one the sidebar lists.
   useCommand(['nextView', 'previousView', ...VIEW_SLOTS], (id) => {
     const slot = (VIEW_SLOTS as readonly string[]).indexOf(id);
@@ -162,6 +203,8 @@ export function HomeView(props: HomeProps) {
               icon: o.icon,
               current: o.id === shown,
               disabled: o.disabled,
+              count: o.id === 'inbox' && waiting > 0 ? String(waiting) : undefined,
+              dot: o.id === 'inbox' && waiting > 0,
               shortcut: key ? commandShortcut(key) : undefined,
               onClick: () => choose(o.id),
             };
@@ -171,7 +214,7 @@ export function HomeView(props: HomeProps) {
       <TitleBarSlot>
         <nav aria-label="Where you are" className="flex min-w-0 items-center gap-1.5 pl-1 font-medium text-muted">
           <span className="shrink-0 font-semibold text-foreground">Home</span>
-          <ChevronRight aria-hidden className="size-3 shrink-0 text-faint" />
+          <CaretRightIcon aria-hidden className="size-3 shrink-0 text-faint" />
           <span className="truncate">{HOME_TABS.find((o) => o.id === shown)?.label}</span>
         </nav>
         <Button
@@ -179,18 +222,15 @@ export function HomeView(props: HomeProps) {
           title={newProject ? `New project (${newProject})` : 'New project'}
           onClick={props.onCreate}
         >
-          <Plus /> New project
+          <PlusIcon /> New project
         </Button>
       </TitleBarSlot>
       {shown === 'overview' && <HomeOverview {...props} />}
+      {shown === 'inbox' && <InboxView projects={props.projects} actions={props.actions} onOpen={props.onOpen} />}
       {shown === 'team' && <WorkforceView projects={props.projects} onOpen={props.onOpen} />}
-      {waiting && <HermesStarting state={hermes.state} onStarted={hermes.reload} />}
-      {!waiting && shown === 'chat' && <HermesChat />}
-      {!waiting && shown === 'dashboard' && <HermesDashboard />}
-      {!waiting && shown === 'automations' && <HermesAutomations />}
-      {!waiting && shown === 'logs' && <HermesLogs />}
+      {shown === 'chat' && <HomeChat />}
+      {shown === 'automations' && <AutomationsView project={null} projects={props.projects} />}
       {shown === 'memory' && <VaultView project={props.currentProject} />}
-      {shown === 'configuration' && <HermesConfiguration />}
     </>
   );
 }
@@ -298,7 +338,7 @@ function HomeOverview({ user, projects, loadingIcons, onOpen, onCreate }: HomePr
           <h1 className="text-title font-semibold">No projects yet</h1>
           <p className="text-muted">A project gathers the services it is made of and the repositories behind them.</p>
           <Button variant="primary" onClick={onCreate}>
-            <Plus /> New project
+            <PlusIcon /> New project
           </Button>
         </div>
       </div>
@@ -475,13 +515,13 @@ function needsOf(projects: Project[], atWork: AtWork[], onOpen: (projectId: stri
   }
   for (const project of projects) {
     for (const task of project.tasks) {
-      if (task.archived || task.status !== 'inReview') continue;
-      const pr = task.pullRequest ? /\/pull\/(\d+)/.exec(task.pullRequest)?.[1] : undefined;
+      if (task.archived || task.status !== reviewColumn(project)) continue;
+      const pr = refOfUrl(task.pullRequest);
       needs.push({
         key: `review:${task.id}`,
         project,
-        lead: <GitPullRequest className="size-4" />,
-        title: `Review ${pr ? `#${pr} · ` : ''}${task.title}`,
+        lead: <GitPullRequestIcon className="size-4" />,
+        title: `Review ${pr ? `${pr} · ` : ''}${task.title}`,
         meta: [project.name, keyOf(project, task), 'in review'].filter(Boolean).join(' · '),
         action: 'Review',
         run: () => (task.pullRequest ? void openUrl(task.pullRequest) : onOpen(project.id, 'tasks')),
@@ -491,11 +531,11 @@ function needsOf(projects: Project[], atWork: AtWork[], onOpen: (projectId: stri
   const today = localDay();
   for (const project of projects) {
     for (const task of project.tasks) {
-      if (task.archived || task.status === 'done' || !task.due || task.due >= today) continue;
+      if (task.archived || isDone(project, task.status) || !task.due || task.due >= today) continue;
       needs.push({
         key: `late:${task.id}`,
         project,
-        lead: <CalendarClock className="size-4 text-danger" />,
+        lead: <CalendarDotsIcon className="size-4 text-danger" />,
         title: task.title,
         meta: (
           <>

@@ -1,4 +1,4 @@
-import { Boxes } from 'lucide-react';
+import { PackageIcon } from '@getnothing/icons';
 import { useState } from 'react';
 
 import type { Service } from '@/lib/api';
@@ -39,7 +39,7 @@ export function MonorepoSplit({
   if (!open) {
     return (
       <div className="flex items-center gap-2.5 bg-plate-2 py-2 pr-3 pl-9 text-muted">
-        <Boxes className="size-3.5 shrink-0" />
+        <PackageIcon className="size-3.5 shrink-0" />
         <span className="flex-1">
           {subServices.length === 0 ? 'Monorepo' : 'More packages'} · {tool} ·{' '}
           <span className="text-foreground">

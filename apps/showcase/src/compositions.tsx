@@ -120,7 +120,7 @@ export function Tour() {
         );
       })}
       <Sequence from={at} durationInFrames={OUTRO}>
-        <Title line="For Claude Code and Codex · macOS" />
+        <Title line="For Claude Code, Codex, OpenCode and more · macOS" />
       </Sequence>
     </Backdrop>
   );
@@ -325,7 +325,7 @@ export const DEMOS: Record<string, DemoScript> = {
       { from: ['team', 1.4], to: 'end', kicker: 'Home', title: 'Every agent at work, across projects' },
     ],
   },
-  'demo-hermes': {
+  'demo-chat': {
     camera: [
       wide(0),
       { at: 'ask', scale: 1.3, x: 45, y: 80 },
@@ -336,10 +336,15 @@ export const DEMOS: Record<string, DemoScript> = {
       { at: ['config', 1.8], scale: 1.5, x: 80, y: 45 },
     ],
     captions: [
-      { from: ['ask', 0.2], to: 'asked', kicker: 'Hermes', title: 'Ask the chief of all your projects' },
-      { from: ['asked', 0.5], to: 'follow', kicker: 'Hermes', title: 'It reads every board and the team’s messages' },
-      { from: ['follow', 0.3], to: ['config', 0.8], kicker: 'Hermes', title: 'It works on a schedule, where you are' },
-      { from: ['config', 1], to: 'end', kicker: 'Hermes', title: 'On Telegram and Discord too' },
+      { from: ['ask', 0.2], to: 'asked', kicker: 'Chat', title: 'Ask your own agent about every project' },
+      { from: ['asked', 0.5], to: 'follow', kicker: 'Chat', title: 'It reads every board and the team’s messages' },
+      {
+        from: ['follow', 0.3],
+        to: ['config', 0.8],
+        kicker: 'Chat',
+        title: 'It hands out the work and starts the members',
+      },
+      { from: ['config', 1], to: 'end', kicker: 'Automations', title: 'And runs on a schedule, headless' },
     ],
   },
   'demo-code-ctrlk': {
@@ -368,7 +373,7 @@ export const DEMOS: Record<string, DemoScript> = {
     ],
     captions: [
       { from: 0.4, to: 'graph', kicker: 'Memory', title: 'One memory every agent shares' },
-      { from: ['graph', 0.3], to: 'note', kicker: 'Memory', title: 'An Obsidian vault Hermes keeps tidy' },
+      { from: ['graph', 0.3], to: 'note', kicker: 'Memory', title: 'An Obsidian vault your agent keeps tidy' },
       { from: ['note', 0.3], to: ['skills', 1.2], kicker: 'Memory', title: 'Agents write down what they learn' },
       { from: ['skills', 1.5], to: 'mcp', kicker: 'Harness', title: 'Skills that teach them the project' },
       { from: ['mcp', 0.6], to: 'end', kicker: 'Harness', title: 'The board, the editor and your tools, as MCP' },

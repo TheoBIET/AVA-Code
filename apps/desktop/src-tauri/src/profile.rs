@@ -1,7 +1,7 @@
 //! The user's page, opened from the avatar: what GitHub knows about the account (bio, status, contributions, pinned
 //! and active repositories, languages, organisations, social accounts) and a layout of blocks the user arranges, in
 //! the spirit of Bento and Linktree. The layout lives in `ava.json`; GitHub's part is read each time, through `gh`.
-//! Home is a dashboard of the same blocks, in a layout of its own that Hermes may one day write.
+//! Home is a dashboard of the same blocks, in a layout of its own that the lead (the user's agent) may one day write.
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,7 +15,7 @@ use crate::store::Store;
 type Result<T> = std::result::Result<T, String>;
 
 /// Blocks the page knows how to draw. An unknown kind is refused, so a typo never lands in the file.
-const KINDS: [&str; 42] = [
+const KINDS: [&str; 50] = [
     "stats",
     "contributions",
     "pinned",
@@ -64,6 +64,16 @@ const KINDS: [&str; 42] = [
     "inflight",
     "usage",
     "companion",
+    // A project's pages only (pages.rs): its tasks, filtered, as a list, a chart or a count, and its services.
+    "taskList",
+    "taskChart",
+    "taskCount",
+    "services",
+    // A project's monitoring blocks: its metrics source's series as a chart, a stat, a gauge or a table.
+    "metricSeries",
+    "metricStat",
+    "metricGauge",
+    "metricTable",
 ];
 /// Kinds that only Home draws: they read the running agents, what needs you and the agents' usage.
 const HOME_ONLY: [&str; 8] = [
@@ -75,6 +85,52 @@ const HOME_ONLY: [&str; 8] = [
     "inflight",
     "usage",
     "companion",
+];
+/// Kinds that only a project's pages draw: they read the project's tasks and services.
+const PROJECT_ONLY: [&str; 8] = [
+    "taskList",
+    "taskChart",
+    "taskCount",
+    "services",
+    "metricSeries",
+    "metricStat",
+    "metricGauge",
+    "metricTable",
+];
+/// The other kinds a project's page takes: the content ones, and Home's that read the time and tasks of the projects
+/// they are given (a page gives its own project).
+const ON_PAGES: [&str; 14] = [
+    "note",
+    "heading",
+    "link",
+    "links",
+    "image",
+    "quote",
+    "repo",
+    "stack",
+    "activity",
+    "shipped",
+    "heatmap",
+    "hours",
+    "codeLanguages",
+    "time",
+];
+/// What a task block's filter may say, as the board's filter (`TaskFilter` in the UI), and `doneWithin`: done in the
+/// last so many days.
+const FILTER_LISTS: [&str; 9] = [
+    "statuses",
+    "types",
+    "priorities",
+    "services",
+    "versions",
+    "links",
+    "dues",
+    "tags",
+    "members",
+];
+/// What a chart groups the tasks by.
+pub const FIELDS: [&str; 9] = [
+    "status", "type", "priority", "service", "tag", "member", "size", "version", "doneWeek",
 ];
 /// Kinds that do not go in a stack: a section title spans the page, and stacks do not nest.
 const UNSTACKABLE: [&str; 2] = ["heading", "stack"];
@@ -158,7 +214,7 @@ pub enum CardStyle {
 }
 
 /// One tile of the grid. Which fields matter depends on `kind`: a link's `url`, a note's `text`, a list's `links`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Block {
     pub id: String,
@@ -185,6 +241,50 @@ pub struct Block {
     /// A stack's widgets, the first one shown first.
     #[serde(default)]
     pub items: Vec<Block>,
+    /// A task block's filter (a page's): the board's filter, as the UI writes it (`statuses`, `tags`, `members`…).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<serde_json::Map<String, serde_json::Value>>,
+    /// What a chart groups the tasks by (`FIELDS`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// A chart's shape: `bar` or `donut`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart: Option<String>,
+    /// What a chart or a count adds up: `tasks` (the default) or `points`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measure: Option<String>,
+    /// A monitoring block's PromQL queries (metrics.rs), each with its legend.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queries: Vec<crate::metrics::MetricQuery>,
+    /// The values' unit, as Grafana names them (`percent`, `s`, `bytes`, `reqps`…).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    /// The colour a value takes from each step up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thresholds: Vec<crate::metrics::Threshold>,
+    /// The window it shows, back from now: `6h`, `7d`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<String>,
+    /// How often it reads its queries again: `30s`, `5m`; never when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<String>,
+    /// A gauge's ends, and the axis' when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decimals: Option<u8>,
+    /// How a stat or a gauge sums a series up (`metrics::REDUCERS`); the last value when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reduce: Option<String>,
+    /// The source a monitoring block reads: a data source of the page's map, or a project's source (its first when
+    /// unset).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub datasource: Option<String>,
+    /// How some of its series or columns show: renamed, in another unit or colour, hidden (Grafana's overrides).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<crate::metrics::FieldOverride>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -211,7 +311,7 @@ pub fn save_profile(store: State<'_, Store>, profile: Profile) -> Result<Profile
     })
 }
 
-/// Home's dashboard: the same blocks as the page, on a wider grid. `origin` says who arranged it, so Hermes can one
+/// Home's dashboard: the same blocks as the page, on a wider grid. `origin` says who arranged it, so the lead can one
 /// day lay out the morning's Home and the user still knows it was not them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -220,7 +320,7 @@ pub struct HomeLayout {
     pub origin: Origin,
     #[serde(default = "home_columns")]
     pub columns: u8,
-    /// `None` until the user (or Hermes) arranges it: the UI then shows its default dashboard.
+    /// `None` until the user (or the lead) arranges it: the UI then shows its default dashboard.
     #[serde(default)]
     pub blocks: Option<Vec<Block>>,
 }
@@ -245,7 +345,9 @@ fn home_columns() -> u8 {
 pub enum Origin {
     #[default]
     User,
-    Hermes,
+    /// The user's agent (Hermes, before it was removed).
+    #[serde(alias = "hermes")]
+    Agent,
 }
 
 #[tauri::command]
@@ -262,11 +364,40 @@ pub fn save_home_layout(store: State<'_, Store>, layout: HomeLayout) -> Result<H
     })
 }
 
+/// The grids that draw blocks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Surface {
+    Profile,
+    Home,
+    Project,
+}
+
 /// Which blocks a grid takes and how wide they go.
 #[derive(Clone, Copy)]
 struct Grid {
-    home: bool,
+    surface: Surface,
     columns: u8,
+}
+
+impl Grid {
+    fn takes(self, kind: &str) -> bool {
+        match self.surface {
+            Surface::Profile => KINDS.contains(&kind) && !HOME_ONLY.contains(&kind) && !PROJECT_ONLY.contains(&kind),
+            Surface::Home => KINDS.contains(&kind) && !PROJECT_ONLY.contains(&kind),
+            Surface::Project => PROJECT_ONLY.contains(&kind) || ON_PAGES.contains(&kind),
+        }
+    }
+}
+
+/// A project page's blocks (pages.rs), on a grid of `columns`.
+pub(crate) fn clean_page_blocks(blocks: &mut [Block], columns: u8) -> Result<()> {
+    clean_blocks(
+        blocks,
+        Grid {
+            surface: Surface::Project,
+            columns,
+        },
+    )
 }
 
 fn clean_home(mut layout: HomeLayout) -> Result<HomeLayout> {
@@ -275,7 +406,7 @@ fn clean_home(mut layout: HomeLayout) -> Result<HomeLayout> {
         clean_blocks(
             blocks,
             Grid {
-                home: true,
+                surface: Surface::Home,
                 columns: MAX_HOME_COLUMNS,
             },
         )?;
@@ -315,7 +446,7 @@ fn clean(mut profile: Profile) -> Result<Profile> {
         clean_blocks(
             blocks,
             Grid {
-                home: false,
+                surface: Surface::Profile,
                 columns: MAX_COLUMNS,
             },
         )?;
@@ -325,7 +456,7 @@ fn clean(mut profile: Profile) -> Result<Profile> {
 
 /// One block, and a stack's widgets in turn; `ids` are unique over the whole page, stacked widgets included.
 fn clean_block(block: &mut Block, ids: &mut HashSet<String>, stacked: bool, grid: Grid) -> Result<()> {
-    if !KINDS.contains(&block.kind.as_str()) || (!grid.home && HOME_ONLY.contains(&block.kind.as_str())) {
+    if !grid.takes(&block.kind) {
         return Err(format!("Unknown block “{}”.", block.kind));
     }
     if stacked && UNSTACKABLE.contains(&block.kind.as_str()) {
@@ -369,6 +500,122 @@ fn clean_block(block: &mut Block, ids: &mut HashSet<String>, stacked: bool, grid
     for item in &mut block.items {
         clean_block(item, ids, true, grid)?;
     }
+    clean_task_fields(block)?;
+    clean_metric_fields(block)
+}
+
+/// A monitoring block's queries, unit, thresholds, range and refresh, checked; other blocks lose them.
+fn clean_metric_fields(block: &mut Block) -> Result<()> {
+    if !crate::metrics::is_metric(&block.kind) {
+        block.queries.clear();
+        block.unit = None;
+        block.thresholds.clear();
+        block.range = None;
+        block.refresh = None;
+        block.min = None;
+        block.max = None;
+        block.decimals = None;
+        block.reduce = None;
+        block.datasource = None;
+        block.fields.clear();
+        return Ok(());
+    }
+    block.datasource = trimmed(block.datasource.take());
+    crate::metrics::clean_fields(&mut block.fields)?;
+    crate::metrics::clean_queries(&mut block.queries)?;
+    crate::metrics::clean_thresholds(&mut block.thresholds)?;
+    block.unit = trimmed(block.unit.take()).filter(|u| u != "none" && u != "short");
+    if block.unit.as_ref().is_some_and(|u| u.chars().count() > 40) {
+        return Err("A unit is 40 characters at most.".to_owned());
+    }
+    block.range = match trimmed(block.range.take()) {
+        Some(range) => Some(crate::metrics::clean_range(&range)?),
+        None => None,
+    };
+    block.refresh = match trimmed(block.refresh.take()) {
+        Some(refresh) => crate::metrics::clean_refresh(&refresh)?,
+        None => None,
+    };
+    block.min = block.min.filter(|v| v.is_finite());
+    block.max = block.max.filter(|v| v.is_finite());
+    block.decimals = block.decimals.map(|d| d.min(10));
+    block.reduce = trimmed(block.reduce.take()).filter(|r| r != "last");
+    if let Some(reduce) = &block.reduce
+        && !crate::metrics::REDUCERS.contains(&reduce.as_str())
+    {
+        return Err(format!(
+            "A stat sums its series up as one of {}, not “{reduce}”.",
+            crate::metrics::REDUCERS.join(", ")
+        ));
+    }
+    if block.kind != "metricStat" && block.kind != "metricGauge" {
+        block.reduce = None;
+    }
+    Ok(())
+}
+
+/// A task block's filter, field, chart and measure, checked; other blocks lose them.
+fn clean_task_fields(block: &mut Block) -> Result<()> {
+    let kind = block.kind.as_str();
+    if !matches!(kind, "taskList" | "taskChart" | "taskCount") {
+        block.filter = None;
+        block.field = None;
+        block.chart = None;
+        block.measure = None;
+        return Ok(());
+    }
+    if let Some(filter) = &mut block.filter {
+        for (key, value) in filter.iter_mut() {
+            let fine = match key.as_str() {
+                "text" => value.is_string(),
+                "archived" => value.is_boolean(),
+                "doneWithin" => value.as_u64().is_some_and(|d| (1..=366).contains(&d)),
+                k if FILTER_LISTS.contains(&k) => value
+                    .as_array()
+                    .is_some_and(|list| list.iter().all(serde_json::Value::is_string)),
+                _ => {
+                    return Err(format!(
+                        "A task filter has no “{key}”: it takes {}, text, archived and doneWithin.",
+                        FILTER_LISTS.join(", ")
+                    ));
+                }
+            };
+            if !fine {
+                return Err(format!(
+                    "The filter's “{key}” is a list of names (doneWithin a number of days, archived true or false)."
+                ));
+            }
+        }
+        filter.retain(|_, v| !(v.is_null() || v.as_array().is_some_and(Vec::is_empty)));
+        if filter.is_empty() {
+            block.filter = None;
+        }
+    }
+    if kind != "taskChart" {
+        block.field = None;
+        block.chart = None;
+    }
+    if let Some(field) = &block.field
+        && !FIELDS.contains(&field.as_str())
+    {
+        return Err(format!(
+            "A chart groups by one of {}, not “{field}”.",
+            FIELDS.join(", ")
+        ));
+    }
+    if let Some(chart) = &block.chart
+        && !matches!(chart.as_str(), "bar" | "donut")
+    {
+        return Err(format!("A chart is a bar or a donut, not “{chart}”."));
+    }
+    if kind == "taskList" {
+        block.measure = None;
+    }
+    if let Some(measure) = &block.measure
+        && !matches!(measure.as_str(), "tasks" | "points")
+    {
+        return Err(format!("A chart or a count adds up tasks or points, not “{measure}”."));
+    }
     Ok(())
 }
 
@@ -399,6 +646,8 @@ fn is_repo_path(value: &str) -> bool {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitHubProfile {
+    /// `github`, or `gitlab` for a GitLab account's page (`gitlab_profile.rs`): the page names the site.
+    pub provider: String,
     pub login: String,
     pub name: Option<String>,
     pub avatar_url: String,
@@ -711,6 +960,7 @@ fn build(v: Viewer) -> GitHubProfile {
         .take(6)
         .collect();
     GitHubProfile {
+        provider: "github".into(),
         login: v.login,
         name: trimmed(v.name),
         avatar_url: v.avatar_url,
@@ -1136,6 +1386,7 @@ mod tests {
             links: Vec::new(),
             image: None,
             items: Vec::new(),
+            ..Block::default()
         }
     }
 
@@ -1329,7 +1580,43 @@ mod tests {
         assert_eq!(old, HomeLayout::default());
         assert_eq!(old.origin, Origin::User);
         let by_hermes: HomeLayout = serde_json::from_str(r#"{"origin":"hermes"}"#).unwrap();
-        assert_eq!(by_hermes.origin, Origin::Hermes);
+        assert_eq!(by_hermes.origin, Origin::Agent);
+    }
+
+    #[test]
+    fn cleans_a_project_pages_blocks() {
+        let mut chart = block("c", "taskChart");
+        chart.filter = serde_json::from_str(r#"{"statuses":["todo"],"tags":[],"doneWithin":14}"#).unwrap();
+        chart.field = Some("service".into());
+        chart.chart = Some("donut".into());
+        let mut note = block("n", "note");
+        note.field = Some("status".into());
+        let mut blocks = vec![chart, note, block("a", "activity")];
+        clean_page_blocks(&mut blocks, 6).unwrap();
+        let filter = blocks[0].filter.as_ref().unwrap();
+        assert!(filter.get("tags").is_none(), "an empty list is dropped");
+        assert_eq!(filter["doneWithin"], 14);
+        assert_eq!(blocks[0].w, 6);
+        assert_eq!(blocks[1].field, None, "a note has no field");
+        // Home's agents and the page's GitHub widgets are not a project's; the task blocks are only a project's.
+        assert!(clean_page_blocks(&mut [block("x", "agents")], 6).is_err());
+        assert!(clean_page_blocks(&mut [block("x", "stats")], 6).is_err());
+        let page = |blocks| {
+            clean(Profile {
+                blocks: Some(blocks),
+                ..Profile::default()
+            })
+        };
+        assert!(page(vec![block("t", "taskList")]).is_err());
+        let mut wrong = block("w", "taskChart");
+        wrong.field = Some("mood".into());
+        assert!(clean_page_blocks(&mut [wrong], 6).is_err());
+        let mut odd = block("o", "taskList");
+        odd.filter = serde_json::from_str(r#"{"colour":["red"]}"#).unwrap();
+        assert!(clean_page_blocks(&mut [odd], 6).is_err());
+        // The new fields stay out of a profile's JSON when unset.
+        let json = serde_json::to_value(block("n", "note")).unwrap();
+        assert!(json.get("filter").is_none());
     }
 
     /// Live check of the query with the GitHub CLI's token: `cargo test -- --ignored`.

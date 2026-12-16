@@ -23,10 +23,12 @@
     ".superpowers/**",
     "**/src-tauri/gen/**",
     "**/src-tauri/vault/**",
+    "**/src-tauri/resources/automation-templates/**",
     "**/target/**",
     "pnpm-lock.yaml",
     "apps/desktop/src/assets/ava/*.json",
     "site/vendor/**",
-    "site/ava/**"
+    "site/ava/**",
+    "apps/desktop/src-tauri/resources/frame-agent.js"
   ]
 }

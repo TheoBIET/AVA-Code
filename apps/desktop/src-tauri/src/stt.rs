@@ -1,7 +1,7 @@
 //! Dictation from a local model: whisper.cpp (`whisper-cli`, from Homebrew) and a Whisper model downloaded once into
 //! the app data folder. The UI records 16 kHz mono WAV; nothing leaves the Mac.
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 
 use base64::Engine;
@@ -85,6 +85,93 @@ pub fn stt_install(store: State<'_, Store>) -> Result<()> {
     )
 }
 
+/// Installs whisper.cpp with Homebrew here, without Terminal, telling each line Homebrew writes (cleaned).
+#[tauri::command]
+pub async fn stt_setup_whisper(on_line: Channel<String>) -> Result<()> {
+    if !cfg!(target_os = "macos") {
+        return Err(
+            "Installing whisper.cpp from AVA is not available on Linux yet: build it, and put \
+                    `whisper-cli` on your PATH."
+                .into(),
+        );
+    }
+    if crate::agents::find_program("whisper-cli").is_some() {
+        return Ok(());
+    }
+    let brew = crate::agents::find_program("brew").ok_or("Homebrew is needed: https://brew.sh")?;
+    crate::github::blocking(move || {
+        let mut child = crate::wsl::Command::new(brew)
+            .args(["install", "whisper-cpp"])
+            .env("HOMEBREW_NO_AUTO_UPDATE", "1")
+            .env("HOMEBREW_NO_ENV_HINTS", "1")
+            .env("HOMEBREW_NO_INSTALL_CLEANUP", "1")
+            .env("NONINTERACTIVE", "1")
+            .env("NO_COLOR", "1")
+            .env("PATH", crate::agents::program_path())
+            .stdin(crate::wsl::Stdio::null())
+            .stdout(crate::wsl::Stdio::piped())
+            .stderr(crate::wsl::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Homebrew did not start: {e}"))?;
+        let stderr = child.stderr.take();
+        let errors = on_line.clone();
+        // The last thing Homebrew complained about, for the error.
+        let last_error = std::thread::spawn(move || {
+            let mut last = None;
+            if let Some(stderr) = stderr {
+                for line in BufReader::new(stderr).lines().map_while(std::result::Result::ok) {
+                    if let Some(line) = progress_line(&line) {
+                        let _ = errors.send(line.clone());
+                        last = Some(line);
+                    }
+                }
+            }
+            last
+        });
+        if let Some(stdout) = child.stdout.take() {
+            for line in BufReader::new(stdout).lines().map_while(std::result::Result::ok) {
+                if let Some(line) = progress_line(&line) {
+                    let _ = on_line.send(line);
+                }
+            }
+        }
+        let status = child.wait().map_err(|e| e.to_string())?;
+        let last = last_error.join().ok().flatten();
+        if status.success() && crate::agents::find_program("whisper-cli").is_some() {
+            Ok(())
+        } else {
+            Err(last.unwrap_or_else(|| "brew install whisper-cpp failed.".to_owned()))
+        }
+    })
+    .await
+}
+
+/// A line of Homebrew's output worth showing: colours, its `==>` arrows and bare progress bars taken out.
+fn progress_line(raw: &str) -> Option<String> {
+    let mut text = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            // An escape sequence: `ESC [ … letter`.
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for c in chars.by_ref() {
+                    if c.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        text.push(c);
+    }
+    // A progress bar redraws itself with carriage returns: its last state counts.
+    let text = text.rsplit('\r').find(|part| !part.trim().is_empty()).unwrap_or("");
+    let text = text.trim().trim_start_matches("==>").trim();
+    let bar = text.chars().all(|c| "#=-.%0123456789 ".contains(c));
+    (!text.is_empty() && !bar).then(|| text.to_owned())
+}
+
 /// Downloads a model, telling its progress (bytes done, bytes in all); a `.part` file until complete.
 #[tauri::command]
 pub async fn stt_download(store: State<'_, Store>, model: String, on_progress: Channel<(u64, u64)>) -> Result<()> {
@@ -133,7 +220,7 @@ pub async fn stt_transcribe(store: State<'_, Store>, model: String, language: St
     crate::github::blocking(move || {
         let wav = std::env::temp_dir().join(format!("ava-dictation-{}.wav", uuid::Uuid::new_v4()));
         std::fs::write(&wav, bytes).map_err(|e| e.to_string())?;
-        let out = std::process::Command::new(program)
+        let out = crate::wsl::Command::new(program)
             .arg("-m")
             .arg(&model)
             .arg("-f")
@@ -170,6 +257,22 @@ fn marker(word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_homebrew_lines_worth_showing() {
+        assert_eq!(
+            progress_line(
+                "\u{1b}[34m==>\u{1b}[0m \u{1b}[1mPouring whisper-cpp--1.8.2.arm64_sequoia.bottle.tar.gz\u{1b}[0m"
+            ),
+            Some("Pouring whisper-cpp--1.8.2.arm64_sequoia.bottle.tar.gz".to_owned())
+        );
+        assert_eq!(progress_line("######################################## 100.0%"), None);
+        assert_eq!(
+            progress_line("#####   12.5%\r##########  40.0%\rFetching done"),
+            Some("Fetching done".to_owned())
+        );
+        assert_eq!(progress_line("   "), None);
+    }
 
     #[test]
     fn cleans_the_transcript() {

@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
-use crate::admin::{self, Purpose, SignedIn, Start, Step};
+use crate::admin::{self, Provider, Purpose, SignedIn, Start, Step};
 use crate::db::{Db, sql};
 use crate::usage::{UsageFilter, UsageRow};
 use crate::{ApiError, AppState};
@@ -112,7 +112,7 @@ async fn state(State(s): Shared, headers: HeaderMap) -> Json<Value> {
         return Json(json!({ "mode": "dev", "login": "dev", "csrf": "dev", "owner": null, "version": version }));
     }
     if s.setup_code().is_some() {
-        return Json(json!({ "mode": "setup", "version": version }));
+        return Json(json!({ "mode": "setup", "version": version, "gitlab": gitlab_host(&s) }));
     }
     match admin::session(&s, &headers) {
         Some(session) => Json(json!({
@@ -122,13 +122,18 @@ async fn state(State(s): Shared, headers: HeaderMap) -> Json<Value> {
             "owner": s.db.owner().ok().flatten(),
             "version": version,
         })),
-        None => Json(json!({ "mode": "signin", "version": version })),
+        None => Json(json!({ "mode": "signin", "version": version, "gitlab": gitlab_host(&s) })),
     }
 }
 
-/// Starts a GitHub sign-in: the device cookie, and the code to enter on GitHub.
-async fn begin(s: &AppState, headers: &HeaderMap, purpose: Purpose) -> Result<Response, ApiError> {
-    let token = match admin::begin_device(s, purpose).await {
+/// The GitLab instance admins may sign in with, when the server has an application on it.
+fn gitlab_host(s: &AppState) -> Option<String> {
+    (!s.access.gitlab_client_id.is_empty()).then(|| crate::gitlab::host_of(&s.access.gitlab_web))
+}
+
+/// Starts a GitHub (or GitLab) sign-in: the device cookie, and the code to enter on the provider's site.
+async fn begin(s: &AppState, headers: &HeaderMap, purpose: Purpose, provider: Provider) -> Result<Response, ApiError> {
+    let token = match admin::begin_device_on(s, purpose, provider).await {
         Start::Started(token) => token,
         Start::Busy => {
             return Err(ApiError::new(
@@ -139,13 +144,16 @@ async fn begin(s: &AppState, headers: &HeaderMap, purpose: Purpose) -> Result<Re
         Start::Unavailable => {
             return Err(ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "This server has no GitHub OAuth App: set AVA_SYNC_GITHUB_CLIENT_ID.",
+                match provider {
+                    Provider::GitHub => "This server has no GitHub OAuth App: set AVA_SYNC_GITHUB_CLIENT_ID.",
+                    Provider::GitLab => "This server has no GitLab application: set AVA_SYNC_GITLAB_CLIENT_ID.",
+                },
             ));
         }
         Start::GitHubDown => {
             return Err(ApiError::new(
                 StatusCode::BAD_GATEWAY,
-                "GitHub did not answer. Try again in a moment.",
+                &format!("{} did not answer. Try again in a moment.", provider.name()),
             ));
         }
     };
@@ -162,6 +170,7 @@ async fn begin(s: &AppState, headers: &HeaderMap, purpose: Purpose) -> Result<Re
         "status": "waiting",
         "userCode": device.user_code,
         "verificationUri": device.verification_uri,
+        "provider": device.provider.key(),
     }))
     .into_response();
     response.headers_mut().insert(
@@ -174,6 +183,9 @@ async fn begin(s: &AppState, headers: &HeaderMap, purpose: Purpose) -> Result<Re
 #[derive(Deserialize)]
 struct SetupBody {
     code: String,
+    /// `gitlab`; GitHub otherwise.
+    #[serde(default)]
+    provider: Option<String>,
 }
 
 async fn setup(State(s): Shared, headers: HeaderMap, Json(body): Json<SetupBody>) -> Result<Response, ApiError> {
@@ -187,11 +199,11 @@ async fn setup(State(s): Shared, headers: HeaderMap, Json(body): Json<SetupBody>
             StatusCode::FORBIDDEN,
             "This is not the setup code. Copy it from the server's latest logs.",
         )),
-        Some(true) => begin(&s, &headers, Purpose::Setup).await,
+        Some(true) => begin(&s, &headers, Purpose::Setup, Provider::named(body.provider.as_deref())).await,
     }
 }
 
-async fn login(State(s): Shared, headers: HeaderMap) -> Result<Response, ApiError> {
+async fn login(State(s): Shared, headers: HeaderMap, body: Option<Json<Value>>) -> Result<Response, ApiError> {
     if s.access.open || s.setup_code().is_some() {
         return Err(ApiError::coded(
             StatusCode::CONFLICT,
@@ -199,7 +211,8 @@ async fn login(State(s): Shared, headers: HeaderMap) -> Result<Response, ApiErro
             "setup-required",
         ));
     }
-    begin(&s, &headers, Purpose::SignIn).await
+    let provider = Provider::named(body.as_ref().and_then(|Json(b)| b["provider"].as_str()));
+    begin(&s, &headers, Purpose::SignIn, provider).await
 }
 
 /// How the browser's GitHub sign-in goes: `none`, `waiting` (with the code), `failed` (with why) or `done`.
@@ -212,6 +225,7 @@ async fn device(State(s): Shared, headers: HeaderMap) -> Response {
             "status": "waiting",
             "userCode": device.user_code,
             "verificationUri": device.verification_uri,
+            "provider": device.provider.key(),
         }))
         .into_response(),
         Step::Token(purpose, token) => match admin::finish_sign_in(&s, purpose, &token).await {
@@ -220,7 +234,7 @@ async fn device(State(s): Shared, headers: HeaderMap) -> Response {
                 admin::session_cookies(&headers, response.headers_mut(), &session);
                 response
             }
-            SignedIn::Unknown => failed("GitHub did not say who you are."),
+            SignedIn::Unknown => failed("GitHub or GitLab did not say who you are."),
             SignedIn::NotAdmin(login) => failed(&format!("{login} is not one of this server's admins.")),
             SignedIn::Failed => failed("The sign-in failed. Try again."),
         },
@@ -627,6 +641,7 @@ async fn project(State(s): Shared, headers: HeaderMap, Path(id): Path<String>) -
         "members": s.db.members(&id).map_err(internal)?,
         "requests": s.db.requests(&id).map_err(internal)?,
         "tasks": list,
+        "workflow": s.db.workflow(&id).map_err(internal)?,
         "byStatus": by_status(tasks.iter().map(|(_, t)| t)),
         "working": working(&claims, &tasks, &names),
         "activity": items.iter().map(|i| i.json(&names)).collect::<Vec<_>>(),

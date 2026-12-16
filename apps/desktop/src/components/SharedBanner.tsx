@@ -1,4 +1,4 @@
-import { CloudOff, Eye, KeyRound, LoaderCircle, TriangleAlert, Users, X } from 'lucide-react';
+import { CircleNotchIcon, CloudSlashIcon, EyeIcon, KeyIcon, UsersIcon, WarningIcon, XIcon } from '@getnothing/icons';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 
 import {
@@ -31,7 +31,7 @@ export function SharedBanner({ project, onJoin }: { project: Project; onJoin: (l
     // The server wants a sign-in (no session yet, or it ended): the board waits, read-only.
     if (shared?.signIn)
       return (
-        <Line icon={<KeyRound className="size-4 shrink-0 text-muted" />}>
+        <Line icon={<KeyIcon className="size-4 shrink-0 text-muted" />}>
           <span className="min-w-0 truncate">
             Sign in to {serverHost(shared.signIn)} to sync this board. It is read-only until then.
           </span>
@@ -43,23 +43,23 @@ export function SharedBanner({ project, onJoin }: { project: Project; onJoin: (l
     if (connecting(shared)) {
       if (!settled) return null;
       return (
-        <Line icon={<LoaderCircle className="size-4 shrink-0 animate-spin text-muted" />}>
+        <Line icon={<CircleNotchIcon className="size-4 shrink-0 animate-spin text-muted" />}>
           <span className="text-muted">Connecting to the team’s sync server…</span>
         </Line>
       );
     }
     // Online, but something to know: changes the server refused, or a join that came without a folder.
     const notice = shared?.online ? (shared.error ?? shared.warning) : null;
-    if (notice) return <Notice text={notice} refused={shared?.refused ?? []} />;
+    if (notice) return <Notice projectId={project.id} text={notice} refused={shared?.refused ?? []} />;
     if (shared?.online && shared.role === 'viewer')
       return (
-        <Line icon={<Eye className="size-4 shrink-0 text-muted" />}>
+        <Line icon={<EyeIcon className="size-4 shrink-0 text-muted" />}>
           <span>You can read this board; an owner can let you edit.</span>
         </Line>
       );
     if (!shared || shared.online) return null;
     return (
-      <Line icon={<CloudOff className="size-4 shrink-0 text-muted" />}>
+      <Line icon={<CloudSlashIcon className="size-4 shrink-0 text-muted" />}>
         <span>Offline: the shared board is read-only until it reconnects.</span>
         {shared.error && <span className="truncate text-muted">{shared.error}</span>}
       </Line>
@@ -68,7 +68,7 @@ export function SharedBanner({ project, onJoin }: { project: Project; onJoin: (l
   if (!match) return null;
   return (
     <div className="flex items-center gap-2 border-b border-border bg-panel px-4 py-2 text-[13px]">
-      <Users className="size-4 shrink-0 text-muted" />
+      <UsersIcon className="size-4 shrink-0 text-muted" />
       <span>
         Your team shares <span className="font-medium">{match.name}</span>, a board of this repository.
         {match.access === 'requested' && <span className="text-muted"> You asked to join; an owner decides.</span>}
@@ -80,7 +80,7 @@ export function SharedBanner({ project, onJoin }: { project: Project; onJoin: (l
           </Button>
         )}
         <IconButton label="Dismiss" onClick={() => dismiss(project.id, match.id)}>
-          <X className="size-4" />
+          <XIcon className="size-4" />
         </IconButton>
       </div>
     </div>
@@ -97,13 +97,27 @@ function Line({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   );
 }
 
-/** Something to know about an online board; the changes the server refused, each with why, under "Details". */
-function Notice({ text, refused }: { text: string; refused: RefusedChange[] }) {
+/**
+ * Something to know about an online board; the changes the server refused, each with why, under "Details". A conflict
+ * (changed here and on the server while AVA had lost track of what it sent) waits for the user to pick a side.
+ */
+function Notice({ projectId, text, refused }: { projectId: string; text: string; refused: RefusedChange[] }) {
   const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const conflicts = refused.filter((change) => change.conflict).length;
+  async function resolve(taskId: string | null, keepMine: boolean) {
+    setError(null);
+    try {
+      await api.resolveSharedConflict(projectId, taskId, keepMine);
+      refreshShared(projectId);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
   return (
     <div role="status" className="border-b border-border bg-panel px-4 py-2 text-[13px]">
       <div className="flex items-center gap-2">
-        <TriangleAlert className="size-4 shrink-0 text-muted" />
+        <WarningIcon className="size-4 shrink-0 text-muted" />
         <span className="min-w-0 truncate">{text}</span>
         {refused.length > 0 && (
           <Button variant="ghost" className="ml-auto shrink-0" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
@@ -113,15 +127,39 @@ function Notice({ text, refused }: { text: string; refused: RefusedChange[] }) {
       </div>
       {open && refused.length > 0 && (
         <ul className="mt-1.5 flex flex-col gap-1.5 pb-1 pl-6">
+          {conflicts > 1 && (
+            <li className="flex items-center gap-1">
+              <span className="text-muted">All {conflicts} conflicts:</span>
+              <Button variant="ghost" onClick={() => void resolve(null, true)}>
+                Keep mine
+              </Button>
+              <Button variant="ghost" onClick={() => void resolve(null, false)}>
+                Take the server’s
+              </Button>
+            </li>
+          )}
           {refused.map((change) => (
-            <li key={change.taskId} className="min-w-0">
-              <div className="truncate">
-                <span className="font-medium">{change.title || 'Untitled task'}</span>
-                <span className="text-muted"> · {change.fields.join(', ')}</span>
+            <li key={`${change.conflict ? 'conflict' : 'refused'} ${change.taskId}`} className="min-w-0">
+              <div className="flex min-w-0 items-center gap-1">
+                <div className="min-w-0 truncate">
+                  <span className="font-medium">{change.title || 'Untitled task'}</span>
+                  <span className="text-muted"> · {change.fields.join(', ')}</span>
+                </div>
+                {change.conflict && (
+                  <div className="ml-auto flex shrink-0 items-center">
+                    <Button variant="ghost" onClick={() => void resolve(change.taskId, true)}>
+                      Keep mine
+                    </Button>
+                    <Button variant="ghost" onClick={() => void resolve(change.taskId, false)}>
+                      Take the server’s
+                    </Button>
+                  </div>
+                )}
               </div>
               <div className="text-muted">{change.why}</div>
             </li>
           ))}
+          {error && <li className="text-danger">{error}</li>}
         </ul>
       )}
     </div>
@@ -318,8 +356,8 @@ export function JoinSharedDialog({
         {step === 'signIn' && signIn && (
           <>
             <p className="text-[13px] text-muted">
-              Sign in to {serverHost(signIn)} with GitHub first. The server gets a session of its own, never your GitHub
-              token.
+              Sign in to {serverHost(signIn)} with GitHub or GitLab first. The server gets a session of its own, never
+              your own token.
             </p>
             <SyncSignIn
               server={signIn}

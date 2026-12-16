@@ -24,11 +24,38 @@ export async function terminalOpen(
   member: string | null = null,
   /** An agent's start: the watchdog's ticket (`lib/watchdog.ts`). */
   ticket: number | null = null,
+  /** The agent's account id, in place of the project's or the active one (a handover after a usage limit). */
+  account: string | null = null,
+  /** The design server's terminal (`design-server-run`): the backend watches its output and its end. */
+  designServer = false,
 ): Promise<number> {
   if (!native) needsApp();
   const output = new Channel<ArrayBuffer | number[]>();
   output.onmessage = (data) => onData(data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data));
-  return invoke('terminal_open', { projectId, command, agent, member, dir, cols, rows, output, ticket });
+  return invoke('terminal_open', {
+    projectId,
+    command,
+    agent,
+    member,
+    dir,
+    cols,
+    rows,
+    output,
+    ticket,
+    account,
+    designServer,
+  });
+}
+
+/**
+ * Shows a terminal that is already open in this page from now on: what it wrote last arrives first, then what it
+ * writes. A pop-out window takes a session's terminals this way, and the main window takes them back.
+ */
+export async function terminalAttach(id: number, onData: (bytes: Uint8Array) => void): Promise<void> {
+  if (!native) needsApp();
+  const output = new Channel<ArrayBuffer | number[]>();
+  output.onmessage = (data) => onData(data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data));
+  return invoke('terminal_attach', { id, output });
 }
 
 /** A dropped file's bytes, kept in a temporary folder: the shell-quoted path to type for it. */
@@ -66,6 +93,8 @@ export type ChatStart = {
   effort: string | null;
   /** The watchdog's ticket (`lib/watchdog.ts`). */
   ticket: number | null;
+  /** An account id of the agent; the project's (or the active one) when null. */
+  account?: string | null;
 };
 
 export async function chatOpen(start: ChatStart, onEvent: (event: ChatEvent) => void): Promise<number> {
@@ -73,6 +102,13 @@ export async function chatOpen(start: ChatStart, onEvent: (event: ChatEvent) => 
   const events = new Channel<ChatEvent>();
   events.onmessage = onEvent;
   return invoke('chat_open', { ...start, events });
+}
+/** A chat already open gets its events here from now on (a pop-out window, or the main window taking it back). */
+export async function chatAttach(id: number, onEvent: (event: ChatEvent) => void): Promise<void> {
+  if (!native) needsApp();
+  const events = new Channel<ChatEvent>();
+  events.onmessage = onEvent;
+  return invoke('chat_attach', { id, events });
 }
 export const chatSend = (id: number, text: string, attachments: string[] = []) =>
   invoke<void>('chat_send', { id, text, attachments });
@@ -111,9 +147,14 @@ export async function browserOpen(label: string, url: string, bounds: Bounds, ra
   if (!native) needsApp();
   return invoke('browser_open', { label, url, ...bounds, radius: radius ?? null });
 }
+/** Hiding resolves to whether the page had the keyboard (it goes to AVA's page meanwhile; `focus` gives it back). */
 export const browserBounds = (label: string, bounds: Bounds, visible: boolean) =>
-  invoke<void>('browser_bounds', { label, ...bounds, visible });
-export type BrowserAction = 'back' | 'forward' | 'reload' | 'stop' | 'devtools' | 'navigate';
+  invoke<boolean>('browser_bounds', { label, ...bounds, visible });
+/** A still picture of the page as it shows (a `data:` address), shown in its place while something covers it. */
+/** `width`: the view's width in points, the picture's width (at the screen's scale). */
+export const browserSnapshot = (label: string, width: number) =>
+  native ? invoke<string | null>('browser_snapshot', { label, width }) : Promise.resolve(null);
+export type BrowserAction = 'back' | 'forward' | 'reload' | 'stop' | 'devtools' | 'focus' | 'navigate';
 export const browserGo = (label: string, action: BrowserAction, url?: string) =>
   invoke<void>('browser_go', { label, action, url: url ?? null });
 export const browserClose = (label: string) => (native ? invoke<void>('browser_close', { label }) : Promise.resolve());

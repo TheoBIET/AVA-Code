@@ -1,4 +1,4 @@
-import { Check, ChevronRight, type LucideIcon } from 'lucide-react';
+import { CaretRightIcon, CheckIcon } from '@getnothing/icons';
 import {
   createContext,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -13,6 +13,9 @@ import {
   useState,
 } from 'react';
 
+import { browserRects } from '@/lib/browserCovers';
+import type { IconComponent } from '@/lib/icons';
+import { place, pointRect } from '@/lib/placement';
 import { keyLabel } from '@/lib/platform';
 
 import { Button } from './ui';
@@ -24,7 +27,7 @@ export type MenuItem =
       label: string;
       /** A second, quieter line, e.g. the current value. */
       hint?: string;
-      icon?: LucideIcon;
+      icon?: IconComponent;
       /** A drawn mark instead of `icon`, e.g. an agent's logo. */
       mark?: ReactNode;
       /** A shortcut written on the right, as the Mac writes it: ⌘⌥C. */
@@ -164,15 +167,20 @@ function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: Me
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: x, top: y });
 
-  // Kept inside the window: flipped left or up when it would overflow.
+  // Kept inside the window: flipped to the left of the pointer when it would overflow, slid up from the bottom.
   useLayoutEffect(() => {
-    const box = ref.current?.getBoundingClientRect();
-    if (!box) return;
-    const margin = 8;
-    setPosition({
-      left: x + box.width + margin > window.innerWidth ? Math.max(margin, x - box.width) : x,
-      top: Math.max(margin, Math.min(y, window.innerHeight - box.height - margin)),
+    const el = ref.current;
+    if (!el) return;
+    const size = { width: el.offsetWidth, height: el.offsetHeight };
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const { left, top } = place(pointRect(x, y), size, {
+      side: 'right',
+      align: 'start',
+      offset: 0,
+      viewport,
+      avoid: browserRects(),
     });
+    setPosition({ left, top });
   }, [x, y]);
 
   useEffect(() => {
@@ -275,7 +283,7 @@ function MenuList({ items, onClose, className = '' }: { items: MenuItem[]; onClo
               } ${open === i ? 'bg-hover' : ''}`}
             >
               {item.mark ??
-                (Icon && <Icon className={`size-4 shrink-0 ${item.danger ? '' : 'text-muted'}`} strokeWidth={1.75} />)}
+                (Icon && <Icon className={`size-4 shrink-0 ${item.danger ? '' : 'text-muted'}`} variant="regular" />)}
               <span className="flex min-w-0 flex-1 items-baseline gap-2">
                 <span className="truncate">{item.label}</span>
                 {item.hint && <span className="truncate text-xs text-faint">{item.hint}</span>}
@@ -283,18 +291,17 @@ function MenuList({ items, onClose, className = '' }: { items: MenuItem[]; onClo
               {item.shortcut && (
                 <span className="ml-4 shrink-0 text-xs tracking-wider text-faint">{keyLabel(item.shortcut)}</span>
               )}
-              {sub && <ChevronRight className="ml-2 size-3.5 shrink-0 text-faint" />}
+              {sub && <CaretRightIcon className="ml-2 size-3.5 shrink-0 text-faint" />}
               {item.checked !== undefined && (
                 <span
                   className={`grid size-4 place-items-center rounded-[4px] border ${item.checked ? 'border-accent bg-accent text-on-accent' : 'border-border-strong'}`}
                 >
-                  {item.checked && <Check className="size-3" strokeWidth={3} />}
+                  {item.checked && <CheckIcon className="size-3" variant="bold" />}
                 </span>
               )}
             </button>
             {sub && open === i && (
-              <div
-                className="absolute top-0 left-full pl-1"
+              <Submenu
                 onKeyDown={(e) => {
                   if (e.key === 'ArrowLeft') {
                     e.preventDefault();
@@ -303,12 +310,42 @@ function MenuList({ items, onClose, className = '' }: { items: MenuItem[]; onClo
                   }
                 }}
               >
-                <MenuList items={sub} onClose={onClose} className="-mt-1" />
-              </div>
+                <MenuList items={sub} onClose={onClose} />
+              </Submenu>
             )}
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/**
+ * A submenu beside its row: to the right, or to the left when the window has no room there; its top lines up with the
+ * row and slides up when it would pass the bottom. Placed relative to the row, which is positioned.
+ */
+function Submenu({ children, onKeyDown }: { children: ReactNode; onKeyDown: (e: ReactKeyboardEvent) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const row = el?.parentElement;
+    if (!el || !row) return;
+    const box = row.getBoundingClientRect();
+    const anchor = { left: box.left, top: box.top - 5, width: box.width, height: box.height };
+    const size = { width: el.offsetWidth, height: el.offsetHeight };
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const at = place(anchor, size, { side: 'right', align: 'start', offset: 4, viewport, avoid: browserRects() });
+    setPosition({ left: at.left - box.left, top: at.top - box.top });
+  }, []);
+  return (
+    <div
+      ref={ref}
+      className="absolute"
+      style={position ?? { left: '100%', top: 0, visibility: 'hidden' }}
+      onKeyDown={onKeyDown}
+    >
+      {children}
     </div>
   );
 }

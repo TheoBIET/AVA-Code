@@ -1,21 +1,23 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
 import {
-  Archive,
-  ArchiveRestore,
-  Box,
-  CalendarDays,
-  ChevronRight,
-  CircleDot,
-  ExternalLink,
-  GitBranch,
-  GitPullRequest,
-  Plus,
-  Shirt,
-  Tag,
-  Trash2,
-  UserPlus,
-  X,
-} from 'lucide-react';
+  ArchiveIcon,
+  ArrowSquareOutIcon,
+  BoxArrowUpIcon,
+  CalendarDotsIcon,
+  CaretRightIcon,
+  CubeIcon,
+  EyeIcon,
+  GitBranchIcon,
+  GitPullRequestIcon,
+  PersonSimpleRunIcon,
+  PlusIcon,
+  RecordIcon,
+  TShirtIcon,
+  TagIcon,
+  TrashIcon,
+  UserPlusIcon,
+  XIcon,
+} from '@getnothing/icons';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -29,13 +31,20 @@ import {
   api,
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
+import { mergeReady, pullOfTask, usePulls } from '@/lib/ci';
+import { changeNoun, forgeOfUrl, projectForge } from '@/lib/forge';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
+import { openPull, parsePullUrl, pullLabel } from '@/lib/pulls';
 import { refreshShared, useClaim, useReadOnly, useSharedContext } from '@/lib/shared';
+import { openSprints, sprintOf, sprintsOn } from '@/lib/sprints';
 import {
   PRIORITIES,
   SIZES,
-  STATUSES,
+  doneColumn,
+  firstOf,
+  isDone,
+  shownColumns,
   TASK_TYPES,
   ancestors,
   dueLabel,
@@ -49,15 +58,18 @@ import {
   taskFields,
   typeOf,
   versionsOf,
+  pullsOfTask,
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import { useBots } from '@/lib/workforce';
 
 import { AssigneeAvatar, assigneeItems, useEveryone, useRepoPeople, useTaskAssignees } from './Assignees';
+import { CiChecks } from './CiStatus';
 import { MarkdownEditor } from './MarkdownEditor';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
-import { StatusIcon, statusColor } from './StatusIcon';
+import { TaskPropertyRows } from './PropertyFields';
+import { ColumnIcon } from './StatusIcon';
 import { TagsField, TaskActivityFeed, tagsOf } from './TaskActivity';
 import { ClaimChip, NewTaskInput } from './TaskBoard';
 import { TaskLinks } from './TaskLinks';
@@ -87,7 +99,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
   const [addingSub, setAddingSub] = useState(false);
   const parents = ancestors(project.tasks, task);
   const subs = subTasks(project.tasks, task.id);
-  const { done, total } = progress(project.tasks, task.id);
+  const { done, total } = progress(project.tasks, task.id, project);
   const canNest = parents.length < MAX_TASK_DEPTH;
   // The versions tasks use, then the services' releases and tags.
   const [published, setPublished] = useState<string[]>(() => peek<string[]>(`versions:${project.id}`) ?? []);
@@ -98,6 +110,9 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
     );
   }, [project.id]);
   const versions = [...new Set([...versionsOf(project.tasks), ...published])];
+  const pull = pullOfTask(usePulls(), task);
+  const reviewable = task.pullRequest ? parsePullUrl(task.pullRequest) : null;
+  const pulls = pullsOfTask(task);
 
   const save = (changes: Partial<TaskFields>, target: Task = task) =>
     actions.updateTask(project.id, target.id, { ...taskFields(target), ...changes });
@@ -130,7 +145,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
             <span className="shrink-0">{project.name}</span>
             {parents.map((parent) => (
               <span key={parent.id} className="flex min-w-0 items-center gap-1">
-                <ChevronRight className="size-3.5 shrink-0 text-faint" />
+                <CaretRightIcon className="size-3.5 shrink-0 text-faint" />
                 <button
                   type="button"
                   onClick={() => onOpen(parent.id)}
@@ -140,7 +155,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 </button>
               </span>
             ))}
-            <ChevronRight className="size-3.5 shrink-0 text-faint" />
+            <CaretRightIcon className="size-3.5 shrink-0 text-faint" />
             {task.number ? (
               <span className="shrink-0 font-mono text-[11.5px] text-faint">{keyOf(project, task)}</span>
             ) : null}
@@ -152,7 +167,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 label={task.archived ? 'Restore task' : 'Archive task'}
                 onClick={() => void save({ archived: !task.archived })}
               >
-                {task.archived ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
+                {task.archived ? <BoxArrowUpIcon className="size-4" /> : <ArchiveIcon className="size-4" />}
               </IconButton>
               {confirmDelete ? (
                 <Button variant="danger" autoFocus onBlur={() => setConfirmDelete(false)} onClick={remove}>
@@ -160,13 +175,13 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 </Button>
               ) : (
                 <IconButton label="Delete task" onClick={() => setConfirmDelete(true)}>
-                  <Trash2 className="size-4" />
+                  <TrashIcon className="size-4" />
                 </IconButton>
               )}
             </>
           )}
           <IconButton label="Close" onClick={onClose}>
-            <X className="size-4" />
+            <XIcon className="size-4" />
           </IconButton>
         </header>
 
@@ -196,22 +211,27 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 {subs.length > 0 && (
                   <ul className="divide-y divide-border rounded-control bg-plate-2">
                     {subs.map((sub) => {
-                      const nested = progress(project.tasks, sub.id);
+                      const nested = progress(project.tasks, sub.id, project);
                       return (
                         <li key={sub.id} className="flex h-10 items-center gap-2.5 px-3">
                           <input
                             type="checkbox"
                             aria-label={`Done: ${sub.title}`}
-                            checked={sub.status === 'done'}
+                            checked={isDone(project, sub.status)}
                             disabled={readOnly}
-                            onChange={(e) => void save({ status: e.target.checked ? 'done' : 'todo' }, sub)}
+                            onChange={(e) =>
+                              void save(
+                                { status: e.target.checked ? doneColumn(project) : firstOf(project, 'todo') },
+                                sub,
+                              )
+                            }
                             className="size-3.5 accent-accent"
                           />
-                          <StatusIcon status={sub.status} className={`size-3.5 ${statusColor(sub.status)}`} />
+                          <ColumnIcon project={project} status={sub.status} className="size-3.5" />
                           <button
                             type="button"
                             onClick={() => onOpen(sub.id)}
-                            className={`min-w-0 flex-1 truncate text-left hover:underline ${sub.status === 'done' ? 'text-muted line-through' : ''}`}
+                            className={`min-w-0 flex-1 truncate text-left hover:underline ${isDone(project, sub.status) ? 'text-muted line-through' : ''}`}
                           >
                             {sub.title}
                           </button>
@@ -236,7 +256,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                     />
                   ) : (
                     <Button variant="ghost" className="self-start" onClick={() => setAddingSub(true)}>
-                      <Plus className="size-4" /> Add sub-task
+                      <PlusIcon className="size-4" /> Add sub-task
                     </Button>
                   ))}
               </section>
@@ -254,18 +274,18 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
             {/* Off on a board that takes no change: every select, field and button inside. */}
             <fieldset disabled={readOnly} className="contents">
               <Property label="Status">
-                <StatusIcon status={task.status} className={statusColor(task.status)} />
+                <ColumnIcon project={project} status={task.status} />
                 <PropertySelect
                   label="Status"
                   value={task.status}
                   onChange={(value) => {
-                    const status = STATUSES.find((s) => s.id === value)?.id;
+                    const status = shownColumns(project, task.status).find((s) => s.id === value)?.id;
                     if (status) void save({ status });
                   }}
                 >
-                  {STATUSES.map((s) => (
+                  {shownColumns(project, task.status).map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.label}
+                      {s.name}
                     </option>
                   ))}
                 </PropertySelect>
@@ -305,7 +325,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 </PropertySelect>
               </Property>
               <Property label="Size">
-                <Shirt className="size-3.5 shrink-0 text-muted" />
+                <TShirtIcon className="size-3.5 shrink-0 text-muted" />
                 <PropertySelect
                   label="Size"
                   value={task.size ?? ''}
@@ -328,8 +348,33 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                   </span>
                 )}
               </Property>
+              {sprintsOn(project) && (
+                <Property label="Sprint">
+                  <PersonSimpleRunIcon className="size-3.5 shrink-0 text-muted" />
+                  <PropertySelect
+                    label="Sprint"
+                    value={task.sprintId ?? ''}
+                    empty={!task.sprintId}
+                    onChange={(value) => void save({ sprintId: value || null })}
+                  >
+                    <option value="">No sprint</option>
+                    {/* A closed sprint stays listed for the tasks it holds, not to plan new ones into. */}
+                    {sprintOf(project, task)?.state === 'closed' && (
+                      <option value={task.sprintId ?? ''} disabled>
+                        {sprintOf(project, task)?.name} (closed)
+                      </option>
+                    )}
+                    {openSprints(project).map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                        {s.state === 'active' ? ' (current)' : ''}
+                      </option>
+                    ))}
+                  </PropertySelect>
+                </Property>
+              )}
               <Property label="Version">
-                <Tag className="size-3.5 shrink-0 text-muted" />
+                <TagIcon className="size-3.5 shrink-0 text-muted" />
                 <VersionField value={task.version} versions={versions} onSave={(version) => save({ version })} />
               </Property>
               <Property label="Tags">
@@ -340,7 +385,9 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 />
               </Property>
               <Property label="Due date">
-                <CalendarDays className={`size-3.5 shrink-0 ${dueLabel(task)?.late ? 'text-danger' : 'text-muted'}`} />
+                <CalendarDotsIcon
+                  className={`size-3.5 shrink-0 ${dueLabel(task, project)?.late ? 'text-danger' : 'text-muted'}`}
+                />
                 <input
                   type="date"
                   aria-label="Due date"
@@ -350,7 +397,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 />
               </Property>
               <Property label="Services">
-                <Box className="size-3.5 shrink-0 text-muted" />
+                <CubeIcon className="size-3.5 shrink-0 text-muted" />
                 <button
                   type="button"
                   aria-label="Services"
@@ -383,19 +430,54 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                   </span>
                 </button>
               </Property>
+              <TaskPropertyRows
+                project={project}
+                task={task}
+                readOnly={readOnly}
+                onSave={(properties) => void save({ properties })}
+              />
             </fieldset>
             <div className="mx-2 my-2 border-t border-border" />
-            <Property label="Pull request">
-              <GitPullRequest className="size-3.5 shrink-0 text-muted" />
+            <Property label={changeNoun(forgeOfUrl(task.pullRequest) ?? projectForge(project), { capital: true })}>
+              <GitPullRequestIcon className="size-3.5 shrink-0 text-muted" />
               <LinkField
-                label="Pull request"
+                label="Pull request or merge request"
                 value={task.pullRequest}
                 readOnly={readOnly}
                 onSave={(pullRequest) => save({ pullRequest })}
               />
+              {reviewable && (
+                <IconButton
+                  label={`Review ${pullLabel(reviewable)} in AVA: approve, request changes, merge`}
+                  size="sm"
+                  onClick={() => openPull(reviewable.url, project.id)}
+                >
+                  <EyeIcon />
+                </IconButton>
+              )}
             </Property>
+            {/* A multi-repo session's task: one pull request per repository, the first above. */}
+            {pulls.slice(1).map((url, i) => (
+              <Property key={url} label={`${changeNoun(forgeOfUrl(url), { capital: true })} ${i + 2}`}>
+                <GitPullRequestIcon className="size-3.5 shrink-0 text-muted" />
+                <LinkField
+                  label={`${changeNoun(forgeOfUrl(url), { capital: true })} ${i + 2}`}
+                  value={url}
+                  readOnly={readOnly}
+                  onSave={(next) =>
+                    save({
+                      pullRequests: pulls.flatMap((u, at) => {
+                        if (at !== i + 1) return [u];
+                        return next ? [next] : [];
+                      }),
+                    })
+                  }
+                />
+              </Property>
+            ))}
+            {pull && <CiChecks pull={pull} ready={mergeReady(task, pull, project)} />}
             <Property label="Issue">
-              <CircleDot className="size-3.5 shrink-0 text-muted" />
+              <RecordIcon className="size-3.5 shrink-0 text-muted" />
               <LinkField label="Issue" value={task.issue} readOnly={readOnly} onSave={(issue) => save({ issue })} />
             </Property>
             <div className="mx-2 my-2 border-t border-border" />
@@ -498,7 +580,7 @@ function AssigneesField({ project, task, actions }: { project: Project; task: Ta
                 onClick={() => toggle(a.id)}
                 className="grid size-5 place-items-center rounded text-muted opacity-0 group-hover/assignee:opacity-100 hover:bg-active hover:text-foreground focus-visible:opacity-100"
               >
-                <X className="size-3" />
+                <XIcon className="size-3" />
               </button>
             </li>
           ))}
@@ -541,7 +623,7 @@ function AssigneesField({ project, task, actions }: { project: Project; task: Ta
           onClick={pick}
           className="flex h-7 items-center gap-2 rounded px-1.5 text-left text-[13px] text-muted outline-none hover:bg-hover hover:text-foreground focus-visible:bg-hover"
         >
-          <UserPlus className="size-3.5 shrink-0" />
+          <UserPlusIcon className="size-3.5 shrink-0" />
           {assigned.length ? 'Add someone' : 'Assign'}
         </button>
       )}
@@ -664,7 +746,7 @@ function LinkField({
       />
       {value && (
         <IconButton label={`Open the ${label.toLowerCase()}`} onClick={() => void openUrl(value)}>
-          <ExternalLink className="size-3.5" />
+          <ArrowSquareOutIcon className="size-3.5" />
         </IconButton>
       )}
     </span>
@@ -685,9 +767,13 @@ function TaskSessions({ project, taskId }: { project: Project; taskId: string })
       <ul className="flex flex-col gap-1">
         {sessions.map((s) => (
           <li key={s.path} className="flex items-center gap-2 text-[13px]">
-            <GitBranch className="size-3.5 shrink-0 text-faint" />
+            <GitBranchIcon className="size-3.5 shrink-0 text-faint" />
             <span className="truncate">{s.name}</span>
             <span className="truncate font-mono text-xs text-muted">{s.branch}</span>
+            {/* A multi-repo session: its repositories. */}
+            {s.members && s.members.length > 0 && (
+              <span className="truncate text-xs text-faint">{s.members.map((m) => m.name).join(', ')}</span>
+            )}
             {s.changes > 0 && <span className="ml-auto text-xs text-warning">{s.changes} changes</span>}
           </li>
         ))}

@@ -1,13 +1,13 @@
 //! The workforce: bots, identities that do not depend on the agent running them (a Developer, a Reviewer…), the
-//! project teams they join as members, and the messages members, Hermes and the user send each other.
+//! project teams they join as members, and the messages members, the lead and the user send each other.
 //!
-//! Bots are AVA's: an identity any agent can run (Claude Code, Codex…), and Hermes can run them too. A global bot lives
+//! Bots are AVA's: an identity any agent can run (Claude Code, Codex…). A global bot lives
 //! at AVA's root (`Data::workforce`) and is a member of every project, on unless the project turns it off; a private
 //! bot lives in its project (`Team::bots`) and goes with it. A member references its bot, never copies it: editing the
 //! bot changes every member, while each member keeps its runtime, its own instructions and its own memory in the vault.
 
+use crate::wsl::Command;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use base64::Engine;
@@ -132,6 +132,9 @@ pub struct Team {
     pub members: Vec<Member>,
     #[serde(default)]
     pub people: Vec<crate::assignees::Person>,
+    /// Its org chart on the Team page: places, departments, who reports to whom.
+    #[serde(default)]
+    pub chart: crate::org_chart::OrgChart,
 }
 
 /// AVA's own part of the workforce: the global bots and every project's messages.
@@ -168,9 +171,11 @@ pub struct Message {
     pub id: String,
     pub project_id: String,
     pub at: u64,
-    /// A member's id, `hermes` or `you`.
+    /// A member's id, `lead` or `you`.
+    #[serde(deserialize_with = "old_lead")]
     pub from: String,
-    /// `member:<id>`, `bot:<id>` (every member of that bot), `team`, `hermes` or `you`.
+    /// `member:<id>`, `bot:<id>` (every member of that bot), `team`, `lead` or `you`.
+    #[serde(deserialize_with = "old_lead")]
     pub to: String,
     #[serde(default)]
     pub kind: MessageKind,
@@ -178,9 +183,23 @@ pub struct Message {
     pub task_id: Option<String>,
     /// Markdown.
     pub body: String,
-    /// Who has read it: member ids, `hermes`, `you`.
-    #[serde(default)]
+    /// Who has read it: member ids, `lead`, `you`.
+    #[serde(default, deserialize_with = "old_leads")]
     pub read_by: Vec<String>,
+}
+
+/// `hermes`, as messages saved before Hermes was removed say, is the lead.
+fn old_lead<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<String, D::Error> {
+    let id = String::deserialize(deserializer)?;
+    Ok(if id == OLD_LEAD { LEAD.to_owned() } else { id })
+}
+
+fn old_leads<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Vec<String>, D::Error> {
+    let ids = Vec::<String>::deserialize(deserializer)?;
+    Ok(ids
+        .into_iter()
+        .map(|id| if id == OLD_LEAD { LEAD.to_owned() } else { id })
+        .collect())
 }
 
 /// A bot as the UI or an agent sends it: no id makes a new one.
@@ -228,8 +247,12 @@ pub struct MemberFields {
     pub enabled: bool,
 }
 
-/// Who `hermes` and `you` are in messages and activity.
-pub const HERMES: &str = "hermes";
+/// The lead: the user's own agent in Home's chat (and Home's headless runs), across every project. Members report to
+/// it by default.
+pub const LEAD: &str = "lead";
+/// The lead's id before Hermes was removed (2026-12-12): messages saved with it load as the lead's.
+pub const OLD_LEAD: &str = "hermes";
+/// Who the user is in messages and activity.
 pub const YOU: &str = "you";
 /// The project's orchestrator session: the agent on main that leads the project's board and team.
 pub const ORCHESTRATOR: &str = "orchestrator";
@@ -265,18 +288,94 @@ pub(crate) fn find_member<'a>(data: &'a Data, project: &'a Project, key: &str) -
     })
 }
 
-/// The agent a member runs on.
-pub(crate) fn runtime(member: &Member, bot: Option<&Bot>) -> AgentKind {
+/// settings.json, or the project's override of it: the runtime members without one of their own run on (`opencode`,
+/// `kilo`…); unset, each bot's first.
+pub const DEFAULT_RUNTIME_SETTING: &str = "agents.defaultRuntime";
+
+/// settings.json, or the project's override: the model a runtime is given when its member has none for it
+/// (`agents.opencode.model`: `internal/llm-1`).
+pub(crate) fn model_setting(kind: AgentKind) -> String {
+    format!("agents.{}.model", kind.slug())
+}
+
+/// A preference of the project's (its override), else the user's: the first of the two `read` makes sense of (an empty
+/// or unknown value in the project falls through to the user's).
+fn preference<T>(project: &Project, key: &str, read: impl Fn(&serde_json::Value) -> Option<T>) -> Option<T> {
+    project
+        .settings
+        .get(key)
+        .and_then(&read)
+        .or_else(|| crate::runs::setting(key).as_ref().and_then(&read))
+}
+
+/// A runtime a member may run on by default: one AVA can start headless (the UI's `MEMBER_RUNTIMES`).
+fn runtime_of(value: &serde_json::Value) -> Option<AgentKind> {
+    serde_json::from_value::<AgentKind>(value.clone())
+        .ok()
+        .filter(|k| k.headless())
+}
+
+/// A model, trimmed; none when empty.
+fn model_of(value: &serde_json::Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_owned)
+}
+
+/// A runtime's default model (`agents.<kind>.model`): the project's override, else the user's; the user's alone outside a
+/// project (Home's chat).
+pub(crate) fn default_model(project: Option<&Project>, kind: AgentKind) -> Option<String> {
+    let key = model_setting(kind);
+    match project {
+        Some(project) => preference(project, &key, model_of),
+        None => crate::runs::setting(&key).as_ref().and_then(model_of),
+    }
+}
+
+/// The runtime the project (else the user) runs members on when they have none of their own.
+pub(crate) fn default_runtime(project: &Project) -> Option<AgentKind> {
+    preference(project, DEFAULT_RUNTIME_SETTING, runtime_of)
+}
+
+/// The agent a member runs on: its own, else the project's or the user's default, else its bot's first.
+pub(crate) fn runtime(project: &Project, member: &Member, bot: Option<&Bot>) -> AgentKind {
+    pick_runtime(member, bot, default_runtime(project))
+}
+
+fn pick_runtime(member: &Member, bot: Option<&Bot>, default: Option<AgentKind>) -> AgentKind {
     member
         .runtime
+        .or(default)
         .or_else(|| bot.and_then(|b| b.runtimes.first().copied()))
         .unwrap_or(AgentKind::Claude)
 }
 
-/// The name shown for a member, Hermes or the user, in activity logs and messages.
+/// The model a member runs with on `runtime`: the member's, else the bot's, each only on the runtime it was chosen
+/// for (a Claude model means nothing to OpenCode); else the runtime's default model (`agents.<kind>.model`).
+pub(crate) fn model(project: &Project, member: &Member, bot: Option<&Bot>, runtime: AgentKind) -> Option<String> {
+    let default = preference(project, &model_setting(runtime), model_of);
+    pick_model(member, bot, runtime, default)
+}
+
+fn pick_model(member: &Member, bot: Option<&Bot>, runtime: AgentKind, default: Option<String>) -> Option<String> {
+    let bots_own = bot
+        .and_then(|b| b.runtimes.first().copied())
+        .unwrap_or(AgentKind::Claude)
+        == runtime;
+    let members_own = member.runtime == Some(runtime) || (member.runtime.is_none() && bots_own);
+    members_own
+        .then(|| member.model.clone())
+        .flatten()
+        .or_else(|| bots_own.then(|| bot.and_then(|b| b.model.clone())).flatten())
+        .or(default)
+}
+
+/// The name shown for a member, the lead or the user, in activity logs and messages.
 pub(crate) fn display_name(data: &Data, project: &Project, who: &str) -> String {
     match who {
-        HERMES => "Hermes".into(),
+        LEAD => "Lead".into(),
         ORCHESTRATOR => "Orchestrator".into(),
         YOU => "You".into(),
         id => project
@@ -382,8 +481,6 @@ fn slugs(data: &Data) -> Vec<String> {
 fn free_slug(taken: &[String], name: &str) -> String {
     let stem = match slug(name) {
         s if s.is_empty() => "bot".to_owned(),
-        // `hermes` is the orchestrator's own folder.
-        s if s == HERMES => "hermes-bot".to_owned(),
         s => s,
     };
     (1..)
@@ -602,6 +699,7 @@ pub(crate) fn remove_member(data: &mut Data, project_id: &str, member_id: &str) 
 
 fn take_out(project: &mut Project, member_id: &str) {
     project.team.members.retain(|m| m.id != member_id);
+    project.team.chart.forget(member_id);
     for task in &mut project.tasks {
         task.assignees.retain(|a| a != member_id);
     }
@@ -610,15 +708,20 @@ fn take_out(project: &mut Project, member_id: &str) {
             session.member_id = None;
         }
     }
+    for group in &mut project.session_groups {
+        if group.member_id.as_deref() == Some(member_id) {
+            group.member_id = None;
+        }
+    }
 }
 
-/// Checks a recipient against the project: `you`, `hermes`, `team`, `member:<id>` or `bot:<id>`. A bare member id, or a
+/// Checks a recipient against the project: `you`, `lead`, `team`, `member:<id>` or `bot:<id>`. A bare member id, or a
 /// bot's id, slug or name, is read as that member, or as every member of that bot.
 pub(crate) fn recipient(data: &Data, project: &Project, to: &str) -> Result<String> {
     let to = to.trim();
     match to {
         YOU | "user" => return Ok(YOU.into()),
-        HERMES => return Ok(HERMES.into()),
+        LEAD | OLD_LEAD => return Ok(LEAD.into()),
         ORCHESTRATOR => return Ok(ORCHESTRATOR.into()),
         "team" | "all" => return Ok("team".into()),
         _ => {}
@@ -718,8 +821,8 @@ pub(crate) fn identity(data: &Data, project: &Project, member: &Member, memory: 
         out.push_str(&format!(", {role}"));
     }
     out.push_str(&format!(
-        ", a member of the team of the project {} in AVA Code. Your member id is {}: AVA's boards MCP server \
-         (ava-boards) knows you by it.\n",
+        ", a member of the team of the project {} in AVA Code. Your member id is {}: AVA's MCP servers \
+         (ava-board, ava-orchestrator) know you by it.\n",
         project.name, member.id
     ));
     if let Some(text) = bot.map(|b| b.description.trim()).filter(|t| !t.is_empty()) {
@@ -742,7 +845,7 @@ pub(crate) fn identity(data: &Data, project: &Project, member: &Member, memory: 
             other_bot.map_or("?", |b| b.name.as_str()),
             other_bot.map_or("", |b| b.role.as_str()),
             other.id,
-            runtime(other, other_bot).name()
+            runtime(project, other, other_bot).name()
         );
         if other.id != member.id && !other.enabled {
             // Turned off in this project: not someone to work with.
@@ -754,11 +857,13 @@ pub(crate) fn identity(data: &Data, project: &Project, member: &Member, memory: 
         out.push_str(&line);
         out.push('\n');
     }
-    out.push_str("- Hermes, the orchestrator (`hermes`), and the user (`you`) review and decide.\n");
+    out.push_str(
+        "- The lead (`lead`), the user's agent across every project, and the user (`you`) review and decide.\n",
+    );
     out.push_str(
         "\n## How the team works\n\n\
-         The project's board in AVA (the ava-boards server) is the team's shared state: the tasks, who holds each \
-         one, and the messages between members, Hermes and the user, who reads them too. Hold a task on the board \
+         The project's board in AVA (the ava-board server) is the team's shared state: the tasks, who holds each \
+         one, and the messages between members, the lead and the user, who reads them too. Hold a task on the board \
          before working on it, so no one else does the same work, and keep its status true as you go. Messages can \
          arrive while you work: read them between pieces of work.\n\n\
          A task is finished when it does what its description asks and the project's own checks pass; then send its \
@@ -793,6 +898,7 @@ pub(crate) fn identity(data: &Data, project: &Project, member: &Member, memory: 
             "- Write only in the folders above; other members' memory is yours to read.\n\
              - A fact true for every project: a proposal in inbox/.\n",
         );
+        out.push_str(&format!("- {}\n", crate::memory::OWN_MEMORY_RULE));
     }
     out
 }
@@ -895,7 +1001,7 @@ pub fn project_messages(store: State<'_, Store>, project_id: String) -> Vec<Mess
     })
 }
 
-/// The user writes to a member, a bot's members, the team or Hermes.
+/// The user writes to a member, a bot's members, the team or the lead.
 #[tauri::command]
 pub fn send_message(
     app: AppHandle,
@@ -976,7 +1082,7 @@ pub(crate) fn told(app: &AppHandle, message: &Message) {
         MessageKind::Message => "message",
     };
     let member =
-        (message.from != YOU && message.from != HERMES && message.from != ORCHESTRATOR).then(|| message.from.clone());
+        (message.from != YOU && message.from != LEAD && message.from != ORCHESTRATOR).then(|| message.from.clone());
     let mut detail: String = message.body.chars().take(140).collect();
     if detail.len() < message.body.len() {
         detail.push('…');
@@ -993,223 +1099,6 @@ pub(crate) fn told(app: &AppHandle, message: &Message) {
             ..Default::default()
         },
     );
-}
-
-// ---- Import from Hermes --------------------------------------------------------------------------------------------
-
-/// A bot found in a Hermes install or an old Hermes project: one of its profiles, read from its `SOUL.md`.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FoundBot {
-    pub bot: BotInput,
-    /// Where it was found: `ava-hermes · profiles/backend`.
-    pub source: String,
-    /// Why it is not ticked at first: already in AVA, or Hermes's own role.
-    pub note: Option<String>,
-}
-
-/// Profiles that are Hermes itself, the orchestrator, rather than a bot it leads.
-const LEADS: &[&str] = &["default", "orchestrator", "hermes"];
-
-/// The colours an imported bot gets, one per name.
-const IMPORT_COLORS: &[&str] = &["blue", "teal", "green", "yellow", "orange", "red", "pink", "purple"];
-
-/// Reads a profile's `SOUL.md`: a front matter (`name`, `description`), a `# Name: Role` title, then how it works.
-fn from_soul(text: &str, folder: &str) -> Option<BotInput> {
-    let text = text.replace("\r\n", "\n");
-    let (front, body) = match text.strip_prefix("---\n").and_then(|rest| rest.split_once("\n---")) {
-        Some((front, body)) => (front, body.trim_start_matches('-').trim()),
-        None => ("", text.trim()),
-    };
-    let field = |key: &str| {
-        front.lines().find_map(|line| {
-            let (k, v) = line.split_once(':')?;
-            let v = v.trim().trim_matches(['"', '\'']).trim();
-            (k.trim() == key && !v.is_empty()).then(|| v.to_owned())
-        })
-    };
-    let title = body.lines().find_map(|l| l.strip_prefix("# ")).map(str::trim);
-    let (title_name, title_role) = match title.and_then(|t| t.split_once(':')) {
-        Some((n, r)) => (Some(n.trim()), Some(r.trim())),
-        None => (title, None),
-    };
-    let description = field("description").unwrap_or_default();
-    let name = field("name")
-        .or_else(|| title_name.filter(|n| !n.is_empty()).map(str::to_owned))
-        .unwrap_or_else(|| {
-            let mut name: Vec<char> = folder.replace(['-', '_'], " ").chars().collect();
-            if let Some(first) = name.first_mut() {
-                *first = first.to_ascii_uppercase();
-            }
-            name.into_iter().collect()
-        });
-    let role = title_role
-        .filter(|r| !r.is_empty())
-        .map(str::to_owned)
-        .or_else(|| description.split('.').next().map(|r| r.trim().to_owned()))
-        .map(|r| {
-            let mut chars = r.chars();
-            chars
-                .next()
-                .map(|c| c.to_uppercase().chain(chars).collect())
-                .unwrap_or_default()
-        })
-        .unwrap_or_default();
-    let instructions: String = body
-        .lines()
-        .skip_while(|l| l.trim().is_empty())
-        .enumerate()
-        .filter(|(i, l)| !(*i == 0 && l.starts_with("# ")))
-        .map(|(_, l)| l)
-        .collect::<Vec<_>>()
-        .join("\n");
-    if name.trim().is_empty() || (instructions.trim().is_empty() && description.is_empty()) {
-        return None;
-    }
-    let hash = name
-        .bytes()
-        .fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize));
-    Some(BotInput {
-        id: None,
-        avatar: AVA_AVATAR.to_owned(),
-        ava: None,
-        color: IMPORT_COLORS[hash % IMPORT_COLORS.len()].to_owned(),
-        name,
-        role,
-        emoji: String::new(),
-        description,
-        instructions: instructions.trim().to_owned(),
-        skills: Vec::new(),
-        runtimes: vec![AgentKind::Claude, AgentKind::Codex],
-        model: None,
-    })
-}
-
-/// A `SOUL.md` found: its folder's name, its text, and where it was.
-type Soul = (String, String, String);
-
-/// The profiles under `root`: `*/SOUL.md` in it, and in its `agents/`, `profiles/` and `obsidian/agents/` folders.
-fn souls_in(root: &std::path::Path, label: &str, out: &mut Vec<Soul>) {
-    for sub in ["", "agents", "profiles", "obsidian/agents", "vault/agents"] {
-        let dir = if sub.is_empty() {
-            root.to_path_buf()
-        } else {
-            root.join(sub)
-        };
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        let mut folders: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
-        folders.sort();
-        for folder in folders {
-            let Ok(text) = std::fs::read_to_string(folder.join("SOUL.md")) else {
-                continue;
-            };
-            let name = folder
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let at = if sub.is_empty() {
-                name.clone()
-            } else {
-                format!("{sub}/{name}")
-            };
-            out.push((name, text, format!("{label} · {at}")));
-        }
-    }
-}
-
-/// The profiles of the Hermes containers running in Docker, read with `cat`: nothing in them changes.
-fn docker_souls() -> Vec<Soul> {
-    let Ok(list) = crate::docker::docker(&["ps", "--format", "{{.Names}}\t{{.Image}}"]) else {
-        return Vec::new();
-    };
-    let script = r#"for f in /opt/data/profiles/*/SOUL.md; do [ -f "$f" ] && printf '\n@@ava-soul %s\n' "$f" && cat "$f"; done; true"#;
-    let mut out = Vec::new();
-    for (name, image) in list.lines().filter_map(|l| l.split_once('\t')) {
-        if !image.contains("hermes") {
-            continue;
-        }
-        let Ok(text) = crate::docker::docker(&["exec", name, "sh", "-c", script]) else {
-            continue;
-        };
-        for chunk in text.split("\n@@ava-soul ").skip(1) {
-            let (path, soul) = chunk.split_once('\n').unwrap_or((chunk, ""));
-            let folder = path.trim_end_matches("/SOUL.md").rsplit('/').next().unwrap_or_default();
-            out.push((
-                folder.to_owned(),
-                soul.to_owned(),
-                format!("{name} · profiles/{folder}"),
-            ));
-        }
-    }
-    out
-}
-
-/// The bots in what was found, once each, with why some are not ticked at first.
-fn found(souls: Vec<Soul>, known: &[String]) -> Vec<FoundBot> {
-    let mut out: Vec<FoundBot> = Vec::new();
-    for (folder, text, source) in souls {
-        let Some(bot) = from_soul(&text, &folder) else { continue };
-        if out.iter().any(|f| f.bot.name.eq_ignore_ascii_case(&bot.name)) {
-            continue;
-        }
-        let note = if known.iter().any(|k| k.eq_ignore_ascii_case(&bot.name)) {
-            Some("Already in AVA".to_owned())
-        } else if LEADS.contains(&folder.as_str()) {
-            Some("Hermes’s own role: Hermes leads the bots".to_owned())
-        } else {
-            None
-        };
-        out.push(FoundBot { bot, source, note });
-    }
-    out
-}
-
-/// The bots Hermes knows: the profiles of the Hermes containers in Docker, of `~/.hermes` and of the memory vault; or,
-/// with `pick`, of a folder the user chooses (an old Hermes project, its vault). `None` when the choice is cancelled.
-#[tauri::command]
-pub async fn find_hermes_bots(app: AppHandle, pick: bool) -> Result<Option<Vec<FoundBot>>> {
-    let vault = app
-        .try_state::<crate::user_settings::SettingsPath>()
-        .and_then(|s| crate::memory::vault(&s.0));
-    let known: Vec<String> = app
-        .state::<Store>()
-        .read(|d| d.workforce.bots.iter().map(|b| b.name.clone()).collect());
-    crate::github::blocking(move || {
-        let mut souls = Vec::new();
-        if pick {
-            let Some(folder) = crate::folders::choose_folder(&crate::folders::default_root()) else {
-                return Ok(None);
-            };
-            let folder = PathBuf::from(folder);
-            let label = folder
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            souls_in(&folder, &label, &mut souls);
-        } else {
-            souls.extend(docker_souls());
-            souls_in(&crate::agents::home().join(".hermes"), "~/.hermes", &mut souls);
-            if let Some(vault) = vault {
-                souls_in(&vault, "Vault", &mut souls);
-            }
-        }
-        Ok(Some(found(souls, &known)))
-    })
-    .await
-}
-
-/// Adds the bots the user ticked as global bots: each joins every project.
-#[tauri::command]
-pub fn import_bots(app: AppHandle, store: State<'_, Store>, bots: Vec<BotInput>) -> Result<Vec<Bot>> {
-    let (list, changed) = store.write(|d| {
-        for bot in bots {
-            save(d, None, BotInput { id: None, ..bot })?;
-        }
-        Ok((d.workforce.bots.clone(), d.projects.clone()))
-    })?;
-    projects_changed(&app, &changed);
-    workforce_changed(&app);
-    Ok(list)
 }
 
 // ---- Avatars drawn by Codex ----------------------------------------------------------------------------------------
@@ -1464,35 +1353,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_hermes_profile() {
-        let soul = "---\nname: Linus\nprofile: backend\ndescription: Backend developer. Implements the API.\n---\n\
-                    # Linus: Backend developer\n\n## Identity\n\nYou are Linus.\n";
-        let bot = from_soul(soul, "backend").unwrap();
-        assert_eq!((bot.name.as_str(), bot.role.as_str()), ("Linus", "Backend developer"));
-        assert_eq!(bot.description, "Backend developer. Implements the API.");
-        assert_eq!(bot.instructions, "## Identity\n\nYou are Linus.");
-        assert_eq!(bot.avatar, "ava");
-        assert!(clean(bot).is_ok());
-        let bare = from_soul("You review code.", "code-reviewer").unwrap();
-        assert_eq!(bare.name, "Code reviewer");
-        assert!(from_soul("", "empty").is_none());
-        let list = found(
-            vec![
-                ("backend".into(), soul.into(), "x".into()),
-                ("backend".into(), soul.into(), "y".into()),
-                (
-                    "orchestrator".into(),
-                    "# Ava: orchestrator\n\nRoutes.".into(),
-                    "x".into(),
-                ),
-            ],
-            &["Grace".into()],
-        );
-        assert_eq!(list.len(), 2, "once each");
-        assert!(list[0].note.is_none() && list[1].note.is_some());
-    }
-
-    #[test]
     fn runtimes_are_checked() {
         let mut d = data();
         let bot = save(
@@ -1507,7 +1367,73 @@ mod tests {
         .unwrap();
         assert!(add(&mut d, "a", &bot.id, Some(AgentKind::Codex)).is_err());
         let m = add(&mut d, "a", &bot.id, None).unwrap();
-        assert_eq!(runtime(&m, Some(&bot)), AgentKind::Claude);
+        assert_eq!(runtime(&d.projects[0], &m, Some(&bot)), AgentKind::Claude);
+    }
+
+    #[test]
+    fn a_default_runtime_runs_members_without_their_own() {
+        let mut d = data();
+        let bot = save(
+            &mut d,
+            Some("a"),
+            BotInput {
+                name: "Developer".into(),
+                runtimes: vec![AgentKind::Claude, AgentKind::Opencode],
+                model: Some("opus".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut m = add(&mut d, "a", &bot.id, None).unwrap();
+        assert_eq!(pick_runtime(&m, Some(&bot), None), AgentKind::Claude, "the bot's first");
+        assert_eq!(
+            pick_model(&m, Some(&bot), AgentKind::Claude, None).as_deref(),
+            Some("opus")
+        );
+        // The project's (or the user's) default: OpenCode on an internal model, the bot's Claude model left out.
+        let internal = Some("internal/llm-1".to_owned());
+        assert_eq!(
+            pick_runtime(&m, Some(&bot), Some(AgentKind::Opencode)),
+            AgentKind::Opencode
+        );
+        assert_eq!(
+            pick_model(&m, Some(&bot), AgentKind::Opencode, internal.clone()),
+            internal
+        );
+        assert_eq!(pick_model(&m, Some(&bot), AgentKind::Opencode, None), None);
+        // Read from the project's own settings.
+        d.projects[0]
+            .settings
+            .insert(DEFAULT_RUNTIME_SETTING.into(), serde_json::json!("kilo"));
+        d.projects[0]
+            .settings
+            .insert(model_setting(AgentKind::Kilo), serde_json::json!("kilo/kilo-auto/free"));
+        let p = d.projects[0].clone();
+        assert_eq!(runtime(&p, &m, Some(&bot)), AgentKind::Kilo);
+        assert_eq!(
+            model(&p, &m, Some(&bot), AgentKind::Kilo).as_deref(),
+            Some("kilo/kilo-auto/free")
+        );
+        // A member's own runtime and model win over the default.
+        m.runtime = Some(AgentKind::Opencode);
+        m.model = Some("internal/llm-2".into());
+        assert_eq!(runtime(&p, &m, Some(&bot)), AgentKind::Opencode);
+        assert_eq!(
+            model(&p, &m, Some(&bot), AgentKind::Opencode).as_deref(),
+            Some("internal/llm-2")
+        );
+        // An agent AVA cannot run headless is no default; an empty model is none.
+        let mut p = d.projects[0].clone();
+        p.settings
+            .insert(DEFAULT_RUNTIME_SETTING.into(), serde_json::json!("cursor"));
+        p.settings
+            .insert(model_setting(AgentKind::Kilo), serde_json::json!("  "));
+        assert_eq!(default_runtime(&p), None);
+        assert_eq!(model_of(&serde_json::json!("  ")), None);
+        assert_eq!(
+            model_of(&serde_json::json!(" internal/llm-1 ")).as_deref(),
+            Some("internal/llm-1")
+        );
     }
 
     #[test]
@@ -1545,16 +1471,6 @@ mod tests {
             (first.slug.as_str(), second.slug.as_str()),
             ("developer", "developer-2")
         );
-        let hermes = save(
-            &mut d,
-            None,
-            BotInput {
-                name: "Hermes".into(),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(hermes.slug, "hermes-bot");
     }
 
     #[test]
@@ -1601,7 +1517,7 @@ mod tests {
         assert!(post(&mut d, "a", YOU, "team", MessageKind::Message, None, "  ").is_err());
         assert!(post(&mut d, "a", YOU, "team", MessageKind::Message, Some("t".into()), "x").is_err());
         for _ in 0..MESSAGES_KEPT {
-            post(&mut d, "a", YOU, "hermes", MessageKind::Message, None, "x").unwrap();
+            post(&mut d, "a", YOU, "lead", MessageKind::Message, None, "x").unwrap();
         }
         assert_eq!(d.workforce.messages.len(), MESSAGES_KEPT);
     }
@@ -1631,5 +1547,15 @@ mod tests {
         let member: Member = serde_json::from_str(r#"{"id":"m","botId":"b","createdAt":1}"#).unwrap();
         assert!(member.enabled);
         assert_eq!(member.autonomy, Autonomy::Ask);
+    }
+
+    #[test]
+    fn messages_to_hermes_are_the_leads() {
+        let message: Message = serde_json::from_str(
+            r#"{"id":"x","projectId":"p","at":1,"from":"m","to":"hermes","body":"Done","readBy":["hermes","you"]}"#,
+        )
+        .unwrap();
+        assert_eq!(message.to, LEAD);
+        assert_eq!(message.read_by, [LEAD, YOU]);
     }
 }

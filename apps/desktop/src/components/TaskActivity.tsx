@@ -1,13 +1,14 @@
+import { RobotIcon, TrashIcon, XIcon } from '@getnothing/icons';
 import DOMPurify from 'dompurify';
-import { Bot, Trash2, X } from 'lucide-react';
 import { marked } from 'marked';
 import { useState } from 'react';
 
 import type { Project, Task, TaskActivity as Activity, TaskActor, TaskComment } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
 import { keyLabel } from '@/lib/platform';
+import { pullNoun } from '@/lib/pulls';
 import { agentName, useReadOnly, useSharedContext } from '@/lib/shared';
-import { PRIORITIES, STATUSES, TASK_TYPES, formatDuration } from '@/lib/tasks';
+import { PRIORITIES, TASK_TYPES, formatDuration, statusLabel as columnName } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { useAssigneeOf } from './Assignees';
@@ -45,7 +46,7 @@ export function TagChip({ tag, onRemove }: { tag: string; onRemove?: () => void 
           onClick={onRemove}
           className="-mr-1 grid size-3.5 place-items-center rounded-full text-faint hover:text-foreground"
         >
-          <X className="size-3" />
+          <XIcon className="size-3" />
         </button>
       )}
     </span>
@@ -130,11 +131,15 @@ export const actorName = (actor: TaskActor) => {
   return login;
 };
 
-const statusLabel = (id?: string | null) => STATUSES.find((s) => s.id === id)?.label ?? id ?? '';
 const priorityLabel = (id?: string | null) => PRIORITIES.find((p) => p.id === id)?.label ?? id ?? '';
 
 /** What an entry of the log says, after its actor's name; `name` says who an assignee id is. */
-export function sentence({ action, from, to }: Activity, name: (id: string) => string = () => 'someone'): string {
+export function sentence(
+  { action, from, to }: Activity,
+  name: (id: string) => string = () => 'someone',
+  project?: Pick<Project, 'workflow'>,
+): string {
+  const statusLabel = (id?: string | null) => (id ? columnName(project, id) : '');
   const set = (what: string, value: string) => (to ? `set ${what} to ${value}` : `removed ${what}`);
   switch (action) {
     case 'created':
@@ -150,7 +155,7 @@ export function sentence({ action, from, to }: Activity, name: (id: string) => s
     case 'due':
       return set('the due date', to ? new Date(`${to}T00:00`).toLocaleDateString() : '');
     case 'pullRequest':
-      return to ? 'linked a pull request' : 'unlinked the pull request';
+      return to ? `linked a ${pullNoun(to)}` : `unlinked the ${from ? pullNoun(from) : 'pull request'}`;
     case 'issue':
       return to ? 'linked an issue' : 'unlinked the issue';
     case 'tags':
@@ -176,10 +181,22 @@ export function sentence({ action, from, to }: Activity, name: (id: string) => s
       ];
       return parts.filter(Boolean).join(' and ') || 'changed the assignees';
     }
+    case 'property': {
+      // `Project: ODP, DAE`; without `to`, the value went.
+      const [field = 'a property', value = ''] = (to ?? from ?? '').split(/: (.*)/s);
+      return to ? `set ${field} to ${value}` : `cleared ${field}`;
+    }
+    case 'sprint':
+      if (from && to) return `moved it from ${from} to ${to}`;
+      return to ? `planned it into ${to}` : `took it out of ${from ?? 'its sprint'}`;
     case 'archived':
       return 'archived it';
     case 'restored':
       return 'brought it back';
+    case 'run':
+      return `started a headless run, “${to ?? ''}”`;
+    case 'runEnded':
+      return `finished the run “${from ?? ''}”: ${to ?? ''}`;
     default:
       return action;
   }
@@ -241,7 +258,7 @@ export function TaskActivityFeed({
                 <ActorMark actor={entry.activity.actor} />
                 <span className="min-w-0">
                   <span className="text-foreground/80">{actorName(entry.activity.actor)}</span>{' '}
-                  {sentence(entry.activity, (id) => nameOf(id)?.name ?? 'someone')}
+                  {sentence(entry.activity, (id) => nameOf(id)?.name ?? 'someone', project)}
                 </span>
                 <span className="shrink-0 text-faint" title={new Date(entry.at).toLocaleString()}>
                   · {formatAgo(entry.at / 1000)}
@@ -279,12 +296,12 @@ export function ActorMark({ actor }: { actor: TaskActor }) {
       <span className="relative shrink-0" aria-hidden>
         <LoginAvatar login={login} className="size-4 text-[9px]" />
         {agent && (
-          <Bot className="absolute -right-1 -bottom-1 size-2.5 rounded-full bg-panel text-accent ring-1 ring-panel" />
+          <RobotIcon className="absolute -right-1 -bottom-1 size-2.5 rounded-full bg-panel text-accent ring-1 ring-panel" />
         )}
       </span>
     );
   if (!agent) return <span className="size-1.5 shrink-0 rounded-full bg-faint" aria-hidden />;
-  return <Bot className="size-3.5 shrink-0 text-accent" aria-hidden />;
+  return <RobotIcon className="size-3.5 shrink-0 text-accent" aria-hidden />;
 }
 
 function CommentItem({
@@ -313,7 +330,7 @@ function CommentItem({
             onClick={onDelete}
             className="ml-auto opacity-0 group-hover/comment:opacity-100 focus-visible:opacity-100"
           >
-            <Trash2 className="size-3.5" />
+            <TrashIcon className="size-3.5" />
           </IconButton>
         )}
       </header>

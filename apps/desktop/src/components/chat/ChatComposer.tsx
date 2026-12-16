@@ -1,8 +1,10 @@
+import { ArrowUpIcon, AtIcon, PaperclipIcon, SquareIcon, XIcon } from '@getnothing/icons';
 import type { Editor } from '@tiptap/react';
-import { ArrowUp, AtSign, Paperclip, Square, SquareSlash, X } from 'lucide-react';
+import { SquareSlash } from 'lucide-react';
 import { type DragEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, type SlashCommand } from '@/lib/api';
+import { type Quote, quoteLabel } from '@/lib/chatQuote';
 import { baseName } from '@/lib/format';
 import { notify } from '@/lib/notify';
 
@@ -131,6 +133,7 @@ export function ChatComposer({
   model = null,
   usage = null,
   footer = null,
+  quotes = null,
 }: {
   /** Where `@` finds files; null offers none. */
   projectId: string | null;
@@ -150,6 +153,8 @@ export function ChatComposer({
   model?: ReactNode;
   usage?: { used: number | null; window: number | null } | null;
   footer?: ReactNode;
+  /** Lines of code added from the Code tab ("Add to chat"): sent first, each a removable chip. */
+  quotes?: { list: Quote[]; remove: (quote: Quote) => void } | null;
 }) {
   const editor = useRef<Editor | null>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -250,7 +255,14 @@ export function ChatComposer({
         .run();
   }
 
-  const canSend = (draft.trim() !== '' || attached.attachments.length > 0) && !stopped;
+  const quoted = quotes?.list ?? [];
+  // A quote just added: the caret waits after it, to say what to do with it.
+  const quoteCount = useRef(quoted.length);
+  useEffect(() => {
+    if (quoted.length > quoteCount.current) editor.current?.commands.focus('end');
+    quoteCount.current = quoted.length;
+  }, [quoted.length]);
+  const canSend = (draft.trim() !== '' || attached.attachments.length > 0 || quoted.length > 0) && !stopped;
 
   return (
     <div className="@container/composer">
@@ -318,6 +330,26 @@ export function ChatComposer({
             ))}
           </div>
         )}
+        {quoted.length > 0 && (
+          <ul aria-label="Quoted code" className="mb-2 flex flex-wrap gap-1.5 px-1.5">
+            {quoted.map((quote) => (
+              <li
+                key={quoteLabel(quote)}
+                title={`${quoteLabel(quote)}\n\n${quote.code.split('\n').slice(0, 12).join('\n')}`}
+                className="inline-flex h-7 max-w-72 items-center gap-1.5 rounded-control bg-panel pr-0.5 pl-2 text-xs shadow-[inset_0_0_0_1px_var(--color-border)]"
+              >
+                <FileIcon name={baseName(quote.path)} className="size-3.5 shrink-0" />
+                <span className="truncate">{baseName(quote.path)}</span>
+                <span className="num shrink-0 font-mono text-[11px] text-muted">
+                  {quote.from === quote.to ? `L${quote.from}` : `L${quote.from}-${quote.to}`}
+                </span>
+                <IconButton label={`Remove ${quoteLabel(quote)}`} size="sm" onClick={() => quotes?.remove(quote)}>
+                  <XIcon className="size-3!" />
+                </IconButton>
+              </li>
+            ))}
+          </ul>
+        )}
         {attached.attachments.length > 0 && (
           <ul aria-label="Attached files" className="mb-2 flex flex-wrap gap-1.5 px-1.5">
             {attached.attachments.map((path) => (
@@ -329,7 +361,7 @@ export function ChatComposer({
                 <FileIcon name={baseName(path)} className="size-3.5 shrink-0" />
                 <span className="truncate">{baseName(path)}</span>
                 <IconButton label={`Remove ${baseName(path)}`} size="sm" onClick={() => attached.remove(path)}>
-                  <X className="size-3!" />
+                  <XIcon className="size-3!" />
                 </IconButton>
               </li>
             ))}
@@ -353,7 +385,7 @@ export function ChatComposer({
             {(close) => (
               <>
                 <MenuRow
-                  icon={Paperclip}
+                  icon={PaperclipIcon}
                   label="Add photos and files…"
                   onSelect={() => {
                     close();
@@ -362,7 +394,7 @@ export function ChatComposer({
                 />
                 {projectId !== null && (
                   <MenuRow
-                    icon={AtSign}
+                    icon={AtIcon}
                     label="Mention a file"
                     shortcut="@"
                     onSelect={() => {
@@ -404,7 +436,7 @@ export function ChatComposer({
           <MicButton onFocusEditor={() => editor.current?.commands.focus()} />
           {running ? (
             <IconButton label="Stop" variant="secondary" onClick={onStop} className="size-[30px]! rounded-full">
-              <Square className="size-3! fill-current" />
+              <SquareIcon variant="fill" className="size-3!" />
             </IconButton>
           ) : (
             <IconButton
@@ -414,7 +446,7 @@ export function ChatComposer({
               onClick={onSubmit}
               className="size-[30px]! rounded-full"
             >
-              <ArrowUp />
+              <ArrowUpIcon />
             </IconButton>
           )}
         </div>

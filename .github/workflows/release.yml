@@ -127,9 +127,45 @@ jobs:
           includeUpdaterJson: false
           args: --bundles deb,appimage
 
+  # Windows (x86_64): an NSIS installer, signed for the updater; AVA runs its tools in WSL there (wsl.rs). Like Linux,
+  # the publish job adds it to latest.json. A failed Windows build holds no release back: publish goes on without it.
+  build-windows:
+    name: Build (Windows)
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - run: pnpm install --frozen-lockfile
+      # AVA's server for WSL, built for Linux and put inside the app (build.rs).
+      - run: pnpm build:wsl-server
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        with:
+          projectPath: apps/desktop
+          releaseId: ${{ needs.release.outputs.id }}
+          tagName: ${{ github.ref_name }}
+          releaseName: AVA Code ${{ github.ref_name }}
+          releaseBody: ${{ needs.release.outputs.notes }}
+          releaseDraft: true
+          prerelease: ${{ needs.release.outputs.prerelease == 'true' }}
+          includeUpdaterJson: false
+          args: --bundles nsis
+
   publish:
     name: Publish the release
-    needs: [release, build, build-linux]
+    needs: [release, build, build-linux, build-windows]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build-linux.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       # latest.json, written by the macOS build, gets the Linux builds: the AppImage for `linux-x86_64` (what the
@@ -154,6 +190,26 @@ jobs:
           mv merged.json latest.json
           jq '.platforms | keys' latest.json
           gh release upload "$GITHUB_REF_NAME" latest.json --repo "$GITHUB_REPOSITORY" --clobber
+      # And the Windows installer, which is its own update bundle.
+      - name: Add Windows to latest.json
+        if: needs.build-windows.result == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          names=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          setup=$(echo "$names" | grep -- '-setup\.exe$' | head -1)
+          test -n "$setup"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir windows \
+            --pattern latest.json --pattern "$setup.sig"
+          cd windows
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          jq --arg setup "$base/$setup" --rawfile setup_sig "$setup.sig" '
+            ($setup_sig | rtrimstr("\n")) as $s
+            | .platforms["windows-x86_64"] = {signature: $s, url: $setup}
+            | .platforms["windows-x86_64-nsis"] = {signature: $s, url: $setup}' latest.json > merged.json
+          mv merged.json latest.json
+          jq '.platforms | keys' latest.json
+          gh release upload "$GITHUB_REF_NAME" latest.json --repo "$GITHUB_REPOSITORY" --clobber
       # The installer's checksums in the notes, with its VirusTotal report. The upload to VirusTotal (free with an
       # account) runs only when the repository has a VIRUSTOTAL_API_KEY secret; the link works either way once the file
       # is known there.
@@ -163,7 +219,7 @@ jobs:
           VT_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
         run: |
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern '*.dmg' --pattern '*.deb' \
-            --pattern '*.AppImage' --dir out
+            --pattern '*.AppImage' --pattern '*-setup.exe' --dir out
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
           {
             echo
@@ -177,10 +233,17 @@ jobs:
             echo "Linux (x86_64): the \`.AppImage\` (\`chmod +x\`, then run it), or the \`.deb\`"
             echo "(\`sudo apt install ./AVA.Code_*.deb\`). Both update themselves too."
             echo
+            if ls out/*-setup.exe > /dev/null 2>&1; then
+              echo "Windows (x86_64, preview): the \`-setup.exe\`. AVA runs your projects, terminals, git and agents in"
+              echo "WSL: install it first (\`wsl --install\`), then open project folders under \`\\\\wsl.localhost\\<distro>\\\`."
+              echo "Not signed yet: SmartScreen asks once (More info, Run anyway). It updates itself too."
+              echo
+            fi
             echo '| File | MD5 (VirusTotal) | SHA-256 |'
             echo '| --- | --- | --- |'
           } >> notes.md
-          for file in out/*.dmg out/*.deb out/*.AppImage; do
+          for file in out/*.dmg out/*.deb out/*.AppImage out/*-setup.exe; do
+            [ -e "$file" ] || continue
             md5=$(md5sum "$file" | cut -d' ' -f1)
             sha=$(sha256sum "$file" | cut -d' ' -f1)
             if [ -n "$VT_KEY" ]; then

@@ -1,6 +1,6 @@
 [package]
 name = "ava"
-version = "0.6.0"
+version = "0.7.0"
 description = "Ava desktop app"
 authors = ["Théo BIET"]
 edition = "2024"
@@ -31,15 +31,48 @@ uuid = { version = "1", features = ["v4"] }
 reqwest = { version = "0.13", features = ["json", "blocking"] }
 # Agent usage: local days, parallel log scans, fast line filters, Codex JWTs, Claude keychain names.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# When a usage limit resets: the agents say it in a named time zone.
+jiff = "1"
 rayon = "1"
 memchr = "2"
+# When a debug configuration's background task is ready (its problem matcher's patterns).
+regex = "1"
 base64 = "0.22"
 sha2 = "0.10"
+yaml_serde = "0.10"
+# The pages' PostgreSQL sources: queries in a read-only transaction, over TLS through rustls (aws-lc-rs, as reqwest).
+tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }
+tokio-postgres-rustls = { version = "0.14", features = ["aws-lc-rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-native-certs = "0.8"
 portable-pty = "0.9"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+# The inbox's notifications when AVA is not in front.
+tauri-plugin-notification = "2"
 tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+oxc_parser = { version = "0.110", default-features = false }
+oxc_ast = { version = "0.110", default-features = false }
+oxc_ast_visit = { version = "0.110", default-features = false }
+oxc_allocator = { version = "0.110", default-features = false }
+oxc_span = { version = "0.110", default-features = false }
+oxc_syntax = { version = "0.110.0", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# AVA's server in WSL: its protocol and client (wsl/server.rs).
+ava-wsl-server = { path = "../../wsl-server" }
+# portable_pty's error type, for the terminals of AVA's server in WSL (wsl/pty.rs).
+anyhow = "1"
+# The log file as standard error (logging.rs).
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_System_Console",
+  "Win32_System_Registry",
+  "Win32_UI_WindowsAndMessaging",
+] }
+# The folder and image pickers: Windows' own dialog, which reaches the WSL distros' shares (folders.rs).
+rfd = { version = "0.18", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The Dock icon, changed while AVA runs (Settings › Appearance › App icon); Reduce transparency, for the glass.

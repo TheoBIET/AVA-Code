@@ -4,7 +4,6 @@
 //! settings.json's templates; this module only carries it.
 
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -37,6 +36,32 @@ impl Presence {
     }
 }
 
+/// Discord's socket on macOS and Linux, its named pipe on Windows.
+#[cfg(unix)]
+type UnixStream = std::os::unix::net::UnixStream;
+#[cfg(windows)]
+type UnixStream = std::fs::File;
+
+#[cfg(unix)]
+fn open(path: &std::path::Path) -> std::io::Result<UnixStream> {
+    let stream = UnixStream::connect(path)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    Ok(stream)
+}
+
+#[cfg(windows)]
+fn open(path: &std::path::Path) -> std::io::Result<UnixStream> {
+    std::fs::OpenOptions::new().read(true).write(true).open(path)
+}
+
+#[cfg(windows)]
+fn sockets() -> Vec<PathBuf> {
+    (0..10)
+        .map(|n| PathBuf::from(format!(r"\\.\pipe\discord-ipc-{n}")))
+        .collect()
+}
+
+#[cfg(unix)]
 fn sockets() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
         .iter()
@@ -70,10 +95,9 @@ fn receive(stream: &mut UnixStream) -> std::io::Result<(u32, Value)> {
 
 fn connect(app_id: &str) -> Option<UnixStream> {
     for path in sockets() {
-        let Ok(mut stream) = UnixStream::connect(&path) else {
+        let Ok(mut stream) = open(&path) else {
             continue;
         };
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
         if send(&mut stream, HANDSHAKE, &json!({ "v": 1, "client_id": app_id })).is_err() {
             continue;
         }
@@ -158,7 +182,7 @@ pub fn discord_presence(presence: State<'_, Presence>, app_id: String, activity:
     wake.notify_one();
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

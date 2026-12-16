@@ -1,21 +1,22 @@
 //! The workforce's tools on the boards MCP server (WF-4, WF-5): who am I, the bots and the teams, claiming, assigning
-//! and completing tasks, and the messages members, Hermes and the user send each other. AVA keeps the state; MCP is
+//! and completing tasks, and the messages members, the lead and the user send each other. AVA keeps the state; MCP is
 //! only the way in. Every write is a task activity entry or a message, and an event (events.rs).
 //!
-//! Who may do what: a team member (its `X-AVA-Member` header) works in its project; Hermes (`X-AVA-Member: hermes`)
-//! orchestrates every project unless the user turned that off; a project's orchestrator session
+//! Who may do what: a team member (its `X-AVA-Member` header) works in its project; the lead (`X-AVA-Member: lead`,
+//! the user's agent in Home's chat) orchestrates every project unless the user turned that off; a project's orchestrator session
 //! (`X-AVA-Member: orchestrator`) leads its project, and the boards linked to it; an agent the user started outside a
-//! team follows the boards' rules. Only Hermes, orchestrators, or agents that are not team members, change bots and
+//! team follows the boards' rules. Only the lead, orchestrators, or agents that are not team members, change bots and
 //! teams and start members.
 
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::board::{self, Caller};
-use crate::bots::{self, HERMES, MessageKind, ORCHESTRATOR};
+use crate::bots::{self, LEAD, MessageKind, ORCHESTRATOR};
 use crate::events::{self, NewEvent};
 use crate::store::{Data, Project, Store};
 use crate::tasks::{self, Status, TaskFields};
+use crate::workflow;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -59,15 +60,18 @@ pub fn tools() -> Vec<Value> {
         tool(
             "whoami",
             "Who you are in AVA: your project, your team member and bot (identity, runtime), your memory folders in \
-             the vault, your open tasks and unread messages. Hermes and agents outside a team get what applies.",
+             the vault, your open tasks and unread messages, and your place on the team's org chart: who you report \
+             to (`reportsTo`) and your reports (`reports`), the first ones to hand work to. The lead and agents \
+             outside a team get what applies.",
             json!({}),
             &[],
         ),
         tool(
             "list_team",
             "A project's team: each member with its bot, runtime, state now (working, waiting, blocked, idle, \
-             offline, from what its agents report), what it last did, its open tasks and sessions. Without a \
-             project, and outside one, every project's team.",
+             offline, from what its agents report), what it last did, its open tasks and sessions, and its place on \
+             the team's org chart (reportsTo, reports, department). Your own reports come first (`yourReport`): \
+             hand work to them before the others. Without a project, and outside one, every project's team.",
             json!({ "project": project }),
             &[],
         ),
@@ -87,18 +91,18 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "send_message",
-            "Writes to a member, every member of a bot (`bot:<name>`), the whole team (`team`), Hermes (`hermes`) or \
+            "Writes to a member, every member of a bot (`bot:<name>`), the whole team (`team`), the lead (`lead`) or \
              the user (`you`); it stays in the project's messages, where the user reads it too. `kind` says what the \
              message does besides: `review` asks `to` (another member) to review `task_id` and moves the task to in \
              review; `handoff` gives your task `task_id` to `to`, with where it stands; `blocker` says you are stuck \
-             or need a decision (`to` defaults to Hermes, the user sees it, the task gets the tag blocked) — also \
+             or need a decision (`to` defaults to the lead, the user sees it, the task gets the tag blocked) — also \
              for problems with the environment, such as a missing file, a credential that fails or a tool that \
              fails silently; `result` says your task `task_id` is finished: the body, what changed, what was tested \
              and what is left, goes in its comments and the task moves to review (to done where the project lets \
-             agents finish), `to` defaulting to Hermes.",
+             agents finish), `to` defaulting to the lead.",
             json!({
                 "project": project,
-                "to": { "type": "string", "description": "A member id or bot name, bot:<name>, team, hermes or you." },
+                "to": { "type": "string", "description": "A member id or bot name, bot:<name>, team, lead or you." },
                 "body": { "type": "string", "description": "Markdown." },
                 "kind": {
                     "type": "string",
@@ -111,8 +115,8 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "get_messages",
-            "Your messages: unread ones by default, oldest first; reading marks them read. Hermes gets the messages \
-             sent to Hermes in every project.",
+            "Your messages: unread ones by default, oldest first; reading marks them read. The lead gets the \
+             messages sent to the lead in every project.",
             json!({
                 "project": project,
                 "all": { "type": "boolean", "description": "Also the ones already read." },
@@ -146,7 +150,7 @@ pub fn tools() -> Vec<Value> {
              a branch of its own) where it claims the task and works on it; without one, in the project's folder, \
              waiting for its messages. It runs on its runtime, with its autonomy. `restart` stops the member's \
              running agents first. Giving a task to a member with update_task or create_task starts it too, when \
-             Hermes or the project's orchestrator gives it and the member is not running yet.",
+             the lead or the project's orchestrator gives it and the member is not running yet.",
             json!({
                 "project": project, "member": member("The member"), "task_id": task,
                 "restart": { "type": "boolean", "description": "Stops its running agents first." },
@@ -177,7 +181,7 @@ pub fn tools() -> Vec<Value> {
     ]
 }
 
-/// The tools a team member sees: its work. Setting up teams and bots is for Hermes and the user's own agents.
+/// The tools a team member sees: its work. Setting up teams and bots is for the lead and the user's own agents.
 pub const MEMBER_TOOLS: &[&str] = &["whoami", "list_team", "claim_task", "send_message", "get_messages"];
 
 /// Runs one of the workforce's tools; `None` when `name` is not one.
@@ -207,13 +211,13 @@ pub fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Optio
         "list_team" => store.read(|d| {
             let states = live_states(app);
             match optional_project(d, caller, text("project"))? {
-                Some(p) => Ok(json!(team_json(d, p, &states)).to_string()),
+                Some(p) => Ok(json!(team_json(d, p, &states, caller)).to_string()),
                 None => {
                     let all: Vec<Value> = d
                         .projects
                         .iter()
                         .filter(|p| !p.team.members.is_empty())
-                        .map(|p| json!({ "project": { "id": p.id, "name": p.name }, "team": team_json(d, p, &states) }))
+                        .map(|p| json!({ "project": { "id": p.id, "name": p.name }, "team": team_json(d, p, &states, caller) }))
                         .collect();
                     Ok(json!(all).to_string())
                 }
@@ -345,9 +349,9 @@ fn calling_member(d: &Data, caller: &Caller, index: usize) -> Result<String> {
 }
 
 /// Who a message from the caller is from.
-fn sender(caller: &Caller) -> String {
-    if caller.hermes() {
-        HERMES.into()
+pub(crate) fn sender(caller: &Caller) -> String {
+    if caller.lead() {
+        LEAD.into()
     } else if caller.orchestrator() {
         ORCHESTRATOR.into()
     } else {
@@ -355,16 +359,16 @@ fn sender(caller: &Caller) -> String {
     }
 }
 
-/// Whether the caller may change bots and teams: Hermes (when allowed), or an agent that is not a team member and may
+/// Whether the caller may change bots and teams: the lead (when allowed), or an agent that is not a team member and may
 /// write to the board.
 fn may_organise(d: &Data, caller: &Caller, project: Option<&str>) -> Result<()> {
     board::check_member(d, caller)?;
     if caller.member_id().is_some() {
-        return Err("Team members do not change bots or teams: ask Hermes or the user (send_message).".into());
+        return Err("Team members do not change bots or teams: ask the lead or the user (send_message).".into());
     }
     let allowed = match project {
         Some(p) => board::may_write(d, caller, p),
-        None if caller.hermes() => d.settings.board_access.orchestrator,
+        None if caller.lead() => d.settings.board_access.orchestrator,
         None => d.settings.board_access.outside || caller.project.is_some(),
     };
     if allowed {
@@ -391,7 +395,7 @@ fn whoami(app: &AppHandle, store: &Store, caller: &Caller) -> Result<String> {
         let project = project_id.as_ref().and_then(|id| d.projects.iter().find(|p| &p.id == id));
         let me = project.zip(member.as_ref()).and_then(|(p, m)| p.team.members.iter().find(|x| &x.id == m));
         let mut out = json!({
-            "hermes": caller.hermes(),
+            "lead": caller.lead(),
             "project": project.map(|p| json!({ "id": p.id, "name": p.name, "folder": p.workspace.as_ref().or(p.path.as_ref()) })),
         });
         if let (Some(p), Some(m)) = (project, me) {
@@ -399,7 +403,7 @@ fn whoami(app: &AppHandle, store: &Store, caller: &Caller) -> Result<String> {
             out["member"] = json!({
                 "id": m.id,
                 "enabled": m.enabled,
-                "runtime": bots::runtime(m, bot),
+                "runtime": bots::runtime(p, m, bot),
                 "autonomy": m.autonomy,
                 "instructions": m.instructions,
                 "bot": bot.map(|b| json!({ "id": b.id, "name": b.name, "role": b.role, "skills": b.skills })),
@@ -407,7 +411,7 @@ fn whoami(app: &AppHandle, store: &Store, caller: &Caller) -> Result<String> {
             let open: Vec<Value> = p
                 .tasks
                 .iter()
-                .filter(|t| t.assignees.contains(&m.id) && t.status != Status::Done && !t.archived)
+                .filter(|t| t.assignees.contains(&m.id) && !workflow::is_done(p, &t.status) && !t.archived)
                 .map(|t| json!({ "id": t.id, "title": t.title, "status": t.status }))
                 .collect();
             out["tasks"] = json!(open);
@@ -418,11 +422,10 @@ fn whoami(app: &AppHandle, store: &Store, caller: &Caller) -> Result<String> {
                 .filter(|x| x.project_id == p.id && bots::is_for(x, m) && !x.read_by.contains(&m.id))
                 .count();
             out["unreadMessages"] = json!(unread);
-        } else if caller.hermes() {
-            let unread = d.workforce.messages.iter().filter(|x| x.to == HERMES && !x.read_by.iter().any(|r| r == HERMES)).count();
+        } else if caller.lead() {
+            let unread = d.workforce.messages.iter().filter(|x| x.to == LEAD && !x.read_by.iter().any(|r| r == LEAD)).count();
             out["unreadMessages"] = json!(unread);
-            out["role"] = json!("You are Hermes, the orchestrator: you may create bots, change teams, assign tasks, \
-                start and stop members (start_member, stop_member) and write to every board the user lets you.");
+            out["role"] = json!(LEAD_ROLE);
         } else if caller.orchestrator() {
             let unread = d
                 .workforce
@@ -434,6 +437,14 @@ fn whoami(app: &AppHandle, store: &Store, caller: &Caller) -> Result<String> {
             out["role"] = json!(ORCHESTRATOR_ROLE);
         } else if member.is_some() {
             out["warning"] = json!("Your member id is not in this project's team anymore.");
+        }
+        if let Some(p) = project {
+            // The team's chart: who the caller reports to, and its reports, the first ones to delegate to.
+            let me = crate::org_chart::caller_node(caller);
+            let chart = &p.team.chart;
+            let node = |id: &str| json!({ "id": id, "name": crate::org_chart::node_name(d, p, id) });
+            out["reportsTo"] = json!(chart.manager_of(&me).map(node));
+            out["reports"] = json!(chart.reports_of(&me).into_iter().map(node).collect::<Vec<_>>());
         }
         if let Some(memory) = &memory {
             out["memory"] = json!(memory);
@@ -461,21 +472,34 @@ fn bot_json(d: &Data, bot: &bots::Bot, scope: &str, full: bool) -> Value {
     out
 }
 
-fn team_json(d: &Data, p: &Project, states: &std::collections::HashMap<String, events::MemberState>) -> Vec<Value> {
-    p.team
-        .members
-        .iter()
+/// A project's team as list_team gives it: the caller's reports on the team's chart first (the ones to delegate to),
+/// each member with its place on the chart.
+fn team_json(
+    d: &Data,
+    p: &Project,
+    states: &std::collections::HashMap<String, events::MemberState>,
+    caller: &Caller,
+) -> Vec<Value> {
+    let chart = &p.team.chart;
+    let me = crate::org_chart::caller_node(caller);
+    let mine = chart.reports_of(&me);
+    let mut members: Vec<&bots::Member> = p.team.members.iter().collect();
+    // Stable: the caller's reports in the chart's order, then the rest as they were.
+    members.sort_by_key(|m| mine.iter().position(|r| *r == m.id).unwrap_or(usize::MAX));
+    let node = |id: &str| json!({ "id": id, "name": crate::org_chart::node_name(d, p, id) });
+    members
+        .into_iter()
         .map(|m| {
             let bot = bots::bot(d, p, &m.bot_id);
             let state = states.get(&m.id);
             let tasks: Vec<Value> = p
                 .tasks
                 .iter()
-                .filter(|t| t.assignees.contains(&m.id) && t.status != Status::Done && !t.archived)
+                .filter(|t| t.assignees.contains(&m.id) && !workflow::is_done(p, &t.status) && !t.archived)
                 .map(|t| json!({ "id": t.id, "title": t.title, "status": t.status }))
                 .collect();
-            let sessions: Vec<Value> = p
-                .sessions
+            // A multi-repo session counts once, at its folder.
+            let sessions: Vec<Value> = crate::session_groups::places(p)
                 .iter()
                 .filter(|s| s.member_id.as_deref() == Some(m.id.as_str()))
                 .map(|s| json!({ "name": s.name, "branch": s.branch, "path": s.path }))
@@ -483,7 +507,7 @@ fn team_json(d: &Data, p: &Project, states: &std::collections::HashMap<String, e
             json!({
                 "id": m.id,
                 "bot": bot.map(|b| json!({ "id": b.id, "name": b.name, "role": b.role, "skills": b.skills })),
-                "runtime": bots::runtime(m, bot),
+                "runtime": bots::runtime(p, m, bot),
                 "enabled": m.enabled,
                 "autonomy": m.autonomy,
                 "state": if m.enabled { state.map_or(json!("offline"), |s| json!(s.state)) } else { json!("disabled") },
@@ -491,6 +515,10 @@ fn team_json(d: &Data, p: &Project, states: &std::collections::HashMap<String, e
                 "running": state.map_or(0, |s| s.running),
                 "tasks": tasks,
                 "sessions": sessions,
+                "reportsTo": chart.manager_of(&m.id).map(node),
+                "reports": chart.reports_of(&m.id).into_iter().map(node).collect::<Vec<_>>(),
+                "department": chart.department_of(&m.id).map(|x| x.name.clone()),
+                "yourReport": mine.contains(&m.id.as_str()),
             })
         })
         .collect()
@@ -587,7 +615,7 @@ fn save_bot(app: &AppHandle, store: &Store, caller: &Caller, args: &Value, creat
     ))
 }
 
-/// Changes a project's team, for those who may: Hermes, or agents outside the team.
+/// Changes a project's team, for those who may: the lead, or agents outside the team.
 fn change_team(
     app: &AppHandle,
     store: &Store,
@@ -731,7 +759,7 @@ fn claim_in(
         .find(|a| **a != me && p.team.members.iter().any(|m| m.id == **a && m.enabled))
     {
         return Err(format!(
-            "{} already has this task: ask them (send_message) or Hermes.",
+            "{} already has this task: ask them (send_message) or the lead.",
             bots::display_name(d, p, other)
         ));
     }
@@ -739,7 +767,7 @@ fn claim_in(
     if !waiting.is_empty() {
         return Err(format!("This task waits on {} first.", waiting.join(", ")));
     }
-    let status = matches!(task.status, Status::Backlog | Status::Draft | Status::Todo).then_some(Status::InProgress);
+    let status = workflow::waiting(p, &task.status).then(|| workflow::start(p));
     let title = task.title.clone();
     let project_id = p.id.clone();
     let assignees = given_to(p, task, &me);
@@ -781,8 +809,8 @@ pub(crate) fn tell_assigned(app: &AppHandle, caller: &Caller, project_id: &str, 
             None,
         );
     }
-    // Given by Hermes or the orchestrator, the task starts the member, unless it already runs (it reads the message).
-    if caller.hermes() || caller.orchestrator() {
+    // Given by the lead or the orchestrator, the task starts the member, unless it already runs (it reads the message).
+    if caller.lead() || caller.orchestrator() {
         let running = live_states(app).get(member).is_some_and(|s| s.running > 0);
         let ready = store.read(|d| {
             d.projects
@@ -798,8 +826,9 @@ pub(crate) fn tell_assigned(app: &AppHandle, caller: &Caller, project_id: &str, 
                     member_id: member.to_owned(),
                     task_id: Some(task_id.to_owned()),
                     action: RunAction::Start,
-                    by: if caller.hermes() { "Hermes" } else { "Orchestrator" }.into(),
+                    by: if caller.lead() { "Lead" } else { "Orchestrator" }.into(),
                     unless_running: true,
+                    delegation: None,
                 },
             );
         }
@@ -811,12 +840,28 @@ pub(crate) const ORCHESTRATOR_ROLE: &str = "You are this project's orchestrator 
     board and its team, on the project's main folder. You may create and change tasks, bots and the team, give tasks \
     to members (giving one starts the member in a session of its own), start, stop and restart members \
     (start_member, stop_member), and write to the other boards the user linked to this one. Members report to you and \
-    to Hermes: read get_messages. Split the work into tasks, give each to the right member, follow them through, and \
-    leave the code to the members unless asked.";
+    to the lead: read get_messages. Split the work into tasks, give each to the right member, follow them through, and \
+    leave the code to the members unless asked. For a well-bounded piece of code, delegate_task starts a child agent \
+    (claude, codex, claude:opus, codex:gpt-5.5, or a member) in a worktree of its own, with a brief: OWNS (the paths it \
+    may change), MUST NOT TOUCH, DONE MEANS (a shell command that must exit 0) and RETURNS TO. AVA checks the brief, \
+    has another model family review the work, and sends you the result; give two children paths that do not overlap.";
 
-/// The messages the orchestrator reads: the ones to it, and the ones to Hermes (members report to Hermes by default).
+/// What the lead is told it is (whoami, and its system prompt in Home's chat and Home's runs).
+pub(crate) const LEAD_ROLE: &str = "You are the user's lead in AVA Code: their own agent, started from AVA's Home, \
+    across every project. Through AVA's ava-board and ava-orchestrator MCP servers you see every project's board and team: you may create and \
+    change tasks, bots and teams, give tasks to members (giving one starts the member in a session of its own), start, \
+    stop and restart members (start_member, stop_member), and write to every board the user lets you. Members report \
+    to you (`lead`): read get_messages. Answer the user, keep the work moving to their review, and leave the code to \
+    the members unless asked. For a well-bounded piece of code, delegate_task starts a child agent (claude, codex, \
+    claude:opus, codex:gpt-5.5, opencode:<provider/model>, kilo, or a member) in a worktree of its own off your branch, with a brief: OWNS (the paths it \
+    may change), MUST NOT TOUCH, DONE MEANS (a shell command that must exit 0) and RETURNS TO. AVA checks the brief \
+    when it ends, has another model family review the work, and sends you the result (get_messages, \
+    list_delegations); give two children paths that do not overlap.";
+
+/// The messages the orchestrator reads: the ones to it, and the ones to the lead (members report to the lead by
+/// default).
 fn for_orchestrator(m: &bots::Message) -> bool {
-    m.to == ORCHESTRATOR || m.to == HERMES
+    m.to == ORCHESTRATOR || m.to == LEAD
 }
 
 /// The event that asks the UI to start or stop a member: terminals are the UI's.
@@ -837,13 +882,16 @@ pub(crate) struct MemberRun {
     pub member_id: String,
     pub task_id: Option<String>,
     pub action: RunAction,
-    /// Who asked, for the user: "Orchestrator", "Hermes", "Agent".
+    /// Who asked, for the user: "Orchestrator", "Lead", "Agent".
     pub by: String,
     /// Started by an assignment: not when the member already has an agent open.
     pub unless_running: bool,
+    /// A delegation's child asked to run in a terminal (delegations.rs), or to stop: the UI opens or closes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delegation: Option<crate::delegations::Open>,
 }
 
-/// Starts, restarts or stops a member, for Hermes, an orchestrator or the user's own agents: checked here, done by the
+/// Starts, restarts or stops a member, for the lead, an orchestrator or the user's own agents: checked here, done by the
 /// UI, which owns the terminals.
 fn run_member(
     app: &AppHandle,
@@ -863,6 +911,10 @@ fn run_member(
         return Ok("This member already runs: send it a message (send_message), or restart it (restart).".into());
     }
     app.emit(MEMBER_RUN_EVENT, &run).map_err(|e| e.to_string())?;
+    // Stopping a lead stops the children it delegated to.
+    if run.action == RunAction::Stop {
+        crate::delegations::cancel_led_by(app, &run.project_id, &run.member_id, "Its lead was stopped.");
+    }
     // The start goes through the watchdog like any other: when it will wait, the caller hears it now.
     if run.action != RunAction::Stop
         && let Some((why, ahead)) = crate::watchdog::would_wait(app)
@@ -903,6 +955,7 @@ fn member_run(
                 action,
                 by: board::actor(d, caller),
                 unless_running: false,
+                delegation: None,
             };
             return Ok((run, format!("Stopping {name}'s agents.")));
         }
@@ -923,7 +976,7 @@ fn member_run(
                     .iter()
                     .find(|t| &t.id == task_id)
                     .ok_or("No task has this id.")?;
-                if task.status == Status::Done || task.archived {
+                if workflow::is_done(p, &task.status) || task.archived {
                     return Err("This task is finished.".into());
                 }
                 format!(
@@ -940,6 +993,7 @@ fn member_run(
             action,
             by: board::actor(d, caller),
             unless_running: false,
+            delegation: None,
         };
         Ok((run, said))
     }
@@ -951,8 +1005,8 @@ fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Re
     let summary = text("body").unwrap_or_default();
     let to = text("to")
         .filter(|t| !t.trim().is_empty())
-        .unwrap_or_else(|| HERMES.to_owned());
-    let (message, project_id, status) = write_task(app, store, caller, text("project"), |d, index, actor| {
+        .unwrap_or_else(|| LEAD.to_owned());
+    let (message, project_id, finished) = write_task(app, store, caller, text("project"), |d, index, actor| {
         let p = &d.projects[index];
         let task = p.tasks.iter().find(|t| t.id == task_id).ok_or("No task has this id.")?;
         if let Some(me) = caller.member_id()
@@ -961,12 +1015,12 @@ fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Re
             return Err("This task is not yours: claim it first (claim_task), or tell its assignee.".into());
         }
         let finish = agents_finish(p);
-        let status = if finish { Status::Done } else { Status::InReview };
+        let status = if finish { workflow::done(p) } else { workflow::review(p) };
         let title = task.title.clone();
         let project_id = p.id.clone();
         let p = &mut d.projects[index];
         tasks::comment(p, &task_id, &summary, actor)?;
-        set_task(p, &task_id, None, Some(status), None, actor)?;
+        set_task(p, &task_id, None, Some(status.clone()), None, actor)?;
         let body = format!("Done: “{title}”.\n\n{}", summary.trim());
         let message = bots::post(
             d,
@@ -977,7 +1031,7 @@ fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Re
             Some(task_id.clone()),
             &body,
         )?;
-        Ok((message, project_id, status))
+        Ok((message, project_id, finish))
     })?;
     bots::told(app, &message);
     event(
@@ -988,7 +1042,7 @@ fn complete(app: &AppHandle, store: &Store, caller: &Caller, args: &Value) -> Re
         Some(task_id),
         None,
     );
-    Ok(if status == Status::Done {
+    Ok(if finished {
         "Done; the team was told.".into()
     } else {
         "Moved to review: the user checks it. The team was told.".into()
@@ -1026,23 +1080,23 @@ fn inbox(store: &Store, caller: &Caller, project: Option<String>, args: &Value) 
         .and_then(Value::as_u64)
         .map_or(50, |n| n as usize)
         .clamp(1, 200);
-    let me = if caller.hermes() {
-        HERMES.to_owned()
+    let me = if caller.lead() {
+        LEAD.to_owned()
     } else if caller.orchestrator() {
         ORCHESTRATOR.to_owned()
     } else {
         caller
             .member_id()
-            .ok_or("Only team members, Hermes and orchestrators have messages: AVA starts members from a project's Team tab.")?
+            .ok_or("Only team members, the lead and orchestrators have messages: AVA starts members from a project's Team tab.")?
             .to_owned()
     };
     store.write(|d| {
         let only = match project.filter(|p| !p.trim().is_empty()) {
             Some(key) => Some(d.projects[board::position(&d.projects, &key)?].id.clone()),
-            None if caller.hermes() => None,
+            None if caller.lead() => None,
             None => caller.project.clone(),
         };
-        let member = if caller.hermes() || caller.orchestrator() {
+        let member = if caller.lead() || caller.orchestrator() {
             None
         } else {
             let p = d
@@ -1069,7 +1123,7 @@ fn inbox(store: &Store, caller: &Caller, project: Option<String>, args: &Value) 
                     .iter()
                     .map(|m| (m.id.clone(), bots::display_name(d, p, &m.id)))
                     .collect();
-                who.push((HERMES.into(), "Hermes".into()));
+                who.push((LEAD.into(), "the lead".into()));
                 who.push((ORCHESTRATOR.into(), "the orchestrator".into()));
                 who.push((bots::YOU.into(), "the user".into()));
                 who
@@ -1086,7 +1140,7 @@ fn inbox(store: &Store, caller: &Caller, project: Option<String>, args: &Value) 
             .filter(|(_, m)| match &member {
                 Some(member) => bots::is_for(m, member),
                 None if caller.orchestrator() => for_orchestrator(m),
-                None => m.to == HERMES,
+                None => m.to == LEAD,
             })
             .filter(|(_, m)| all || !m.read_by.contains(&me))
             .map(|(i, _)| i)
@@ -1129,14 +1183,8 @@ fn request_review(app: &AppHandle, store: &Store, caller: &Caller, args: &Value)
             return Err("Ask another member to review your work.".into());
         }
         let title = task_title(&d.projects[index], &task_id)?;
-        set_task(
-            &mut d.projects[index],
-            &task_id,
-            None,
-            Some(Status::InReview),
-            None,
-            actor,
-        )?;
+        let review = workflow::review(&d.projects[index]);
+        set_task(&mut d.projects[index], &task_id, None, Some(review), None, actor)?;
         let note = text("body").filter(|n| !n.trim().is_empty()).unwrap_or_default();
         let body = format!("Please review “{title}”.\n\n{note}").trim().to_owned();
         let project_id = d.projects[index].id.clone();
@@ -1160,7 +1208,7 @@ fn report_blocker(app: &AppHandle, store: &Store, caller: &Caller, args: &Value)
     let reason = text("body").unwrap_or_default();
     let to = text("to")
         .filter(|t| !t.trim().is_empty())
-        .unwrap_or_else(|| HERMES.to_owned());
+        .unwrap_or_else(|| LEAD.to_owned());
     let message = write_task(app, store, caller, text("project"), |d, index, actor| {
         if let Some(id) = &task_id {
             let task = d.projects[index]
@@ -1312,13 +1360,40 @@ mod tests {
             member: Some(id.into()),
             agent: None,
             branch: None,
+            ..Default::default()
         }
+    }
+
+    #[test]
+    fn list_team_offers_the_caller_s_reports_first() {
+        let (mut d, m1, m2, ..) = data();
+        d.projects[0].team.chart.links = vec![
+            crate::org_chart::ReportLine {
+                report: m2.clone(),
+                manager: ORCHESTRATOR.into(),
+            },
+            crate::org_chart::ReportLine {
+                report: m1.clone(),
+                manager: m2.clone(),
+            },
+        ];
+        let states = std::collections::HashMap::new();
+        let p = &d.projects[0];
+        let team = team_json(&d, p, &states, &member("a", ORCHESTRATOR));
+        assert_eq!(team[0]["id"], m2.as_str());
+        assert_eq!(team[0]["yourReport"], true);
+        assert_eq!(team[0]["reportsTo"]["name"], "Orchestrator");
+        assert_eq!(team[0]["reports"][0]["name"], "Developer");
+        assert_eq!(team[1]["yourReport"], false);
+        // For the Reviewer, its own report, the Developer, comes first.
+        let mine = team_json(&d, p, &states, &member("a", &m2));
+        assert_eq!(mine[0]["id"], m1.as_str());
     }
 
     #[test]
     fn the_orchestrator_is_its_project_s_lead_not_a_member() {
         let orchestrator = member("a", ORCHESTRATOR);
-        assert!(orchestrator.orchestrator() && !orchestrator.hermes());
+        assert!(orchestrator.orchestrator() && !orchestrator.lead());
         assert_eq!(orchestrator.member_id(), None);
         assert_eq!(sender(&orchestrator), ORCHESTRATOR);
         // Outside a project, the name means nothing.
@@ -1370,7 +1445,7 @@ mod tests {
         });
         assert!(from_b(&d).is_ok());
         // A disabled member, or a finished task, is not started.
-        d.projects[0].tasks[0].status = Status::Done;
+        d.projects[0].tasks[0].status = Status::DONE;
         assert!(
             start(&d, &orchestrator, Some(&t1), RunAction::Start)
                 .unwrap_err()
@@ -1403,7 +1478,7 @@ mod tests {
             body: "Done".into(),
             read_by: vec![],
         };
-        assert!(for_orchestrator(&message(HERMES)) && for_orchestrator(&message(ORCHESTRATOR)));
+        assert!(for_orchestrator(&message(LEAD)) && for_orchestrator(&message(ORCHESTRATOR)));
         assert!(!for_orchestrator(&message(bots::YOU)));
     }
 
@@ -1414,7 +1489,7 @@ mod tests {
         assert_eq!((who.as_str(), title.as_str()), (m1.as_str(), "First"));
         let task = &d.projects[0].tasks[0];
         assert_eq!(task.assignees, std::slice::from_ref(&m1));
-        assert_eq!(task.status, Status::InProgress);
+        assert_eq!(task.status, Status::IN_PROGRESS);
         assert!(
             task.activity
                 .iter()
@@ -1428,14 +1503,15 @@ mod tests {
         );
         let waiting = claim_in(&mut d, &member("a", &m2), 0, &t2, "Reviewer").unwrap_err();
         assert!(waiting.contains("waits on First"), "{waiting}");
-        // Hermes and agents outside the team assign; they do not claim.
-        let hermes = Caller {
+        // The lead and agents outside the team assign; they do not claim.
+        let lead = Caller {
             project: None,
-            member: Some(HERMES.into()),
+            member: Some(LEAD.into()),
             agent: None,
             branch: None,
+            ..Default::default()
         };
-        assert!(claim_in(&mut d, &hermes, 0, &t1, "Hermes").is_err());
+        assert!(claim_in(&mut d, &lead, 0, &t1, "Lead").is_err());
         // A disabled holder frees the task.
         d.projects[0].team.members[0].enabled = false;
         assert!(claim_in(&mut d, &member("a", &m2), 0, &t1, "Reviewer").is_ok());
@@ -1455,26 +1531,27 @@ mod tests {
     }
 
     #[test]
-    fn only_hermes_and_outside_agents_organise() {
+    fn only_the_lead_and_outside_agents_organise() {
         let (mut d, m1, _, _, _) = data();
-        let hermes = Caller {
+        let lead = Caller {
             project: None,
-            member: Some(HERMES.into()),
+            member: Some(LEAD.into()),
             agent: None,
             branch: None,
+            ..Default::default()
         };
-        assert!(may_organise(&d, &hermes, Some("b")).is_ok());
-        assert!(may_organise(&d, &hermes, None).is_ok());
+        assert!(may_organise(&d, &lead, Some("b")).is_ok());
+        assert!(may_organise(&d, &lead, None).is_ok());
         assert!(may_organise(&d, &member("a", &m1), Some("a")).is_err());
         assert!(
             may_organise(&d, &Caller::default(), Some("a")).is_ok(),
             "outside agents, by default"
         );
         d.settings.board_access.orchestrator = false;
-        assert!(may_organise(&d, &hermes, Some("b")).is_err());
-        assert!(board::guard(&d, &hermes, 1).is_err());
+        assert!(may_organise(&d, &lead, Some("b")).is_err());
+        assert!(board::guard(&d, &lead, 1).is_err());
         assert_eq!(board::actor(&d, &member("a", &m1)), "Developer");
-        assert_eq!(board::actor(&d, &hermes), "Hermes");
+        assert_eq!(board::actor(&d, &lead), "Lead");
         assert_eq!(board::actor(&d, &Caller::default()), tasks::AGENT);
     }
 }

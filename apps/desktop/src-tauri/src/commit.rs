@@ -1,9 +1,10 @@
 //! Commits from the Changes view: the message, written by an agent following the commit skill (gitmoji by default,
 //! from `TheoBIET/skills/gitmoji`), and the commit itself.
 
+use crate::wsl::Command;
+use crate::wsl::Stdio;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use tauri::State;
 
@@ -89,7 +90,7 @@ pub async fn generate_commit_message(
     instructions: String,
     skill: String,
 ) -> Result<String> {
-    if !matches!(agent, AgentKind::Claude | AgentKind::Codex | AgentKind::Cursor) {
+    if !matches!(agent, AgentKind::Claude | AgentKind::Codex | AgentKind::Cursor) && !agent.opencode_family() {
         return Err(format!("{} cannot write commit messages.", agent.name()));
     }
     let dir = crate::repos::focus(&store, &project_id)?.root;
@@ -125,7 +126,13 @@ pub(crate) fn ask(
         std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
         command.current_dir(&scratch);
     }
-    for (key, value) in env {
+    // Billed to the subscription, not to an API key found in the environment (runs.rs); OpenCode and Kilo bill the
+    // provider their config names.
+    let mut env = env.to_vec();
+    if !agent.opencode_family() {
+        crate::runs::billing_env(&mut env, crate::runs::use_api_key());
+    }
+    for (key, value) in &env {
         match value {
             Some(v) => command.env(key, v),
             None => command.env_remove(key),
@@ -134,10 +141,7 @@ pub(crate) fn ask(
     let file = std::env::temp_dir().join(format!("ava-ask-{}.txt", uuid::Uuid::new_v4()));
     match agent {
         AgentKind::Claude => {
-            command.args(["-p", "--output-format", "text"]);
-            if let Some(m) = model.filter(|m| !m.trim().is_empty()) {
-                command.args(["--model", m.trim()]);
-            }
+            command.args(headless(agent, model).args());
         }
         AgentKind::Cursor => {
             // `--trust` trusts the empty folder only: without it, a headless run stops to ask.
@@ -147,22 +151,16 @@ pub(crate) fn ask(
             }
             command.arg(prompt);
         }
-        AgentKind::Antigravity | AgentKind::Kilo => {
+        AgentKind::Antigravity => {
             return Err(format!("{} cannot answer headless here.", agent.name()));
         }
+        // JSON events on stdout, the answer their last text; the prompt on stdin.
+        AgentKind::Kilo | AgentKind::Opencode => {
+            command.args(headless(agent, model).args());
+        }
         _ => {
-            command.args([
-                "exec",
-                "--skip-git-repo-check",
-                "--sandbox",
-                "read-only",
-                "--output-last-message",
-            ]);
-            command.arg(&file);
-            if let Some(m) = model.filter(|m| !m.trim().is_empty()) {
-                command.args(["--model", m.trim()]);
-            }
-            command.arg("-");
+            command.args(headless(agent, model).args());
+            command.arg("--output-last-message").arg(&file).arg("-");
         }
     }
     let mut child = command
@@ -179,6 +177,13 @@ pub(crate) fn ask(
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
     let text = match agent {
         AgentKind::Claude | AgentKind::Cursor => String::from_utf8_lossy(&output.stdout).into_owned(),
+        AgentKind::Kilo | AgentKind::Opencode => {
+            let mut tally = crate::runs::Tally::default();
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                crate::opencode::read_line(line, &mut tally);
+            }
+            tally.result.unwrap_or_default()
+        }
         _ => std::fs::read_to_string(&file).unwrap_or_default(),
     };
     let _ = std::fs::remove_file(&file);
@@ -193,6 +198,19 @@ pub(crate) fn ask(
         ));
     }
     Ok(message)
+}
+
+/// The one-shot answer's command line: read only, the answer alone on stdout (Claude Code) or in a file (Codex).
+fn headless(agent: AgentKind, model: Option<&str>) -> crate::runs::Headless<'_> {
+    crate::runs::Headless {
+        agent,
+        model,
+        effort: None,
+        access: crate::runs::Access::ReadOnly,
+        stream: false,
+        max_turns: None,
+        max_budget_usd: None,
+    }
 }
 
 /// The message without fences or quotes an agent may wrap it in.

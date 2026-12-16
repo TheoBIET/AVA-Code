@@ -1,5 +1,7 @@
-import { type LucideIcon, X } from 'lucide-react';
+import { XIcon } from '@getnothing/icons';
 import { type ReactNode, useEffect } from 'react';
+
+import type { IconComponent } from '@/lib/icons';
 
 import { IconButton } from '../ui';
 
@@ -17,7 +19,7 @@ export function Sheet({
 }: {
   title: string;
   subtitle?: string;
-  icon?: LucideIcon;
+  icon?: IconComponent;
   wide?: boolean;
   onClose: () => void;
   children: ReactNode;
@@ -56,7 +58,7 @@ export function Sheet({
             {subtitle && <p className="truncate text-xs text-muted">{subtitle}</p>}
           </div>
           <IconButton label="Close" className="ml-auto" onClick={onClose}>
-            <X className="size-4" />
+            <XIcon className="size-4" />
           </IconButton>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>

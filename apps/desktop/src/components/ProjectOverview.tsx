@@ -1,33 +1,36 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
 import {
-  ChevronRight,
-  ChevronsUpDown,
-  Download,
-  GitPullRequest,
+  CaretRightIcon,
+  CaretUpDownIcon,
+  DownloadSimpleIcon,
+  GitPullRequestIcon,
   ImageIcon,
-  Layers,
-  Plus,
-  Rocket,
-  SquareTerminal,
-} from 'lucide-react';
+  PlusIcon,
+  RocketIcon,
+  StackIcon,
+  TerminalWindowIcon,
+} from '@getnothing/icons';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Doing, doingOf, lastEventIn } from '@/lib/agentDoing';
 import { type Project, type RepoSummary, type Service, type Task, api } from '@/lib/api';
 import { useSettingValue, useUserSettingValue } from '@/lib/appearance';
+import { type Forge, forgeName, forgesOf, projectForge } from '@/lib/forge';
 import { optimistic } from '@/lib/optimistic';
 import { useProjectRequest } from '@/lib/projectRequest';
-import { focusedAmong, focusedService, githubRepos, isMultiRepo, repoServices } from '@/lib/repos';
+import { refOfUrl } from '@/lib/pulls';
+import { focusedAmong, focusedService, hostedRepos, isMultiRepo, repoKey, repoServices } from '@/lib/repos';
 import { type TaskAgent, elapsedLabel } from '@/lib/taskAgents';
-import { STATUSES, isStarted, keyOf, progress, shownServices } from '@/lib/tasks';
-import type { GitHub } from '@/lib/useGitHub';
+import { isDone, isStarted, keyOf, progress, shownServices, startColumn, statusLabel } from '@/lib/tasks';
+import { useAccounts } from '@/lib/useAccounts';
+import { useGitLabAccounts } from '@/lib/useGitLab';
 import type { ProjectActions } from '@/lib/useProjects';
 
 import { AgentMark } from './AgentMark';
 import { AssigneeAvatar, AssigneesProvider, AvatarStack, useEveryone } from './Assignees';
 import { CoverPicker } from './CoverPicker';
 import { FolderField } from './FolderField';
-import { GitHubMark } from './GitHubMark';
+import { ProviderMark } from './GitLabMark';
 import { IconPicker } from './IconPicker';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MonorepoSplit } from './MonorepoSplit';
@@ -60,14 +63,14 @@ import {
   useReposSummary,
 } from './RepoOverview';
 import { RepoPicker } from './RepoPicker';
-import { FolderPlanDialog, FollowOrgDialog, OrgSuggestions, useAllRepos, useCloning } from './RepoTools';
+import { CloneFailures, FolderPlanDialog, FollowOrgDialog, OrgSuggestions, useAllRepos, useCloning } from './RepoTools';
 import { useProjectEvents } from './room/useRoomAgents';
 import { ServiceForm } from './ServiceForm';
 import { ServiceRow } from './ServiceRow';
 import { Toggle } from './SettingsParts';
 import { SideLayout } from './SideLayout';
 import { Skeleton } from './Skeleton';
-import { StatusIcon, statusColor } from './StatusIcon';
+import { ColumnIcon } from './StatusIcon';
 import { Tabs } from './Tabs';
 import { useTaskAgents } from './TaskCardParts';
 import { TaskModal } from './TaskModal';
@@ -86,7 +89,6 @@ const IN_FLIGHT = 6;
 type Props = {
   project: Project;
   actions: ProjectActions;
-  github: GitHub;
   onOpenSettings: () => void;
   /** The project on screen, with the overview open: its actions go in the title bar. */
   titleBar: boolean;
@@ -103,12 +105,11 @@ type Props = {
 
 /**
  * A project at a glance: who it is (its logo, its links, its people), what is in flight and who works on it, its
- * services and README; at the right, its time, its next release and its team, then what GitHub says of it.
+ * services and README; at the right, its time, its next release and its team, then what its forge (GitHub or GitLab) says of it.
  */
 export function ProjectOverview({
   project,
   actions,
-  github,
   onOpenSettings,
   titleBar,
   shown,
@@ -119,29 +120,54 @@ export function ProjectOverview({
   onBrowse,
 }: Props) {
   const [adding, setAdding] = useState(false);
-  // The repository picker: every repository the user reaches, or an organization's, ticked at first.
-  const [picking, setPicking] = useState<{ owner: string | null; preselect: boolean; propose: boolean } | null>(null);
+  // The repository picker: every repository the user reaches on GitHub or on a GitLab, or an organization's (a GitLab
+  // group's), ticked at first.
+  const [picking, setPicking] = useState<{
+    provider: 'github' | 'gitlab' | null;
+    host: string | null;
+    owner: string | null;
+    preselect: boolean;
+    propose: boolean;
+  } | null>(null);
+  const gitLabAccounts = useGitLabAccounts();
+  const { accounts, primary } = useAccounts();
   const [following, setFollowing] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const services = shownServices(project.services);
-  const { cloning, clone, missing } = useCloning(project, actions);
-  const repoPaths = [...new Set(project.services.flatMap((s) => (s.repo?.provider === 'github' ? [s.repo.path] : [])))];
+  const { cloning, clone, missing, failures, dismiss } = useCloning(project, actions);
+  // Repositories by the key the backend reads them with: `owner/name` on GitHub, `host/path` on a GitLab.
+  const repoPaths = [...new Set(project.services.flatMap((s) => (s.repo ? [repoKey(s.repo)] : [])))];
   const [repoChoice, setRepoChoice] = useState<string | null>(null);
   // A project of several repositories: the header's switcher picks the one the header and the side column show (the
   // one Source control and Releases follow too), or all of them; the README's tabs pick only the README.
   const several = isMultiRepo(project);
   const [allOn, setAll] = useAllRepos(project.id, 'overview', false);
   const all = several && allOn;
-  const focused = focusedAmong(project, githubRepos(project));
+  const focused = focusedAmong(project, hostedRepos(project));
   // A project of one repository: the repository the other views follow, else the first; its README tabs pick the
   // repository of the whole page, as before.
-  const otherFocus = focusedService(project)?.repo?.path;
+  const otherRepo = focusedService(project)?.repo;
+  const otherFocus = otherRepo ? repoKey(otherRepo) : undefined;
   const fallback = otherFocus && repoPaths.includes(otherFocus) ? otherFocus : (repoPaths[0] ?? null);
   const chosen = repoChoice && (repoChoice === PROFILE || repoPaths.includes(repoChoice)) ? repoChoice : null;
-  const repoPath = several ? (focused?.repo?.path ?? null) : (chosen ?? fallback);
+  const focusedKey = focused?.repo ? repoKey(focused.repo) : null;
+  const repoPath = several ? focusedKey : (chosen ?? fallback);
   const org = project.org?.login ?? null;
-  // "Add repositories…" and "Follow a GitHub organization…" from the project's menu: here, once the overview shows.
+  const orgSource = {
+    provider: project.org?.provider ?? null,
+    host: project.org?.provider === 'gitlab' ? (project.org.host ?? 'gitlab.com') : null,
+  };
+  // Where repositories are picked from: each forge the user has an account on or the project has repositories on.
+  const pickForges = new Set([...accounts.map((a) => a.forge), ...forgesOf(project)]);
+  const pickSources: (Forge | null)[] = pickForges.size
+    ? (['github', 'gitlab'] as const)
+        .filter((f) => pickForges.has(f))
+        .sort((a, b) => Number(b === primary?.forge) - Number(a === primary?.forge))
+    : [null];
+  // GitLab groups have no profile README.
+  const githubOrg = project.org?.provider === 'gitlab' ? null : org;
+  // "Add repositories…" and "Follow an organization…" from the project's menu: here, once the overview shows.
   const [addAsked, takeAdd] = useProjectRequest(project.id, 'addRepos');
   const [followAsked, takeFollow] = useProjectRequest(project.id, 'followOrg');
   const [folderAsked, takeFolder] = useProjectRequest(project.id, 'parentFolder');
@@ -154,7 +180,13 @@ export function ProjectOverview({
     if (!addAsked || !shown) return;
     takeAdd();
     // A new organization's project starts with its repositories ticked.
-    setPicking({ owner: org, preselect: org !== null && repoServices(project).length === 0, propose: true });
+    setPicking({
+      ...orgSource,
+      owner: org,
+      preselect: org !== null && repoServices(project).length === 0,
+      propose: true,
+    });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the org's provider and host come with `org` and `project`
   }, [addAsked, shown, takeAdd, org, project]);
   useEffect(() => {
     if (!followAsked || !shown) return;
@@ -163,8 +195,8 @@ export function ProjectOverview({
   }, [followAsked, shown, takeFollow]);
   const repo = useRepoOverview(all ? null : repoPath);
   const summary = useReposSummary(all ? repoPaths : null);
-  const profile = useProfileReadme(all && org ? org : null);
-  const profileWaits = all && org !== null && profile.syncedAt === null && !profile.error;
+  const profile = useProfileReadme(all && githubOrg ? githubOrg : null);
+  const profileWaits = all && githubOrg !== null && profile.syncedAt === null && !profile.error;
   // On "All repositories" the README is the organization's profile, else the first repository's.
   let readmeOf = several ? chosen : null;
   if (readmeOf === PROFILE && !all) readmeOf = null;
@@ -175,7 +207,8 @@ export function ProjectOverview({
   const readmeRepo = readmeOf === shownPath ? repo : otherReadme;
   const readmeOptions = [
     ...(all && org && profile.value ? [{ id: PROFILE, label: org }] : []),
-    ...repoPaths.map((p) => ({ id: p, label: p })),
+    // A GitLab project's key starts with its host: the tab shows its path alone.
+    ...repoPaths.map((p) => ({ id: p, label: p.split('/')[0]?.includes('.') ? p.slice(p.indexOf('/') + 1) : p })),
   ];
   const readme = readmeOf === PROFILE ? profile.value : readmeRepo.overview;
   const readmeWaits = readmeOf === PROFILE && profileWaits;
@@ -232,7 +265,7 @@ export function ProjectOverview({
         {titleBar && project.path && (
           <TitleBarSlot>
             <IconButton label="Open in Terminal" onClick={() => void api.openInTerminal(project.id, '')}>
-              <SquareTerminal className="size-4" />
+              <TerminalWindowIcon className="size-4" />
             </IconButton>
           </TitleBarSlot>
         )}
@@ -250,7 +283,7 @@ export function ProjectOverview({
               project={project}
               actions={actions}
               repo={repo}
-              repos={several ? { all, focused, summary, onPick: pickRepo, services: githubRepos(project) } : null}
+              repos={several ? { all, focused, summary, onPick: pickRepo, services: hostedRepos(project) } : null}
               editing={editing}
               shown={shown}
               onEdit={onEdit}
@@ -338,19 +371,38 @@ export function ProjectOverview({
                       title={`Clone them into ${project.path ?? 'the project’s folder'}`}
                       onClick={() => void clone(missing.map((s) => s.id))}
                     >
-                      <Download className="size-3.5!" /> Clone {missing.length} missing
+                      <DownloadSimpleIcon className="size-3.5!" /> Clone {missing.length} missing
                     </Button>
                   )}
-                  <Button
-                    variant="ghost"
-                    className="h-6 px-2 text-xs"
-                    onClick={() => setPicking({ owner: org, preselect: false, propose: false })}
-                  >
-                    <GitHubMark className="size-3.5!" /> From GitHub
-                  </Button>
+                  {/* A button per forge the user has an account on, or the project has repositories on: the
+                      primary account's first. Without any, one that asks to connect either. */}
+                  {pickSources.map((forge) => (
+                    <Button
+                      key={forge ?? 'any'}
+                      variant="ghost"
+                      className="h-6 px-2 text-xs"
+                      onClick={() =>
+                        setPicking({
+                          provider: forge,
+                          host:
+                            forge === 'gitlab'
+                              ? (orgSource.host ??
+                                (primary?.forge === 'gitlab' ? primary.host : null) ??
+                                gitLabAccounts?.[0]?.host ??
+                                null)
+                              : null,
+                          owner: forge && orgSource.provider === forge ? org : null,
+                          preselect: false,
+                          propose: false,
+                        })
+                      }
+                    >
+                      {forge && <ProviderMark provider={forge} className="size-3.5!" />} From {forgeName(forge)}
+                    </Button>
+                  ))}
                   {!adding && (
                     <Button variant="ghost" className="h-6 px-2 text-xs" onClick={() => setAdding(true)}>
-                      <Plus className="size-3.5!" /> Add service
+                      <PlusIcon className="size-3.5!" /> Add service
                     </Button>
                   )}
                 </SectionHead>
@@ -365,6 +417,10 @@ export function ProjectOverview({
                         onRemove={() => void actions.removeService(project.id, s.id)}
                         onInspect={() => void actions.inspectService(project.id, s.parentId ?? s.id)}
                         onIcon={(icon) => void actions.setServiceIcon(project.id, s.id, icon)}
+                        properties={{
+                          project,
+                          onChange: (values) => void actions.setServiceProperties(project.id, s.id, values),
+                        }}
                         clone={
                           missing.some((m) => m.id === s.id)
                             ? { busy: cloning.has(s.id), onClone: () => void clone([s.id]) }
@@ -397,7 +453,9 @@ export function ProjectOverview({
                 ) : (
                   <p className={`${PLATE} px-4 py-3.5 text-muted`}>
                     No services yet. A service is one part of the project, like an API, a web app or a worker, and can
-                    be linked to its GitHub or GitLab repository.
+                    be linked to its{' '}
+                    {forgeName(projectForge(project) ?? (accounts.length ? (primary?.forge ?? null) : null))}{' '}
+                    repository.
                   </p>
                 )}
                 <OrgSuggestions project={project} actions={actions} />
@@ -450,7 +508,8 @@ export function ProjectOverview({
       )}
       {picking && (
         <RepoPicker
-          connected={Boolean(github.account)}
+          provider={picking.provider}
+          host={picking.host}
           owner={picking.owner}
           preselect={picking.preselect}
           linkedUrls={new Set(project.services.flatMap((s) => (s.repo ? [s.repo.url] : [])))}
@@ -467,17 +526,30 @@ export function ProjectOverview({
       )}
       {following && (
         <FollowOrgDialog
-          connected={Boolean(github.account)}
           onOpenSettings={onOpenSettings}
           onClose={() => setFollowing(false)}
-          onFollow={async (login) => {
-            if (!(await actions.linkOrg(project.id, login))) return;
+          onFollow={async (owner) => {
+            if (!(await actions.linkOrg(project.id, owner.login, owner.provider, owner.host))) return;
             setFollowing(false);
-            setPicking({ owner: login, preselect: true, propose: true });
+            setPicking({
+              provider: owner.provider,
+              host: owner.host,
+              owner: owner.login,
+              preselect: true,
+              propose: true,
+            });
           }}
         />
       )}
       {planning && <FolderPlanDialog project={project} actions={actions} onClose={() => setPlanning(false)} />}
+      {failures.length > 0 && (
+        <CloneFailures
+          failures={failures}
+          onRetry={(ids) => void clone(ids)}
+          onParentFolder={() => setPlanning(true)}
+          onClose={dismiss}
+        />
+      )}
     </AssigneesProvider>
   );
 }
@@ -584,23 +656,23 @@ function Header({
           {project.org && (
             <button
               type="button"
-              title={`Follows github.com/${project.org.login}: its new repositories are suggested`}
-              onClick={() => void openUrl(`https://github.com/${project.org?.login ?? ''}`)}
+              title={`Follows ${orgPage(project.org).replace('https://', '')}: its new repositories are suggested`}
+              onClick={() => project.org && void openUrl(orgPage(project.org))}
               className="flex items-center gap-1.5 text-muted hover:text-foreground"
             >
-              <GitHubMark className="size-3.5" />
+              <ProviderMark provider={project.org.provider} className="size-3.5" />
               <span className="font-mono text-xs">{project.org.login}</span>
             </button>
           )}
           {repos && <RepoMenu repos={repos} />}
           {repos?.all && repos.summary.value && <AllReposStats repos={repos.summary.value} state={repos.summary} />}
           {repos?.all && repos.summary.error && !repos.summary.value && (
-            <span className="text-faint">GitHub: {repos.summary.error}</span>
+            <span className="text-faint">{repos.summary.error}</span>
           )}
           {repo.overview && (
             <RepoStats repo={repo.overview} state={repo} onBrowse={onBrowse} website={project.website} />
           )}
-          {repo.error && !repo.overview && !repos?.all && <span className="text-faint">GitHub: {repo.error}</span>}
+          {repo.error && !repo.overview && !repos?.all && <span className="text-faint">{repo.error}</span>}
         </div>
         {/* Without an organization's page to link to, every repository's own links. */}
         {repos?.all && !project.org && repos.summary.value && (
@@ -610,7 +682,7 @@ function Header({
         )}
         {repo.overview && repo.overview.topics.length > 0 && (
           <div className="mt-2.5">
-            <Topics topics={repo.overview.topics} />
+            <Topics topics={repo.overview.topics} repo={repo.overview} />
           </div>
         )}
       </div>
@@ -651,6 +723,13 @@ type ReposChoice = {
   services: Service[];
 };
 
+/** The page of the organization (or GitLab group) a project follows. */
+function orgPage(org: NonNullable<Project['org']>): string {
+  return org.provider === 'gitlab'
+    ? `https://${org.host ?? 'gitlab.com'}/${org.login}`
+    : `https://github.com/${org.login}`;
+}
+
 /** Which repository the header and the side column show, or all of them: a menu, as an organization can hold many. */
 function RepoMenu({ repos }: { repos: ReposChoice }) {
   const { openMenuAt } = useOverlay();
@@ -663,7 +742,7 @@ function RepoMenu({ repos }: { repos: ReposChoice }) {
       onClick={(event) => {
         const box = event.currentTarget.getBoundingClientRect();
         openMenuAt(box.left, box.bottom + 4, [
-          { label: 'All repositories', icon: Layers, checked: repos.all, onSelect: () => repos.onPick(null) },
+          { label: 'All repositories', icon: StackIcon, checked: repos.all, onSelect: () => repos.onPick(null) },
           'separator',
           ...repos.services.map((s) => ({
             label: s.name,
@@ -675,9 +754,13 @@ function RepoMenu({ repos }: { repos: ReposChoice }) {
       }}
       className="-mx-1 flex h-6 items-center gap-1.5 rounded-chip px-1 font-medium text-foreground transition-colors duration-[120ms] hover:bg-hover"
     >
-      {repos.all ? <Layers className="size-3.5 text-muted" /> : <GitHubMark className="size-3.5" />}
+      {repos.all ? (
+        <StackIcon className="size-3.5 text-muted" />
+      ) : (
+        <ProviderMark provider={repos.focused?.repo?.provider ?? 'github'} className="size-3.5" />
+      )}
       {label}
-      <ChevronsUpDown className="size-3.5 text-faint" />
+      <CaretUpDownIcon className="size-3.5 text-faint" />
     </button>
   );
 }
@@ -744,8 +827,6 @@ function LogoButton({
   );
 }
 
-const STATUS_LABEL = new Map(STATUSES.map((s) => [s.id, s.label]));
-
 /** The tasks under way, each with who works on it and what it does now, or where it stands. */
 function InFlight({
   project,
@@ -759,7 +840,7 @@ function InFlight({
   const agentsOf = useTaskAgents(project);
   const events = useProjectEvents(project.id);
   const newest = useMemo(() => [...events].sort((a, b) => b.at - a.at), [events]);
-  const tasks = project.tasks.filter((t) => isStarted(t.status) && !t.archived && t.parentId === null);
+  const tasks = project.tasks.filter((t) => isStarted(project, t.status) && !t.archived && t.parentId === null);
   return (
     <section>
       <SectionHead title="In flight" count={<Roll value={tasks.length} />}>
@@ -768,12 +849,12 @@ function InFlight({
           onClick={onOpenBoard}
           className="flex items-center rounded-chip text-xs text-muted transition-colors duration-[120ms] hover:text-foreground"
         >
-          Open the board <ChevronRight className="size-3.5" />
+          Open the board <CaretRightIcon className="size-3.5" />
         </button>
       </SectionHead>
       {tasks.length === 0 ? (
         <p className={`${PLATE} px-4 py-3.5 text-muted`}>
-          Nothing in progress. Move a task to In progress on the board.
+          Nothing in progress. Move a task to {statusLabel(project, startColumn(project))} on the board.
         </p>
       ) : (
         <div className={`${PLATE_ROWS} @container`}>
@@ -814,10 +895,10 @@ function FlightRow({
   doing: (path: string) => Doing | null;
   onOpen: () => void;
 }) {
-  const { done, total } = progress(project.tasks, task.id);
-  const pr = task.pullRequest ? /\/pull\/(\d+)/.exec(task.pullRequest)?.[1] : undefined;
+  const { done, total } = progress(project.tasks, task.id, project);
+  const pr = refOfUrl(task.pullRequest);
   const now = agent?.status === 'working' && agent.path ? doing(agent.path) : null;
-  let where = <span className="text-muted">{STATUS_LABEL.get(task.status)}</span>;
+  let where = <span className="text-muted">{statusLabel(project, task.status)}</span>;
   if (agent?.status === 'waiting') where = <span className="text-warning">Waiting for you</span>;
   else if (agent?.status === 'working') {
     where = now ? (
@@ -835,10 +916,10 @@ function FlightRow({
     <button
       type="button"
       onClick={onOpen}
-      title={`${task.title} · ${STATUS_LABEL.get(task.status) ?? ''}`}
+      title={`${task.title} · ${statusLabel(project, task.status)}`}
       className={`${ROW} group/flight hover:bg-hover`}
     >
-      <StatusIcon status={task.status} className={statusColor(task.status)} />
+      <ColumnIcon project={project} status={task.status} />
       {keyOf(project, task) && (
         <span className="shrink-0 font-mono text-[11.5px] text-faint">{keyOf(project, task)}</span>
       )}
@@ -846,7 +927,8 @@ function FlightRow({
       {total > 0 && <Chip>{`${done}/${total}`}</Chip>}
       {pr && (
         <Chip>
-          <GitPullRequest className="size-3" />#{pr}
+          <GitPullRequestIcon className="size-3" />
+          {pr}
         </Chip>
       )}
       {agent && (
@@ -859,7 +941,7 @@ function FlightRow({
         />
       )}
       <span className="hidden w-[150px] shrink-0 truncate text-xs @xl:block">{where}</span>
-      <ChevronRight
+      <CaretRightIcon
         aria-hidden
         className="-ml-1.5 size-3.5 shrink-0 -translate-x-1 text-faint opacity-0 transition-[opacity,transform] duration-200 ease-out-soft group-hover/flight:translate-x-0 group-hover/flight:opacity-100"
       />
@@ -888,7 +970,7 @@ function NextRelease({ project, onOpen }: { project: Project; onOpen: () => void
       const key = bare(task.version);
       byVersion.set(key, [...(byVersion.get(key) ?? []), task]);
     }
-    const open = [...byVersion.entries()].filter(([, tasks]) => tasks.some((t) => t.status !== 'done'));
+    const open = [...byVersion.entries()].filter(([, tasks]) => tasks.some((t) => !isDone(project, t.status)));
     open.sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
     const found = open[0];
     if (!found) return null;
@@ -898,10 +980,10 @@ function NextRelease({ project, onOpen }: { project: Project; onOpen: () => void
         .flatMap((t) => (t.due ? [t.due] : []))
         .sort()
         .at(-1) ?? null;
-    return { version, tasks, done: tasks.filter((t) => t.status === 'done').length, due };
-  }, [project.tasks]);
+    return { version, tasks, done: tasks.filter((t) => isDone(project, t.status)).length, due };
+  }, [project]);
   if (!next) return null;
-  const left = next.tasks.filter((t) => t.status !== 'done');
+  const left = next.tasks.filter((t) => !isDone(project, t.status));
   return (
     <button
       type="button"
@@ -910,7 +992,7 @@ function NextRelease({ project, onOpen }: { project: Project; onOpen: () => void
       className={`${PLATE} plate-lift group/release flex w-full flex-col gap-2.5 px-4 py-3.5 text-left`}
     >
       <span className="flex w-full items-center gap-2">
-        <Rocket className="size-4 shrink-0 text-muted transition-[transform,color] duration-300 ease-out-soft group-hover/release:translate-x-px group-hover/release:-translate-y-0.5 group-hover/release:text-accent-text" />
+        <RocketIcon className="size-4 shrink-0 text-muted transition-[transform,color] duration-300 ease-out-soft group-hover/release:translate-x-px group-hover/release:-translate-y-0.5 group-hover/release:text-accent-text" />
         <span className="num font-semibold">{next.version}</span>
         {next.due && <span className="text-faint">due {monthDay.format(new Date(`${next.due}T12:00:00`))}</span>}
         <Roll value={`${next.done} of ${next.tasks.length}`} className="ml-auto text-faint" />
@@ -968,10 +1050,10 @@ function TeamPlate({ project, onOpen }: { project: Project; onOpen: () => void }
   );
 }
 
-/** The aside while GitHub answers: the shapes of its cards. */
+/** The aside while GitHub or GitLab answers: the shapes of its cards. */
 function AsideSkeleton() {
   return (
-    <div className="flex flex-col gap-3" aria-label="Reading the repository on GitHub">
+    <div className="flex flex-col gap-3" aria-label="Reading the repository">
       <div className="grid grid-cols-2 gap-2">
         {[0, 1, 2, 3].map((i) => (
           <div key={i} className="skeleton h-[68px] rounded-plate" />

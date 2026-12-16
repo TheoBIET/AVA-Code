@@ -2,10 +2,10 @@
 //! files on disk, the JavaScript and TypeScript sources that import them (and the moved files' own relative imports)
 //! get their specifiers rewritten. Relative specifiers and tsconfig `paths` aliases (`@/*`) are handled.
 
+use crate::wsl::Command;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 use serde_json::Value;

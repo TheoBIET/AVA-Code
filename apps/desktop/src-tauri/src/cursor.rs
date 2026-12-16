@@ -2,9 +2,10 @@
 //! Ctrl+K edits (`-p --mode ask`, streamed). Cursor publishes no API for its Tab completions, so AVA offers none from
 //! Cursor: it never calls Cursor's private endpoints. The CLI keeps the sign-in; AVA never sees a token.
 
+use crate::wsl::Command;
+use crate::wsl::Stdio;
 use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 
 use serde::Serialize;
 use serde_json::Value;

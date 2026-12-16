@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 declare module 'react' {
   /** CSS variables in `style`, as the motion classes read them (`--reveal-delay`, `--draw-i`…). */
@@ -14,15 +14,46 @@ declare module 'react' {
 
 const REDUCE = '(prefers-reduced-motion: reduce)';
 
+/**
+ * Whether motion is reduced, as VS Code's `workbench.reduceMotion` says it: `on` reduces it, `off` keeps it, `auto`
+ * follows the system. The page's root carries the answer as `data-motion` (`reduce` or `full`), which the stylesheets
+ * and Tailwind's `motion-safe:` and `motion-reduce:` read in place of the media query.
+ */
+export type MotionChoice = 'auto' | 'on' | 'off';
+
+let choice: MotionChoice = 'auto';
+const motionListeners = new Set<() => void>();
+const systemQuery = typeof window === 'undefined' ? null : window.matchMedia(REDUCE);
+
+/** True while motion is reduced: by the choice, else by the system. */
+export function reducesMotion(): boolean {
+  if (choice === 'on') return true;
+  if (choice === 'off') return false;
+  return systemQuery?.matches ?? false;
+}
+
+function applyMotion() {
+  if (typeof document !== 'undefined') document.documentElement.dataset.motion = reducesMotion() ? 'reduce' : 'full';
+  for (const listener of motionListeners) listener();
+}
+
+/** Puts the user's choice in place of the system's; `auto` hands it back. */
+export function setMotion(next: MotionChoice) {
+  if (next === choice) return;
+  choice = next;
+  applyMotion();
+}
+
+systemQuery?.addEventListener('change', applyMotion);
+applyMotion();
+
+function subscribeMotion(listener: () => void) {
+  motionListeners.add(listener);
+  return () => motionListeners.delete(listener);
+}
+
 export function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(() => window.matchMedia(REDUCE).matches);
-  useEffect(() => {
-    const query = window.matchMedia(REDUCE);
-    const change = () => setReduced(query.matches);
-    query.addEventListener('change', change);
-    return () => query.removeEventListener('change', change);
-  }, []);
-  return reduced;
+  return useSyncExternalStore(subscribeMotion, reducesMotion);
 }
 
 /** True once the element has shown itself in the viewport, and from then on. */

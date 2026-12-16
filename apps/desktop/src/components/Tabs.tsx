@@ -1,13 +1,16 @@
-import type { LucideIcon } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 
+import type { IconComponent } from '@/lib/icons';
+
+import { useTooltip } from './Floating';
+
 /** `disabled`: shown, but not yet open (what it shows is still starting). */
-export type TabOption<T extends string> = { id: T; label: string; icon?: LucideIcon; disabled?: boolean };
+export type TabOption<T extends string> = { id: T; label: string; icon?: IconComponent; disabled?: boolean };
 
 /**
  * A segmented row of tabs whose highlight slides from the old tab to the new one, a beat behind the click, as
  * Matepedia's FilterTabs do. Arrow keys move between tabs. `compact` shows the icons alone but the active tab's
- * label, the others' in a tooltip.
+ * label, the others' in a tooltip; the icons alone when the label has no room.
  */
 export function Tabs<T extends string>({
   label,
@@ -28,13 +31,18 @@ export function Tabs<T extends string>({
   const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
   // The first placement does not slide in from nowhere.
   const [placed, setPlaced] = useState(false);
+  const [roomy, setRoomy] = useState(true);
+  // The icons' labels, under them after a short wait, kept inside the window.
+  const { tipProps, node: tip } = useTooltip({ delay: 300 });
 
   useLayoutEffect(() => {
     const element = list.current;
     if (!element) return;
     const measure = () => {
       if (compact) {
-        setPill(settled(element));
+        const at = settled(element);
+        setPill(at);
+        if (at) setRoomy(at.roomy);
         return;
       }
       const active = element.querySelector<HTMLElement>('[aria-selected="true"]');
@@ -96,7 +104,8 @@ export function Tabs<T extends string>({
               aria-label={option.label}
               disabled={option.disabled}
               onClick={() => onChange(option.id)}
-              className={`group/tab relative z-10 flex h-6 items-center rounded-[7px] px-1.5 text-[13px] font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35 ${
+              {...(iconOnly || !roomy ? tipProps(option.label) : {})}
+              className={`group/tab relative z-10 flex h-6 items-center rounded-[7px] px-1 text-[13px] font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35 ${
                 selected ? 'text-foreground' : 'text-muted hover:text-foreground'
               }`}
             >
@@ -105,8 +114,8 @@ export function Tabs<T extends string>({
               />
               <span
                 data-label
-                style={{ gridTemplateColumns: selected ? '1fr' : '0fr' }}
-                className={`grid ${EASE} ${selected ? 'opacity-100' : 'opacity-0'} ${
+                style={{ gridTemplateColumns: selected && roomy ? '1fr' : '0fr' }}
+                className={`grid ${EASE} ${selected && roomy ? 'opacity-100' : 'opacity-0'} ${
                   placed ? 'transition-[grid-template-columns,opacity] duration-[260ms]' : ''
                 }`}
               >
@@ -114,7 +123,6 @@ export function Tabs<T extends string>({
                   <span className="pr-1 pl-1.5">{option.label}</span>
                 </span>
               </span>
-              {iconOnly && <Tooltip>{option.label}</Tooltip>}
             </button>
           );
         }
@@ -129,16 +137,17 @@ export function Tabs<T extends string>({
             aria-label={option.label}
             disabled={option.disabled}
             onClick={() => onChange(option.id)}
+            {...(iconOnly ? tipProps(option.label) : {})}
             className={`group/tab relative z-10 flex h-6 items-center gap-1.5 rounded-[7px] text-[13px] font-medium transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35 ${
               iconOnly ? 'w-7 justify-center' : 'px-2.5'
             } ${selected ? 'text-foreground' : 'text-muted hover:text-foreground'}`}
           >
             {Icon && <Icon className={`size-4 transition-colors duration-150 ${selected ? 'text-accent-text' : ''}`} />}
             {!iconOnly && option.label}
-            {iconOnly && <Tooltip>{option.label}</Tooltip>}
           </button>
         );
       })}
+      {tip}
     </div>
   );
 }
@@ -149,32 +158,22 @@ const EASE = 'ease-[cubic-bezier(0.34,1.25,0.5,1)]';
  * Where the highlight ends up in compact tabs, from the labels' natural widths: measuring the tabs themselves would
  * catch them halfway through growing.
  */
-function settled(list: HTMLElement): { left: number; width: number } | null {
+function settled(list: HTMLElement): { left: number; width: number; roomy: boolean } | null {
   const tabs = [...list.querySelectorAll<HTMLElement>('[role="tab"]')];
   const first = tabs[0];
   if (!first) return null;
   const gap = parseFloat(getComputedStyle(list).columnGap) || 0;
   let left = first.offsetLeft;
+  let pill: { left: number; base: number; label: number } | null = null;
   for (const tab of tabs) {
     const label = tab.querySelector<HTMLElement>('[data-label]');
     const inner = label?.firstElementChild;
     const base = tab.offsetWidth - (label?.offsetWidth ?? 0);
-    const selected = tab.getAttribute('aria-selected') === 'true';
-    const width = base + (selected && inner ? inner.scrollWidth : 0);
-    if (selected) return { left, width };
+    if (tab.getAttribute('aria-selected') === 'true') pill = { left, base, label: inner?.scrollWidth ?? 0 };
     left += base + gap;
   }
-  return null;
-}
-
-/** A label under its control, on hover or keyboard focus, after a short wait. */
-function Tooltip({ children }: { children: string }) {
-  return (
-    <span
-      role="tooltip"
-      className="glass pointer-events-none absolute top-full left-1/2 z-50 mt-2 -translate-x-1/2 translate-y-0.5 rounded-control px-2 py-1 text-xs whitespace-nowrap text-foreground opacity-0 transition-[opacity,translate] delay-0 duration-[120ms] glass-strong group-hover/tab:translate-y-0 group-hover/tab:opacity-100 group-hover/tab:delay-300 group-focus-visible/tab:translate-y-0 group-focus-visible/tab:opacity-100"
-    >
-      {children}
-    </span>
-  );
+  if (!pill) return null;
+  // `left` is now where the icons alone end, a gap further; as much is kept free on the right as on the left.
+  const roomy = left - gap + pill.label + first.offsetLeft <= list.clientWidth;
+  return { left: pill.left, width: pill.base + (roomy ? pill.label : 0), roomy };
 }

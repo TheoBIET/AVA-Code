@@ -1,39 +1,36 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
 import {
-  Brain,
-  ExternalLink,
-  FolderOpen,
-  Link2,
-  ListCollapse,
-  Lock,
-  Network,
-  PanelRight,
-  Search,
-  X,
-} from 'lucide-react';
+  ArrowSquareOutIcon,
+  ArrowsInLineVerticalIcon,
+  BrainIcon,
+  FolderOpenIcon,
+  MagnifyingGlassIcon,
+  SidebarSimpleIcon,
+  TreeStructureIcon,
+  XIcon,
+} from '@getnothing/icons';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { type VaultGraph as Graph, type VaultNote, api, errorMessage } from '@/lib/api';
 import { setSetting, useSettingValue } from '@/lib/appearance';
 import { optimistic } from '@/lib/optimistic';
 import { keyLabel } from '@/lib/platform';
-import { newNotePath, ownedByHermes, projectSlug, resolveNote } from '@/lib/vaultLinks';
+import { newNotePath, projectSlug, resolveNote } from '@/lib/vaultLinks';
 
+import { ClaudeMemoryImport } from './ClaudeMemoryImport';
 import { FileIcon } from './FileExplorer';
-import { useHermesInstall } from './HermesView';
-import { HermesEntries, VAULT_KEY, VaultSyncBar } from './MemoryView';
+import { VAULT_KEY, VaultSyncBar } from './MemoryView';
 import { NoteEditor } from './NoteEditor';
 import { NotesPanel, NoteTree, noteMenu, useNotesPanel } from './NoteTree';
 import { useOverlay } from './Overlay';
-import { Skeleton, SkeletonList } from './Skeleton';
+import { SkeletonList } from './Skeleton';
 import { Button, IconButton } from './ui';
 import { VaultGraph } from './VaultGraph';
 import { VaultSwitcher } from './VaultSwitcher';
 
 /**
- * The Home's Memory tab: the agents' Obsidian vault, which Hermes owns. Its shared memory, a folder per project, the
- * journals, the inbox of proposals Hermes consolidates every night, and what Hermes remembers; whether Hermes sees it
- * (mounted at /vault), and its sync with GitHub.
+ * The Home's Memory tab: the agents' Obsidian vault. Its shared memory, a folder per project, the journals, the inbox
+ * of proposals the nightly consolidation (your own agent, run headless: Automations) sorts, and its sync with GitHub.
  */
 export function VaultView({ project }: { project?: string }) {
   const { confirm } = useOverlay();
@@ -49,11 +46,6 @@ export function VaultView({ project }: { project?: string }) {
   const [tag, setTag] = useState<string | null>(null);
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const hermes = useHermesInstall();
-  const docker = hermes.install?.id.startsWith('docker:') ? hermes.install.id : null;
-  // The folder Hermes sees as /vault: undefined while reading.
-  const [linked, setLinked] = useState<string | null | undefined>(undefined);
-  const [busy, setBusy] = useState<string | null>(null);
   const [collapse, setCollapse] = useState(0);
   const [showPanel, togglePanel] = useNotesPanel();
 
@@ -68,13 +60,6 @@ export function VaultView({ project }: { project?: string }) {
     setOpen(null);
     load();
   }, [load]);
-  useEffect(() => {
-    if (!docker) {
-      setLinked(null);
-      return;
-    }
-    void api.hermesVault(docker).then(setLinked, () => setLinked(null));
-  }, [docker]);
 
   const show = (path: string) => {
     if (!vault) return;
@@ -135,24 +120,11 @@ export function VaultView({ project }: { project?: string }) {
     });
   }
 
-  async function link(folder: string | null) {
-    if (!docker) return;
-    setBusy(folder ? 'Giving Hermes the vault: it restarts…' : 'Taking the vault back from Hermes: it restarts…');
-    await optimistic({
-      call: () => api.hermesLinkVault(docker, folder),
-      commit: () => setLinked(folder),
-      error: folder ? 'Couldn’t give Hermes the vault' : 'Couldn’t take the vault back from Hermes',
-    });
-    setBusy(null);
-  }
-
   async function choose() {
     const folder = await api.pickVault();
     if (!folder) return;
     setPicked(folder);
     await setSetting(VAULT_KEY, folder);
-    // The vault belongs to Hermes: it gets it at once when it runs in Docker.
-    if (docker) await link(folder);
   }
 
   const tags = useMemo(() => {
@@ -177,23 +149,21 @@ export function VaultView({ project }: { project?: string }) {
       <div className="grid flex-1 animate-enter place-items-center p-10">
         <div className="flex max-w-md flex-col items-center gap-3 text-center">
           <div className="grid size-11 place-items-center rounded-xl bg-accent/12 text-accent">
-            <Brain className="size-5" />
+            <BrainIcon className="size-5" />
           </div>
           <h1 className="font-medium">The agents’ memory</h1>
           <p className="text-muted">
-            One Obsidian vault that Hermes owns and every agent shares: what holds for every project, a folder per
-            project, the journals, and the proposals Hermes sorts every night. Pick a vault, or an empty folder to start
-            one.
+            One Obsidian vault every agent shares: what holds for every project, a folder per project, the journals, and
+            the proposals your own agent sorts every night. Pick a vault, or an empty folder to start one.
           </p>
           <Button variant="primary" onClick={() => void choose()}>
-            <FolderOpen /> Choose the vault…
+            <FolderOpenIcon /> Choose the vault…
           </Button>
         </div>
       </div>
     );
   }
 
-  const readOnly = open ? ownedByHermes(open.path) : false;
   const panel = (
     <NotesPanel label="Vault notes">
       <div className="flex h-9 shrink-0 items-center gap-1 pr-1.5 pl-3">
@@ -201,7 +171,7 @@ export function VaultView({ project }: { project?: string }) {
           {vault.split('/').pop()}
         </span>
         <IconButton label="Collapse folders" size="sm" onClick={() => setCollapse((n) => n + 1)}>
-          <ListCollapse />
+          <ArrowsInLineVerticalIcon />
         </IconButton>
         <IconButton
           label="Open in Obsidian"
@@ -210,16 +180,9 @@ export function VaultView({ project }: { project?: string }) {
             void openUrl(`obsidian://open?path=${encodeURIComponent(`${vault}/${open?.path ?? 'Home.md'}`)}`)
           }
         >
-          <ExternalLink />
+          <ArrowSquareOutIcon />
         </IconButton>
       </div>
-      <HermesLink
-        vault={vault}
-        linked={linked}
-        hasHermes={hermes.installs === null ? null : docker !== null}
-        busy={busy}
-        onLink={(folder) => void link(folder)}
-      />
       <div className="relative mx-2 mb-1.5">
         <input
           value={filter}
@@ -236,7 +199,7 @@ export function VaultView({ project }: { project?: string }) {
             onClick={() => setFilter('')}
             className="absolute top-1/2 right-1.5 -translate-y-1/2 text-faint hover:text-foreground"
           >
-            <X className="size-3.5" />
+            <XIcon className="size-3.5" />
           </button>
         )}
       </div>
@@ -264,7 +227,6 @@ export function VaultView({ project }: { project?: string }) {
           pinned={slug ? `projects/${slug}` : null}
           filter={filter}
           storageKey="ava.vault.open"
-          readOnly={ownedByHermes}
           label="Vault notes"
           collapse={collapse}
           menu={(row) => noteMenu(vault, row, goTo)}
@@ -289,7 +251,7 @@ export function VaultView({ project }: { project?: string }) {
             Note
           </ModeButton>
           <ModeButton on={mode === 'graph'} onClick={() => setMode('graph')}>
-            <Network className="size-3.5" /> Graph
+            <TreeStructureIcon className="size-3.5" /> Graph
           </ModeButton>
           <span className="flex-1" />
           <button
@@ -297,7 +259,8 @@ export function VaultView({ project }: { project?: string }) {
             onClick={() => setSwitching(true)}
             className="flex h-6 items-center gap-1.5 rounded-md border border-border px-2 text-xs text-muted hover:bg-hover hover:text-foreground"
           >
-            <Search className="size-3" /> Go to a note <kbd className="font-sans text-faint">{keyLabel('⌘O')}</kbd>
+            <MagnifyingGlassIcon className="size-3" /> Go to a note{' '}
+            <kbd className="font-sans text-faint">{keyLabel('⌘O')}</kbd>
           </button>
           <IconButton
             label={showPanel ? 'Hide the notes' : 'Show the notes'}
@@ -305,9 +268,10 @@ export function VaultView({ project }: { project?: string }) {
             aria-pressed={showPanel}
             onClick={togglePanel}
           >
-            <PanelRight />
+            <SidebarSimpleIcon className="-scale-x-100" />
           </IconButton>
         </div>
+        <ClaudeMemoryImport onMoved={load} />
         {error && <p className="px-8 pt-6 text-danger">{error}</p>}
         {mode === 'graph' && graph && (
           <VaultGraph
@@ -323,11 +287,7 @@ export function VaultView({ project }: { project?: string }) {
         {mode === 'note' && open && (
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div key={open.path} className="mx-auto flex max-w-3xl flex-col gap-3 px-8 py-6">
-              <p className="flex items-center gap-1.5 font-mono text-xs text-faint">
-                {readOnly && <Lock className="size-3" />}
-                {open.path}
-                {readOnly && <span className="font-sans">· written by Hermes’s memory tool only</span>}
-              </p>
+              <p className="flex items-center gap-1.5 font-mono text-xs text-faint">{open.path}</p>
               {openTags.length > 0 && (
                 <p className="flex flex-wrap gap-1">
                   {openTags.map((t) => (
@@ -342,26 +302,22 @@ export function VaultView({ project }: { project?: string }) {
                   ))}
                 </p>
               )}
-              {readOnly ? (
-                <HermesEntries text={open.text} />
-              ) : (
-                <NoteEditor
-                  path={open.path}
-                  text={open.text}
-                  onWikilink={(target) => void followLink(target)}
-                  wikilinkExists={exists}
-                  onSave={(text) => {
-                    setOpen({ path: open.path, text });
-                    // What was typed stays in the editor; Retry saves it again.
-                    void optimistic({
-                      call: () => api.writeVaultNote(vault, open.path, text),
-                      commit: load,
-                      error: 'Couldn’t save the note',
-                      id: `note:${open.path}`,
-                    });
-                  }}
-                />
-              )}
+              <NoteEditor
+                path={open.path}
+                text={open.text}
+                onWikilink={(target) => void followLink(target)}
+                wikilinkExists={exists}
+                onSave={(text) => {
+                  setOpen({ path: open.path, text });
+                  // What was typed stays in the editor; Retry saves it again.
+                  void optimistic({
+                    call: () => api.writeVaultNote(vault, open.path, text),
+                    commit: load,
+                    error: 'Couldn’t save the note',
+                    id: `note:${open.path}`,
+                  });
+                }}
+              />
               {backlinks.length > 0 && (
                 <section aria-label="Backlinks" className="mt-6 border-t border-border pt-3">
                   <h2 className="mb-1 text-[11px] font-medium text-faint">
@@ -406,61 +362,5 @@ function ModeButton({ on, onClick, children }: { on: boolean; onClick: () => voi
     >
       {children}
     </button>
-  );
-}
-
-/** Whether Hermes sees this vault at /vault, and the button that gives it (restarting Hermes). */
-function HermesLink({
-  vault,
-  linked,
-  hasHermes,
-  busy,
-  onLink,
-}: {
-  vault: string;
-  linked: string | null | undefined;
-  /** null while the installs are read. */
-  hasHermes: boolean | null;
-  busy: string | null;
-  onLink: (folder: string | null) => void;
-}) {
-  const frame = 'mx-3 mb-2 flex flex-col gap-2 rounded-lg border border-border bg-panel/60 px-2.5 py-2 text-xs';
-  if (busy) return <p className={`${frame} animate-pulse text-muted`}>{busy}</p>;
-  if (hasHermes === null || (hasHermes && linked === undefined)) {
-    return (
-      <div className={frame}>
-        <Skeleton className="h-2.5 w-40" />
-      </div>
-    );
-  }
-  if (!hasHermes) {
-    return (
-      <p className={`${frame} text-muted`}>No Hermes in Docker yet: install it from the Configuration tab to own it.</p>
-    );
-  }
-  if (linked === vault) {
-    return (
-      <div className={`${frame} flex-row items-center`}>
-        <span className="size-1.5 rounded-full bg-success" />
-        <span className="flex-1 text-muted">
-          Hermes owns it, at <span className="font-mono text-foreground">/vault</span>
-        </span>
-        <button type="button" onClick={() => onLink(null)} className="text-faint hover:text-danger">
-          Unlink
-        </button>
-      </div>
-    );
-  }
-  return (
-    <div className={frame}>
-      <span className="text-muted">
-        {linked
-          ? `Hermes uses another vault: ${linked.split('/').pop()}.`
-          : 'Hermes does not see this vault: it cannot keep the memory or consolidate it.'}
-      </span>
-      <Button variant="primary" className="justify-center" onClick={() => onLink(vault)}>
-        <Link2 /> Give it to Hermes (restarts it)
-      </Button>
-    </div>
   );
 }

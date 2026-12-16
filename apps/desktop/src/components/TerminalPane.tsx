@@ -1,13 +1,25 @@
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  ClipboardIcon,
+  CopyIcon,
+  EraserIcon,
+  MagnifyingGlassIcon,
+  MicrophoneIcon,
+  SelectionAllIcon,
+  XIcon,
+} from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { type ILink, type ITerminalOptions, Terminal } from '@xterm/xterm';
 
 import '@xterm/xterm/css/xterm.css';
-import { ArrowDown, ArrowUp, ClipboardPaste, Copy, Eraser, Mic, Search, TextSelect, X } from 'lucide-react';
+import { type ILink, type ITerminalOptions, Terminal } from '@xterm/xterm';
 import { type DragEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { useLimitHits } from '@/lib/activity';
+import { noteInput, registerAgentInput } from '@/lib/agentInput';
 import { useSettingValue } from '@/lib/appearance';
 import { terminalLinksInBrowser } from '@/lib/browserNav';
 import { type DemoTerminal, playDemoTerminal } from '@/lib/demoTerminal';
@@ -15,6 +27,7 @@ import { DICTATION_EVENT, toggleDictation, useDictation } from '@/lib/dictation'
 import {
   native,
   onTerminalExit,
+  terminalAttach,
   terminalClose,
   terminalOpen,
   terminalResize,
@@ -22,11 +35,14 @@ import {
   terminalWrite,
 } from '@/lib/native';
 import { isMac, keyLabel } from '@/lib/platform';
+import { processStarted, usePoppedOut } from '@/lib/popout';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 import { gateLaunch, type LaunchGate, type LaunchWait, launchLabel } from '@/lib/watchdog';
 
 import { LaunchWaiting } from './LaunchWaiting';
+import { LimitBanner } from './LimitHandover';
 import { useOverlay } from './Overlay';
+import { PoppedOutNotice } from './PoppedOut';
 
 type CursorStyle = NonNullable<ITerminalOptions['cursorStyle']>;
 type BellStyle = 'none' | 'visual' | 'sound';
@@ -41,6 +57,11 @@ function bellStyleOf(value: unknown): BellStyle {
 
 /** The processes of the terminal tabs, by tab: to end one before its conversation goes on elsewhere. */
 const processes = new Map<string, number>();
+
+/** The process of a terminal tab open in this window, for a pop-out window to attach to. */
+export function terminalProcess(tab: string): number | null {
+  return processes.get(tab) ?? null;
+}
 
 /** Ends a terminal tab's process and waits for it to be gone (3 s at most). */
 export async function stopTerminal(tab: string): Promise<void> {
@@ -74,6 +95,20 @@ export function sendToTerminal(tab: string, text: string): boolean {
   const send = inputs.get(tab);
   send?.(text);
   return send !== undefined;
+}
+
+/** The agent terminals open, by tab: the folder each agent works in. */
+const agentTabs = new Map<string, string>();
+
+/** Whether an agent has a terminal open in `workspace` (a session's folder, or the project's). */
+export function hasAgentIn(workspace: string): boolean {
+  return [...agentTabs.values()].includes(workspace);
+}
+
+/** Sends a message to the agent working in `workspace`, as `sendToTerminal` does: false when none has a terminal. */
+export function sendToAgentIn(workspace: string, text: string): boolean {
+  const tab = [...agentTabs.entries()].find(([, folder]) => folder === workspace)?.[0];
+  return tab !== undefined && sendToTerminal(tab, text);
 }
 
 /** The terminal last focused, for the palette's terminal commands. */
@@ -119,6 +154,10 @@ function theme() {
     cursorAccent: cssVar('--ava-panel'),
     // #rrggbb and an alpha.
     selectionBackground: `${cssVar('--ava-accent')}59`,
+    // The scrollbar as the app's own (styles.css): the foreground, faint, stronger under the pointer.
+    scrollbarSliderBackground: `${fg}29`,
+    scrollbarSliderHoverBackground: `${fg}4d`,
+    scrollbarSliderActiveBackground: `${fg}66`,
     black: cssVar('--ava-active'),
     red: cssVar('--ava-danger'),
     green: cssVar('--ava-success'),
@@ -148,6 +187,8 @@ export function TerminalPane({
   command,
   agent,
   member = null,
+  account = null,
+  designServer = false,
   tab,
   dir,
   workspace,
@@ -155,12 +196,17 @@ export function TerminalPane({
   onTitle,
   onOpenFile,
   onOpenUrl,
+  attach = null,
 }: {
   projectId: string;
   command: string[] | null;
   agent: string | null;
   /** The team member the agent runs as. */
   member?: string | null;
+  /** The agent's account, when not the project's or the active one. */
+  account?: string | null;
+  /** The design server's terminal: the backend reads its output for the server's URL and its end. */
+  designServer?: boolean;
   /** The tab's key, to find its process (stopTerminal). */
   tab?: string;
   dir: string | null;
@@ -172,6 +218,11 @@ export function TerminalPane({
   onOpenFile?: (path: string, line: number) => void;
   /** A http(s) link clicked in the terminal: opens in AVA's browser when that setting says so. */
   onOpenUrl?: (url: string) => void;
+  /**
+   * A terminal already open in the main window (a pop-out window's): shown here, its process left running when this
+   * pane goes.
+   */
+  attach?: number | null;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
@@ -221,8 +272,16 @@ export function TerminalPane({
   openLinksRef.current = openLinksInBrowser;
   const titleRef = useRef(onTitle);
   titleRef.current = onTitle;
+  const limits = useLimitHits();
+  const limit = agent && workspace ? limits.get(workspace) : undefined;
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
+  // Shown in a pop-out window: this pane steps aside (its size no longer drives the PTY's), then takes it back.
+  const popped = usePoppedOut(attach === null ? tab : null);
+  const poppedRef = useRef(popped);
+  poppedRef.current = popped;
+  /** Where the terminal's output goes in this pane, set once the terminal is made. */
+  const output = useRef<(bytes: Uint8Array) => void>(() => {});
   useEffect(() => {
     if (visible && workspace) seen(workspace);
   }, [visible, workspace]);
@@ -237,7 +296,7 @@ export function TerminalPane({
       cursorBlink: true,
       cursorStyle: 'block',
       allowProposedApi: true,
-      scrollback: 10_000,
+      scrollback: 5_000,
       macOptionIsMeta: true,
       theme: theme(),
     });
@@ -353,6 +412,11 @@ export function TerminalPane({
     root.addEventListener('paste', onPaste, true);
 
     const run = { closed: false };
+    const onBytes = (bytes: Uint8Array) => {
+      terminal.write(bytes);
+      if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
+    };
+    output.current = onBytes;
     const exits = onTerminalExit((ended, code) => {
       if (ended !== id.current) return;
       if (tab) processes.delete(tab);
@@ -361,8 +425,11 @@ export function TerminalPane({
       id.current = null;
     });
     // An agent asks the watchdog first: it may wait in line while the machine is short of resources.
+    // A pop-out window's pane attaches to the terminal the main window opened: no launch, no new process.
     const launch =
-      agent || member ? gateLaunch(projectId, launchLabel(agent, member, workspace ?? dir), setWaiting) : null;
+      attach === null && (agent || member)
+        ? gateLaunch(projectId, launchLabel(agent, member, workspace ?? dir), setWaiting)
+        : null;
     const gate: Promise<LaunchGate> = launch ? launch.gate : Promise.resolve({ go: true, ticket: null });
     let demo: DemoTerminal | null = null;
     void gate.then((decided) => {
@@ -372,6 +439,14 @@ export function TerminalPane({
         return;
       }
       // In a browser (`pnpm dev:web`) there is no shell: a recorded session plays instead, and says its agent works.
+      if (native && attach !== null) {
+        id.current = attach;
+        terminalAttach(attach, onBytes).then(
+          () => redraw(attach, terminal),
+          (e: unknown) => setError(String(e)),
+        );
+        return;
+      }
       if (!native) {
         demo = playDemoTerminal(
           (text) => {
@@ -390,18 +465,20 @@ export function TerminalPane({
         dir,
         terminal.cols,
         terminal.rows,
-        (bytes) => {
-          terminal.write(bytes);
-          if (agent && workspace) agentOutput(workspace, () => visibleRef.current);
-        },
+        onBytes,
         member,
         decided.ticket,
+        account,
+        designServer,
       ).then(
         (opened) => {
           if (run.closed) void terminalClose(opened);
           else {
             id.current = opened;
-            if (tab) processes.set(tab, opened);
+            if (tab) {
+              processes.set(tab, opened);
+              processStarted();
+            }
           }
         },
         (e: unknown) => setError(String(e)),
@@ -410,27 +487,40 @@ export function TerminalPane({
     const input = terminal.onData((data) => {
       if (id.current !== null) void terminalWrite(id.current, data);
       else demo?.input(data);
+      // What the user types to an agent: the "running without you" nudge counts from it.
+      if (agent && workspace) noteInput(workspace);
     });
     // Dictated text, typed as a paste at the prompt.
     const dictated = (event: Event) => {
       if (event instanceof CustomEvent && typeof event.detail === 'string') terminal.paste(event.detail);
     };
     root.addEventListener(DICTATION_EVENT, dictated);
-    if (tab)
-      inputs.set(tab, (text) => {
-        // The recorded session of the preview has no prompt to paste into: the message shows as typed there.
-        if (!native) {
-          terminal.write(`\r\n\x1b[1m>\x1b[0m ${text.trimEnd().replace(/\n/g, '\r\n  ')}\r\n`);
-          return;
-        }
-        terminal.paste(text);
-        // After the paste has landed, or the agent's prompt takes the Enter as a new line of it.
-        window.setTimeout(() => {
-          if (id.current !== null) void terminalWrite(id.current, '\r');
-        }, 150);
-      });
+    if (tab && agent && workspace) agentTabs.set(tab, workspace);
+    const sendText = (text: string) => {
+      // The recorded session of the preview has no prompt to paste into: the message shows as typed there.
+      if (!native) {
+        terminal.write(`\r\n\x1b[1m>\x1b[0m ${text.trimEnd().replace(/\n/g, '\r\n  ')}\r\n`);
+        return;
+      }
+      terminal.paste(text);
+      // After the paste has landed, or the agent's prompt takes the Enter as a new line of it.
+      window.setTimeout(() => {
+        if (id.current !== null) void terminalWrite(id.current, '\r');
+      }, 150);
+    };
+    if (tab) inputs.set(tab, sendText);
+    // A goal's next prompt or a re-brief reaches the agent here (lib/agentInput.ts).
+    const unregister =
+      agent && workspace
+        ? registerAgentInput(workspace, {
+            send: sendText,
+            interrupt: () => {
+              if (id.current !== null) void terminalWrite(id.current, '\x1b');
+            },
+          })
+        : null;
     terminal.onResize(({ cols, rows }) => {
-      if (id.current !== null) void terminalResize(id.current, cols, rows);
+      if (id.current !== null && !poppedRef.current) void terminalResize(id.current, cols, rows);
     });
 
     const resize = new ResizeObserver(() => {
@@ -458,13 +548,38 @@ export function TerminalPane({
       input.dispose();
       root.removeEventListener(DICTATION_EVENT, dictated);
       if (tab) inputs.delete(tab);
+      if (tab) agentTabs.delete(tab);
+      unregister?.();
       void exits.then((stop) => stop());
-      if (id.current !== null) void terminalClose(id.current);
+      // A pop-out's pane leaves the terminal running: the main window takes it back.
+      if (id.current !== null && attach === null) void terminalClose(id.current);
       terminal.dispose();
     };
     // One terminal for the tab's life.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Back from a pop-out window: the output comes here again, from what the terminal wrote last.
+  const wasPopped = useRef(false);
+  useEffect(() => {
+    if (popped) {
+      wasPopped.current = true;
+      return;
+    }
+    if (!wasPopped.current) return;
+    wasPopped.current = false;
+    const terminal = term.current;
+    const opened = id.current;
+    if (!terminal || opened === null || !native) return;
+    terminal.reset();
+    terminalAttach(opened, (bytes) => output.current(bytes)).then(
+      () => {
+        if (host.current && host.current.clientWidth > 0) fit.current?.fit();
+        redraw(opened, terminal);
+      },
+      (e: unknown) => setError(String(e)),
+    );
+  }, [popped]);
 
   useEffect(() => {
     if (term.current) term.current.options.scrollSensitivity = typeof sensitivity === 'number' ? sensitivity : 3;
@@ -480,7 +595,7 @@ export function TerminalPane({
     terminal.options.lineHeight = typeof lineHeight === 'number' && lineHeight >= 1 ? lineHeight : 1.25;
     terminal.options.cursorStyle = cursorStyle;
     terminal.options.cursorBlink = cursorBlink;
-    terminal.options.scrollback = typeof scrollback === 'number' && scrollback > 0 ? scrollback : 10_000;
+    terminal.options.scrollback = typeof scrollback === 'number' && scrollback > 0 ? scrollback : 5_000;
     terminal.options.macOptionIsMeta = optionIsMeta;
     if (host.current && host.current.clientWidth > 0) fit.current?.fit();
   }, [fontSize, fontFamily, lineHeight, cursorStyle, cursorBlink, scrollback, optionIsMeta]);
@@ -508,26 +623,31 @@ export function TerminalPane({
     openMenu(event, [
       {
         label: 'Copy',
-        icon: Copy,
+        icon: CopyIcon,
         shortcut: isMac ? '⌘C' : 'Ctrl+Shift+C',
         disabled: !terminal.hasSelection(),
         onSelect: () => void navigator.clipboard.writeText(terminal.getSelection()),
       },
       {
         label: 'Paste',
-        icon: ClipboardPaste,
+        icon: ClipboardIcon,
         shortcut: isMac ? '⌘V' : 'Ctrl+Shift+V',
         onSelect: () => void navigator.clipboard.readText().then((text) => terminal.paste(text)),
       },
       {
         label: 'Select all',
-        icon: TextSelect,
+        icon: SelectionAllIcon,
         shortcut: isMac ? '⌘A' : undefined,
         onSelect: () => terminal.selectAll(),
       },
       'separator',
-      { label: 'Find', icon: Search, shortcut: isMac ? '⌘F' : 'Ctrl+Shift+F', onSelect: () => setFinding(true) },
-      { label: 'Clear', icon: Eraser, onSelect: () => terminal.clear() },
+      {
+        label: 'Find',
+        icon: MagnifyingGlassIcon,
+        shortcut: isMac ? '⌘F' : 'Ctrl+Shift+F',
+        onSelect: () => setFinding(true),
+      },
+      { label: 'Clear', icon: EraserIcon, onSelect: () => terminal.clear() },
     ]);
   }
 
@@ -541,9 +661,11 @@ export function TerminalPane({
   }, [visible]);
 
   return (
-    <div className={`min-h-0 flex-1 flex-col bg-panel ${visible ? 'flex' : 'hidden'}`}>
+    <div className={`relative min-h-0 flex-1 flex-col bg-panel ${visible ? 'flex' : 'hidden'}`}>
+      {limit && <LimitBanner hit={limit} projectId={projectId} />}
       {error && <p className="px-4 py-2 text-danger">{error}</p>}
       {/* xterm sits in an absolute box: its rows never push the pane taller than the space it has. */}
+      {popped && <PoppedOutNotice label={popped} what="terminal" />}
       <div
         className={`group/term relative min-h-0 flex-1 overflow-hidden ${dropping ? 'outline-2 -outline-offset-2 outline-accent' : ''}`}
         onContextMenu={contextMenu}
@@ -577,6 +699,15 @@ export function TerminalPane({
   );
 }
 
+/**
+ * The PTY takes this pane's size, a row short then right, so the program in it (an agent's screen) draws itself again:
+ * the replayed output may have begun mid-screen.
+ */
+function redraw(id: number, terminal: Terminal) {
+  void terminalResize(id, terminal.cols, Math.max(2, terminal.rows - 1));
+  window.setTimeout(() => void terminalResize(id, terminal.cols, terminal.rows), 80);
+}
+
 /** Talk to the agent: the text goes to its prompt. Shows while hovering, and while listening. */
 function DictateButton({ onFocus }: { onFocus: () => void }) {
   const dictation = useDictation();
@@ -598,7 +729,7 @@ function DictateButton({ onFocus }: { onFocus: () => void }) {
           : 'border-border bg-panel text-muted opacity-0 group-hover/term:opacity-100 hover:text-foreground focus-visible:opacity-100'
       } ${busy ? 'opacity-100' : ''}`}
     >
-      <Mic className={`size-4 ${busy ? 'animate-pulse text-accent' : ''}`} />
+      <MicrophoneIcon className={`size-4 ${busy ? 'animate-pulse text-accent' : ''}`} />
     </button>
   );
 }
@@ -630,7 +761,7 @@ function FindBar({ search, onClose }: { search: SearchAddon; onClose: () => void
   if (query && count) label = count.total ? `${count.index + 1} of ${count.total}` : 'No results';
   return (
     <div className="absolute top-2 right-4 z-20 flex h-8 items-center gap-1 rounded-md border border-border bg-panel pr-1 pl-2 shadow-sm">
-      <Search className="size-3.5 text-faint" />
+      <MagnifyingGlassIcon className="size-3.5 text-faint" />
       <input
         // oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by ⌘F to type in
         autoFocus
@@ -653,13 +784,13 @@ function FindBar({ search, onClose }: { search: SearchAddon; onClose: () => void
       />
       <span className="min-w-14 text-right text-[11px] text-faint tabular-nums">{label}</span>
       <IconButton label="Previous match (⇧Enter)" onClick={() => next(true)}>
-        <ArrowUp className="size-3.5" />
+        <ArrowUpIcon className="size-3.5" />
       </IconButton>
       <IconButton label="Next match (Enter)" onClick={() => next()}>
-        <ArrowDown className="size-3.5" />
+        <ArrowDownIcon className="size-3.5" />
       </IconButton>
       <IconButton label="Close (Esc)" onClick={onClose}>
-        <X className="size-3.5" />
+        <XIcon className="size-3.5" />
       </IconButton>
     </div>
   );

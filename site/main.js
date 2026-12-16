@@ -33,7 +33,7 @@ function measure() {
 }
 // The layer in focus follows the scroll, from You at the top down to Memory.
 function lightLayer(p) {
-  const on = narrow.matches || still.matches ? -1 : 5 - Math.min(5, Math.floor(p * 6));
+  const on = narrow.matches || still.matches ? -1 : 4 - Math.min(4, Math.floor(p * 5));
   layerItems.forEach((li) => li.classList.toggle('on', on === -1 || Number(li.dataset.layer) === on));
   slabs.forEach((s, i) => s.classList.toggle('on', i === on));
 }
@@ -80,13 +80,12 @@ document.querySelectorAll('[data-reveal]').forEach((el) => reveal.observe(el));
 const RECORDED = new Set([
   'demo-board-to-agents',
   'demo-orchestrator',
-  'demo-hermes',
   'demo-code-ctrlk',
   'demo-memory-skills',
   'demo-built-with-ava',
 ]);
 const FALLBACK_VIDEO = { 'clip-agent': 'clip-agent.mp4' };
-const HAS_LIGHT = new Set(['team', 'code', 'overview', 'board']);
+const HAS_LIGHT = new Set(['team', 'code', 'overview', 'board', 'chat']);
 const light = matchMedia('(prefers-color-scheme: light)');
 const loaded = new WeakSet();
 function load(figure) {
@@ -147,7 +146,7 @@ const caption = document.querySelector('[data-caption]');
 const CAPTIONS = [
   'The board: a task becomes a pull request',
   'An orchestrator starts its team on the board',
-  'Hermes answers for every project',
+  'Your agent answers for every project',
   'Ctrl+K, a diff to accept, a commit',
   'The vault, the skills and the MCP servers',
 ];
@@ -247,6 +246,12 @@ const AGENTS = {
   claude: { name: 'Claude Code', cli: 'claude', bullet: '⏺', icon: '<svg><use href="icons.svg#i-claude" /></svg>' },
   codex: { name: 'Codex', cli: 'codex', bullet: '•', icon: '<svg><use href="icons.svg#i-openai" /></svg>' },
   cursor: { name: 'Cursor', cli: 'cursor-agent', bullet: '●', icon: '<img src="agents/cursor.png" alt="" />' },
+  opencode: {
+    name: 'OpenCode',
+    cli: 'opencode',
+    bullet: '●',
+    icon: '<svg><use href="icons.svg#i-opencode" /></svg>',
+  },
   kilo: { name: 'Kilo', cli: 'kilo', bullet: '●', icon: '<i class="kilo"></i>' },
   antigravity: { name: 'Antigravity', cli: 'agy', bullet: '●', icon: '<img src="agents/antigravity.png" alt="" />' },
 };
@@ -397,6 +402,7 @@ const COLORS = {
   claude: 'var(--claude)',
   codex: 'var(--codex)',
   cursor: 'var(--fg)',
+  opencode: 'var(--opencode)',
   kilo: 'var(--kilo)',
   antigravity: 'var(--antigravity)',
 };
@@ -589,64 +595,37 @@ fetch('https://api.github.com/repos/TheoBIET/AVA-Code/releases?per_page=100')
   })
   .catch(() => {});
 
-// ---- AVA in the hero: its idle animation (lottie-web's light player, MIT, self-hosted in vendor/), happy once each
-// time an agent of the demo finishes. The static picture stays under reduced motion or if anything fails. ----
+// ---- AVA in the hero: it breathes and blinks in CSS; a hop and a happy face on hover, click or touch, and once each
+// time an agent of the demo finishes. Under reduced motion CSS keeps it still and only the face changes. ----
 
+const mascots = [...document.querySelectorAll('.mascot')];
 const ava = document.querySelector('[data-ava]');
-let avaIdle = null;
-let avaHappy = null;
-function lottieBox(data, loop) {
-  const box = document.createElement('div');
-  box.className = 'ava-anim';
-  box.setAttribute('aria-hidden', 'true');
-  ava.append(box);
-  return globalThis.lottie.loadAnimation({
-    container: box,
-    renderer: 'svg',
-    loop,
-    autoplay: loop,
-    animationData: data,
-  });
-}
-function cheer() {
-  if (!avaIdle || !avaHappy) return;
-  ava.classList.add('happy');
-  avaHappy.goToAndPlay(0, true);
-}
-if (ava && !still.matches) {
-  const start = () => {
-    const script = document.createElement('script');
-    script.src = 'vendor/lottie_light.min.js';
-    script.onload = async () => {
-      try {
-        const [idle, happy] = await Promise.all(
-          ['ava/idle.json', 'ava/happy.json'].map((src) => fetch(src).then((r) => r.json())),
-        );
-        avaIdle = lottieBox(idle, true);
-        avaHappy = lottieBox(happy, false);
-        avaHappy.addEventListener('complete', () => ava.classList.remove('happy'));
-        avaIdle.addEventListener('DOMLoaded', () => ava.classList.add('animated'));
-      } catch {
-        // The static AVA stays.
-      }
-    };
-    document.head.append(script);
-  };
-  if (document.readyState === 'complete') start();
-  else addEventListener('load', start);
-
-  // AVA leans a little toward the pointer.
-  if (!matchMedia('(hover: none)').matches) {
-    addEventListener(
-      'pointermove',
-      (e) => {
-        const r = ava.getBoundingClientRect();
-        const dx = (e.clientX - (r.left + r.width / 2)) / innerWidth;
-        const dy = (e.clientY - (r.top + r.height / 2)) / innerHeight;
-        ava.style.setProperty('--lx', `${(dx * 10).toFixed(2)}px`);
-        ava.style.setProperty('--ly', `${(dy * 8).toFixed(2)}px`);
-      },
-      { passive: true },
-    );
+function cheer(box = ava) {
+  if (!box) return;
+  box.classList.add('happy');
+  if (!still.matches) {
+    box.classList.remove('hopping');
+    void box.offsetWidth;
+    box.classList.add('hopping');
   }
+  clearTimeout(box.cheerTimer);
+  box.cheerTimer = setTimeout(() => box.classList.remove('happy', 'hopping'), 1100);
+}
+mascots.forEach((box) => {
+  box.addEventListener('pointerenter', () => cheer(box));
+  box.addEventListener('click', () => cheer(box));
+});
+if (ava && !still.matches && !matchMedia('(hover: none)').matches) {
+  // AVA leans a little toward the pointer.
+  addEventListener(
+    'pointermove',
+    (e) => {
+      const r = ava.getBoundingClientRect();
+      const dx = (e.clientX - (r.left + r.width / 2)) / innerWidth;
+      const dy = (e.clientY - (r.top + r.height / 2)) / innerHeight;
+      ava.style.setProperty('--lx', `${(dx * 10).toFixed(2)}px`);
+      ava.style.setProperty('--ly', `${(dy * 8).toFixed(2)}px`);
+    },
+    { passive: true },
+  );
 }

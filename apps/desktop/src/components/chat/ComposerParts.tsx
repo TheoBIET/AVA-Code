@@ -1,11 +1,14 @@
-import { Check, ChevronDown, type LucideIcon, Mic, Plus, ShieldCheck } from 'lucide-react';
+import { CaretDownIcon, CheckIcon, MicrophoneIcon, PlusIcon, ShieldCheckIcon } from '@getnothing/icons';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { type AgentKind, api, type ChatModel, logFailure } from '@/lib/api';
+import { matching } from '@/lib/chatModels';
 import { toggleDictation, useDictation } from '@/lib/dictation';
+import type { IconComponent } from '@/lib/icons';
 import { keyLabel } from '@/lib/platform';
 import { CLAUDE_MODES, CODEX_MODES } from '@/lib/sessionAgent';
 
+import { useKeepInside } from '../Floating';
 import { IconButton } from '../ui';
 
 /** A choice of the composer's pickers: its label, a line under it, and a mark when it is the current one. */
@@ -29,6 +32,7 @@ export function ComposerMenu({
 }) {
   const [open, setOpen] = useState(false);
   const host = useRef<HTMLDivElement>(null);
+  const menu = useKeepInside<HTMLDivElement>(open);
   useEffect(() => {
     if (!open) return;
     const onDown = (event: PointerEvent) => {
@@ -52,6 +56,7 @@ export function ComposerMenu({
       {button(() => setOpen(!open), open)}
       {open && (
         <div
+          ref={menu}
           role="menu"
           style={{ width }}
           className={`absolute bottom-full z-30 mb-2.5 max-h-[60vh] animate-lift overflow-y-auto rounded-plate bg-panel p-[5px] shadow-[inset_0_0_0_1px_var(--color-border-strong),0_18px_40px_-14px_var(--ava-glass-depth)] ${
@@ -74,7 +79,7 @@ export function MenuRow({
   shortcut,
   onSelect,
 }: {
-  icon?: LucideIcon;
+  icon?: IconComponent;
   label: string;
   detail?: string;
   /** Shows a check when true; a blank of its width when false. */
@@ -97,7 +102,7 @@ export function MenuRow({
       </span>
       {shortcut && <kbd className="font-sans text-[11px] text-faint">{shortcut}</kbd>}
       {checked !== undefined && (
-        <Check className={`mt-px size-4 shrink-0 text-accent-text ${checked ? '' : 'invisible'}`} />
+        <CheckIcon className={`mt-px size-4 shrink-0 text-accent-text ${checked ? '' : 'invisible'}`} />
       )}
     </button>
   );
@@ -116,7 +121,7 @@ export function AddButton({ toggle, open }: { toggle: () => void; open: boolean 
       onClick={toggle}
       className={`size-[30px]! rounded-full shadow-[inset_0_0_0_1px_var(--color-border-strong)] ${open ? 'bg-active text-foreground' : ''}`}
     >
-      <Plus />
+      <PlusIcon />
     </IconButton>
   );
 }
@@ -133,17 +138,23 @@ export function permissionModes(agent: AgentKind): Choice[] {
   return modes;
 }
 
-/** The shield: the session's permission mode, changed for this chat. */
+/**
+ * The shield: the session's permission mode, changed for this chat; or the agent's own modes when it has some (an ACP
+ * agent's `build` and `plan`), `own`.
+ */
 export function ModePicker({
   modes,
   value,
   onChange,
+  own = false,
 }: {
   modes: Choice[];
   value: string | null;
   onChange: (mode: string) => void;
+  own?: boolean;
 }) {
   const current = modes.find((m) => m.id === value) ?? null;
+  const what = own ? 'Mode' : 'Permission mode';
   return (
     <ComposerMenu
       width={300}
@@ -152,13 +163,13 @@ export function ModePicker({
           type="button"
           onClick={toggle}
           aria-expanded={open}
-          aria-label={`Permission mode: ${current?.label ?? 'the agent’s own'}`}
-          title={`Permission mode: ${current?.label ?? 'the agent’s own'}`}
+          aria-label={`${what}: ${current?.label ?? 'the agent’s own'}`}
+          title={`${what}: ${current?.label ?? 'the agent’s own'}`}
           className={`flex h-[30px] cursor-default items-center gap-1.5 rounded-control px-2 text-muted transition-colors duration-100 hover:bg-hover hover:text-foreground ${
             open ? 'bg-active text-foreground' : ''
           }`}
         >
-          <ShieldCheck
+          <ShieldCheckIcon
             className={`size-4 ${value === 'bypassPermissions' || value === 'never' ? 'text-warning' : ''}`}
           />
           {current && <span className="hidden text-xs @[520px]/composer:inline">{current.label}</span>}
@@ -167,7 +178,7 @@ export function ModePicker({
     >
       {(close) => (
         <>
-          <MenuLabel>Permissions in this chat</MenuLabel>
+          <MenuLabel>{own ? 'The agent’s mode in this chat' : 'Permissions in this chat'}</MenuLabel>
           {modes.map((mode) => (
             <MenuRow
               key={mode.id}
@@ -212,7 +223,7 @@ export function currentModel(models: ChatModel[], picked: string | null, running
 
 /**
  * The model and its reasoning effort, "Opus 5.5 · High": the agent's models, then the efforts the chosen one takes.
- * Without a list (the agent has not said, or Hermes), the model's name alone.
+ * Without a list (the agent has not said), the model's name alone.
  */
 export function ModelPicker({
   models,
@@ -230,6 +241,7 @@ export function ModelPicker({
   onModel: (value: string) => void;
   onEffort: (effort: string) => void;
 }) {
+  const [filter, setFilter] = useState('');
   const name = model?.name.replace(/ \(recommended\)$/, '') ?? fallback ?? 'Model';
   const shown = effort && model?.efforts.includes(effort) ? effortLabel(effort) : null;
   const label = (
@@ -260,21 +272,35 @@ export function ModelPicker({
           }`}
         >
           {label}
-          <ChevronDown className="size-3.5 shrink-0 text-faint" />
+          <CaretDownIcon className="size-3.5 shrink-0 text-faint" />
         </button>
       )}
     >
       {(close) => (
         <>
           <MenuLabel>Model</MenuLabel>
-          {models.map((m) => (
+          {/* OpenCode lists hundreds, every provider of its config: a filter finds one. */}
+          {models.length > SEARCHED && (
+            <input
+              type="search"
+              // oxlint-disable-next-line jsx-a11y/no-autofocus -- the menu opens to find a model
+              autoFocus
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="Find a model (provider/model)"
+              aria-label="Find a model"
+              className="mx-1 mb-1 h-7 w-[calc(100%-8px)] rounded-control bg-hover px-2 text-[12.5px] outline-none placeholder:text-faint"
+            />
+          )}
+          {matching(models, filter).map((m) => (
             <MenuRow
               key={m.value}
               label={m.name}
-              detail={m.description}
+              detail={m.description || (m.name === m.value ? undefined : m.value)}
               checked={m.value === model?.value}
               onSelect={() => {
                 onModel(m.value);
+                setFilter('');
                 if (!m.efforts.length) close();
               }}
             />
@@ -311,6 +337,9 @@ export function ModelPicker({
     </ComposerMenu>
   );
 }
+
+/** Past this many models, the picker has a filter. */
+const SEARCHED = 12;
 
 const compact = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
@@ -362,7 +391,7 @@ export function MicButton({ onFocusEditor }: { onFocusEditor: () => void }) {
       }}
       className={`size-[30px]! rounded-full ${listening ? 'bg-danger/12 text-danger hover:bg-danger/18' : ''} ${busy ? 'animate-pulse' : ''}`}
     >
-      <Mic />
+      <MicrophoneIcon />
     </IconButton>
   );
 }
@@ -376,7 +405,7 @@ export function FooterItem({
   mono = false,
   className = '',
 }: {
-  icon: LucideIcon;
+  icon: IconComponent;
   children: ReactNode;
   title?: string;
   onClick?: () => void;

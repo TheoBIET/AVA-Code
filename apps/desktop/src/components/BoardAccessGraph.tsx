@@ -1,4 +1,4 @@
-import { ArrowRight, X } from 'lucide-react';
+import { ArrowRightIcon, XIcon } from '@getnothing/icons';
 import { type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { type BoardAccess, type Project, api, errorMessage } from '@/lib/api';
@@ -230,7 +230,7 @@ export function BoardAccessGraph({ projects }: { projects: Project[] }) {
               className="flex h-7 items-center gap-1.5 rounded-md border border-border pr-1 pl-2.5 text-[13px]"
             >
               {name(link.from)}
-              <ArrowRight className="size-3.5 text-faint" aria-label="writes to" />
+              <ArrowRightIcon className="size-3.5 text-faint" title="writes to" />
               {name(link.to)}
               <button
                 type="button"
@@ -238,7 +238,7 @@ export function BoardAccessGraph({ projects }: { projects: Project[] }) {
                 onClick={() => toggleLink(link.from, link.to)}
                 className="grid size-5 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
               >
-                <X className="size-3" />
+                <XIcon className="size-3" />
               </button>
             </li>
           ))}
@@ -247,13 +247,13 @@ export function BoardAccessGraph({ projects }: { projects: Project[] }) {
 
       <div className="flex items-center gap-4">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="font-medium">Agents started outside AVA, and Hermes, write to every board</span>
+          <span className="font-medium">Agents started outside AVA write to every board</span>
           <span className="text-xs text-muted">
             A terminal of your own, another app. Off: they read the boards but cannot change them.
           </span>
         </div>
         <Toggle
-          label="Agents started outside AVA, and Hermes, write to every board"
+          label="Agents started outside AVA write to every board"
           on={access?.outside ?? true}
           onChange={(outside) => access && void save({ ...access, outside })}
         />

@@ -1,9 +1,11 @@
 import { acceptChunk, type Chunk, getChunks, getOriginalDoc, rejectChunk } from '@codemirror/merge';
 import { type EditorState, type Extension, Prec, RangeSetBuilder, StateField, type Text } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, keymap, WidgetType } from '@codemirror/view';
+import { IconProvider } from '@getnothing/icons';
 import { createRoot, type Root } from 'react-dom/client';
 
 import { shortcutLabel } from '@/lib/commands';
+import { ICON_DEFAULTS } from '@/lib/icons';
 
 import { AgentMark } from './AgentMark';
 import { Button } from './ui';
@@ -123,15 +125,18 @@ class BarWidget extends WidgetType {
     const host = document.createElement('div');
     host.className = 'cm-proposalBar';
     this.root = createRoot(host);
+    // A root of its own: the app's icon defaults do not reach it.
     this.root.render(
-      <ProposalBar
-        agent={this.agent}
-        added={this.added}
-        removed={this.removed}
-        at={this.at}
-        total={this.total}
-        onAnswer={(how) => this.answer(view, how, this.chunk.fromB)}
-      />,
+      <IconProvider {...ICON_DEFAULTS}>
+        <ProposalBar
+          agent={this.agent}
+          added={this.added}
+          removed={this.removed}
+          at={this.at}
+          total={this.total}
+          onAnswer={(how) => this.answer(view, how, this.chunk.fromB)}
+        />
+      </IconProvider>,
     );
     return host;
   }

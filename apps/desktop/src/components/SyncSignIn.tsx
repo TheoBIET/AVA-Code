@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { type SyncDevice, api, errorMessage } from '@/lib/api';
+import { type SyncDevice, type SyncProviders, api, errorMessage } from '@/lib/api';
 import { openExternal } from '@/lib/externalLinks';
+import { useAccounts } from '@/lib/useAccounts';
 
+import { GitHubMark } from './GitHubMark';
+import { GitLabMark } from './GitLabMark';
 import { Row } from './SettingsParts';
 import { Button } from './ui';
 
@@ -22,8 +25,9 @@ export function serverOfLink(link: string): string | null {
 }
 
 /**
- * Signing in to a sync server: GitHub's device code, entered on github.com, through AVA Code's GitHub app. The server
- * answers a session of its own; it never sees the GitHub token. Polls until GitHub says how it went.
+ * Signing in to a sync server: GitHub's device code, entered on github.com, through AVA Code's GitHub app; or GitLab's,
+ * on the instance the server has an application on (it says so). The server answers a session of its own; it never
+ * sees the person's own token. Polls until GitHub (or GitLab) says how it went.
  */
 export function SyncSignIn({
   server,
@@ -38,11 +42,25 @@ export function SyncSignIn({
   const [device, setDevice] = useState<SyncDevice | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [providers, setProviders] = useState<SyncProviders | null>(null);
+  const { primary } = useAccounts();
   // The latest callback, so a parent's render does not restart the poll.
   const signedIn = useRef(onSignedIn);
   useEffect(() => {
     signedIn.current = onSignedIn;
   }, [onSignedIn]);
+
+  // Whether the server takes GitLab accounts too.
+  useEffect(() => {
+    let alive = true;
+    void api.syncSignInProviders(server).then(
+      (found) => alive && setProviders(found),
+      () => alive && setProviders(null),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [server]);
 
   // Asks the server how the sign-in goes, every few seconds, until it is done or fails.
   useEffect(() => {
@@ -73,11 +91,11 @@ export function SyncSignIn({
     };
   }, [device, server]);
 
-  async function start() {
+  async function start(provider: 'github' | 'gitlab' = 'github') {
     setBusy(true);
     setError(null);
     try {
-      const started = await api.syncSignIn(server);
+      const started = await api.syncSignIn(server, provider);
       await navigator.clipboard.writeText(started.userCode).catch(() => {});
       openExternal(started.verificationUri);
       setDevice(started);
@@ -88,29 +106,62 @@ export function SyncSignIn({
     }
   }
 
-  if (device)
+  if (device) {
+    const site = device.provider === 'gitlab' ? 'GitLab' : 'GitHub';
     return (
       <div
         className={`flex items-center gap-3 ${compact ? '' : 'rounded-md border border-border bg-window px-3 py-2'}`}
       >
         <span className="font-mono text-[15px] font-semibold tracking-widest select-all">{device.userCode}</span>
         <span className="min-w-0 flex-1 truncate text-xs text-muted">
-          {compact ? 'Waiting for GitHub…' : 'Copied. Enter it on GitHub; AVA carries on once you approve.'}
+          {compact ? `Waiting for ${site}…` : `Copied. Enter it on ${site}; AVA carries on once you approve.`}
         </span>
         <Button variant="ghost" onClick={() => openExternal(device.verificationUri)}>
-          Open GitHub
+          Open {site}
         </Button>
         <Button variant="ghost" onClick={() => setDevice(null)}>
           Cancel
         </Button>
       </div>
     );
+  }
+  const gitlab = providers?.gitlab ?? null;
+  // A server with a GitLab application only: its one button signs in with GitLab.
+  const gitlabOnly = Boolean(gitlab) && providers?.github === false;
+  // Both: the primary account's site first.
+  const first = gitlabOnly || (gitlab && primary?.forge === 'gitlab') ? 'gitlab' : 'github';
+  const both = Boolean(gitlab) && !gitlabOnly;
+  const siteOf = (provider: 'github' | 'gitlab') => (provider === 'gitlab' ? (gitlab ?? 'GitLab') : 'GitHub');
   return (
     <div className="flex min-w-0 items-center gap-2">
       {error && <span className="min-w-0 truncate text-xs text-danger">{error}</span>}
-      <Button variant={compact ? 'secondary' : 'primary'} disabled={busy} onClick={() => void start()}>
+      <Button
+        variant={compact ? 'secondary' : 'primary'}
+        disabled={busy}
+        onClick={() => void start(first)}
+        title={gitlab ? `With your account on ${siteOf(first)}` : undefined}
+      >
+        {gitlab && (first === 'gitlab' ? <GitLabMark className="size-3.5" /> : <GitHubMark className="size-3.5" />)}
         {busy ? 'Starting…' : `Sign in to ${serverHost(server)}`}
       </Button>
+      {both && (
+        <Button
+          variant="secondary"
+          disabled={busy}
+          onClick={() => void start(first === 'gitlab' ? 'github' : 'gitlab')}
+          title={`With your account on ${siteOf(first === 'gitlab' ? 'github' : 'gitlab')}`}
+        >
+          {first === 'gitlab' ? (
+            <>
+              <GitHubMark className="size-3.5" /> With GitHub
+            </>
+          ) : (
+            <>
+              <GitLabMark className="size-3.5" /> With GitLab
+            </>
+          )}
+        </Button>
+      )}
     </div>
   );
 }
@@ -165,8 +216,8 @@ export function SyncAccountRow({
       label="Account"
       detail={
         login
-          ? `Signed in as ${login}. The server has a session of its own, never your GitHub token.`
-          : 'Sign in with GitHub to use this server. It gets a session of its own, never your GitHub token.'
+          ? `Signed in as ${login}. The server has a session of its own, never your own token.`
+          : 'Sign in with GitHub (or GitLab, when the server takes it) to use this server. It gets a session of its own, never your own token.'
       }
     >
       {login ? (

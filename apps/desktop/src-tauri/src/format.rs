@@ -2,9 +2,10 @@
 //! Prettier for the web's languages, rustfmt, Ruff and gofmt. The text goes in on stdin and comes back on stdout, so
 //! unsaved changes are formatted too.
 
+use crate::wsl::Command;
+use crate::wsl::Stdio;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use serde::Serialize;
 use tauri::State;

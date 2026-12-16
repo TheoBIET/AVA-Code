@@ -1,6 +1,6 @@
 import { COLORS, fnv1a, inkFor, mulberry32 } from '@ava/ui/colors.ts';
+import { ImageIcon } from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { ImageIcon } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 
 import type { Banner, Project } from '@/lib/api';

@@ -1,5 +1,5 @@
+import { FolderIcon, PlusIcon } from '@getnothing/icons';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
-import { Folder, Plus } from 'lucide-react';
 
 import type { Project } from '@/lib/api';
 import { shortPath } from '@/lib/format';
@@ -17,14 +17,14 @@ export function FolderField({ project, actions }: { project: Project; actions: P
   if (!path) {
     return (
       <Button variant="ghost" className="-ml-2.5 self-start" onClick={() => void actions.pickProjectPath(project.id)}>
-        <Plus className="size-3.5" /> Choose folder
+        <PlusIcon className="size-3.5" /> Choose folder
       </Button>
     );
   }
 
   return (
     <div className="flex min-w-0 items-center gap-1.5 text-muted">
-      <Folder className="size-3.5 shrink-0" />
+      <FolderIcon className="size-3.5 shrink-0" />
       <button
         type="button"
         title={`${path}\nRight-click for more`}

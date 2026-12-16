@@ -1,4 +1,4 @@
-import { Plus, SquareTerminal, Trash2, X } from 'lucide-react';
+import { PlusIcon, TerminalWindowIcon, TrashIcon, XIcon } from '@getnothing/icons';
 import { type PointerEvent, useState } from 'react';
 
 import { commandShortcut } from '@/lib/commands';
@@ -128,7 +128,7 @@ export function TerminalPanel({
           const label = t.name ?? t.title;
           const others = state.terminals.filter((o) => o.id !== t.id);
           const items = (): MenuItem[] => [
-            { label: 'New terminal', icon: Plus, onSelect: () => onState(newPanelTerminal) },
+            { label: 'New terminal', icon: PlusIcon, onSelect: () => onState(newPanelTerminal) },
             'separator',
             { label: 'Rename…', onSelect: () => setRenaming(t.id) },
             { label: 'Copy name', onSelect: () => void navigator.clipboard.writeText(label) },
@@ -142,7 +142,7 @@ export function TerminalPanel({
                 for (const o of others) close(o.id);
               },
             },
-            { label: 'Kill terminal', icon: Trash2, danger: true, onSelect: () => close(t.id) },
+            { label: 'Kill terminal', icon: TrashIcon, danger: true, onSelect: () => close(t.id) },
           ];
           return (
             <div
@@ -163,7 +163,7 @@ export function TerminalPanel({
                 selected ? 'bg-active text-foreground' : 'text-muted hover:bg-hover hover:text-foreground'
               }`}
             >
-              <SquareTerminal className="size-3.5 shrink-0" />
+              <TerminalWindowIcon className="size-3.5 shrink-0" />
               {renaming === t.id ? (
                 <input
                   // oxlint-disable-next-line jsx-a11y/no-autofocus -- opened to type the new name
@@ -194,7 +194,7 @@ export function TerminalPanel({
                   selected ? '' : 'opacity-0 group-hover:opacity-100'
                 }`}
               >
-                <X className="size-3" />
+                <XIcon className="size-3" />
               </button>
             </div>
           );
@@ -206,7 +206,7 @@ export function TerminalPanel({
           onClick={() => onState(newPanelTerminal)}
           className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
         >
-          <Plus className="size-3.5" />
+          <PlusIcon className="size-3.5" />
         </button>
         <div className="flex-1" />
         <button
@@ -216,7 +216,7 @@ export function TerminalPanel({
           onClick={() => onState((s) => ({ ...s, open: false }))}
           className="grid size-7 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground"
         >
-          <X className="size-3.5" />
+          <XIcon className="size-3.5" />
         </button>
       </div>
       {state.terminals.map((t) => (

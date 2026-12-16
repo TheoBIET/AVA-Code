@@ -1,4 +1,4 @@
-import { Check, ChevronsUpDown, Search } from 'lucide-react';
+import { CaretUpDownIcon, CheckIcon, MagnifyingGlassIcon } from '@getnothing/icons';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { api, logFailure } from '@/lib/api';
@@ -140,13 +140,13 @@ export function FontPicker({
         <span className={`truncate ${value ? '' : 'text-muted'}`} style={{ fontFamily: shownStack }}>
           {shown}
         </span>
-        <ChevronsUpDown className="size-3.5 shrink-0 text-muted" />
+        <CaretUpDownIcon className="size-3.5 shrink-0 text-muted" />
       </button>
 
       {open && (
         <div className="absolute top-full right-0 z-50 mt-1.5 flex w-72 animate-enter flex-col overflow-hidden rounded-lg border border-border-strong bg-panel shadow-[0_12px_32px_rgb(0_0_0/0.3)]">
           <div className="flex h-9 items-center gap-2 border-b border-border px-2.5">
-            <Search className="size-3.5 shrink-0 text-muted" />
+            <MagnifyingGlassIcon className="size-3.5 shrink-0 text-muted" />
             <input
               autoFocus
               role="combobox"
@@ -190,7 +190,9 @@ export function FontPicker({
                     {option.name && option.note && (
                       <span className="shrink-0 text-[11px] text-faint">{option.note}</span>
                     )}
-                    <Check className={`size-3.5 shrink-0 text-accent ${option.name === value ? '' : 'invisible'}`} />
+                    <CheckIcon
+                      className={`size-3.5 shrink-0 text-accent ${option.name === value ? '' : 'invisible'}`}
+                    />
                   </div>
                 </div>
               );

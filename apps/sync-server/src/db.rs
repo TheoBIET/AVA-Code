@@ -133,7 +133,10 @@ impl Db {
                output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL, cost REAL NOT NULL,
                PRIMARY KEY (project_id, login, device, day, agent, model));
              CREATE INDEX IF NOT EXISTS usage_day ON usage (day);
-             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS workflows (project_id TEXT PRIMARY KEY, columns TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS properties (project_id TEXT PRIMARY KEY, properties TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS sprints (project_id TEXT PRIMARY KEY, sprints TEXT NOT NULL);",
         )
         .map_err(sql)?;
         Ok(Self(Mutex::new(conn)))
@@ -446,6 +449,89 @@ impl Db {
             .map_err(sql)
     }
 
+    /// The board's columns, as its members' AVA keeps them (`workflow.rs` there): an empty list for the default ones.
+    pub fn workflow(&self, project: &str) -> Result<Value> {
+        let columns: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT columns FROM workflows WHERE project_id = ?1",
+                params![project],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sql)?;
+        Ok(columns
+            .and_then(|c| serde_json::from_str(&c).ok())
+            .unwrap_or_else(|| json!([])))
+    }
+
+    pub fn set_workflow(&self, project: &str, columns: &Value) -> Result<()> {
+        self.conn()
+            .execute(
+                "INSERT INTO workflows (project_id, columns) VALUES (?1, ?2)
+                 ON CONFLICT (project_id) DO UPDATE SET columns = excluded.columns",
+                params![project, columns.to_string()],
+            )
+            .map(|_| ())
+            .map_err(sql)
+    }
+
+    /// The project's properties of tasks and services, as its members' AVA keeps them (`properties.rs` there): an
+    /// empty list for none.
+    pub fn properties(&self, project: &str) -> Result<Value> {
+        let properties: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT properties FROM properties WHERE project_id = ?1",
+                params![project],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sql)?;
+        Ok(properties
+            .and_then(|p| serde_json::from_str(&p).ok())
+            .unwrap_or_else(|| json!([])))
+    }
+
+    pub fn set_properties(&self, project: &str, properties: &Value) -> Result<()> {
+        self.conn()
+            .execute(
+                "INSERT INTO properties (project_id, properties) VALUES (?1, ?2)
+                 ON CONFLICT (project_id) DO UPDATE SET properties = excluded.properties",
+                params![project, properties.to_string()],
+            )
+            .map(|_| ())
+            .map_err(sql)
+    }
+
+    /// The project's sprints, as its members' AVA keeps them (`sprints.rs` there): whether it uses them and the list;
+    /// off and empty for none.
+    pub fn sprints(&self, project: &str) -> Result<Value> {
+        let sprints: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT sprints FROM sprints WHERE project_id = ?1",
+                params![project],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sql)?;
+        Ok(sprints
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(|| json!({ "enabled": false, "list": [] })))
+    }
+
+    pub fn set_sprints(&self, project: &str, sprints: &Value) -> Result<()> {
+        self.conn()
+            .execute(
+                "INSERT INTO sprints (project_id, sprints) VALUES (?1, ?2)
+                 ON CONFLICT (project_id) DO UPDATE SET sprints = excluded.sprints",
+                params![project, sprints.to_string()],
+            )
+            .map(|_| ())
+            .map_err(sql)
+    }
+
     /// The claims still alive.
     pub fn claims(&self, project: &str, now: u64) -> Result<Vec<Claim>> {
         let conn = self.conn();
@@ -747,7 +833,7 @@ pub struct AdminSession {
 pub struct MemberSession {
     pub login: String,
     /// The token their sign-in through AVA Code's OAuth App left (`read:org` only): the server checks organisations
-    /// with it.
+    /// with it. For a GitLab account, the grant its sign-in left (`gitlab:{json}`, gitlab.rs), for its groups.
     pub github: String,
     pub expires: u64,
 }
@@ -863,6 +949,15 @@ impl Db {
             .allowed()?
             .into_iter()
             .filter_map(|a| a.entry.strip_prefix("org:").map(str::to_owned))
+            .collect())
+    }
+
+    /// The GitLab groups on the allowlist, without their `group:` prefix.
+    pub fn allowed_groups(&self) -> Result<Vec<String>> {
+        Ok(self
+            .allowed()?
+            .into_iter()
+            .filter_map(|a| a.entry.strip_prefix("group:").map(str::to_owned))
             .collect())
     }
 
@@ -997,6 +1092,17 @@ impl Db {
             .execute(
                 "UPDATE member_sessions SET expires = ?2 WHERE token_hash = ?1",
                 params![token_hash, expires as i64],
+            )
+            .map(|_| ())
+            .map_err(sql)
+    }
+
+    /// Keeps a session's refreshed GitLab grant, in the place of the one it replaces.
+    pub fn set_member_grant(&self, token_hash: &str, grant: &str) -> Result<()> {
+        self.conn()
+            .execute(
+                "UPDATE member_sessions SET github = ?2 WHERE token_hash = ?1",
+                params![token_hash, grant],
             )
             .map(|_| ())
             .map_err(sql)

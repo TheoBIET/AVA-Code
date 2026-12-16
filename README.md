@@ -1,8 +1,8 @@
 <div align="center">
-  <a href="https://meetava.dev"><img src="site/icon.png" width="104" alt="AVA Code" /></a>
+  <a href="https://meetava.dev"><img src="site/icon.png" width="128" alt="AVA Code: AVA, a soft violet 3D creature with big eyes" /></a>
   <h1>AVA Code</h1>
   <p><strong>The collaborative agentic OS.</strong></p>
-  <p>Any agent, one board, one memory. Put a task on the board: Claude Code, Codex, Cursor or Kilo picks it up in a<br />worktree of its own and comes back for your review. Hermes leads them all, even from your phone.</p>
+  <p>Any agent, one board, one memory. Put a task on the board: Claude Code, Codex, Cursor, OpenCode or Kilo picks it up<br />in a worktree of its own and comes back for your review. Chat with your own agent across every project.</p>
   <p><a href="https://meetava.dev"><b>meetava.dev</b></a> · <a href="https://github.com/TheoBIET/AVA-Code/releases/latest">Download</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/TheoBIET/AVA-Code/releases">Releases</a></p>
 
 [![Latest release](https://img.shields.io/github/v/release/TheoBIET/AVA-Code?label=release&color=5a5fe4)](https://github.com/TheoBIET/AVA-Code/releases/latest)
@@ -17,14 +17,17 @@
 
 ## Why AVA
 
-- **Any agent, no lock-in.** Claude Code, Codex, Cursor, Kilo and Antigravity, with your own accounts and
-  subscriptions. Give each task to the agent that does it best.
+- **Any agent, no lock-in.** Claude Code, Codex, Cursor, OpenCode, Kilo and Antigravity, with your own accounts and
+  subscriptions. Give each task to the agent that does it best; through OpenCode, your company's own models too.
 - **The board is the interface.** Write a task; an agent takes it, works in a git worktree on a branch of its own,
   moves its card through AVA's MCP server and comes back with a pull request.
 - **One memory.** An Obsidian vault with a folder per project, read by every agent: what one learns, the next one
   already knows.
-- **A chief for all your projects.** Hermes runs beside AVA, works across every board and answers on Telegram and
-  Discord.
+- **Your own agent across every project.** Home's chat runs the agent you pick (Claude Code, Codex, OpenCode, Kilo,
+  Cursor or Antigravity) over every board and the memory; automations run Claude Code, Codex, OpenCode or Kilo
+  headless on a schedule or when a board moves. No Docker, no API key: your subscription.
+- **An AVA for every agent.** AVA is a 3D creature: each agent of a team has its own, dressed from a kit, and yours
+  walks along the bottom of the window and follows their mood.
 - **Built with itself.** AVA Code's own backlog is a board in AVA Code; its agents ship an experimental build every few
   hours.
 
@@ -38,12 +41,12 @@ Each picture opens its clip, recorded end to end in the app on the demo projects
     <td><a href="docs/media/demo-board-to-agents.mp4"><img src="docs/media/demo-board-to-agents.webp" alt="A product owner writes a task, gives it to agents, and the agent's session brings it back for review" /></a></td>
   </tr>
   <tr>
-    <td><h3>An orchestrator per project, or one for all.</h3>Each project gets an Orchestrator session on main. It creates and gives tasks, and starts, stops and restarts the team members who work them.</td>
+    <td><h3>An orchestrator per project, or one for all.</h3>Start an Orchestrator session on main for a project. It creates and gives tasks, and starts, stops and restarts the team members who work them.</td>
     <td><a href="docs/media/demo-orchestrator.mp4"><img src="docs/media/demo-orchestrator.webp" alt="A project's orchestrator starting team members on several tasks at once" /></a></td>
   </tr>
   <tr>
-    <td><h3>Hermes, chief of all your projects.</h3><a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a> runs in Docker beside AVA, keeps the memory and leads the teams. Ask it from the app, Telegram or Discord.</td>
-    <td><a href="docs/media/demo-hermes.mp4"><img src="docs/media/demo-hermes.webp" alt="Hermes, asked what blocks this week, answering for every project" /></a></td>
+    <td><h3>Chat with your own agent across every project.</h3>Home's chat runs the agent you pick, Claude Code, Codex, OpenCode, Kilo, Cursor or Antigravity, across every board and the memory vault. Automations run it headless on a schedule or when a board moves; the nightly memory consolidation is one. No Docker, no API key: your own subscription.</td>
+    <td><a href="docs/media/demo-chat.mp4"><img src="docs/media/demo-chat.webp" alt="Your agent in Home's chat, asked what blocks this week, answering for every project" /></a></td>
   </tr>
   <tr>
     <td><h3>A real editor when you want one.</h3>Explorer, source control, language servers, your linters. <kbd>Ctrl</kbd> <kbd>K</kbd> edits a selection in place; Claude Code's edits arrive as diffs you accept or reject.</td>
@@ -67,21 +70,23 @@ The same app at three depths; open what you need, the rest stays out of the way.
 - **Product owners** never open a file: they write tasks on the board, give them to agents, read what came back and
   merge.
 - **Everyone used to Claude Desktop** gets each agent as a chat, its tool calls folded, permissions answered in one
-  click, and Hermes on their phone.
+  click, and one chat across every project.
 
 ## Supported agents
 
-| Agent                                                        | What AVA runs  |
-| ------------------------------------------------------------ | -------------- |
-| [Claude Code](https://claude.com/claude-code)                | `claude`       |
-| [Codex](https://github.com/openai/codex)                     | `codex`        |
-| [Cursor](https://cursor.com/cli)                             | `cursor-agent` |
-| [Kilo](https://kilo.ai)                                      | `kilo`         |
-| [Antigravity](https://antigravity.google)                    | `agy`          |
-| [Hermes Agent](https://github.com/NousResearch/hermes-agent) | in Docker      |
+| Agent                                         | What AVA runs  |
+| --------------------------------------------- | -------------- |
+| [Claude Code](https://claude.com/claude-code) | `claude`       |
+| [Codex](https://github.com/openai/codex)      | `codex`        |
+| [Cursor](https://cursor.com/cli)              | `cursor-agent` |
+| [OpenCode](https://opencode.ai)               | `opencode`     |
+| [Kilo](https://kilo.ai)                       | `kilo`         |
+| [Antigravity](https://antigravity.google)     | `agy`          |
 
 AVA finds them where they are installed, with several accounts each; Claude Code's and Codex's plan limits, usage
-and estimated costs show per project and model. GitHub goes through the [GitHub CLI](https://cli.github.com) (`gh auth
+and estimated costs show per project and model. Every one of them chats in AVA: Claude Code and Codex through their own
+protocols, the others through ACP (the Agent Client Protocol, `<cli> acp`). OpenCode and Kilo also run team members,
+delegations and automations, on any provider their config declares (`provider/model`), a company's own models included. GitHub goes through the [GitHub CLI](https://cli.github.com) (`gh auth
 login`); AVA stores no token.
 
 ## Built with AVA
@@ -120,16 +125,16 @@ experimental channel, for the newest work before it reaches a stable release.
 ```mermaid
 flowchart LR
   you["You<br/>board, editor, chat"] --> app["AVA Code<br/>(Tauri: Rust + React)"]
-  phone["Telegram · Discord"] --> hermes["Hermes<br/>(Docker)"]
-  hermes -->|MCP| board
+  app -->|Home chat, automations| lead["Your agent<br/>Claude Code, Codex, OpenCode…"]
+  lead -->|MCP| board
   app --> data[("ava.json<br/>projects, tasks")]
   app -->|git worktree| s1["Session<br/>branch + worktree"]
   orch["Orchestrator<br/>per project"] -->|starts members| s1
-  s1 --> agent["Claude Code · Codex · Cursor · Kilo · Antigravity"]
+  s1 --> agent["Claude Code · Codex · Cursor · OpenCode · Kilo · Antigravity"]
   agent -->|MCP, 127.0.0.1:9130| board["AVA's task boards"]
   agent -->|IDE protocol| app
   agent --> vault[("Memory<br/>Obsidian vault")]
-  hermes --> vault
+  lead --> vault
   board --> data
 ```
 

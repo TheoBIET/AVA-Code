@@ -20,6 +20,496 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0 (2026-12-16)
+
+### Breaking
+
+- **Hermes is gone.** Its pages are now your own Claude Code or Codex: Home › Chat talks to the agent you pick and keeps
+  its conversations; that agent is the team's lead. Hermes jobs and Logs are Automations and their runs, Configuration
+  is in Settings, and the Telegram and Discord connectors went with it. Stop the old container with
+  `docker stop ava-hermes`. The memory's writer is now `curator` and the lead `lead`.
+- **Design is now a canvas of your real app**: the mock-up editor (`design/*.design.json`) is gone. Old files stay in
+  your repository but no longer open.
+
+### New
+
+- **Inbox**: everything waiting on you across your projects (⇧⌘I), and an Inbox per project. Decide, Defer or Redirect
+  with the keyboard; "Needs you" on top, "FYI" folded below. Agents ask you their questions there, with options and the
+  one they recommend, and your answer reaches them where they wait.
+- **Automations and workflow rules**: AVA starts your own Claude Code or Codex headless, on your subscription, on a
+  schedule or a board event, from templates, and skips a run when there is nothing to do. Rules can move a task, tag,
+  assign or comment when the code ships: a pull request or merge request merged, a tag, a pipeline, a deployment.
+- **More agents**: OpenCode, Kilo, Cursor and Antigravity in chats, with their own models and modes; OpenCode and Kilo
+  run sessions, team members, delegations and automations too, and a Team runtime picks what members run on.
+- **Agents delegate** to a child agent in its own worktree with a brief AVA checks, then reviews with the other model
+  family. **Usage limits don't stop the work**: continue on another account or agent, or resume when the limit resets.
+- **Sessions**: a goal per session, `/btw` side questions, their own ports and database, pop-out windows, live
+  subagents, and one session over several repositories with libraries linked in.
+- **GitLab, like GitHub**: accounts through the GitLab CLI (gitlab.com or your own instance), projects, groups,
+  overviews, clones, merge requests with approvals, pipelines and merge trains, a primary account, and vault backups.
+- **Review a pull request or merge request in AVA**: files, threads, commits, pipelines, merge options; CI checks on
+  task cards, and failing CI handed back to the agent with Fix it.
+- **Boards**: your own columns, sub-tasks on the board, sprints with burndown and velocity, your own properties on
+  tasks and services, and a Team page drawn as an org chart.
+- **Overview pages**: tabs with templates and blocks, stored in `.ava/pages/`, with monitoring from Prometheus,
+  PostgreSQL or Grafana, page variables, and Grafana dashboards imported.
+- **Add-ons**: core views for every project, the rest picked from a gallery.
+- **Design**: live frames of your app from its dev server, sections with three variants, comments on any element,
+  before and after proofs, installed-app (PWA) frames, and elements changed by hand (text, size, spacing, colours,
+  resize by dragging), written back into your code as Tailwind classes.
+- **Code tab**: a debugger (Node, Rust, C/C++, Python), language servers installed for you, quick fixes, merge
+  conflicts and a merge editor, git in the gutter, Timeline, blame and a commit graph, tests, VS Code keybindings,
+  themes and snippets, Emmet, side-by-side diffs, Problems, sticky scroll, minimap, breadcrumbs and peek.
+- **A folder of many repositories opens as one project**, each clone a service.
+- **AVA Code on Windows (preview)**: a self-updating installer; the work runs in WSL through AVA's own server there,
+  with your choice of distro.
+
+### Improved
+
+- **Settings**: every page uses the wide dialog, including Usage and costs, Gitmoji, Services, Updates and GitHub.
+- **Every usage limit at a glance**: one ring per limit window at the foot of the sidebar.
+- **New icons** throughout the app, tidier sidebar grids, sessions sorted by activity, and thin scrollbars.
+- **Less memory**: projects and browser tabs out of sight unload what they can, and idle helpers stop.
+- **Shared boards never drop your edits**: a conflicting field asks Keep mine or Take the server's.
+- **The website and README** show the 3D AVA and the agents AVA supports.
+
+### Fixed
+
+- Tooltips, menus and dialogs stay inside the window and above the built-in browser.
+- Closing a chat stops everything its agent started.
+- Clones on a self-hosted GitLab fall back to HTTPS with your glab login, and a failed clone explains what was tried.
+- No token is stored in AVA's data, even from a remote URL that carries one.
+- Windows: no frozen window, no firewall prompt, faster terminals.
+
+## 0.7.0-exp.36 (2026-12-16)
+
+### New
+
+- **Several data sources per project for your Overview pages: Prometheus, PostgreSQL and Grafana.** Add, edit, test and remove them in Settings › the project › Data sources, or from a page's Sources button. Your existing Prometheus source moves into the list and keeps its token. Passwords and tokens stay in your Mac's keychain.
+- **Monitoring blocks on PostgreSQL.** Write SQL with Grafana's `$__timeFilter`-style macros and see time series, stats, gauges and tables. AVA only runs statements that read (SELECT, WITH, VALUES, TABLE, SHOW, EXPLAIN), in a read-only transaction with a time limit, and Test warns you when a source signs in as a superuser so you can switch to a read-only role.
+- **Grafana as a source.** A Grafana source runs your panels' queries through Grafana itself, so any database Grafana reaches works, MySQL included. A token with only the Viewer role is enough.
+- **Page variables.** Pickers at the top of a page (single, multiple or All, or a text box) fill `$var` and `${var:sqlstring}`-style placeholders in every block's query, with a page-wide time range and refresh.
+
+### Improved
+
+- **Importing a Grafana dashboard keeps much more of it**: variables, rows, units, thresholds and per-field overrides. You map each of the dashboard's data sources to one of your project's sources once, and importing the same dashboard again updates its page instead of making a new one.
+- Pages use the full width with tighter margins, and monitoring tiles have less padding.
+- A stat that shows a time now reads "12 minutes ago" when its unit says so, instead of a full date.
+
+## 0.7.0-exp.35 (2026-12-16)
+
+### Improved
+
+- **Windows: AVA now has its own server inside WSL, as VS Code does.** It installs itself in your distro the first time and then runs your programs, git and agents there. Starting a separate `wsl.exe` for each command is gone, so AVA is much faster and stays responsive.
+- **Windows: terminals run in a real Linux terminal** inside WSL rather than through the Windows console. Output appears at once, and keys and redraws behave as they do on Linux.
+
+### Fixed
+
+- **Windows: no more firewall prompt, and agents reach AVA even where the firewall blocks it.** Agents in WSL now reach AVA at `127.0.0.1` through AVA's server, over a connection AVA opens itself. AVA no longer listens on WSL's network, so there is no Windows Firewall rule to allow and no admin rights to ask for.
+
+## 0.7.0-exp.34 (2026-12-16)
+
+### New
+
+- **Chat with any agent you have installed.** Home's New conversation and a project's chats now offer OpenCode, Kilo, Cursor and Antigravity next to Claude Code and Codex. Their replies and thinking stream in, their tool calls show, and they ask before acting with their own choices (allow once, always, reject). You can stop a reply and reopen an earlier conversation.
+- **Your agent's own models and modes in the composer.** The pickers under the message box list what the agent itself offers, including the providers you declared yourself: with OpenCode, an internal LLM from your `opencode.json` can be picked and used for the conversation. A search box appears when there are many models.
+- AVA's tools (the boards, memory, your MCP servers) and its rules reach every one of these agents in the chat.
+- The website and the README now list OpenCode and Kilo among the supported agents.
+
+### Improved
+
+- When your agents' interface is set to Chat, OpenCode, Kilo, Cursor and Antigravity sessions now open as chats too, not as terminals. Only Claude Code and Codex can switch a conversation between chat and terminal.
+
+### Fixed
+
+- **Closing a chat stops everything its agent started.** Kilo's and Cursor's background processes used to keep running after their chat was closed; Claude Code's helper processes are cleaned up too.
+
+## 0.7.0-exp.33 (2026-12-16)
+
+### Fixed
+
+- **Clone on a self-hosted GitLab**: when your machine has no SSH key that the server accepts, AVA now clones over HTTPS with your GitLab CLI login instead of failing. The login is used for that clone only, never saved in the repository. Servers on another port, under a sub-path, or named differently in glab's settings (with or without `gitlab.`, a port, an API host) are recognised too.
+- **Clone errors you can read**: a failed Clone (or "Clone N missing") opens a window with everything that was tried, what git answered and what to do next (sign in, an SSH key, a certificate, the network), with Copy and Retry.
+- On Linux, the GitHub and GitLab CLIs are found when AVA is started from the desktop launcher too.
+
+## 0.7.0-exp.32 (2026-12-16)
+
+### Fixed
+
+- **Windows: the window no longer freezes.** AVA ran much of its work on the thread that draws the window, and on Windows every git or agent command goes through WSL, so the window went white and "Not responding". That work now runs in the background, and short commands share a few WSL shells kept open instead of starting a new one each time, which is many times faster.
+- **Windows over Remote Desktop**: panes are solid and nothing is blurred when you are connected through Remote Desktop or Windows' transparency effects are off, and animations follow Windows' animation effects again (Settings → Appearance → Motion can turn them back on). Drawing everything without a graphics card was what made it crawl.
+- **Windows terminals open faster**: AVA answers the question the Windows console asks a terminal on start, which it otherwise waited up to 3 seconds for.
+
+### Improved
+
+- **AVA uses less memory on every system**:
+  - A project you are not looking at keeps only its terminals and agents running; its other views reload when you come back. After 10 minutes out of sight, its open files close in the editor (their text and unsaved changes are kept) so their language servers stop.
+  - A built-in browser tab hidden for 10 minutes unloads its page and reloads it when shown.
+  - The desktop companion's window closes when you turn it off, and GitHub Copilot's server stops after 15 minutes without use.
+  - A local Ollama model is freed 5 minutes after the last completion instead of 30.
+  - New terminals keep 5,000 lines of history by default.
+
+## 0.7.0-exp.30 (2026-12-16)
+
+### New
+
+- **OpenCode and Kilo as runtimes**: OpenCode joins the agents AVA detects, and both OpenCode and Kilo can open in sessions (Settings → Agents → Default agent), run team members, delegations, automations, `/btw` side questions and commit messages. AVA's board tools reach them, and your own `opencode.json` stays yours: its providers, internal models included, keep working.
+- **Team runtime**: Settings → Agents → Team runtime picks the agent every member runs on (Claude Code, Codex, OpenCode or Kilo), and a project can choose its own. Each runtime has a default model, picked from the list `opencode models` gives or typed as `provider/model`.
+- Delegate to `opencode:<provider/model>` to hand a task to a model of your own.
+
+### Improved
+
+- Members show the runtime they actually run on, the default one included, in the Team view, the org chart and on task cards.
+
+### Fixed
+
+- Side questions and reviews on OpenCode or Kilo are truly read-only: they can no longer run shell commands or edit files.
+- Work done by OpenCode or Kilo is reviewed by the same agent and model, so a change made with an internal model is never sent to another provider.
+- OpenCode and Kilo sessions no longer approve everything because Codex is set to never ask.
+
+## 0.7.0-exp.29 (2026-12-16)
+
+### New
+
+- **GitHub and GitLab side by side**: with only GitLab connected, the sidebar's foot shows your GitLab account (avatar, @login, the GitLab mark, and the host for a self-hosted GitLab) instead of "offline". "You" on the boards, Home and the Profile page use the same account, and with no account at all the foot offers to connect GitHub or GitLab.
+- **A primary account**: with GitHub and GitLab both connected, Settings → GitHub & GitLab lists your accounts with a "Make primary" button. The primary one is the one shown in the sidebar, on Home and the Profile page, and its repositories come first in the repository picker.
+- **Back up the vault to GitLab**: Memory's backup creates a private project on your GitLab and pushes to it, over SSH or HTTPS as glab is set up.
+
+### Improved
+
+- **The words follow the forge**: a GitLab project says merge request and group, a GitHub one pull request and organization. New project offers "A group" on GitLab, the project overview has a "From GitLab" button, merge requests show as `!17` on Home and in the overview, and the Services health block, automation triggers and inbox headlines use each project's own word.
+- **Profile's Repository block** suggests your GitLab repositories too and shows a GitLab repository's card.
+
+### Fixed
+
+- **"From GitHub" no longer lists your GitLab repositories** when only GitLab is connected: it asks you to connect GitHub first.
+
+## 0.7.0-exp.28 (2026-12-16)
+
+### Improved
+
+- **AVA on Windows looks as it does on a Mac**: the sidebar, menus and sheets are glass again, the window has no Windows title bar (AVA draws its own minimize, maximize and close buttons, and its top still drags and snaps the window), and pop-out windows get the same treatment.
+- **Animations on Windows**: they played nowhere when Windows' animation effects were off, as they often are in a virtual machine or a remote session. A new Motion setting in Settings → Appearance chooses: Automatic (AVA's animations on Windows, macOS's Reduce motion on a Mac), Full or Reduced. It is VS Code's `workbench.reduceMotion` in settings.json.
+
+## 0.7.0-exp.27 (2026-12-16)
+
+### New
+
+- **Workflow rules**: an automation can now move a task to a column, add or remove a tag, assign someone or comment, with or without an agent run. Besides board events and CI failing, it can start "When the code ships": a task's pull request or merge request merged or closed, the first tag or release that holds the merge, the merge's pipeline passing or failing, or a deployment to a named environment. New automation → Workflow rules offers templates for your board's own columns, such as Merged → Waiting for tag or Released → Done. GitHub is read through the GitHub CLI; GitLab when its account is connected in Settings. A rule only acts on what happens after it is made or turned back on.
+- **Monitoring on a project's pages**: set a Prometheus-compatible metrics source in Settings › the project › Metrics source (no sign-in, a bearer token or a user and password; the secret stays in the keychain and goes only to that server). Add time series, stat, gauge and table blocks from the gallery's Monitoring group, each with its PromQL queries, unit, thresholds and time range.
+- **Import a Grafana dashboard**: from the Overview's "+" menu, paste its JSON or pick its file, check the preview, and it becomes a page. Panels AVA can't draw become notes saying what they were. The page's "…" menu exports its monitoring blocks as YAML.
+- **Sub-tasks on the board**: the toolbar's Sub-tasks button hides them, shows them as their own cards with their parent's name, or nests them in their parent's card, where each one can be opened or dragged to another column. The list has the same three choices. Focus the board on one or several parents from a card's menu or Filter → Parent; views remember the focus, and with one parent focused, a new task starts as its sub-task.
+
+## 0.7.0-exp.26 (2026-12-16)
+
+### New
+
+- **Sprints**: turn them on for a project in Settings → Project → Sprints. A sprint has a name, dates and a goal; start it to record what the team committed to, close it to keep its numbers and move what is left to the next one. Plan tasks from a card's menu, the list, the task's Sprint field or through agents. The Sprint view shows committed vs completed, each person's capacity, a burndown and velocity, and the board gets a Current sprint toggle and a Sprint filter. On a shared board, your capacity stays yours.
+- **Pages on a project's Overview**: the Overview has tabs. Add a page from a template (Weekly, Sprint planning, Sprint review, Services health or Blank) and arrange its blocks with Customize or ⌘E: task lists, charts, counts, services with their checks, notes, links and Home's widgets. A project with a folder keeps its pages in `.ava/pages/`, versioned with the code, and agents can read and write them.
+- **Review a pull request or a merge request in AVA**: the dialog has Files, Commits and Pipelines (Checks on GitHub) tabs. Read each file's diff, start, answer and resolve threads, send a thread to the agent working on the branch, open a job's log, retry or cancel a pipeline or a job. Merge opens a panel to pick the method, edit the message and delete the branch. Ready for review, Back to draft and Cancel auto-merge are in the header.
+- **AVA's servers for agents**: the agents AVA starts get AVA's tools as separate servers (board, orchestrator, ask, memory, design, pages), only the ones their project's add-ons need. With the Memory add-on, agents can list, search, read and write the vault's notes. Settings → Agents shows which servers a project's agents get and why. Claude Code may ask once more to allow each of AVA's tools, now named by server.
+
+### Improved
+
+- **Inbox**: "Needs you" on top, "FYI" folded below (CI failed, agent stopped, usage limit). The counts and notifications follow "Needs you" only, unless you count FYI too. Filter chips by kind, remembered per project, and in Settings › Sessions › Inbox each kind can be Needs you, FYI or Hidden.
+- **CI that could not run**: a pull request red only because of billing, a locked account, no runner or a cancelled run shows as one "CI couldn't run" item per project, with the cause. It no longer gets "CI failed", Fix it or a "When CI fails" run.
+- **Sessions in the sidebar**: sessions with an agent at work come first, then recent ones; merged and idle ones fold into "Inactive". Sessions started for an agent carry a small robot, and a Mine / Agents' / All filter appears once a project has some.
+
+## 0.7.0-exp.25 (2026-12-16)
+
+### New
+
+- **Your own properties on tasks and services**: in Settings → Project → Properties, give a project its own single or multi-selects (a market, a tier…), each with coloured options. A task shows its values as fields you edit, and below them, read-only, the values of its services ("Market (via services)"). Each service on the Overview has a chip per property. The board filters and groups by a property or by its services' values, saved views keep them, and dropping a card in a property's lane sets it. Agents read and set them by name, and shared boards carry them.
+- **Add-ons**: every project has its core views (Overview, Inbox, Tasks, Code, Team). The rest (Releases, Memory, Automations, Skills & MCP, Design, Railway, Cloudflare and a new Docker view) are add-ons you pick from the gallery behind the Views header's +. Removing one hides it and keeps its data. New projects start with the core views; your projects keep the views they show. On Home, Team, Automations and Memory are add-ons too.
+- **Libraries linked in multi-repo sessions**: when a session holds a library and a repository that uses it, AVA links the library in while the session lives (Node's `node_modules`, or an editable install in Python's `.venv`), so the app runs against your branch of the library, without changing a tracked file. The tile shows what is linked, the agent is told, and everything is put back when the library leaves the session.
+- **GitLab merge requests**: a task's pull request field takes a merge request link. Cards, the palette and session tiles show !N, and the dialog shows its approvals and pipeline jobs, with Approve, Request changes, Merge, the merge train and Merge when the pipeline succeeds. The CI loop watches merge request pipelines and hands failing jobs' logs to the fix. Your Profile fills from a GitLab account, and a sync server can sign you in with GitLab.
+
+### Fixed
+
+- **Shared boards**: a task holding a value a teammate's change removed can be edited again, and updating AVA no longer sends every task of a shared board again.
+- **Switching projects**: with an add-on open that the next project doesn't have, you land on its Overview instead of an empty view.
+- **GitLab tokens**: a merge request link on a shared board can no longer get your GitLab token sent to an unknown host.
+
+## 0.7.0-exp.24 (2026-12-16)
+
+### New
+
+- **Design: resize an element by dragging it**: select an element in a page and drag its right edge, bottom or corner. It takes that size at once, and AVA writes it in its code like any change of the panel.
+- **Design: margins**: the panel changes an element's margins too, each side or both sides at once, below zero as well.
+- **Design: change one button or all of them**: when an element comes from a shared component (a `Button`, a card), AVA asks whether to change the component, for every use, or only this one. A component whose classes are built elsewhere (`cva`) can now be changed on this use.
+
+### Improved
+
+- **Design: changes on a desktop frame keep the phone's version**: in an app written mobile first (`md:` for the larger sizes), a change made on a desktop frame is written from `md` up, so phones stay as they were.
+
+## 0.7.0-exp.23 (2026-12-16)
+
+### New
+
+- **Snippets and Emmet in the Code tab**: your VS Code snippets (your own `snippets/` folder and the project's
+  `.vscode/*.code-snippets`) show among the completions, with tab stops, choices and variables. Import them from VS Code,
+  Cursor or Windsurf in Settings → Editor → Snippets. Emmet abbreviations expand in HTML, CSS and JSX (`emmet.enabled`).
+- **Side-by-side diffs**: Git's diffs show side by side as in VS Code, inline when the pane is narrow
+  (`diffEditor.renderSideBySide`). Stage or revert each change from the middle, and edit the right side and save it.
+- **Compare two files**: "Select for compare" then "Compare with…" in the explorer, or "Compare the open file with…" in
+  the palette.
+- **Problems** (⇧⌘M): every problem the project's linters and type checker find across the folder, by file, with
+  filters, refreshed after saves.
+- **Sticky scroll, minimap, breadcrumbs and peek**: the Code tab pins the enclosing function or class while you scroll,
+  can show a minimap (Settings → Editor), shows symbol breadcrumbs with menus, and peeks definitions (⌥F12) and
+  references inline.
+- **Debugger**: break on exceptions, attach to a running process, debug a single test (Vitest, Jest, pytest, cargo),
+  Python through debugpy, step into code outside the project (read-only), compound configurations and background
+  `preLaunchTask`s.
+- **Resume when a usage limit resets**: on a limit's banner, the session's menu, the inbox or a card, pick "Resume when
+  it resets" and AVA sends the agent a line to carry on two minutes after the reset, in the same terminal or chat.
+  Cancel it any time; `limits.resumeAutomatically` does it for every limit.
+
+### Improved
+
+- **Large files**: files up to 50 MB open; over 4 MB they open as plain text so typing stays quick.
+- **Pop-out windows follow their session**: a session's pop-out shows the same tabs as in the main window.
+
+## 0.7.0-exp.22 (2026-12-16)
+
+### New
+
+- **Design: a page's elements in the layers**: open a frame with its arrow to see what is in its page, by component name, then by text or tag. Point at a row to outline the element in the page, click to select it. Select something in the page and its row shows too.
+- **Design: see your page as an installed app**: pick "Installed app (PWA)" under "Shown as" and the frame shows the page as it opens from a phone's home screen, with the status bar, the home indicator and what your app only shows once installed. "App (PWA)" under Twins adds it beside the browser's versions, so you compare both at once. Agents can do it too.
+- **Design: change an element by hand**: select an element in a page and the right panel changes its text, size, layout, padding, colours and corners. It shows in the page at once and AVA writes it in your component's own code, in Tailwind classes, without touching the rest of the file. On a phone's frame only phones change. ⌘Z takes it back. AVA tells you when the component is used in several places, and when it can't find the code it leaves the change to an agent.
+
+### Improved
+
+- **Design: a new twin gets its own place**: the frames it would have covered move right.
+- **Design: no more white pages while they load**: a frame shows its last capture, or the outline of a page the first time, in your canvas's colour, and your page fades in once it has something to show. If it takes long, the frame says why. When the dev server isn't running, the frame says so, with Start.
+
+### Fixed
+
+- **Design: pages stay sharp when you zoom in**: fixed bars, scrolling areas and everything in them were stretched past 100 % instead of being drawn again (macOS).
+- **Design: no more white frames on a large canvas**: pages load at any zoom (below 10 % none did, so a tall canvas opened all white), and frames that are not live show a capture of their page instead of a blank card.
+- **Design: captures show the page as you see it**: a page that reads its data once open is captured after it shows it, not on its loading skeleton. Images from other sites (a CDN, avatars) are in the capture, each Next.js image is its own, and transparent logos stay transparent.
+- **Design: long pages are captured whole**: a full home page no longer fails with "The page could not be drawn".
+
+## 0.7.0-exp.21 (2026-12-16)
+
+### Improved
+
+- **The last Settings pages use the wide dialog**: Usage and costs shows its figures as tiles and its charts side by
+  side; Gitmoji is a grid of cards; Services (and a project's Integrations) show connected services and the catalog as
+  cards; Updates shows the newest version's notes beside your version; GitHub shows your repositories, stars and
+  organizations beside the account.
+- **The website and README show the 3D AVA**: it breathes, blinks, hops with a happy face on hover and cheers when a
+  demo agent finishes, in the hero, the board, the stack and the download section; a new FAQ answers "What are the
+  AVAs?".
+
+## 0.7.0-exp.20 (2026-12-16)
+
+### New
+
+- **A folder of many repositories opens as one project**: "Open an existing folder…" on a folder that holds several
+  clones makes one project with a service for each, found up to 4 folders down, on any host or with no remote at all. A
+  `.code-workspace` in the folder is read too. Each service remembers its place in the folder, so a missing clone is
+  cloned back right where it was.
+- **The Team page is an org chart**: you, the Orchestrator, your bots and your people are nodes on a canvas you arrange.
+  Frame them in coloured departments, drag a line from a manager to its reports, and click a node for its model, current
+  task, session and every setting. Agents see their own reports first, and a delegation outside their line comes with a
+  note.
+- **Your own board columns**: each project can name, colour, hide and limit its columns, and give each a kind (backlog,
+  todo, started, review, done), in Settings → Project → Board columns or from a column's menu. Deleting a column asks
+  where its tasks go. Agents and shared boards follow; a teammate on an older AVA sees those tasks in the matching default
+  column. A project that keeps the default columns sees no change.
+- **An Inbox for each project**: a project's Inbox view shows only its items from Home's inbox, grouped by kind, with the
+  same Decide, Defer and Redirect actions and keys.
+- **GitLab, like GitHub**: connect GitLab accounts (gitlab.com or your company's instance) through the GitLab CLI in
+  Settings → Connected accounts, add projects with "From GitLab", follow a GitLab group, and see a GitLab repository's
+  README, languages, releases, contributors and activity in the overview. Private GitLab repositories clone with your
+  glab login. A self-hosted GitHub Enterprise is recognised as GitHub.
+- **One session over several repositories**: New session can pick several repositories; each gets its worktree on the
+  same branch, in one folder where the agent, terminals and chats start. The sidebar shows one tile with each
+  repository's changes, pull request and CI under it, Source control switches between them, and you can add or drop a
+  repository later. A task can hold one pull request per repository.
+
+- **Design: change an element by hand**: select an element in a page and the right panel changes its text, size, layout, padding, colours and corners. It shows in the page at once and AVA writes it in your component's own code, in Tailwind classes, without touching the rest of the file. On a phone's frame only phones change. ⌘Z takes it back. AVA tells you when the component is used in several places, and when it can't find the code it leaves the change to an agent.
+
+### Improved
+
+- **Tidier sidebar grids**: projects and sessions sit five to a row, and views can show four to a row as icons with
+  their counts. Views have a header like the sessions' (list or grid, a ⋯ menu, a +), can be dragged into order, and
+  hidden ones wait in a folded "Hidden" section.
+
+### Fixed
+
+- **No token in AVA's data**: a clone whose remote carries a user and token (`https://user:token@host/…`) is stored
+  without them.
+
+## 0.7.0-exp.19 (2026-12-16)
+
+### Improved
+
+- **Every usage limit at a glance**: the quota ring at the foot of the sidebar now shows each limit window of the
+  agent's account as its own ring, the shortest on the outside: Claude's 5-hour and weekly limits, Codex's, and
+  Cursor's three. Each ring turns amber from 80% and coral from 90%. Hover for every window's use and reset; the limits
+  panel lists them shortest first. The folded sidebar shows the same rings.
+- **Home's sidebar**: no more New project button on Home; the + next to Projects adds one.
+
+## 0.7.0-exp.16 (2026-12-15)
+
+### Fixed
+
+- **Scrollbars are thin again**: a quiet rounded bar that shows while the pointer is over the pane, instead of the thick grey bar always there. The terminal's bar matches.
+
+## 0.7.0-exp.14 (2026-12-15)
+
+### New
+
+- **Windows: choose your WSL distro**: Settings → General → WSL lists the installed distros and lets you pick the one
+  AVA runs terminals and agents in (WSL's default otherwise). A project keeps running in the distro it lives in.
+
+### Improved
+
+- **Windows: no need for mirrored networking anymore**: in WSL's default networking, agents in WSL now reach AVA's
+  boards, its editor and the shared MCP servers. Windows Firewall may ask once to let AVA Code listen on WSL's network.
+
+### Fixed
+
+- **Windows: terminals opened in the background start right away**, instead of waiting for you to look at them.
+
+## 0.7.0-exp.13 (2026-12-15)
+
+### New
+
+- **AVA Code on Windows (preview)**: a Windows installer (`-setup.exe`) that updates itself. AVA runs on Windows and
+  does the work in WSL, as Orca does: terminals, agents, git and gh run in your default WSL distro, and projects open
+  from `\\wsl.localhost\<distro>\`. Install WSL first (`wsl --install`). Settings → General → WSL shows the distro
+  AVA found, and whether mirrored networking is on: agents in WSL need it to reach AVA's boards and editor.
+
+## 0.7.0-exp.12 (2026-12-13)
+
+### New
+
+- **Agents ask you in the inbox**: when an agent needs a decision, it asks through AVA instead of the chat. Its questions show in the inbox with their options, the one it recommends, your own answer with "Other…", and a note. Answer in a few clicks and send with ⌘↵, or skip it to let the agent decide. A Redirect on a question skips it with your note, which the agent follows.
+- **Answers reach the agent where it waits**: an agent still waiting gets your answer at once. One that ended its turn gets it typed into its own terminal as soon as it is idle and you have not typed there, or reads it when it asks AVA. Works for Claude Code and Codex, in AVA's terminals, the chat and outside AVA.
+- **Design: review an agent's variants**: when an agent asks for a review, "Open review" takes you to the Design view on its sections. A bar at the top shows what it asks, your star per section and your comments; add a note and send the review. A section removed since says so before you send.
+- **The `ava-design` skill asks for reviews**: agents now ask you to pick between the three variants through the inbox, and follow your answer, your comments and your note.
+
+### Improved
+
+- **Codex keeps your own `notify`**: AVA's terminals now run your `notify` command from Codex's settings alongside AVA's own.
+
+## 0.7.0-exp.11 (2026-12-13)
+
+### Breaking
+
+- **Design is now a canvas of your real app**: the mock-up editor (`design/*.design.json`, drawn shapes, tokens and code export) is gone. Old `.design.json` files stay in your repository but no longer open. The Design view now shows live pages of the session's own app, so what you review is the code itself.
+
+### New
+
+- **Design: live frames of your app**: start the session's dev server from the Design view (its terminal opens as a tab) and place frames of any page, at Desktop 1440 × 900 with a Phone 390 × 844 twin by default, or any preset or size. Hot reload keeps them live; frames off screen show their last capture.
+- **Design: sections and variants**: group frames into sections, label them A, B and C, and star the one you pick. Agents write three variants of each screen as real pages on the session's branch, never merged.
+- **Design: comment on any element**: hover and click inside a frame to select an element (its component, size, classes and layout), press C to comment on it with a capture, reply and resolve. Pins follow the element as the page scrolls.
+- **Design: before and after**: capture an element before and after a change, side by side at the same scale, and attach the proof to a board task.
+- **Design: the canvas works like Figma**: drag and drop or paste images, copy and paste frames, rename layers in place, nudge with the arrows, smart guides, a bottom toolbar with tooltips and keys, a shortcut sheet (?), an interact mode to click through the real page, PNG export at 1× and 2×, and a canvas background of your choice (light grey, dark grey or any colour) to judge dark designs.
+- **Design: agents at work**: agents place frames, capture them to check their work, read your comments and picks, reply, and attach proofs through the `design_*` tools; their name and an outline show on what they touch. The `ava-design` skill teaches them the three-variants workflow.
+
+## 0.7.0-exp.10 (2026-12-13)
+
+### New
+
+- **A debugger in the Code tab**: breakpoints in the gutter (with conditions, hit counts and logpoints), a Debug view with `.vscode/launch.json` or ready-made configurations, stepping (F5, F10, F11, ⇧F11), the call stack, variables, watch expressions, a debug console and values on hover. Node (js-debug), Rust, C and C++ (CodeLLDB) and Python (debugpy), each installed the first time you need it.
+
+## 0.7.0-exp.9 (2026-12-13)
+
+### New
+
+- **Pop-out windows**: a session (its agents' terminals and chats) or a single terminal or chat opens in a window of its own (⌘⇧N, or the menus), on the same running process; the main window says where it went and can bring it back.
+- **Subagents**: a panel over each agent tab lists the subagents a Claude Code or Codex session launched, live: what they do, their state, tokens, duration and last steps, with their full transcript a click away; the session's row shows how many there are.
+- **Add to chat** (⌥⌘L, or the editor's new right-click menu): the selected lines go to the agent you used last, as a chip in a chat or an `@`-mention in Claude Code's terminal.
+- **Pull requests in AVA**: approve, request changes and merge (or add to the merge queue) from the pull request's header; paste a pull request link into ⌘K to open it.
+- **Automation templates**: dependency updates, issue triage, flaky tests, stale branches and a daily standup, ready to start from.
+- **Automations skip when there's nothing to do**: a cheap check before each scheduled run (new issues, outdated dependencies, CI failures, new commits, or your own command); a skipped run spends no tokens and says why.
+- **Dictation**: a live waveform, recordings of any length, and one-click setup of whisper.cpp and its model.
+
+## 0.7.0-exp.8 (2026-12-13)
+
+### Improved
+
+- **New icons**: AVA now draws with the N*thing icon set (Phosphor, bold), throughout the app, in the project and service icon pickers and on the Design canvas, which gets 1,500 icons to choose from. Icons picked before keep showing; the few N*thing doesn't have yet (regex and whole-word search toggles, replace, config and shell files, slash commands) stay as they were.
+- Open panels show it: the sidebar and sessions toggles are filled while their panel is open.
+
+### Fixed
+
+- Tooltips, menus and popovers stay inside the window: near an edge they flip to the other side or slide along it.
+- Toasts, menus, dialogs and the command palette no longer hide behind the built-in browser: while one covers it, the page stands still as a picture, and toasts go to a corner the browser leaves free.
+
+## 0.7.0-exp.7 (2026-12-13)
+
+### New
+
+- **Ask aside (`/btw`)**: a question about a session, in a side panel, while its agent keeps working: the answer comes from a read-only run that knows the task, the goal, the diff and the agent's last messages.
+- **A goal per session**: the agent keeps going across turns until the goal is met (Claude Code's own `/goal` when it has it; otherwise AVA asks it to go on, up to a cap); the session shows the goal and its progress.
+- **Sessions don't collide**: each session gets its own ports (`PORT`, `VITE_PORT` and the project's other `*_PORT`) and its own local database, in a `.env.ava` kept out of git and in its terminals, chats and runs.
+- **Re-brief**: after 25 minutes of work without you, a session offers to interrupt and re-brief its agent.
+- **Fewer MCP processes**: the Resources panel shows each agent's MCP servers and their memory; Skills & MCP says how many processes your sessions make and can share a server between sessions (one process, by URL), for those that keep no state per agent.
+
+## 0.7.0-exp.6 (2026-12-13)
+
+### New
+
+- **Design**: a Design view per project (turn it on in Customize views) to prototype app screens as real HTML and CSS, in `design/*.design.json` in the repo. Draw frames, text, shapes, icons and images; move, resize and reorder by hand; layers, properties, tokens, code (React + Tailwind or HTML) and history panels; light and dark. An existing app's theme is read from its CSS.
+- **Design: agents draw live**: agents draw and change screens through the `design_*` tools of AVA's MCP server, with an outline and their name on what they touch, a dot on the session drawing, and screenshots to check their work. The `ava-design` skill teaches them how. The design follows the selected session.
+
+## 0.7.0-exp.5 (2026-12-13)
+
+### New
+
+- **Agents delegate**: a lead (Home's chat, or any agent through the boards' `delegate_task`) hands work to a child agent, Claude Code or Codex, in a worktree of its own, with a brief: what it owns, what it must not touch, the command that says it is done. When the child stops, AVA checks its changes stay inside the brief and runs that command itself, then has the other model family review the diff. Children sit under their lead in the sidebar; Team › Delegations shows each one with its checks and review, and the done rate. Caps (review rounds, handoffs) send a delegation to your inbox; Settings › Sessions › Delegations.
+- **Usage limits don't stop the work**: when an agent hits its limit, the session, its task card and the inbox offer **Continue on…** another account or the other agent, in the same folder, with a prompt that hands over the task and what was done. Automations can fall back on their own.
+
+### Improved
+
+- **One memory**: with a vault set, Claude Code's and Codex's own memories are off in what AVA launches, and agents are told the vault is their memory. The Memory view offers to move what Claude Code had kept for a project into its vault folder.
+
+## 0.7.0-exp.4 (2026-12-12)
+
+### New
+
+- **Code: your VS Code keys**: `keybindings.json` takes VS Code's format (`key`, `command`, `when`, `-command`), with 156 of its commands understood, and every key inside the editor can be changed. Settings › Keyboard: search, changed keys, conflicts, record a key, and Import from VS Code, Cursor or Windsurf (with what AVA has no equivalent for).
+- **Code: VS Code themes**: import one installed in VS Code, Cursor or Windsurf, or a theme's JSON; its colours and syntax highlighting carry over.
+- **Code: tests**: Vitest, Jest, pytest and cargo test are found and listed in the explorer's Tests section; run all, a file or one test (▶ in the gutter), re-run the failed ones, see a failure's message and jump to its line.
+
+### Improved
+
+- **Shared boards never drop your edits**: when the local sync state is missing or out of date (a restored backup, a project joined elsewhere), a field that differs keeps your value and asks: Keep mine or Take the server's; a task the server doesn't have is sent, never deleted. A reorder made offline survives the reconnection.
+
+## 0.7.0-exp.3 (2026-12-12)
+
+### New
+
+- **CI on the board**: the checks of an agent's pull request show on its task card (a dot on the PR chip: running, passing, failing; "Ready to merge" once it passes in review), in the task (each check, with its link) and on the session in the sidebar. AVA asks GitHub through `gh`, more often while checks run, rarely once settled, and barely while AVA is behind.
+- **Failures go back to the agent**: a failing pull request lands in the inbox with **Fix it**, which sends the failing step's log to the agent's terminal, or starts it headless on the PR's branch. An automation "When CI fails on a task's pull request" does it on its own, at most 3 times per commit.
+- **Code: git in the gutter**: change bars where the file differs; click one for its diff with Stage and Revert, ⌥F5 to the next change. Source control's diff stages or reverts a change, or selected lines.
+- **Code: history**: the open file's Timeline, who changed the line at the end of the cursor's line (`git.blame.inline`), and a commit graph in Source control.
+- **Code: merge editor**: current, result and incoming side by side, an arrow per block, Mark resolved.
+- **Code: Outline** of the open file's symbols in the explorer.
+
+## 0.7.0-exp.2 (2026-12-12)
+
+### Breaking
+
+- **Hermes is gone.** Its pages are now your own Claude Code or Codex: Home › Chat talks to the agent you pick (account, folder, model), keeps its conversations and resumes them; that agent is the team's lead, with every project's board and the memory, and starts and stops team members. Dashboard joined Overview; Hermes jobs and Logs are Automations and their runs; Configuration is in Settings. The Telegram and Discord connectors went with it. The `ava-hermes` Docker container is no longer used: stop it with `docker stop ava-hermes`.
+- The memory's consolidation is AVA's nightly automation; the vault's writer is now `curator`, and the lead is `lead` (old notes and messages addressed to `hermes` still load).
+
+## 0.7.0-exp.1 (2026-12-12)
+
+### New
+
+- **Inbox**: everything waiting on you across your projects in one list on Home (⇧⌘I): an agent asking a permission or a question, one that stopped or failed, work to review, a blocker, a mention. Decide, Defer (later today, tomorrow, next week, a time) or Redirect (re-brief the agent), with j/k and d/f/r. A macOS notification when something new arrives while AVA is behind, and the count on the Dock icon (both can be turned off in Settings › Sessions).
+- **Automations**: AVA starts your own Claude Code or Codex on its own, headless, on your subscription (API keys are left out unless you say so): every day, on some days, every few hours, or when a task enters a column, gets a pull request or is created. In each project and on Home, with each run's status, cost and transcript.
+- **The memory consolidates itself**: a built-in nightly automation has your agent sort the vault's inbox and fill each project's MEMORY.md, the job Hermes did.
+- **Code: language servers installed for you**: open an HTML, CSS, JSON, YAML, PHP, C/C++, Java or C# file (and TypeScript, Python, Rust, Go) and AVA offers to install its language server, in its own folder. JSON files get their schemas.
+- **Code: quick fixes**: a lightbulb on the line, ⌘. for the list, "Quick fix…" on a problem, auto-imports when a completion is accepted, Organize imports (⌥⇧O) and Fix all in ⌘K.
+- **Code: merge conflicts**: each side tinted, Accept current, incoming, both or base above it, Compare, ⌥F7 to the next one, a count in the status bar; Source control lists conflicted files with Mark resolved.
+
 ## 0.6.0 (2026-12-12)
 
 AVA comes alive: the app's icon, your companion and every agent are now AVA, in 3D. Everything tried on the

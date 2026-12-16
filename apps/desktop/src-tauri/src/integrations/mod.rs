@@ -1,13 +1,12 @@
-//! Integrations: connections to the services (Railway, Linear, Vercel…) that AVA, the agents and Hermes use, made once
+//! Integrations: connections to the services (Railway, Linear, Vercel…) that AVA and the agents use, made once
 //! for every project or for one (whose own keys win there). A connection is its keys and nothing else: they live in
 //! `~/.ava/config.json` (readable by the user only), never in `ava.json`, which keeps only which integrations there are
 //! and the names of their keys. Keys saved in the macOS keychain by older versions move to the file the first time
 //! they are read, so the keychain no longer asks for the password in every terminal.
 //! AVA's terminals get the keys a project resolves to (`env`). The MCP servers the integrations offer are a project's
-//! choice, in its MCP tab (`servers.rs`), and Hermes's, in its own (`hermes.rs`).
+//! choice, in its MCP tab (`servers.rs`).
 
 pub(crate) mod catalog;
-pub(crate) mod hermes;
 pub(crate) mod servers;
 
 use std::collections::BTreeMap;
@@ -156,6 +155,20 @@ fn keychain_delete(account: &str) {
     old_keychain_delete(account);
 }
 
+/// A secret of AVA's own kept with the integrations' keys, under a name no integration uses (a project's metrics
+/// sources' tokens and passwords: `metrics/<project>[/<source>]`). Never in `ava.json`, never given to terminals.
+pub(crate) fn secret_set(name: &str, secret: &str) -> Result<()> {
+    keychain_set(name, secret)
+}
+
+pub(crate) fn secret_get(name: &str) -> Option<String> {
+    file_get(&config_path(), name)
+}
+
+pub(crate) fn secret_delete(name: &str) {
+    file_delete(&config_path(), name);
+}
+
 /// Takes a key out of the keychain older versions used: its value, and the item deleted.
 #[cfg(target_os = "macos")]
 fn old_keychain_take(account: &str) -> Option<String> {
@@ -273,11 +286,6 @@ pub(crate) fn resolved_key(store: &Store, project_id: &str, id: &str, key: &str)
     keychain_get(&account(&owner, key))
 }
 
-/// A global key's value, for Hermes.
-pub(crate) fn global_value(key: &str) -> Option<String> {
-    keychain_get(&account(GLOBAL, key))
-}
-
 /// The scope's integrations as `change` leaves them, saved; the UI is told.
 fn save(
     app: &AppHandle,
@@ -326,7 +334,7 @@ pub fn integrations_resolved(store: State<'_, Store>, project_id: String) -> Vec
 }
 
 /// Connects an integration for a project, or for every project without one; or updates its keys (an empty value keeps
-/// the one saved). Gives back the scope's integrations. A global key that changes reaches Hermes too, where it has it.
+/// the one saved). Gives back the scope's integrations.
 #[tauri::command]
 pub async fn integration_connect(
     app: AppHandle,
@@ -367,14 +375,11 @@ pub async fn integration_connect(
             None => list.push(integration),
         }
     })?;
-    if project_id.is_none() {
-        hermes::sync(&app, &id).await;
-    }
     Ok(list)
 }
 
 /// Takes an integration away, from a project ("Revert to global" when a global one exists) or from every project: its
-/// keys leave the config file, and the servers AVA wrote for it leave the projects it no longer applies to, and Hermes.
+/// keys leave the config file, and the servers AVA wrote for it leave the projects it no longer applies to.
 #[tauri::command]
 pub async fn integration_disconnect(
     app: AppHandle,
@@ -403,9 +408,6 @@ pub async fn integration_disconnect(
         keychain_delete(&account(&owner, key));
     }
     let list = save(&app, &store, project_id.as_deref(), |list| list.retain(|i| i.id != id))?;
-    if project_id.is_none() {
-        hermes::sync(&app, &id).await;
-    }
     Ok(list)
 }
 
@@ -469,7 +471,7 @@ pub(crate) fn forget_claude_servers(store: &Store) {
         if !servers::is_ours(entry, value) {
             continue;
         }
-        let mut command = std::process::Command::new(&program);
+        let mut command = crate::wsl::Command::new(&program);
         command.args(["mcp", "remove", "--scope", "user", &id]);
         for (key, value) in &env {
             match value {

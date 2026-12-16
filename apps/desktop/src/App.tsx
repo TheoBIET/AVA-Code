@@ -2,21 +2,25 @@ import { listen } from '@tauri-apps/api/event';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { useEffect, useState } from 'react';
 
+import { notify } from '@/lib/notify';
 import { FILE_MANAGER } from '@/lib/platform';
 
 import { CommandPalette, type PaletteMode } from './components/CommandPalette';
 import { CompanionOverlay } from './components/companion/CompanionOverlay';
+import { FrameCaptureHost } from './components/design/FrameCaptureHost';
 import { DictationIndicator } from './components/DictationIndicator';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { HomeView } from './components/HomeView';
+import { HOME_TAB_KEY, HomeView } from './components/HomeView';
 import { LaunchUpdate } from './components/LaunchUpdate';
-import { NewProjectDialog, type NewProjectKind } from './components/NewProjectDialog';
+import { NewProjectDialog, type NewProjectKind, type OwnerRef } from './components/NewProjectDialog';
 import { type MenuItem, useOverlay } from './components/Overlay';
 import { ProfileView } from './components/profile/ProfileView';
 import { projectColor } from './components/ProjectBanner';
-import { toProjectTab } from './components/projectTabs';
+import { landingTab, toProjectTab } from './components/projectTabs';
 import { type ProjectTab, ProjectView } from './components/ProjectView';
+import { PullRequestDialog } from './components/PullRequestDialog';
 import { ResumeAgents } from './components/ResumeAgents';
+import { useGoalLoop } from './components/SessionPanel';
 import { SettingsModal, type SettingsSection } from './components/SettingsView';
 import { JoinSharedDialog } from './components/SharedBanner';
 import { Sidebar } from './components/Sidebar';
@@ -24,20 +28,31 @@ import { StarNudge } from './components/StarNudge';
 import { StatusBar } from './components/statusbar/StatusBar';
 import { TitleBar } from './components/TitleBar';
 import { Toaster } from './components/Toaster';
+import { followLabel } from './lib/accounts';
 import { type Project, api } from './lib/api';
 import { zoom } from './lib/appearance';
 import { type CommandId, requestOpenFile, runCommand, useCommand, useShortcuts } from './lib/commands';
 import { OPEN_COMPANION } from './lib/companion';
+import { onServerRun } from './lib/design/events';
+import { queueServerRun } from './lib/design/serverRuns';
 import { toggleDictation } from './lib/dictation';
+import { useInboxAlerts } from './lib/inbox';
 import { OPEN_PROJECT_INTEGRATIONS } from './lib/integrations';
 import { dismissLaunch, useRememberLaunch } from './lib/launch';
+import { followReopens } from './lib/limitResume';
 import { MEMBER_RUN_EVENT, type MemberRun, queueRun } from './lib/memberRuns';
 import { reportActivity, usePresence } from './lib/presence';
 import { requestProject } from './lib/projectRequest';
+import { openPull, type PullRef } from './lib/pulls';
 import { discardEverywhere, quitApp, saveEverywhere, unsavedEverywhere } from './lib/unsaved';
+import { useAccounts } from './lib/useAccounts';
 import { useAgents } from './lib/useAgents';
 import { useGitHub } from './lib/useGitHub';
 import { useProjects } from './lib/useProjects';
+import { OPEN_PROJECT_SETTINGS } from './lib/workflow';
+
+/** No projects yet: one empty list, so the inbox does not see a new one each render. */
+const NO_PROJECTS: Project[] = [];
 
 function lastPage(): { projectId: string | null; home: boolean; profile: boolean; tab: ProjectTab } {
   try {
@@ -83,6 +98,11 @@ export function App() {
   const actions = useProjects();
   const { projects } = actions;
   const github = useGitHub();
+  const { primary, accounts: forgeAccounts } = useAccounts();
+  // The inbox's count on the Dock icon, and a notification when something new needs the user while AVA is behind.
+  useInboxAlerts(projects ?? NO_PROJECTS);
+  // A session goal's next prompt goes to its agent.
+  useGoalLoop();
   // The page open when AVA last closed, so a relaunch (or a rebuild) lands back on it.
   const [selectedId, setSelectedId] = useState<string | null>(() => lastPage().projectId);
   const [home, setHome] = useState(() => lastPage().home);
@@ -116,6 +136,13 @@ export function App() {
     const open = () => setSettings('projectIntegrations');
     window.addEventListener(OPEN_PROJECT_INTEGRATIONS, open);
     return () => window.removeEventListener(OPEN_PROJECT_INTEGRATIONS, open);
+  }, []);
+
+  // A board's column menu opens the project's settings, where its columns are edited.
+  useEffect(() => {
+    const open = () => setSettings('project');
+    window.addEventListener(OPEN_PROJECT_SETTINGS, open);
+    return () => window.removeEventListener(OPEN_PROJECT_SETTINGS, open);
   }, []);
 
   // Quitting with unsaved files: save them, drop them, or stay.
@@ -202,7 +229,7 @@ export function App() {
             onSelect: () => void actions.linkOrg(project.id, null),
           }
         : {
-            label: 'Follow a GitHub organization…',
+            label: `${followLabel(forgeAccounts)}…`,
             onSelect: () => {
               openProject(project.id, 'overview');
               requestProject(project.id, 'followOrg');
@@ -244,7 +271,9 @@ export function App() {
     setHome(false);
     setProfile(false);
     setSettings(null);
-    if (tab) setProjectTab(tab);
+    // Another project may not have the add-on open here: its Overview then.
+    const target = projects?.find((p) => p.id === id);
+    setProjectTab(tab ?? landingTab(target, projectTab));
   }
 
   // Falls back to the first project when none is chosen or the chosen one was deleted.
@@ -262,6 +291,17 @@ export function App() {
     });
     return () => void stop.then((unlisten) => unlisten());
   }, []);
+  // An agent whose usage limit reset and whose terminal or chat is gone: its project's view opens it again.
+  useEffect(() => followReopens((id) => setOpened((list) => (list.includes(id) ? list : [...list, id]))), []);
+  // The design server's terminal (`design-server-run`): its project's view opens it, mounted if it was not open yet.
+  useEffect(
+    () =>
+      onServerRun((run) => {
+        setOpened((list) => (list.includes(run.projectId) ? list : [...list, run.projectId]));
+        queueServerRun(run);
+      }),
+    [],
+  );
 
   useShortcuts();
   const [palette, setPalette] = useState<PaletteMode | null>(null);
@@ -270,7 +310,7 @@ export function App() {
   useEffect(() => {
     reportActivity({
       project: shownProject?.name ?? null,
-      repository: shownProject?.services.flatMap((s) => (s.repo?.provider === 'github' ? [s.repo.url] : []))[0] ?? null,
+      repository: shownProject?.services.flatMap((s) => (s.repo ? [s.repo.url] : []))[0] ?? null,
     });
   }, [shownProject]);
   // The sidebar, full or folded into its rail (⌥⌘B): one choice for every view, remembered.
@@ -293,8 +333,10 @@ export function App() {
   useCommand(
     [
       'home',
+      'inbox',
       'settings',
       'openKeybindings',
+      'openSnippets',
       'profile',
       'newProject',
       'joinShared',
@@ -308,7 +350,9 @@ export function App() {
     ],
     (id) => {
       const list = projects ?? [];
-      if (id === 'home') {
+      if (id === 'home' || id === 'inbox') {
+        // Home opens on the inbox; already there, it switches itself (HomeView listens to the command too).
+        if (id === 'inbox') localStorage.setItem(HOME_TAB_KEY, 'inbox');
         setHome(true);
         setProfile(false);
         setSettings(null);
@@ -317,7 +361,9 @@ export function App() {
         setSettings(null);
       } else if (id === 'settings') setSettings((s) => (s ? null : 'general'));
       else if (id === 'openKeybindings') void api.openKeybindingsFile();
-      else if (id === 'newProject') setCreating(true);
+      else if (id === 'openSnippets') {
+        void api.openSnippets().catch((e: unknown) => notify.error('Couldn’t open your snippets', e));
+      } else if (id === 'newProject') setCreating(true);
       else if (id === 'joinShared') setJoining('');
       else if (id === 'zoomIn') zoom(1);
       else if (id === 'zoomOut') zoom(-1);
@@ -341,13 +387,22 @@ export function App() {
   const [joining, setJoining] = useState<string | null>(null);
 
   /** One repository opens the new project; several, or an organization's, opens it on the repository picker. */
-  async function createProject(name: string, kind: NewProjectKind, owner: string | null) {
+  async function createProject(name: string, kind: NewProjectKind, owner: OwnerRef | null) {
     const project = await actions.createProject(name, '', kind !== 'repo');
     if (!project) return false;
-    if (owner) await actions.linkOrg(project.id, owner);
+    if (owner) await actions.linkOrg(project.id, owner.login, owner.provider, owner.host);
     openProject(project.id, 'overview');
     if (kind !== 'repo') requestProject(project.id, 'addRepos');
     return true;
+  }
+
+  /** A pasted pull request of a repository AVA does not know: a project for it (its clone picked on the overview). */
+  async function addRepoFor(pull: PullRef) {
+    const project = await actions.createProject(pull.repo, '', true);
+    if (!project) return;
+    await actions.addService(project.id, pull.repo, `https://${pull.host}/${pull.owner}/${pull.repo}`);
+    openProject(project.id, 'overview');
+    openPull(pull.url, project.id);
   }
 
   async function openFolder() {
@@ -378,7 +433,7 @@ export function App() {
           onOpenSettings={() => setSettings('general')}
           onOpenAgents={() => setSettings('agents')}
           profileOpen={profile}
-          account={github.account ?? null}
+          account={primary}
           onOpenProfile={() => {
             setProfile(true);
             setSettings(null);
@@ -387,6 +442,7 @@ export function App() {
           tab={projectTab}
           onTab={(tab) => shownProject && openProject(shownProject.id, tab)}
           onViews={(layout) => shownProject && void actions.setProjectTabs(shownProject.id, layout)}
+          onAddons={(addons) => shownProject && void actions.setProjectAddons(shownProject.id, addons)}
           agents={agents}
           onNewSession={() => {
             if (!selected) {
@@ -436,7 +492,6 @@ export function App() {
                       onDelete={() => void deleteProject(p)}
                       project={p}
                       actions={actions}
-                      github={github}
                       onOpenSettings={() => setSettings('accounts')}
                       tab={projectTab}
                       onTab={setProjectTab}
@@ -451,8 +506,9 @@ export function App() {
               <HomeView
                 projects={projects}
                 currentProject={selected?.name}
-                user={github.account?.name ?? github.account?.login ?? null}
+                user={primary?.name ?? primary?.login ?? null}
                 loadingIcons={actions.loadingIcons}
+                actions={actions}
                 onOpen={openProject}
                 onCreate={() => setCreating(true)}
               />
@@ -461,6 +517,8 @@ export function App() {
         </main>
         <StatusBar projects={projects ?? []} />
       </div>
+
+      <FrameCaptureHost />
 
       {joining !== null && (
         <JoinSharedDialog
@@ -475,7 +533,6 @@ export function App() {
 
       {creating && (
         <NewProjectDialog
-          connected={Boolean(github.account)}
           onCreate={createProject}
           onOpenFolder={openFolder}
           onOpenSettings={() => {
@@ -501,6 +558,8 @@ export function App() {
             requestAnimationFrame(() => requestOpenFile(path, line));
           }}
           onJoinShared={setJoining}
+          onOpenPull={(pull, projectId) => openPull(pull.url, projectId)}
+          onAddRepo={(pull) => void addRepoFor(pull)}
           onClose={() => setPalette(null)}
         />
       )}
@@ -526,6 +585,7 @@ export function App() {
 
       <LaunchUpdate />
       <DictationIndicator />
+      <PullRequestDialog />
       <CompanionOverlay onOpenSettings={() => setSettings('companion')} />
       <ResumeAgents projects={projects} onOpen={(id) => openProject(id, 'code')} />
 

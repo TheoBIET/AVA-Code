@@ -1,4 +1,12 @@
-import { ExternalLink, GitFork, Globe, Lock, Mail, MapPin, Star } from 'lucide-react';
+import {
+  ArrowSquareOutIcon,
+  EnvelopeSimpleIcon,
+  GitForkIcon,
+  GlobeIcon,
+  LockIcon,
+  MapPinIcon,
+  StarIcon,
+} from '@getnothing/icons';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import type { SimpleIcon } from 'simple-icons';
 import { encode } from 'uqr';
@@ -21,7 +29,9 @@ import { localDay } from '@/lib/timeTracking';
 
 import { ErrorBoundary } from '../ErrorBoundary';
 import { HomeBlock } from '../home/HomeWidgets';
+import { PageBlock } from '../pages/PageBlocks';
 import { ProjectLogo } from '../ProjectLogo';
+import { LANGUAGE_COLORS } from '../RepoOverview';
 import { Skeleton } from '../Skeleton';
 import { Markdown, Title, useOpen } from './ProfileKit';
 import { BookingTile, MapTile, MusicTile, PostTile, StackTile, VideoTile } from './ProfileSocial';
@@ -33,7 +43,7 @@ export type BlockProps = {
   block: ProfileBlock;
   /** `null` while loading or without a linked account. */
   gh: GitHubProfile | null;
-  /** Whether a GitHub account is linked (its data may still be loading). */
+  /** Whether an account (GitHub or GitLab) is linked (its data may still be loading). */
   linked: boolean;
   profile: Profile;
   projects: Project[];
@@ -61,17 +71,17 @@ export function BlockBody(props: BlockProps) {
 function BlockContent(props: BlockProps) {
   switch (props.block.kind) {
     case 'stats':
-      return <GitHubOnly {...props}>{(gh) => <Stats gh={gh} block={props.block} />}</GitHubOnly>;
+      return <AccountOnly {...props}>{(gh) => <Stats gh={gh} block={props.block} />}</AccountOnly>;
     case 'contributions':
-      return <GitHubOnly {...props}>{(gh) => <Contributions gh={gh} block={props.block} />}</GitHubOnly>;
+      return <AccountOnly {...props}>{(gh) => <Contributions gh={gh} block={props.block} />}</AccountOnly>;
     case 'pinned':
-      return <GitHubOnly {...props}>{(gh) => <Pinned {...props} gh={gh} />}</GitHubOnly>;
+      return <AccountOnly {...props}>{(gh) => <Pinned {...props} gh={gh} />}</AccountOnly>;
     case 'activeRepos':
-      return <GitHubOnly {...props}>{(gh) => <ActiveRepos {...props} gh={gh} />}</GitHubOnly>;
+      return <AccountOnly {...props}>{(gh) => <ActiveRepos {...props} gh={gh} />}</AccountOnly>;
     case 'languages':
-      return <GitHubOnly {...props}>{(gh) => <Languages gh={gh} block={props.block} />}</GitHubOnly>;
+      return <AccountOnly {...props}>{(gh) => <Languages gh={gh} block={props.block} />}</AccountOnly>;
     case 'orgs':
-      return <GitHubOnly {...props}>{(gh) => <Orgs {...props} gh={gh} />}</GitHubOnly>;
+      return <AccountOnly {...props}>{(gh) => <Orgs {...props} gh={gh} />}</AccountOnly>;
     case 'repo':
       return <RepoTile {...props} />;
     case 'link':
@@ -82,6 +92,15 @@ function BlockContent(props: BlockProps) {
       return <Socials {...props} />;
     case 'note':
       return <Note block={props.block} />;
+    case 'taskList':
+    case 'taskChart':
+    case 'taskCount':
+    case 'services':
+    case 'metricSeries':
+    case 'metricStat':
+    case 'metricGauge':
+    case 'metricTable':
+      return <PageBlock {...props} />;
     case 'heading':
       return <SectionTitle block={props.block} />;
     case 'image':
@@ -121,7 +140,10 @@ function BlockContent(props: BlockProps) {
   }
 }
 
-function GitHubOnly({
+/** GitLab gives no colours: GitHub's for the common languages, else a quiet one. */
+const languageColor = (name: string | null | undefined) => (name && LANGUAGE_COLORS[name]) ?? 'var(--color-faint)';
+
+function AccountOnly({
   gh,
   linked,
   onConnect,
@@ -138,9 +160,9 @@ function GitHubOnly({
     );
   return (
     <div className="flex h-full flex-col items-start justify-center gap-2">
-      <p className="text-xs text-muted">{block.title ?? 'This block'} reads your GitHub account.</p>
+      <p className="text-xs text-muted">{block.title ?? 'This block'} reads your GitHub or GitLab account.</p>
       <button type="button" onClick={onConnect} className="text-xs font-medium text-accent hover:underline">
-        Link GitHub
+        Connect an account
       </button>
     </div>
   );
@@ -153,8 +175,16 @@ function Stats({ gh, block }: { gh: GitHubProfile; block: ProfileBlock }) {
     { label: 'Stars', value: formatCount(gh.stars), hint: 'on your repositories' },
     { label: 'Followers', value: formatCount(gh.followers), hint: `${formatCount(gh.following)} following` },
     { label: 'Streak', value: `${current} d`, hint: `longest ${longest} days` },
-    { label: 'Repositories', value: formatCount(gh.repositories), hint: `${gh.gists} gists` },
-    { label: 'Pull requests', value: formatCount(gh.contributions.pullRequests), hint: 'opened this year' },
+    {
+      label: 'Repositories',
+      value: formatCount(gh.repositories),
+      hint: `${gh.gists} ${gh.provider === 'gitlab' ? 'snippets' : 'gists'}`,
+    },
+    {
+      label: gh.provider === 'gitlab' ? 'Merge requests' : 'Pull requests',
+      value: formatCount(gh.contributions.pullRequests),
+      hint: 'opened this year',
+    },
   ];
   const cols = [2, 2, 3][block.w] ?? 6;
   const shown = tiles.slice(0, block.w === 1 && block.h === 1 ? 4 : cols * Math.max(block.h, block.w >= 3 ? 1 : 2));
@@ -283,7 +313,7 @@ function RepoCardView({
     >
       <span className="flex items-center gap-1.5 font-medium">
         <span className="truncate">{repo.name}</span>
-        {repo.private && <Lock className="size-3 shrink-0 text-faint" />}
+        {repo.private && <LockIcon className="size-3 shrink-0 text-faint" />}
       </span>
       {repo.description && (
         <span className={`text-xs text-muted ${lines === 1 ? 'truncate' : 'line-clamp-2'}`}>{repo.description}</span>
@@ -300,18 +330,18 @@ function RepoMeta({ repo }: { repo: GitHubRepoCard }) {
         <span className="flex min-w-0 items-center gap-1">
           <span
             className="size-2 shrink-0 rounded-full"
-            style={{ background: repo.languageColor ?? 'var(--color-faint)' }}
+            style={{ background: repo.languageColor ?? languageColor(repo.language) }}
           />
           <span className="truncate">{repo.language}</span>
         </span>
       )}
       <span className="flex items-center gap-0.5">
-        <Star className="size-3" />
+        <StarIcon className="size-3" />
         {formatCount(repo.stars)}
       </span>
       {repo.forks > 0 && (
         <span className="flex items-center gap-0.5">
-          <GitFork className="size-3" />
+          <GitForkIcon className="size-3" />
           {formatCount(repo.forks)}
         </span>
       )}
@@ -327,9 +357,15 @@ function Pinned({ gh, block, editing }: BlockProps & { gh: GitHubProfile }) {
   const rows = Math.max(1, Math.min([1, 1, 3][block.h] ?? 4, Math.ceil(repos.length / cols)));
   return (
     <div className="flex h-full flex-col gap-2.5">
-      <Title aside={gh.pinned.length > 0 ? null : 'most starred'}>{block.title ?? 'Pinned'}</Title>
+      <Title aside={gh.pinned.length > 0 && gh.provider !== 'gitlab' ? null : 'most starred'}>
+        {block.title ?? (gh.provider === 'gitlab' ? 'Projects' : 'Pinned')}
+      </Title>
       {repos.length === 0 ? (
-        <p className="text-xs text-muted">Pin repositories on your GitHub page and they show here.</p>
+        <p className="text-xs text-muted">
+          {gh.provider === 'gitlab'
+            ? 'Your public GitLab projects show here.'
+            : 'Pin repositories on your GitHub page and they show here.'}
+        </p>
       ) : (
         <div
           className="grid min-h-0 flex-1 gap-2"
@@ -366,7 +402,7 @@ function ActiveRepos({ gh, block, editing }: BlockProps & { gh: GitHubProfile })
             >
               <span className="flex w-[40%] min-w-0 items-center gap-1 truncate text-[13px] group-hover:underline">
                 <span className="truncate">{block.w >= 3 ? repo.fullName : repo.name}</span>
-                {repo.private && <Lock className="size-3 shrink-0 text-faint" />}
+                {repo.private && <LockIcon className="size-3 shrink-0 text-faint" />}
               </span>
               <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-hover">
                 <span className="block h-full rounded-full bg-accent" style={{ width: `${(commits / most) * 100}%` }} />
@@ -397,7 +433,7 @@ function Languages({ gh, block }: { gh: GitHubProfile; block: ProfileBlock }) {
         {gh.languages.map((l) => (
           <span
             key={l.name}
-            style={{ flexGrow: l.bytes, background: l.color ?? 'var(--color-faint)' }}
+            style={{ flexGrow: l.bytes, background: l.color ?? languageColor(l.name) }}
             title={`${l.name} ${((l.bytes / total) * 100).toFixed(1)}%`}
           />
         ))}
@@ -408,7 +444,7 @@ function Languages({ gh, block }: { gh: GitHubProfile; block: ProfileBlock }) {
       >
         {shown.map((l) => (
           <li key={l.name} className="flex min-w-0 items-center gap-1.5">
-            <span className="size-2 shrink-0 rounded-full" style={{ background: l.color ?? 'var(--color-faint)' }} />
+            <span className="size-2 shrink-0 rounded-full" style={{ background: l.color ?? languageColor(l.name) }} />
             <span className="truncate">{l.name}</span>
             <span className="ml-auto text-muted tabular-nums">{((l.bytes / total) * 100).toFixed(0)}%</span>
           </li>
@@ -422,8 +458,14 @@ function Orgs({ gh, block, editing }: BlockProps & { gh: GitHubProfile }) {
   const open = useOpen(editing);
   return (
     <div className="flex h-full flex-col gap-2.5">
-      <Title aside={gh.orgs.length || null}>{block.title ?? 'Organizations'}</Title>
-      {gh.orgs.length === 0 && <p className="text-xs text-muted">You belong to no organization on GitHub.</p>}
+      <Title aside={gh.orgs.length || null}>
+        {block.title ?? (gh.provider === 'gitlab' ? 'Groups' : 'Organizations')}
+      </Title>
+      {gh.orgs.length === 0 && (
+        <p className="text-xs text-muted">
+          {gh.provider === 'gitlab' ? 'You belong to no group on GitLab.' : 'You belong to no organization on GitHub.'}
+        </p>
+      )}
       <div className="flex min-h-0 flex-wrap content-start gap-2 overflow-hidden">
         {gh.orgs.map((o) => (
           <button
@@ -454,8 +496,9 @@ function RepoTile({ block, gh, editing }: BlockProps) {
   const known = useMemo(
     () =>
       path && gh
-        ? [...gh.pinned, ...gh.topRepos, ...gh.active.map((a) => a.repo)].find(
-            (r) => r.fullName.toLowerCase() === path.toLowerCase(),
+        ? [...gh.pinned, ...gh.topRepos, ...gh.active.map((a) => a.repo)].find((r) =>
+            // A GitLab account's repositories are also named with their host, `gitlab.com/group/project`.
+            [r.fullName, `${hostOf(gh.url)}/${r.fullName}`].some((name) => name.toLowerCase() === path.toLowerCase()),
           )
         : undefined,
     [gh, path],
@@ -511,7 +554,7 @@ function RepoTile({ block, gh, editing }: BlockProps) {
     <button type="button" onClick={() => open(repo.url)} className="flex h-full w-full flex-col gap-1.5 text-left">
       <span className="flex items-center gap-2">
         <BrandMark url="https://github.com" className="size-8" />
-        {repo.private && <Lock className="ml-auto size-3.5 text-faint" />}
+        {repo.private && <LockIcon className="ml-auto size-3.5 text-faint" />}
       </span>
       <span className="mt-1 truncate font-medium">{block.title ?? repo.name}</span>
       <span className="truncate font-mono text-[11px] text-faint">{repo.fullName}</span>
@@ -555,7 +598,7 @@ export function BrandMark({ url, icon, className = '' }: { url: string; icon?: s
         <img src={icon} alt="" className="size-[60%] object-contain" draggable={false} />
       </span>
     );
-  const Icon = url.startsWith('mailto:') ? Mail : Globe;
+  const Icon = url.startsWith('mailto:') ? EnvelopeSimpleIcon : GlobeIcon;
   return (
     <span className={`grid shrink-0 place-items-center bg-hover squircle text-muted ${className}`}>
       <Icon className="size-[50%]" />
@@ -582,7 +625,7 @@ function LinkTile({ block, editing }: BlockProps) {
     return (
       <div className="flex h-full flex-col justify-between">
         <span className="grid size-10 place-items-center bg-hover squircle text-muted">
-          <Globe className="size-[18px]" />
+          <GlobeIcon className="size-[18px]" />
         </span>
         <p className="text-xs text-muted">Add the link’s address in the panel.</p>
       </div>
@@ -598,7 +641,7 @@ function LinkTile({ block, editing }: BlockProps) {
   const address = (
     <span className="flex min-w-0 items-center gap-1 text-xs text-muted">
       <span className="truncate">{shortUrl(url)}</span>
-      <ExternalLink className="size-3 shrink-0 opacity-0 transition-opacity duration-100 group-hover:opacity-100" />
+      <ArrowSquareOutIcon className="size-3 shrink-0 opacity-0 transition-opacity duration-100 group-hover:opacity-100" />
     </span>
   );
 
@@ -841,7 +884,7 @@ function Location({ block, profile, gh }: BlockProps) {
   return (
     <div className="flex h-full flex-col">
       <span className="grid size-9 place-items-center bg-hover squircle text-muted">
-        <MapPin className="size-4" />
+        <MapPinIcon className="size-4" />
       </span>
       <span className="mt-auto truncate font-medium">{place ?? 'Somewhere'}</span>
       <span className="flex items-baseline gap-1.5 text-xs text-muted tabular-nums">
@@ -896,7 +939,7 @@ function Projects({ block, projects, onOpenProject, editing }: BlockProps) {
       {projects.length === 0 && <p className="text-xs text-muted">No projects in AVA yet.</p>}
       <ul className="grid min-h-0 gap-x-4 gap-y-1.5" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
         {projects.slice(0, rows * cols).map((p) => {
-          const started = p.tasks.filter((t) => isStarted(t.status) && !t.archived).length;
+          const started = p.tasks.filter((t) => isStarted(p, t.status) && !t.archived).length;
           return (
             <li key={p.id}>
               <button
@@ -956,3 +999,6 @@ function Time({ block, projects }: BlockProps) {
     </div>
   );
 }
+
+/** The host of an account's page, `gitlab.com`. */
+const hostOf = (url: string) => /^https?:\/\/([^/]+)/.exec(url)?.[1] ?? '';

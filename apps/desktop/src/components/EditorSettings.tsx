@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 
 import { api } from '@/lib/api';
-import { useSettingValue } from '@/lib/appearance';
-import { DEFAULT_OPTIONS, WORD_WRAP_KEY, useEditorOptions } from '@/lib/editorOptions';
+import { INLINE_BLAME_KEY, useInlineBlame, useSettingValue } from '@/lib/appearance';
+import { SIDE_BY_SIDE_KEY } from '@/lib/diffLayout';
+import { DEFAULT_OPTIONS, MINIMAP_KEY, STICKY_SCROLL_KEY, WORD_WRAP_KEY, useEditorOptions } from '@/lib/editorOptions';
 import { MACHINE, isMac } from '@/lib/platform';
 
 import { Card, FieldSelect, NumberSetting, Row, Section, Stepper, Toggle, ToggleRow, save } from './SettingsParts';
+import { SnippetSettings } from './SnippetSettings';
 import { type TabOption, Tabs } from './Tabs';
 import { Input } from './ui';
 
@@ -108,7 +110,8 @@ export function EditorSettings() {
   const icons = useSettingValue('icons.theme');
   const imports = useSettingValue('js/ts.updateImportsOnFileMove.enabled');
   const gutter = useSettingValue('scm.diffDecorations') !== 'none';
-  const blame = useSettingValue('git.blame.editorDecoration.enabled') !== false;
+  const blame = useInlineBlame();
+  const sideBySide = useSettingValue(SIDE_BY_SIDE_KEY) !== false;
   const [editor, setEditor] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     void api.preferredEditor().then(setEditor, () => setEditor(null));
@@ -201,6 +204,18 @@ export function EditorSettings() {
             on={options.indentGuides}
             onChange={(on) => flag('editor.guides.indentation', on, true)}
           />
+          <ToggleRow
+            label="Sticky scroll"
+            detail="Keeps the function, class or block you are in at the top as you scroll. Click a line to go to it."
+            on={options.stickyScroll}
+            onChange={(on) => flag(STICKY_SCROLL_KEY, on, DEFAULT_OPTIONS.stickyScroll)}
+          />
+          <ToggleRow
+            label="Minimap"
+            detail="The file in small at the right of the editor, up to 10,000 lines."
+            on={options.minimap}
+            onChange={(on) => flag(MINIMAP_KEY, on, DEFAULT_OPTIONS.minimap)}
+          />
           <Row label="Show spaces and tabs" detail="Draws a dot for each space and an arrow for each tab.">
             <ChoiceSelect
               label="Show spaces and tabs"
@@ -241,8 +256,16 @@ export function EditorSettings() {
             on={options.suggest}
             onChange={(on) => flag('editor.quickSuggestions', on, true)}
           />
+          <ToggleRow
+            label="Emmet abbreviations"
+            detail="ul>li*3 or m10, then Tab: in HTML, CSS, SCSS, Less, JSX, Vue, Svelte and PHP."
+            on={options.emmet}
+            onChange={(on) => flag('emmet.enabled', on, true)}
+          />
         </Card>
       </Section>
+
+      <SnippetSettings />
 
       <Section title="File explorer">
         <Card>
@@ -297,7 +320,13 @@ export function EditorSettings() {
             label="Inline blame"
             detail="Who last changed the line under the cursor, and when, at the end of the line."
             on={blame}
-            onChange={(on) => save('git.blame.editorDecoration.enabled', on ? null : false)}
+            onChange={(on) => save(INLINE_BLAME_KEY, on)}
+          />
+          <ToggleRow
+            label="Diffs side by side"
+            detail="The old text on the left, the new one on the right. Inline when the pane is too narrow."
+            on={sideBySide}
+            onChange={(on) => save(SIDE_BY_SIDE_KEY, on ? null : false)}
           />
         </Card>
       </Section>

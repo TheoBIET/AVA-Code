@@ -1,4 +1,4 @@
-import { Check, SlidersHorizontal } from 'lucide-react';
+import { CheckIcon, GaugeIcon, SlidersHorizontalIcon } from '@getnothing/icons';
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -11,6 +11,7 @@ import {
   useState,
 } from 'react';
 
+import { useLimitHits } from '@/lib/activity';
 import {
   type AgentProcess,
   type CardField,
@@ -20,18 +21,26 @@ import {
   type TaskSize,
   api,
 } from '@/lib/api';
+import { useUserSettingValue } from '@/lib/appearance';
 import { foregroundInterval } from '@/lib/interval';
+import { cancelResume } from '@/lib/limitResume';
+import { limitLabel, resumesLabel } from '@/lib/limits';
 import { native } from '@/lib/native';
+import { openPull, parsePullUrl, pullLabel, pullNoun } from '@/lib/pulls';
 import { useSessionStates } from '@/lib/sessionActivity';
+import { openSprints, sprintDates, sprintsOn } from '@/lib/sprints';
 import { type TaskAgent, type TaskAgentStatus, agentsOn, elapsedLabel, taskAgents } from '@/lib/taskAgents';
-import { PRIORITIES, SIZES, STATUSES, TASK_TYPES, keyOf, subTasks, taskFields, typeOf } from '@/lib/tasks';
+import { PRIORITIES, SIZES, TASK_TYPES, keyOf, shownColumns, subTasks, taskFields, typeOf } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
-import { useBots, useMemberStates } from '@/lib/workforce';
+import { DEFAULT_RUNTIME_KEY, defaultRuntime, useBots, useMemberStates } from '@/lib/workforce';
 
 import { AgentMark } from './AgentMark';
 import { assigneeItems, useEveryone } from './Assignees';
+import { useKeepInside } from './Floating';
+import { ContinueOnButton } from './LimitHandover';
 import { type MenuItem, useOverlay } from './Overlay';
 import { useProjectEvents, useSessionsWithAgent } from './room/useRoomAgents';
+import { Button } from './ui';
 
 /** What a board card can show, in the order of the Display panel; `on` is the default. */
 export const CARD_FIELDS: { id: CardField; label: string; on: boolean }[] = [
@@ -44,7 +53,8 @@ export const CARD_FIELDS: { id: CardField; label: string; on: boolean }[] = [
   { id: 'due', label: 'Due date', on: true },
   { id: 'estimate', label: 'Size', on: true },
   { id: 'tags', label: 'Tags', on: true },
-  { id: 'links', label: 'Pull request and issue', on: true },
+  { id: 'properties', label: 'Properties', on: true },
+  { id: 'links', label: 'Pull or merge request, and issue', on: true },
   { id: 'checklist', label: 'Checklist progress', on: false },
   { id: 'services', label: 'Services', on: false },
   { id: 'version', label: 'Version', on: false },
@@ -74,6 +84,13 @@ export const CardDisplayContext = createContext<CardDisplay>({
 
 export const useCardDisplay = () => useContext(CardDisplayContext);
 
+/**
+ * The board's focus on parent tasks, for the cards' and the rows' menus: the parents focused on, and a way to set
+ * them. Null where there is no board to focus.
+ */
+export type FocusState = { focus: string[]; onFocus: (ids: string[]) => void };
+export const FocusContext = createContext<FocusState | null>(null);
+
 /** The agent processes on this Mac, read every 15 s: a busy one in a session's folder is working. */
 function useAgentProcesses(): AgentProcess[] {
   const [processes, setProcesses] = useState<AgentProcess[]>([]);
@@ -102,9 +119,10 @@ export function useTaskAgents(project: Project): (taskId: string) => TaskAgent[]
   const sessions = useSessionsWithAgent(project.id);
   const terminals = useSessionStates();
   const processes = useAgentProcesses();
+  const runtime = defaultRuntime(project, useUserSettingValue(DEFAULT_RUNTIME_KEY));
   const agents = useMemo(
-    () => taskAgents({ project, bots: bots ?? [], sessions, events, states, terminals, processes }),
-    [project, bots, sessions, events, states, terminals, processes],
+    () => taskAgents({ project, bots: bots ?? [], sessions, events, states, terminals, processes, runtime }),
+    [project, bots, sessions, events, states, terminals, processes, runtime],
   );
   const tasks = project.tasks;
   return useCallback((taskId: string) => agentsOn(agents, tasks, taskId), [agents, tasks]);
@@ -200,12 +218,50 @@ const URGENCY: Record<TaskAgentStatus, number> = { waiting: 0, stopped: 1, worki
  * Waiting for you, the line takes the amber tint. With several agents, the most pressing shows and the others count;
  * a click opens its session, or lists them all.
  */
-export function AgentLine({ agents }: { agents: TaskAgent[] }) {
+export function AgentLine({ agents, projectId }: { agents: TaskAgent[]; projectId: string }) {
   const { onOpenAgent } = useCardDisplay();
   const { openMenuAt } = useOverlay();
+  const limits = useLimitHits();
   const sorted = [...agents].sort((a, b) => URGENCY[a.status] - URGENCY[b.status]);
   const lead = sorted[0];
   if (!lead) return null;
+  // An agent stopped by a usage limit: the way on, on the card.
+  const limited = sorted.find((a) => a.path && limits.has(a.path));
+  const hit = limited?.path ? limits.get(limited.path) : undefined;
+  if (limited && hit)
+    return (
+      <div
+        title={hit.message}
+        className="-mx-3 mt-0.5 -mb-[11px] flex min-w-0 items-center gap-2 rounded-b-plate bg-warning/10 py-1.5 pr-1.5 pl-3 text-xs text-warning shadow-[0_-1px_0_var(--color-border)]"
+      >
+        <GaugeIcon className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1 truncate" title={limitLabel(hit)}>
+          {hit.resumesAt === null ? 'Limit hit' : resumesLabel(hit.resumesAt)}
+        </span>
+        {hit.resumesAt === null ? (
+          <ContinueOnButton
+            hit={hit}
+            projectId={projectId}
+            taskId={limited.taskId}
+            variant="ghost"
+            label="Continue"
+            className="h-6 shrink-0 px-1.5 text-xs text-foreground"
+          />
+        ) : (
+          <Button
+            variant="ghost"
+            className="h-6 shrink-0 px-1.5 text-xs text-foreground"
+            title="Don’t resume when the limit resets"
+            onClick={(event) => {
+              event.stopPropagation();
+              cancelResume(hit.folder);
+            }}
+          >
+            Cancel
+          </Button>
+        )}
+      </div>
+    );
   const since = elapsedLabel(lead.since);
 
   const only = sorted.length === 1 ? lead : null;
@@ -266,6 +322,7 @@ export function CardFieldsButton({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const panel = useKeepInside<HTMLDivElement>(open);
   useEffect(() => {
     if (!open) return undefined;
     const outside = (e: globalThis.MouseEvent) => {
@@ -293,11 +350,12 @@ export function CardFieldsButton({
         title="Card fields"
         className="flex h-7 press items-center gap-1.5 rounded-control px-2 text-[13px] font-medium text-muted hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground"
       >
-        <SlidersHorizontal className="size-4 shrink-0" />
+        <SlidersHorizontalIcon className="size-4 shrink-0" />
         <span className="max-[1280px]:hidden">Display</span>
       </button>
       {open && (
         <div
+          ref={panel}
           role="dialog"
           aria-label="Card fields"
           className="glass absolute top-full right-0 z-30 mt-1.5 flex w-56 origin-top-right animate-lift flex-col rounded-plate p-[5px] text-[13px] glass-strong"
@@ -317,7 +375,7 @@ export function CardFieldsButton({
                 <span
                   className={`grid size-4 shrink-0 place-items-center rounded-[4px] border ${on ? 'border-accent bg-accent text-on-accent' : 'border-border-strong'}`}
                 >
-                  {on && <Check className="size-3" strokeWidth={3} />}
+                  {on && <CheckIcon className="size-3" variant="bold" />}
                 </span>
                 {field.label}
               </button>
@@ -347,14 +405,19 @@ export function useTaskMenu({
   actions,
   readOnly,
   onOpen,
+  focus,
 }: {
   project: Project;
   actions: ProjectActions;
   readOnly: boolean;
   onOpen: (taskId: string) => void;
+  /** The board's focus, for a menu made above the board's own FocusContext; the context's otherwise. */
+  focus?: FocusState;
 }): (task: Task) => MenuItem[] {
   const { confirm } = useOverlay();
   const everyone = useEveryone(project);
+  const fromContext = useContext(FocusContext);
+  const focusing = focus ?? fromContext;
   return (task) => {
     const save = (changes: Partial<TaskFields>) =>
       void actions.updateTask(project.id, task.id, { ...taskFields(task), ...changes });
@@ -378,8 +441,8 @@ export function useTaskMenu({
           'separator',
           {
             label: 'Status',
-            submenu: STATUSES.map((s) => ({
-              label: s.label,
+            submenu: shownColumns(project, task.status).map((s) => ({
+              label: s.name,
               checked: task.status === s.id,
               onSelect: () => save({ status: s.id }),
             })),
@@ -414,14 +477,40 @@ export function useTaskMenu({
             ],
           },
           { label: 'Size', submenu: sizeItems((size) => save({ size }), task.size) },
+          ...(sprintsOn(project)
+            ? [{ label: 'Sprint', submenu: sprintItems(project, task, (sprintId) => save({ sprintId })) }]
+            : []),
         ];
+    const pull = task.pullRequest ? parsePullUrl(task.pullRequest) : null;
+    // A parent's sub-tasks, alone on the board; another parent's join those already there.
+    const focus = focusing?.focus ?? [];
+    const focusItems: MenuItem[] =
+      focusing && subTasks(project.tasks, task.id).some((t) => !t.archived)
+        ? [
+            { label: 'Focus its sub-tasks', onSelect: () => focusing.onFocus([task.id]) },
+            ...(focus.length > 0 && !focus.includes(task.id)
+              ? [{ label: 'Add its sub-tasks to the focus', onSelect: () => focusing.onFocus([...focus, task.id]) }]
+              : []),
+          ]
+        : [];
     return [
       { label: 'Open', onSelect: () => onOpen(task.id) },
+      ...focusItems,
+      ...(pull
+        ? [
+            {
+              label: `Review ${pullNoun(pull.url)} ${pullLabel(pull)}`,
+              onSelect: () => openPull(pull.url, project.id),
+            },
+          ]
+        : []),
       ...changes,
       'separator',
       ...(task.number ? [{ label: 'Copy key', hint: keyOf(project, task), onSelect: copy(keyOf(project, task)) }] : []),
       { label: 'Copy title', onSelect: copy(task.title) },
-      ...(task.pullRequest ? [{ label: 'Copy pull request link', onSelect: copy(task.pullRequest) }] : []),
+      ...(task.pullRequest
+        ? [{ label: `Copy ${pullNoun(task.pullRequest)} link`, onSelect: copy(task.pullRequest) }]
+        : []),
       ...(task.issue ? [{ label: 'Copy issue link', onSelect: copy(task.issue) }] : []),
       ...(readOnly
         ? []
@@ -432,6 +521,25 @@ export function useTaskMenu({
           ]),
     ];
   };
+}
+
+/** The sprints a task can be planned into, as menu items: the one under way first, then none. */
+export function sprintItems(
+  project: Project,
+  task: Pick<Task, 'sprintId'> | null,
+  onPick: (sprintId: string | null) => void,
+): MenuItem[] {
+  const open = openSprints(project);
+  return [
+    ...open.map((s) => ({
+      label: s.name,
+      hint: s.state === 'active' ? 'Current' : sprintDates(s),
+      checked: task ? task.sprintId === s.id : undefined,
+      onSelect: () => onPick(s.id),
+    })),
+    ...(open.length ? ['separator' as const] : []),
+    { label: 'No sprint', checked: task ? !task.sprintId : undefined, onSelect: () => onPick(null) },
+  ];
 }
 
 /** The sizes a task can be given, as menu items: XS to XL with what each stands for, then none. */

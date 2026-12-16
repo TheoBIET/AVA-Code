@@ -2,9 +2,9 @@
 //! settings window shows, in a file you can edit by hand. The UI reads it again when it changes; a file that does not
 //! parse is reported and left alone, never overwritten.
 
+use crate::wsl::Command;
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
@@ -17,7 +17,7 @@ pub struct SettingsPath(pub PathBuf);
 
 /// The settings a new file starts with, so the file shows what can be set.
 fn defaults() -> Value {
-    json!({
+    let mut defaults = json!({
         "theme": "system",
         "theme.light": "light",
         "theme.dark": "dark",
@@ -36,6 +36,9 @@ fn defaults() -> Value {
         "editor.rulers": [],
         "editor.renderWhitespace": "none",
         "editor.guides.indentation": true,
+        "diffEditor.renderSideBySide": true,
+        "editor.minimap.enabled": false,
+        "editor.stickyScroll.enabled": true,
         "files.trimTrailingWhitespace": false,
         "files.insertFinalNewline": false,
         "explorer.autoReveal": true,
@@ -48,15 +51,22 @@ fn defaults() -> Value {
         "terminal.enableMultiLinePasteWarning": "auto",
         "terminal.cursorStyle": "block",
         "terminal.cursorBlink": true,
-        "terminal.scrollback": 10000,
+        "terminal.scrollback": 5000,
         "terminal.macOptionIsMeta": true,
         "terminal.bellStyle": "none",
         "browser.homePage": "https://duckduckgo.com",
         "browser.searchEngine": "duckduckgo",
         "browser.openTerminalLinks": "builtin",
         "watchdog.enabled": true,
+        "runs.useApiKey": false,
+        "limits.resumeAutomatically": false,
+        "inbox.notifications": true,
+        "inbox.dockBadge": true,
         "zoom": 1
-    })
+    });
+    // Apart: one key more and json! reaches its recursion limit.
+    defaults["emmet.enabled"] = json!(true);
+    defaults
 }
 
 #[derive(Serialize)]
@@ -158,6 +168,13 @@ fn default_map() -> Map<String, Value> {
         Value::Object(map) => map,
         _ => Map::new(),
     }
+}
+
+/// The settings file before Tauri runs, which knows its app data dir only once built: there, on Windows, the roaming
+/// AppData folder and the app's identifier.
+#[cfg(windows)]
+pub(crate) fn path_before_launch(identifier: &str) -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join(identifier).join("settings.json"))
 }
 
 /// Every setting the file has; none when it is missing or does not parse.
@@ -399,10 +416,10 @@ fn keybindings_path(settings: &SettingsPath) -> PathBuf {
     settings.0.with_file_name("keybindings.json")
 }
 
-const KEYBINDINGS_TEMPLATE: &str = r#"// AVA's keyboard shortcuts, read as you save. Each entry gives a command a key; the key leaves any other command.
-// Keys: mod (⌘, Ctrl works too), ctrl, alt (⌥), shift, then the key: "mod+shift+t", "ctrl+`", "alt+z".
-// "-command" takes a command's key away: { "key": "mod+t", "command": "-goToWorkspaceSymbol" }.
-// The command ids are in AVA's palette (⇧⌘P): hover a command, or see lib/commands.ts.
+const KEYBINDINGS_TEMPLATE: &str = r#"// AVA's keyboard shortcuts, read as you save (Settings › Keyboard writes here too). The last entry wins.
+// Keys: mod (⌘, Ctrl works too), ctrl (⌃), alt (⌥), shift, then the key: "mod+shift+t", two presses "mod+k mod+c".
+// Commands: AVA's ids (palette, ⇧⌘P) or VS Code's. "-command" takes a key away; "when" says where, as in VS Code:
+// { "key": "mod+shift+d", "command": "editor.action.copyLinesDownAction", "when": "editorTextFocus" }.
 [
   // { "key": "mod+shift+t", "command": "reopenClosedEditor" },
 ]
@@ -438,6 +455,89 @@ pub fn open_keybindings_file(path: State<'_, SettingsPath>) -> Result<()> {
         fs::write(&file, KEYBINDINGS_TEMPLATE).map_err(|e| e.to_string())?;
     }
     crate::files::open_path(&file).map_err(|e| e.to_string())
+}
+
+/// The comment keybindings.json starts with when AVA writes it.
+const KEYBINDINGS_HEADER: &str = "// AVA's keyboard shortcuts, read as you save (Settings › Keyboard writes here too). The last entry wins.\n\
+// Keys: mod (⌘, Ctrl works too), ctrl (⌃), alt (⌥), shift, then the key: \"mod+shift+t\", two presses \"mod+k mod+c\".\n\
+// Commands: AVA's ids (palette, ⇧⌘P) or VS Code's. \"-command\" takes a key away; \"when\" says where, as in VS Code.\n";
+
+/// Writes keybindings.json: Settings › Keyboard's changes and imports. A file that does not parse is never written over.
+#[tauri::command]
+pub fn save_keybindings(path: State<'_, SettingsPath>, entries: Vec<Value>) -> Result<KeybindingsFile> {
+    let file = keybindings_path(&path);
+    if let Ok(text) = fs::read_to_string(&file)
+        && !matches!(serde_json::from_str::<Value>(&strip_jsonc(&text)), Ok(Value::Array(_)))
+    {
+        return Err("keybindings.json does not parse: fix it first, AVA leaves it as it is.".into());
+    }
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    fs::write(&file, keybindings_text(&entries)).map_err(|e| e.to_string())?;
+    Ok(keybindings_file(path))
+}
+
+/// The file's text: the header, then one entry per line.
+fn keybindings_text(entries: &[Value]) -> String {
+    let lines: Vec<String> = entries
+        .iter()
+        .map(|e| format!("  {}", serde_json::to_string(e).unwrap_or_default()))
+        .collect();
+    if lines.is_empty() {
+        return format!("{KEYBINDINGS_HEADER}[]\n");
+    }
+    format!("{KEYBINDINGS_HEADER}[\n{}\n]\n", lines.join(",\n"))
+}
+
+/// Another editor's keybindings.json, to import: VS Code's or Cursor's.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorKeybindings {
+    /// `code` or `cursor`.
+    app: String,
+    name: String,
+    path: String,
+    entries: Vec<Value>,
+    error: Option<String>,
+}
+
+/// Where VS Code and Cursor keep the user's keybindings.json, on this system.
+pub(crate) fn editor_keybinding_paths() -> Vec<(&'static str, &'static str, PathBuf)> {
+    let home = crate::agents::home();
+    let base = if cfg!(target_os = "macos") {
+        home.join("Library/Application Support")
+    } else {
+        home.join(".config")
+    };
+    vec![
+        ("code", "VS Code", base.join("Code/User/keybindings.json")),
+        ("cursor", "Cursor", base.join("Cursor/User/keybindings.json")),
+        ("windsurf", "Windsurf", base.join("Windsurf/User/keybindings.json")),
+    ]
+}
+
+/// The keybindings.json files of VS Code, Cursor and Windsurf found on this Mac, read.
+#[tauri::command]
+pub fn editor_keybindings() -> Vec<EditorKeybindings> {
+    editor_keybinding_paths()
+        .into_iter()
+        .filter_map(|(app, name, path)| {
+            let text = fs::read_to_string(&path).ok()?;
+            let (entries, error) = match serde_json::from_str::<Value>(&strip_jsonc(&text)) {
+                Ok(Value::Array(entries)) => (entries, None),
+                Ok(_) => (vec![], Some("It does not hold a list.".to_owned())),
+                Err(e) => (vec![], Some(e.to_string())),
+            };
+            Some(EditorKeybindings {
+                app: app.into(),
+                name: name.into(),
+                path: path.display().to_string(),
+                entries,
+                error,
+            })
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -502,9 +602,45 @@ pub fn reduce_transparency() -> bool {
     {
         objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
     }
+    // Windows: solid in a remote session (no GPU there, the blur is drawn by the processor and everything crawls) and
+    // when Personalization › Colors › Transparency effects is off.
+    #[cfg(windows)]
+    {
+        windows_reduces_transparency()
+    }
     // Linux: the glass is solid, its blur being slow or missing in WebKitGTK.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     true
+}
+
+/// Windows asks for solid panes: a Remote Desktop session, or its Transparency effects turned off.
+#[cfg(windows)]
+fn windows_reduces_transparency() -> bool {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
+    // SAFETY: plain calls with no pointers but the out value and its size, both on the stack.
+    let remote = unsafe { GetSystemMetrics(SM_REMOTESESSION) } != 0;
+    if remote {
+        return true;
+    }
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let name = wide("EnableTransparency");
+    let mut value: u32 = 1;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: the key and name are NUL-terminated UTF-16, the out value a u32 with its size.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&raw mut value).cast(),
+            &raw mut size,
+        )
+    };
+    status == 0 && value == 0
 }
 
 /// The open folder's `.vscode/settings.json` (comments and trailing commas allowed), under the project's own settings.
@@ -582,6 +718,20 @@ mod tests {
         assert_eq!(migrate(&path, &store), crate::status::KeepAwake::Off);
         assert!(!read(&path.0).unwrap().unwrap().contains_key(KEEP_AWAKE));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn written_keybindings_parse_back() {
+        let entries = vec![
+            json!({ "key": "mod+shift+t", "command": "reopenClosedEditor" }),
+            json!({ "key": "mod+k mod+c", "command": "editor.addComment", "when": "editorTextFocus" }),
+        ];
+        let text = keybindings_text(&entries);
+        assert!(text.starts_with("// AVA's keyboard shortcuts"));
+        let back: Value = serde_json::from_str(&strip_jsonc(&text)).unwrap();
+        assert_eq!(back, Value::Array(entries));
+        let empty: Value = serde_json::from_str(&strip_jsonc(&keybindings_text(&[]))).unwrap();
+        assert_eq!(empty, json!([]));
     }
 
     #[test]

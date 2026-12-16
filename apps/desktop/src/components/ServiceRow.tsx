@@ -1,11 +1,13 @@
+import { ArrowClockwiseIcon, GitBranchIcon, PackageIcon, PencilSimpleIcon, TrashIcon } from '@getnothing/icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Boxes, GitBranch, Pencil, RotateCw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
-import type { Repo, Service, ServiceIcon } from '@/lib/api';
+import type { Project, PropertyValues, Repo, Service, ServiceIcon } from '@/lib/api';
+import { propertiesOf } from '@/lib/properties';
 
-import { GitHubMark } from './GitHubMark';
+import { ProviderMark } from './GitLabMark';
 import { useOverlay } from './Overlay';
+import { ServicePropertyChips } from './PropertyFields';
 import { CloneButton } from './RepoTools';
 import { ServiceForm } from './ServiceForm';
 import { ServiceIconButton } from './ServiceIcon';
@@ -22,10 +24,12 @@ type Props = {
   onIcon: (icon: ServiceIcon | null) => void;
   /** Its repository is not on this Mac yet, in a project whose folder holds the clones: it can be cloned there. */
   clone?: { busy: boolean; onClone: () => void };
+  /** The project's properties: the service's values show under it, each opens its options. */
+  properties?: { project: Pick<Project, 'properties'>; onChange: (values: PropertyValues) => void };
 };
 
 /** A service: its name and version, what its manifest says, and its repository (with its folder, for a package). */
-export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect, onIcon, clone }: Props) {
+export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect, onIcon, clone, properties }: Props) {
   const [editing, setEditing] = useState(false);
   const { openMenu, confirm } = useOverlay();
 
@@ -46,7 +50,7 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
   }
 
   const { repo, manifest } = service;
-  // GitHub through its API; GitLab from the project's folder, or its API for a public repository.
+  // GitHub through its API; GitLab from the service's clone, else its API (with the GitLab account's token).
   const canRead = Boolean(repo);
   // What it is made with, as its manifest says, or what it does.
   let what: string[] = manifest?.stack ?? [];
@@ -106,6 +110,11 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
           {what.length > 0 && !inspecting && <span className="shrink-0 text-faint">·</span>}
           <Location service={service} />
         </span>
+        {properties && propertiesOf(properties.project).length > 0 && (
+          <span className="mt-1 flex min-w-0">
+            <ServicePropertyChips project={properties.project} service={service} onChange={properties.onChange} />
+          </span>
+        )}
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
@@ -115,7 +124,7 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
             title="Found in the repository's monorepo"
             className="flex h-[22px] items-center gap-1 rounded-chip bg-hover px-[7px] text-xs text-muted"
           >
-            <Boxes className="size-3" />
+            <PackageIcon className="size-3" />
             Package
           </span>
         )}
@@ -130,14 +139,14 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
         <div className="flex opacity-0 transition-opacity duration-[120ms] group-focus-within:opacity-100 group-hover:opacity-100">
           {canRead && (
             <IconButton label="Read the repository again" disabled={inspecting} onClick={onInspect}>
-              <RotateCw className="size-3.5" />
+              <ArrowClockwiseIcon className="size-3.5" />
             </IconButton>
           )}
           <IconButton label="Edit service" onClick={() => setEditing(true)}>
-            <Pencil className="size-3.5" />
+            <PencilSimpleIcon className="size-3.5" />
           </IconButton>
           <IconButton label="Remove service" variant="danger" onClick={() => void remove()}>
-            <Trash2 className="size-3.5" />
+            <TrashIcon className="size-3.5" />
           </IconButton>
         </div>
       </div>
@@ -145,9 +154,23 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
   );
 }
 
-/** The service's repository, and its folder there for a package of a monorepo. */
+/**
+ * The service's repository, and its folder there for a package of a monorepo; for a clone on no host AVA reads, its
+ * place in the project's folder.
+ */
 function Location({ service }: { service: Service }) {
   const { repo, path } = service;
+  if (!repo && (service.place || service.folder)) {
+    return (
+      <span
+        title={service.remote ?? 'No remote'}
+        className="flex min-w-0 shrink items-center gap-1 font-mono text-[11.5px] text-muted"
+      >
+        <GitBranchIcon className="size-3 shrink-0" />
+        <span className="truncate">{service.place ?? service.folder}</span>
+      </span>
+    );
+  }
   if (!repo) return <span className="shrink-0 text-faint">No repository</span>;
   const url = path ? folderUrl(repo, path) : repo.url;
   return (
@@ -157,11 +180,7 @@ function Location({ service }: { service: Service }) {
       onClick={() => void openUrl(url)}
       className="flex min-w-0 shrink items-center gap-1 font-mono text-[11.5px] text-muted hover:text-foreground hover:underline hover:underline-offset-2"
     >
-      {repo.provider === 'github' ? (
-        <GitHubMark className="size-3 shrink-0" />
-      ) : (
-        <GitBranch className="size-3 shrink-0" />
-      )}
+      <ProviderMark provider={repo.provider} className="size-3 shrink-0" />
       <span className="truncate">{path ?? repo.path}</span>
     </button>
   );

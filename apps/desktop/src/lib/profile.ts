@@ -1,46 +1,51 @@
 import {
-  Activity,
-  AtSign,
-  CalendarCheck,
-  Layers,
-  Map as MapIcon,
-  MessageSquareText,
-  Music,
-  SquarePlay,
-  BarChart3,
-  FolderGit2,
-  Heading,
-  Image,
-  Link,
-  List,
-  type LucideIcon,
-  MapPin,
-  Pin,
-  QrCode,
-  StickyNote,
-  Timer,
-  Users,
-  LayoutGrid,
-  Code2,
-  Flame,
-  GalleryHorizontal,
-  Quote,
-  Target,
-  Zap,
-  Bot,
-  CalendarDays,
-  ChartColumnStacked,
-  CircleGauge,
-  Clock,
-  Coins,
-  FolderKanban,
-  Inbox,
-  Medal,
-  PawPrint,
-  Rocket,
-  Sun,
-  Trophy,
-} from 'lucide-react';
+  AtIcon,
+  CalendarCheckIcon,
+  CalendarDotsIcon,
+  ChartBarIcon,
+  ChartDonutIcon,
+  ChartLineIcon,
+  SpeedometerIcon,
+  TableIcon,
+  CubeIcon,
+  HashIcon,
+  ListChecksIcon,
+  ChatTextIcon,
+  ClockIcon,
+  CodeIcon,
+  CoinsIcon,
+  FlameIcon,
+  FolderIcon,
+  KanbanIcon,
+  GaugeIcon,
+  ImageIcon,
+  LightningIcon,
+  LinkIcon,
+  ListBulletsIcon,
+  MapPinIcon,
+  MapTrifoldIcon,
+  MedalIcon,
+  MonitorPlayIcon,
+  MusicNotesIcon,
+  NoteIcon,
+  PawPrintIcon,
+  PulseIcon,
+  PushPinIcon,
+  QrCodeIcon,
+  QuotesIcon,
+  RobotIcon,
+  RocketIcon,
+  SlideshowIcon,
+  SquaresFourIcon,
+  StackIcon,
+  SunIcon,
+  TargetIcon,
+  TextHIcon,
+  TimerIcon,
+  TrayIcon,
+  TrophyIcon,
+  UsersIcon,
+} from '@getnothing/icons';
 import {
   type SimpleIcon,
   siBehance,
@@ -83,18 +88,28 @@ import {
   siYoutube,
 } from 'simple-icons';
 
+import type { IconComponent } from '@/lib/icons';
+
 import type { GitHubProfile, HomeLayout, Profile, ProfileBlock, ProfileBlockKind } from './api';
 import { MACHINE } from './platform';
 
-export type BlockGroup = 'Home' | 'Widgets' | 'Social' | 'GitHub' | 'Content' | 'AVA';
+export type BlockGroup =
+  | 'Project'
+  | 'Monitoring'
+  | 'Home'
+  | 'Widgets'
+  | 'Social'
+  | 'GitHub & GitLab'
+  | 'Content'
+  | 'AVA';
 
-/** The two grids that draw blocks: the user's page and Home. */
-export type Surface = 'profile' | 'home';
+/** The grids that draw blocks: the user's page, Home, and a project's pages. */
+export type Surface = 'profile' | 'home' | 'project';
 
 export type BlockSpec = {
   label: string;
   description: string;
-  icon: LucideIcon;
+  icon: IconComponent;
   group: BlockGroup;
   /** Size when added. */
   w: number;
@@ -103,7 +118,10 @@ export type BlockSpec = {
   sizes: [number, number][];
   /** Only once on a page: the GitHub summaries. */
   single?: boolean;
-  /** Only on this grid; both when absent. Home's own widgets read the running agents and what needs you. */
+  /**
+   * Only on this grid; the page and Home when absent (a project's page takes `PAGE_KINDS`). Home's own widgets read the
+   * running agents and what needs you, a project's its tasks.
+   */
   only?: Surface;
 };
 
@@ -112,7 +130,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   carousel: {
     label: 'Carousel',
     description: 'Your pinned repositories, or pictures with captions, one at a time.',
-    icon: GalleryHorizontal,
+    icon: SlideshowIcon,
     group: 'Widgets',
     w: 2,
     h: 2,
@@ -126,7 +144,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   level: {
     label: 'Level',
     description: 'Your level in AVA: experience, the next badge and the streak.',
-    icon: Trophy,
+    icon: TrophyIcon,
     group: 'Widgets',
     w: 2,
     h: 1,
@@ -141,7 +159,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   ring: {
     label: 'Rings',
     description: 'Today’s time, the streak and the week’s tasks, as closing rings.',
-    icon: Target,
+    icon: TargetIcon,
     group: 'Widgets',
     w: 1,
     h: 1,
@@ -155,7 +173,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   now: {
     label: 'Now working on',
     description: 'The task you have in progress, and the project it belongs to.',
-    icon: Zap,
+    icon: LightningIcon,
     group: 'Widgets',
     w: 2,
     h: 1,
@@ -169,7 +187,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   quote: {
     label: 'Quote',
     description: 'A line you live by, or a few words about you, in Markdown.',
-    icon: Quote,
+    icon: QuotesIcon,
     group: 'Widgets',
     w: 2,
     h: 1,
@@ -183,7 +201,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   stack: {
     label: 'Stack',
     description: 'Widgets stacked on one tile: they turn on their own, or with a swipe.',
-    icon: Layers,
+    icon: StackIcon,
     group: 'Widgets',
     w: 2,
     h: 1,
@@ -199,7 +217,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   music: {
     label: 'Music',
     description: 'A Spotify track, album, playlist or artist, with its cover.',
-    icon: Music,
+    icon: MusicNotesIcon,
     group: 'Social',
     w: 2,
     h: 1,
@@ -212,7 +230,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   video: {
     label: 'Video',
     description: 'A YouTube video, its thumbnail on the tile.',
-    icon: SquarePlay,
+    icon: MonitorPlayIcon,
     group: 'Social',
     w: 2,
     h: 2,
@@ -226,7 +244,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   post: {
     label: 'Post',
     description: 'A post on X or Bluesky, its words on the tile.',
-    icon: MessageSquareText,
+    icon: ChatTextIcon,
     group: 'Social',
     w: 2,
     h: 1,
@@ -239,7 +257,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   booking: {
     label: 'Book a call',
     description: 'Your Calendly or Cal.com page, with the days ahead.',
-    icon: CalendarCheck,
+    icon: CalendarCheckIcon,
     group: 'Social',
     w: 2,
     h: 1,
@@ -252,7 +270,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   map: {
     label: 'Map',
     description: 'Where you are, on a map, with your local time.',
-    icon: MapIcon,
+    icon: MapTrifoldIcon,
     group: 'Content',
     w: 2,
     h: 1,
@@ -265,10 +283,10 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
     ],
   },
   stats: {
-    label: 'GitHub numbers',
-    description: 'Followers, stars, repositories, contributions and streak.',
-    icon: BarChart3,
-    group: 'GitHub',
+    label: 'Account numbers',
+    description: 'Followers, stars, repositories, contributions and streak, from GitHub or GitLab.',
+    icon: ChartBarIcon,
+    group: 'GitHub & GitLab',
     w: 2,
     h: 1,
     single: true,
@@ -281,9 +299,9 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   },
   contributions: {
     label: 'Contributions',
-    description: 'A year of contributions, day by day, as on GitHub.',
-    icon: Activity,
-    group: 'GitHub',
+    description: 'A year of contributions, day by day, as on GitHub or GitLab.',
+    icon: PulseIcon,
+    group: 'GitHub & GitLab',
     w: 4,
     h: 1,
     single: true,
@@ -296,9 +314,9 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   },
   pinned: {
     label: 'Pinned repositories',
-    description: 'The repositories pinned on GitHub, else the most starred.',
-    icon: Pin,
-    group: 'GitHub',
+    description: 'The repositories pinned on GitHub, else the most starred (on GitLab, the most starred).',
+    icon: PushPinIcon,
+    group: 'GitHub & GitLab',
     w: 2,
     h: 2,
     single: true,
@@ -313,8 +331,8 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   activeRepos: {
     label: 'Working on',
     description: 'Where your commits went this year.',
-    icon: FolderGit2,
-    group: 'GitHub',
+    icon: FolderIcon,
+    group: 'GitHub & GitLab',
     w: 2,
     h: 1,
     single: true,
@@ -328,8 +346,8 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   languages: {
     label: 'Languages',
     description: 'The languages of your own repositories.',
-    icon: Code2,
-    group: 'GitHub',
+    icon: CodeIcon,
+    group: 'GitHub & GitLab',
     w: 2,
     h: 1,
     single: true,
@@ -341,9 +359,9 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   },
   orgs: {
     label: 'Organizations',
-    description: 'The GitHub organizations you belong to.',
-    icon: Users,
-    group: 'GitHub',
+    description: 'The GitHub organizations or GitLab groups you belong to.',
+    icon: UsersIcon,
+    group: 'GitHub & GitLab',
     w: 2,
     h: 1,
     single: true,
@@ -356,8 +374,8 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   repo: {
     label: 'Repository',
     description: 'One repository as a card: stars, forks, language.',
-    icon: FolderGit2,
-    group: 'GitHub',
+    icon: FolderIcon,
+    group: 'GitHub & GitLab',
     w: 1,
     h: 1,
     sizes: [
@@ -370,7 +388,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   link: {
     label: 'Link',
     description: 'A tile for one link, with the site’s icon.',
-    icon: Link,
+    icon: LinkIcon,
     group: 'Social',
     w: 1,
     h: 1,
@@ -384,7 +402,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   links: {
     label: 'Link list',
     description: 'Buttons stacked one above the other, as Linktree.',
-    icon: List,
+    icon: ListBulletsIcon,
     group: 'Social',
     w: 2,
     h: 2,
@@ -397,8 +415,8 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   },
   socials: {
     label: 'Social accounts',
-    description: 'Your accounts from GitHub, plus any you add.',
-    icon: AtSign,
+    description: 'Your accounts from GitHub or GitLab, plus any you add.',
+    icon: AtIcon,
     group: 'Social',
     w: 1,
     h: 1,
@@ -410,8 +428,8 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   },
   qr: {
     label: 'QR code',
-    description: 'A code to scan for your GitHub page, or any link.',
-    icon: QrCode,
+    description: 'A code to scan for your GitHub or GitLab page, or any link.',
+    icon: QrCodeIcon,
     group: 'Social',
     w: 1,
     h: 1,
@@ -424,7 +442,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   note: {
     label: 'Note',
     description: 'Text in Markdown: what you do, what you look for.',
-    icon: StickyNote,
+    icon: NoteIcon,
     group: 'Content',
     w: 2,
     h: 1,
@@ -439,7 +457,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   heading: {
     label: 'Section title',
     description: 'A title across the page, to group the blocks under it.',
-    icon: Heading,
+    icon: TextHIcon,
     group: 'Content',
     w: 4,
     h: 1,
@@ -448,7 +466,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   image: {
     label: 'Image',
     description: 'A picture by its address, with a caption and a link.',
-    icon: Image,
+    icon: ImageIcon,
     group: 'Content',
     w: 2,
     h: 2,
@@ -463,7 +481,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   location: {
     label: 'Location',
     description: 'Where you are and your local time.',
-    icon: MapPin,
+    icon: MapPinIcon,
     group: 'Content',
     w: 1,
     h: 1,
@@ -475,7 +493,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   projects: {
     label: 'AVA projects',
     description: 'The projects you run in AVA.',
-    icon: LayoutGrid,
+    icon: SquaresFourIcon,
     group: 'AVA',
     w: 2,
     h: 1,
@@ -490,7 +508,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   time: {
     label: 'Time in AVA',
     description: 'Hours spent on your projects, day by day.',
-    icon: Timer,
+    icon: TimerIcon,
     group: 'AVA',
     w: 2,
     h: 1,
@@ -504,7 +522,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   streak: {
     label: 'Streak',
     description: 'Days in a row with at least a quarter of an hour of work.',
-    icon: Flame,
+    icon: FlameIcon,
     group: 'AVA',
     w: 1,
     h: 1,
@@ -517,7 +535,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   heatmap: {
     label: 'Your year',
     description: 'Twelve months of work in AVA, a square a day.',
-    icon: CalendarDays,
+    icon: CalendarDotsIcon,
     group: 'AVA',
     w: 4,
     h: 1,
@@ -532,7 +550,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   badges: {
     label: 'Achievements',
     description: 'The badges earned, and how close the next ones are.',
-    icon: Medal,
+    icon: MedalIcon,
     group: 'AVA',
     w: 6,
     h: 1,
@@ -548,7 +566,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   hours: {
     label: 'Time of day',
     description: 'When your hours happen, hour by hour.',
-    icon: Clock,
+    icon: ClockIcon,
     group: 'AVA',
     w: 2,
     h: 1,
@@ -562,7 +580,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   shipped: {
     label: 'Tasks shipped',
     description: 'Tasks moved to Done this week, day by day.',
-    icon: Rocket,
+    icon: RocketIcon,
     group: 'AVA',
     w: 1,
     h: 1,
@@ -576,7 +594,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   codeLanguages: {
     label: 'Languages you edit',
     description: 'The languages of the files you open in the Code tab, this week.',
-    icon: Code2,
+    icon: CodeIcon,
     group: 'AVA',
     w: 2,
     h: 1,
@@ -590,7 +608,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   greeting: {
     label: 'Greeting',
     description: 'Your day in a sentence, and the one thing to do next.',
-    icon: Sun,
+    icon: SunIcon,
     group: 'Home',
     w: 4,
     h: 1,
@@ -605,7 +623,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   today: {
     label: 'Today',
     description: 'Today’s time against your daily goal, as a ring that closes.',
-    icon: CircleGauge,
+    icon: GaugeIcon,
     group: 'Home',
     w: 2,
     h: 2,
@@ -620,7 +638,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   agents: {
     label: 'Agents at work',
     description: `The agents running on this ${MACHINE}: where, and what they do now.`,
-    icon: Bot,
+    icon: RobotIcon,
     group: 'Home',
     w: 4,
     h: 1,
@@ -638,7 +656,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   needs: {
     label: 'Needs you',
     description: 'An agent’s question, a review, a task past its date.',
-    icon: Inbox,
+    icon: TrayIcon,
     group: 'Home',
     w: 3,
     h: 2,
@@ -655,7 +673,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   inflight: {
     label: 'Projects in flight',
     description: 'Each project’s open work and its last two weeks.',
-    icon: FolderKanban,
+    icon: KanbanIcon,
     group: 'Home',
     w: 3,
     h: 2,
@@ -672,7 +690,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   activity: {
     label: 'Coding activity',
     description: 'Your time a day, stacked by project, over 7 or 30 days.',
-    icon: ChartColumnStacked,
+    icon: ChartBarIcon,
     group: 'Home',
     w: 4,
     h: 2,
@@ -687,7 +705,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   usage: {
     label: 'Agents’ usage',
     description: 'What Claude Code and Codex would have cost on the API.',
-    icon: Coins,
+    icon: CoinsIcon,
     group: 'Home',
     w: 2,
     h: 2,
@@ -702,7 +720,7 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
   companion: {
     label: 'Companion',
     description: 'Your pet, the agents’ mood, and your time together.',
-    icon: PawPrint,
+    icon: PawPrintIcon,
     group: 'Home',
     w: 2,
     h: 1,
@@ -713,9 +731,146 @@ export const BLOCKS: Record<ProfileBlockKind, BlockSpec> = {
       [2, 1],
     ],
   },
+  taskList: {
+    label: 'Tasks',
+    description: 'The tasks that pass a filter: status, type, priority, service, tag, assignee.',
+    icon: ListChecksIcon,
+    group: 'Project',
+    w: 3,
+    h: 2,
+    only: 'project',
+    sizes: [
+      [2, 1],
+      [2, 2],
+      [3, 2],
+      [4, 2],
+      [6, 2],
+      [3, 3],
+      [6, 3],
+    ],
+  },
+  taskChart: {
+    label: 'Chart',
+    description: 'Tasks or points by status, service, assignee, tag or week done, as bars or a donut.',
+    icon: ChartDonutIcon,
+    group: 'Project',
+    w: 3,
+    h: 2,
+    only: 'project',
+    sizes: [
+      [2, 2],
+      [3, 2],
+      [4, 2],
+      [6, 2],
+      [3, 1],
+      [4, 1],
+    ],
+  },
+  taskCount: {
+    label: 'Count',
+    description: 'How many tasks pass a filter, or their points.',
+    icon: HashIcon,
+    group: 'Project',
+    w: 1,
+    h: 1,
+    only: 'project',
+    sizes: [
+      [1, 1],
+      [2, 1],
+    ],
+  },
+  services: {
+    label: 'Services',
+    description: 'Each service: its repository, its open work and the checks of its pull requests.',
+    icon: CubeIcon,
+    group: 'Project',
+    w: 3,
+    h: 2,
+    single: true,
+    only: 'project',
+    sizes: [
+      [2, 2],
+      [3, 2],
+      [4, 2],
+      [6, 2],
+      [3, 3],
+      [6, 3],
+    ],
+  },
+  metricSeries: {
+    label: 'Time series',
+    description: 'The project’s metrics over time, a line a series, from its metrics source (PromQL).',
+    icon: ChartLineIcon,
+    group: 'Monitoring',
+    w: 3,
+    h: 2,
+    only: 'project',
+    sizes: [
+      [2, 1],
+      [3, 1],
+      [2, 2],
+      [3, 2],
+      [4, 2],
+      [6, 2],
+      [6, 3],
+    ],
+  },
+  metricStat: {
+    label: 'Stat',
+    description: 'One number from a query, coloured by its thresholds, with its trend.',
+    icon: PulseIcon,
+    group: 'Monitoring',
+    w: 1,
+    h: 1,
+    only: 'project',
+    sizes: [
+      [1, 1],
+      [2, 1],
+    ],
+  },
+  metricGauge: {
+    label: 'Gauge',
+    description: 'A value on an arc from its min to its max, coloured by its thresholds.',
+    icon: SpeedometerIcon,
+    group: 'Monitoring',
+    w: 1,
+    h: 1,
+    only: 'project',
+    sizes: [
+      [1, 1],
+      [2, 1],
+      [2, 2],
+    ],
+  },
+  metricTable: {
+    label: 'Table',
+    description: 'A query’s series now, a row each with their labels and value.',
+    icon: TableIcon,
+    group: 'Monitoring',
+    w: 3,
+    h: 2,
+    only: 'project',
+    sizes: [
+      [2, 2],
+      [3, 2],
+      [4, 2],
+      [6, 2],
+      [3, 3],
+      [6, 3],
+    ],
+  },
 };
 
-export const GROUPS: BlockGroup[] = ['Home', 'Widgets', 'AVA', 'GitHub', 'Content', 'Social'];
+export const GROUPS: BlockGroup[] = [
+  'Project',
+  'Monitoring',
+  'Home',
+  'Widgets',
+  'AVA',
+  'GitHub & GitLab',
+  'Content',
+  'Social',
+];
 
 /** The kinds in the gallery's order. A stack is not there: it is made by dropping a widget onto another. */
 export const BLOCK_KINDS: ProfileBlockKind[] = [
@@ -762,15 +917,47 @@ export const BLOCK_KINDS: ProfileBlockKind[] = [
   'companion',
 ];
 
+/**
+ * What a project's page holds, in its gallery's order (mirrors `profile.rs`): its task blocks and services, the content
+ * blocks, and Home's widgets that read the time and tasks of the projects they are given (a page gives its own).
+ */
+export const PAGE_KINDS: ProfileBlockKind[] = [
+  'taskList',
+  'taskChart',
+  'taskCount',
+  'services',
+  'metricSeries',
+  'metricStat',
+  'metricGauge',
+  'metricTable',
+  'note',
+  'heading',
+  'link',
+  'links',
+  'image',
+  'quote',
+  'repo',
+  'activity',
+  'shipped',
+  'heatmap',
+  'hours',
+  'codeLanguages',
+  'time',
+];
+
 /** The kinds a grid can hold, in the gallery's order: Home's own first on Home. */
 export function kindsFor(surface: Surface): ProfileBlockKind[] {
+  if (surface === 'project') return PAGE_KINDS;
   const allowed = BLOCK_KINDS.filter((k) => (BLOCKS[k].only ?? surface) === surface);
   if (surface === 'profile') return allowed;
   return [...allowed.filter((k) => BLOCKS[k].only === 'home'), ...allowed.filter((k) => BLOCKS[k].only !== 'home')];
 }
 
-/** The gallery's tabs on a grid: Home's own group only on Home. */
-export const groupsFor = (surface: Surface): BlockGroup[] => GROUPS.filter((g) => surface === 'home' || g !== 'Home');
+/** The gallery's tabs on a grid: Home's own group only on Home, a project's only on its pages. */
+export const groupsFor = (surface: Surface): BlockGroup[] => {
+  const kinds = kindsFor(surface);
+  return GROUPS.filter((g) => kinds.some((k) => BLOCKS[k].group === g));
+};
 
 /** A page nobody has written yet: GitHub's data in the default layout. */
 export const EMPTY_PROFILE: Profile = {
@@ -983,10 +1170,10 @@ export function toUrl(input: string): string {
   return `https://${value}`;
 }
 
-/** The social links GitHub knows: its socials, the website and X/Twitter, then the GitHub page itself. */
+/** The social links the account knows: its socials, the website and X/Twitter, then its GitHub or GitLab page. */
 export function githubSocials(gh: GitHubProfile): { label: string; url: string }[] {
   const links = [
-    { label: 'GitHub', url: gh.url },
+    { label: siteOf(gh), url: gh.url },
     ...gh.socials.map((s) => ({ label: s.label ?? shortUrl(s.url), url: s.url })),
   ];
   if (gh.twitter && !links.some((l) => /(twitter|x)\.com/.test(l.url)))
@@ -1039,6 +1226,9 @@ const BARE = new Set<ProfileBlockKind>([
   'agents',
   'needs',
   'inflight',
+  'taskList',
+  'services',
+  'metricTable',
 ]);
 export const isBare = (kind: ProfileBlockKind) => BARE.has(kind);
 
@@ -1157,3 +1347,41 @@ export function coordsOf(url: string | null): { lat: number; lon: number } | nul
     return null;
   }
 }
+
+/**
+ * The account the page's account blocks read: the primary one's (GitHub's, or a GitLab's through
+ * `gitlab_profile.rs`, in the same shape). Without one named, GitHub's when it is linked, else the first linked GitLab
+ * account's. Fails as GitHub does when neither is linked.
+ */
+export async function accountProfile(
+  account?: { forge: 'github' | 'gitlab'; host: string } | null,
+): Promise<GitHubProfile> {
+  // Loaded when called: the sample data the browser backend loads with `api` take their blocks from this module.
+  const { api } = await import('./api');
+  if (account?.forge === 'gitlab') return api.gitLabProfile(account.host);
+  if (account?.forge === 'github') return api.gitHubProfile();
+  try {
+    return await api.gitHubProfile();
+  } catch (e) {
+    if (!String(e).includes('Connect your GitHub account')) throw e;
+    const accounts = await api.gitLabAccounts().catch(() => []);
+    if (accounts.length === 0) throw e;
+    return api.gitLabProfile(accounts[0]?.host);
+  }
+}
+
+/** Whether a profile read before is the given account's: the same site and login. */
+export function profileOf(
+  gh: Pick<GitHubProfile, 'provider' | 'login'> | null | undefined,
+  account: { forge: 'github' | 'gitlab'; login: string } | null | undefined,
+): boolean {
+  if (!gh || !account) return false;
+  return (
+    (gh.provider === 'gitlab') === (account.forge === 'gitlab') &&
+    gh.login.toLowerCase() === account.login.toLowerCase()
+  );
+}
+
+/** Where the page's data comes from, for its words: "GitHub" or "GitLab". */
+export const siteOf = (gh: Pick<GitHubProfile, 'provider'> | null | undefined): 'GitHub' | 'GitLab' =>
+  gh?.provider === 'gitlab' ? 'GitLab' : 'GitHub';

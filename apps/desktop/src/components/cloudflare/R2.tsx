@@ -1,17 +1,17 @@
-import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import {
-  ChevronRight,
-  Copy,
-  Database,
-  Download,
-  File as FileIcon,
-  Folder,
-  Globe,
-  Link2,
-  Plus,
-  Trash2,
-  Upload,
-} from 'lucide-react';
+  CaretRightIcon,
+  CopyIcon,
+  DatabaseIcon,
+  DownloadSimpleIcon,
+  FileIcon,
+  FolderIcon,
+  GlobeIcon,
+  LinkSimpleHorizontalIcon,
+  PlusIcon,
+  TrashIcon,
+  UploadSimpleIcon,
+} from '@getnothing/icons';
+import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { type DragEvent, type FormEvent, useEffect, useRef, useState } from 'react';
 
 import { api, errorMessage } from '@/lib/api';
@@ -86,7 +86,7 @@ function Buckets({
       <div className={PLATE_ROWS}>
         {creating && (
           <form onSubmit={(e) => void create(e)} className={`${ROW} bg-plate-2`}>
-            <Database className="size-4 shrink-0 text-faint" />
+            <DatabaseIcon className="size-4 shrink-0 text-faint" />
             <Input
               // oxlint-disable-next-line jsx-a11y/no-autofocus -- the form opens to type a name
               autoFocus
@@ -123,7 +123,7 @@ function Buckets({
         )}
         {buckets.value.map((b: R2Bucket) => (
           <button key={b.name} type="button" onClick={() => onOpen(b.name)} className={`${ROW} group hover:bg-hover`}>
-            <Database className="size-4 shrink-0 text-faint" />
+            <DatabaseIcon className="size-4 shrink-0 text-faint" />
             <span className="min-w-0 flex-1 truncate font-medium">{b.name}</span>
             {b.storageClass === 'InfrequentAccess' && <span className="text-xs text-faint">Infrequent access</span>}
             <span className="w-16 text-right text-xs text-faint">{b.location?.toUpperCase() ?? ''}</span>
@@ -136,7 +136,7 @@ function Buckets({
             <span className="w-28 text-right text-xs text-faint">
               {b.createdAt ? `Created ${timeAgo(b.createdAt)}` : ''}
             </span>
-            <ChevronRight className="size-3.5 shrink-0 text-faint opacity-0 group-hover:opacity-100" />
+            <CaretRightIcon className="size-3.5 shrink-0 text-faint opacity-0 group-hover:opacity-100" />
           </button>
         ))}
       </div>
@@ -150,7 +150,7 @@ function Buckets({
     <section aria-label="R2">
       <SectionHead title="R2 buckets" count={buckets.value?.length}>
         <Button variant="primary" disabled={creating || !buckets.value} onClick={() => setCreating(true)}>
-          <Plus />
+          <PlusIcon />
           New bucket
         </Button>
       </SectionHead>
@@ -279,16 +279,16 @@ function Bucket({
     notify.success('Public URL copied', url);
   };
   const menu = (o: R2Object): MenuItem[] => [
-    { label: 'Download', icon: Download, onSelect: () => void download(o) },
+    { label: 'Download', icon: DownloadSimpleIcon, onSelect: () => void download(o) },
     ...(urlOf(o)
       ? [
-          { label: 'Copy public URL', icon: Link2, onSelect: () => copy(o) },
-          { label: 'Open in browser', icon: Globe, onSelect: () => openExternal(urlOf(o) ?? '') },
+          { label: 'Copy public URL', icon: LinkSimpleHorizontalIcon, onSelect: () => copy(o) },
+          { label: 'Open in browser', icon: GlobeIcon, onSelect: () => openExternal(urlOf(o) ?? '') },
         ]
       : []),
-    { label: 'Copy key', icon: Copy, onSelect: () => void navigator.clipboard.writeText(o.key) },
+    { label: 'Copy key', icon: CopyIcon, onSelect: () => void navigator.clipboard.writeText(o.key) },
     'separator',
-    { label: 'Delete…', icon: Trash2, danger: true, onSelect: () => void remove(o) },
+    { label: 'Delete…', icon: TrashIcon, danger: true, onSelect: () => void remove(o) },
   ];
 
   const onDrop = (e: DragEvent) => {
@@ -315,9 +315,9 @@ function Bucket({
       <>
         {current.prefixes.map((p) => (
           <button key={p} type="button" onClick={() => setPrefix(p)} className={`${ROW} hover:bg-hover`}>
-            <Folder className="size-4 shrink-0 text-faint" />
+            <FolderIcon className="size-4 shrink-0 text-faint" />
             <span className="min-w-0 flex-1 truncate font-medium">{name(p)}</span>
-            <ChevronRight className="size-3.5 shrink-0 text-faint" />
+            <CaretRightIcon className="size-3.5 shrink-0 text-faint" />
           </button>
         ))}
         {current.objects.map((o) => (
@@ -335,14 +335,14 @@ function Bucket({
             <span className="flex w-[84px] justify-end gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
               {urlOf(o) && (
                 <IconButton size="sm" label="Copy public URL" onClick={() => copy(o)}>
-                  <Link2 />
+                  <LinkSimpleHorizontalIcon />
                 </IconButton>
               )}
               <IconButton size="sm" label="Download" onClick={() => void download(o)}>
-                <Download />
+                <DownloadSimpleIcon />
               </IconButton>
               <IconButton size="sm" variant="danger" label="Delete…" onClick={() => void remove(o)}>
-                <Trash2 />
+                <TrashIcon />
               </IconButton>
             </span>
           </div>
@@ -368,7 +368,7 @@ function Bucket({
         >
           R2 buckets
         </button>
-        <ChevronRight className="size-3 text-faint" />
+        <CaretRightIcon className="size-3 text-faint" />
         <button
           type="button"
           onClick={() => setPrefix('')}
@@ -378,7 +378,7 @@ function Bucket({
         </button>
         {crumbs.map((c, i) => (
           <span key={c + i} className="flex items-center gap-1">
-            <ChevronRight className="size-3 text-faint" />
+            <CaretRightIcon className="size-3 text-faint" />
             <button
               type="button"
               onClick={() => setPrefix(`${crumbs.slice(0, i + 1).join('/')}/`)}
@@ -406,7 +406,7 @@ function Bucket({
             }}
           />
           <Button variant="primary" disabled={uploading > 0} onClick={() => input.current?.click()}>
-            <Upload />
+            <UploadSimpleIcon />
             {uploading > 0 ? 'Uploading…' : 'Upload'}
           </Button>
         </div>

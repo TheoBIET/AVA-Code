@@ -19,6 +19,7 @@ pub mod admin;
 pub mod auth;
 pub mod console;
 pub mod db;
+pub mod gitlab;
 pub mod usage;
 pub mod web;
 
@@ -68,6 +69,11 @@ pub struct Access {
     /// Take a person's own GitHub token as a bearer, as AVA 0.5 sends: the transition to sessions. Fixed development
     /// tokens are taken either way.
     pub accept_github_tokens: bool,
+    /// The GitLab instance people may sign in with too (`AVA_SYNC_GITLAB_URL`): `https://gitlab.com` by default.
+    pub gitlab_web: String,
+    /// The instance's OAuth application (`AVA_SYNC_GITLAB_CLIENT_ID`, non-confidential, the device grant on); empty,
+    /// nobody signs in with GitLab.
+    pub gitlab_client_id: String,
 }
 
 impl Default for Access {
@@ -79,6 +85,8 @@ impl Default for Access {
             dev_orgs: HashMap::new(),
             console: false,
             accept_github_tokens: true,
+            gitlab_web: "https://gitlab.com".into(),
+            gitlab_client_id: String::new(),
         }
     }
 }
@@ -89,6 +97,9 @@ struct Setup {
     code: Option<String>,
     logged: Option<Instant>,
 }
+
+/// A GitLab account's groups, and when they were read.
+type GroupsSeen = (Vec<String>, Instant);
 
 /// A token's hash and an organisation's name: one membership check.
 type OrgKey = ([u8; 32], String);
@@ -116,6 +127,10 @@ pub struct AppState {
     devices: Mutex<HashMap<String, admin::Device>>,
     /// What changed, for the admin console's live views: `{kind, project}`, never the content.
     console: broadcast::Sender<String>,
+    /// GitLab grants refreshed one at a time: GitLab takes each refresh token once.
+    gitlab_refresh: tokio::sync::Mutex<()>,
+    /// A GitLab account's groups, by the hash of the grant they were read with, and when.
+    gitlab_groups: Mutex<HashMap<[u8; 32], GroupsSeen>>,
 }
 
 const TOKEN_CACHE: Duration = Duration::from_secs(600);
@@ -153,6 +168,8 @@ impl AppState {
             setup: Mutex::new(setup),
             devices: Mutex::new(HashMap::new()),
             console: broadcast::channel(256).0,
+            gitlab_refresh: tokio::sync::Mutex::new(()),
+            gitlab_groups: Mutex::new(HashMap::new()),
         })
     }
 
@@ -216,8 +233,9 @@ impl AppState {
     }
 
     /// Lets an account use the server: anyone on an open one; else its admins, allowed logins and members of allowed
-    /// organisations, once it has an owner.
-    async fn check_allowed(&self, login: &str, token: &str) -> Result<(), ApiError> {
+    /// organisations (GitHub) or groups (GitLab), once it has an owner.
+    async fn check_allowed(&self, login: &str, proof: &Proof) -> Result<(), ApiError> {
+        let token = proof.github.as_str();
         if self.access.open || self.is_admin(login) {
             return Ok(());
         }
@@ -231,7 +249,7 @@ impl AppState {
         let refused = || {
             ApiError::coded(
                 StatusCode::FORBIDDEN,
-                "This sync server is private: ask its admin to let your GitHub account in.",
+                "This sync server is private: ask its admin to let your account in.",
                 "not-allowed",
             )
         };
@@ -242,6 +260,13 @@ impl AppState {
             if self.in_org(login, token, &org).await {
                 return Ok(());
             }
+        }
+        let groups = self.db.allowed_groups().map_err(ApiError::internal)?;
+        if !groups.is_empty()
+            && let Some(theirs) = self.groups_of(login, proof).await
+            && groups.iter().any(|g| gitlab::in_group(&theirs, g))
+        {
+            return Ok(());
         }
         let log = {
             let mut refused = self.refused.lock().unwrap_or_else(|e| e.into_inner());
@@ -272,8 +297,15 @@ impl AppState {
         Ok(())
     }
 
-    /// The GitHub login a token belongs to, asked afresh.
+    /// The login a token belongs to, asked afresh: GitHub's, or `username@host` for a GitLab grant.
     async fn who(&self, token: &str) -> Option<String> {
+        if let Some(grant) = gitlab::Grant::decode(token) {
+            let person = gitlab::person(self, &grant.access).await?;
+            return Some(gitlab::login_of(
+                &person.username,
+                &gitlab::host_of(&self.access.gitlab_web),
+            ));
+        }
         match &self.verifier {
             Verifier::Fixed(tokens) => tokens.get(token).cloned(),
             Verifier::GitHub(client) => github_login(client, token).await,
@@ -281,8 +313,57 @@ impl AppState {
         .map(|login| login.to_lowercase())
     }
 
+    /// The groups of the GitLab account a session signed in with, cached ten minutes; its grant refreshed (and kept)
+    /// when it expired. `None` for a GitHub account, or when GitLab did not answer. With fixed tokens, the development
+    /// organisations stand for groups.
+    async fn groups_of(&self, login: &str, proof: &Proof) -> Option<Vec<String>> {
+        if let Verifier::Fixed(_) = self.verifier
+            && !gitlab::is_grant(&proof.github)
+        {
+            return self.access.dev_orgs.get(login).cloned();
+        }
+        let mut grant = gitlab::Grant::decode(&proof.github)?;
+        let key: [u8; 32] = Sha256::digest(proof.github.as_bytes()).into();
+        if let Some((groups, at)) = self.gitlab_groups.lock().unwrap_or_else(|e| e.into_inner()).get(&key)
+            && at.elapsed() < TOKEN_CACHE
+        {
+            return Some(groups.clone());
+        }
+        if grant.expired(self.wall()) {
+            grant = self.refreshed(proof, grant).await?;
+        }
+        // GitLab's failures are not answers: they are not kept.
+        let person = gitlab::person(self, &grant.access).await?;
+        let mut cache = self.gitlab_groups.lock().unwrap_or_else(|e| e.into_inner());
+        cache.retain(|_, (_, at)| at.elapsed() < TOKEN_CACHE);
+        cache.insert(key, (person.groups.clone(), Instant::now()));
+        Some(person.groups)
+    }
+
+    /// A fresh grant for a session whose GitLab grant expired, kept with the session; one refresh at a time, and none
+    /// when another request refreshed it meanwhile.
+    async fn refreshed(&self, proof: &Proof, grant: gitlab::Grant) -> Option<gitlab::Grant> {
+        let _one = self.gitlab_refresh.lock().await;
+        let session = proof.session.as_deref()?;
+        let stored = self.db.member_session(session, self.wall()).ok().flatten()?;
+        if let Some(kept) = gitlab::Grant::decode(&stored.github)
+            && kept != grant
+            && !kept.expired(self.wall())
+        {
+            return Some(kept);
+        }
+        let fresh = gitlab::refresh(self, &grant, self.wall()).await?;
+        if let Err(e) = self.db.set_member_grant(session, &fresh.encode()) {
+            eprintln!("ava-sync: {e}");
+        }
+        Some(fresh)
+    }
+
     /// Whether the account is a member of the GitHub organisation, cached with the token.
     async fn in_org(&self, login: &str, token: &str, org: &str) -> bool {
+        if gitlab::is_grant(token) {
+            return false;
+        }
         let client = match &self.verifier {
             Verifier::Fixed(_) => {
                 return self
@@ -341,8 +422,12 @@ impl AppState {
                 github: found.github,
                 session: Some(session),
             };
-            self.check_allowed(&found.login, &proof.github).await?;
+            self.check_allowed(&found.login, &proof).await?;
             return Ok((found.login, proof));
+        }
+        if gitlab::is_grant(&token) {
+            // Only the server writes grants, into its sessions: one sent as a bearer is not taken.
+            return Err(sign_in("Sign in to this sync server to share projects."));
         }
         if matches!(self.verifier, Verifier::GitHub(_)) && !self.access.accept_github_tokens {
             return Err(sign_in(
@@ -363,7 +448,7 @@ impl AppState {
             .map(|(login, _)| login.clone());
         if let Some(login) = cached {
             // Checked each time: an entry taken off the allowlist counts at once.
-            self.check_allowed(&login, &proof.github).await?;
+            self.check_allowed(&login, &proof).await?;
             return Ok((login, proof));
         }
         let login = self
@@ -375,7 +460,7 @@ impl AppState {
             seen.retain(|_, (_, at)| at.elapsed() < TOKEN_CACHE);
             seen.insert(hash, (login.clone(), Instant::now()));
         }
-        self.check_allowed(&login, &proof.github).await?;
+        self.check_allowed(&login, &proof).await?;
         Ok((login, proof))
     }
 
@@ -386,11 +471,14 @@ impl AppState {
         {
             return false;
         }
-        self.check_allowed(login, &proof.github).await.is_ok()
+        self.check_allowed(login, proof).await.is_ok()
     }
 
     /// Whether the account can push to `owner/name`, which owners see on an access request.
     async fn can_push(&self, token: &str, repo: Option<&str>) -> bool {
+        if gitlab::is_grant(token) {
+            return false;
+        }
         match (&self.verifier, repo) {
             (Verifier::Fixed(_), _) => true,
             (Verifier::GitHub(client), Some(repo)) => github_repo(client, token, repo)
@@ -402,6 +490,9 @@ impl AppState {
 
     /// Whether the account can read `owner/name` on GitHub. Fixed tokens read everything.
     async fn can_read(&self, token: &str, repo: &str) -> bool {
+        if gitlab::is_grant(token) && !matches!(self.verifier, Verifier::Fixed(_)) {
+            return false;
+        }
         match &self.verifier {
             Verifier::Fixed(_) => true,
             Verifier::GitHub(client) => github_repo(client, token, repo).await.is_some(),
@@ -598,6 +689,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/projects/{id}/members/{login}", put(set_member).delete(remove_member))
         .route("/projects/{id}/tasks/{task}", put(update_task).delete(delete_task))
         .route("/projects/{id}/order", put(set_order))
+        .route("/projects/{id}/workflow", put(set_workflow))
+        .route("/projects/{id}/properties", put(set_properties))
+        .route("/projects/{id}/sprints", put(set_sprints))
         .route("/projects/{id}/tasks/{task}/claim", post(claim).delete(release))
         .route("/projects/{id}/heartbeat", post(heartbeat))
         .route("/projects/{id}/usage", put(report_usage))
@@ -713,6 +807,13 @@ async fn snapshot(State(s): Shared, headers: HeaderMap, Path(id): Path<String>) 
     } else {
         Vec::new()
     };
+    let workflow = s.db.workflow(&id).map_err(ApiError::internal)?;
+    let mut tasks = s.db.tasks(&id).map_err(ApiError::internal)?;
+    if !reads_columns(&headers) {
+        for task in &mut tasks {
+            to_default_column(&workflow, task);
+        }
+    }
     Ok(Json(json!({
         "id": info.id,
         "name": info.name,
@@ -722,8 +823,11 @@ async fn snapshot(State(s): Shared, headers: HeaderMap, Path(id): Path<String>) 
         "role": role,
         "members": s.db.members(&id).map_err(ApiError::internal)?,
         "requests": requests,
-        "tasks": s.db.tasks(&id).map_err(ApiError::internal)?,
+        "tasks": tasks,
         "order": order,
+        "workflow": workflow,
+        "properties": s.db.properties(&id).map_err(ApiError::internal)?,
+        "sprints": s.db.sprints(&id).map_err(ApiError::internal)?,
         "claims": s.db.claims(&id, s.wall()).map_err(ApiError::internal)?,
         "collectsUsage": s.db.collects_usage().map_err(ApiError::internal)?,
     })))
@@ -739,6 +843,7 @@ async fn events(
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
     let (login, proof) = s.login(&headers).await?;
     s.role(&id, &login)?;
+    let columns = reads_columns(&headers);
     let open = (s.channel(&id).subscribe(), s.closing.subscribe(), s.revoked.subscribe());
     let stream = futures::stream::unfold(Some(open), move |open| {
         let (s, id, login, proof) = (s.clone(), id.clone(), login.clone(), proof.clone());
@@ -767,6 +872,7 @@ async fn events(
             }
             let member = matches!(s.db.role(&id, &login), Ok(Some(_)));
             let event = match data {
+                Some(data) if member && !columns => Event::default().data(for_older_client(&s, &id, data)),
                 Some(data) if member => Event::default().data(data),
                 _ => Event::default().data(json!({ "kind": "access" }).to_string()),
             };
@@ -907,7 +1013,12 @@ async fn update_task(
     {
         Some(merged) => {
             s.publish(&id, json!({ "kind": "task", "task": merged, "by": login }));
-            Ok(Json(json!({ "task": merged })))
+            let mut answer = merged;
+            if !reads_columns(&headers) {
+                let workflow = s.db.workflow(&id).map_err(ApiError::internal)?;
+                to_default_column(&workflow, &mut answer);
+            }
+            Ok(Json(json!({ "task": answer })))
         }
         None => Ok(Json(json!({ "deleted": true }))),
     }
@@ -931,6 +1042,205 @@ async fn set_order(State(s): Shared, headers: HeaderMap, Path(id): Path<String>,
     s.writer(&id, &login)?;
     s.db.set_order(&id, &body.order).map_err(ApiError::internal)?;
     s.publish(&id, json!({ "kind": "order", "order": body.order, "by": login }));
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Sent by the AVAs that read a board's own columns. An older AVA knows only the eight default ones: a task in another
+/// column would not load there, and its next push would delete it or move it back. It is told the task sits in the
+/// default column of the same kind instead (`to_default_column`), and changes nothing it did not touch.
+const COLUMNS_HEADER: &str = "x-ava-columns";
+
+fn reads_columns(headers: &HeaderMap) -> bool {
+    headers.contains_key(COLUMNS_HEADER)
+}
+
+/// The columns an older AVA knows.
+const DEFAULT_COLUMNS: [&str; 8] = [
+    "backlog",
+    "draft",
+    "todo",
+    "inProgress",
+    "inTesting",
+    "inReview",
+    "waitingForMerge",
+    "done",
+];
+
+/// A task as an older AVA can read it: in a column of the board's own, it sits in the default column of that column's
+/// kind (an unknown one: todo).
+fn to_default_column(workflow: &Value, task: &mut Value) {
+    let Some(status) = task.get("status").and_then(Value::as_str) else {
+        return;
+    };
+    if DEFAULT_COLUMNS.contains(&status) {
+        return;
+    }
+    let category = workflow
+        .as_array()
+        .and_then(|columns| columns.iter().find(|c| c["id"].as_str() == Some(status)))
+        .and_then(|c| c["category"].as_str());
+    let default = match category {
+        Some("backlog") => "backlog",
+        Some("started") => "inProgress",
+        Some("review") => "inReview",
+        Some("done") => "done",
+        _ => "todo",
+    };
+    task["status"] = json!(default);
+}
+
+/// An event as an older AVA can read it: a task's in a default column.
+fn for_older_client(s: &AppState, project: &str, data: String) -> String {
+    let Ok(mut event) = serde_json::from_str::<Value>(&data) else {
+        return data;
+    };
+    if event["kind"] != "task" {
+        return data;
+    }
+    let Ok(workflow) = s.db.workflow(project) else {
+        return data;
+    };
+    to_default_column(&workflow, &mut event["task"]);
+    event.to_string()
+}
+
+#[derive(Deserialize)]
+struct Workflow {
+    workflow: Vec<Value>,
+}
+
+/// The most columns a board's workflow has.
+const MAX_COLUMNS: usize = 64;
+
+/// What a column means, as AVA's `workflow::Category` writes it.
+const CATEGORIES: [&str; 5] = ["backlog", "todo", "started", "review", "done"];
+
+/// Sets the board's columns (an empty list: the default ones) and tells every member. The latest write wins, as a
+/// whole: the tasks of a column that went are moved by the AVA that removed it, as edits of their own.
+async fn set_workflow(
+    State(s): Shared,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Workflow>,
+) -> ApiResult {
+    let (login, _) = s.login(&headers).await?;
+    s.writer(&id, &login)?;
+    let bad = |message: &str| ApiError::new(StatusCode::BAD_REQUEST, message);
+    if body.workflow.len() > MAX_COLUMNS {
+        return Err(bad("A board has 64 columns at most."));
+    }
+    let text = |column: &Value, key: &str| column[key].as_str().is_some_and(|t| !t.trim().is_empty());
+    for column in &body.workflow {
+        if !text(column, "id") || !text(column, "name") {
+            return Err(bad("A column has an id and a name."));
+        }
+        if !column["category"].as_str().is_some_and(|c| CATEGORIES.contains(&c)) {
+            return Err(bad("A column's category is backlog, todo, started, review or done."));
+        }
+    }
+    let workflow = json!(body.workflow);
+    s.db.set_workflow(&id, &workflow).map_err(ApiError::internal)?;
+    s.audit(
+        &login,
+        "project.workflow",
+        Some(&id),
+        &format!("{} columns", body.workflow.len()),
+    );
+    s.publish(&id, json!({ "kind": "workflow", "workflow": workflow, "by": login }));
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct Properties {
+    properties: Vec<Value>,
+}
+
+/// The most properties a project has, and options a property has (`properties.rs` in AVA).
+const MAX_PROPERTIES: usize = 64;
+const MAX_OPTIONS: usize = 200;
+
+/// Sets the project's properties (an empty list: none) and tells every member. The latest write wins, as a whole: the
+/// values of a property that went are dropped by the AVA that removed it, as edits of its own.
+async fn set_properties(
+    State(s): Shared,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Properties>,
+) -> ApiResult {
+    let (login, _) = s.login(&headers).await?;
+    s.writer(&id, &login)?;
+    let bad = |message: &str| ApiError::new(StatusCode::BAD_REQUEST, message);
+    if body.properties.len() > MAX_PROPERTIES {
+        return Err(bad("A project has 64 properties at most."));
+    }
+    let text = |value: &Value, key: &str| value[key].as_str().is_some_and(|t| !t.trim().is_empty());
+    for property in &body.properties {
+        if !text(property, "id") || !text(property, "name") {
+            return Err(bad("A property has an id and a name."));
+        }
+        if !matches!(property["type"].as_str(), Some("select" | "multiSelect")) {
+            return Err(bad("A property's type is select or multiSelect."));
+        }
+        let options = property["options"].as_array().map_or(&[][..], Vec::as_slice);
+        if options.len() > MAX_OPTIONS {
+            return Err(bad("A property has 200 options at most."));
+        }
+        if !options.iter().all(|o| text(o, "id") && text(o, "name")) {
+            return Err(bad("An option has an id and a name."));
+        }
+    }
+    let properties = json!(body.properties);
+    s.db.set_properties(&id, &properties).map_err(ApiError::internal)?;
+    s.audit(
+        &login,
+        "project.properties",
+        Some(&id),
+        &format!("{} properties", body.properties.len()),
+    );
+    s.publish(
+        &id,
+        json!({ "kind": "properties", "properties": properties, "by": login }),
+    );
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct SprintsBody {
+    sprints: Value,
+}
+
+/// The most sprints a project keeps (`sprints.rs` in AVA).
+const MAX_SPRINTS: usize = 500;
+
+/// Sets the project's sprints (whether it uses them, and the list) and tells every member. The latest write wins, as a
+/// whole: the tasks' sprints travel with the tasks.
+async fn set_sprints(
+    State(s): Shared,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<SprintsBody>,
+) -> ApiResult {
+    let (login, _) = s.login(&headers).await?;
+    s.writer(&id, &login)?;
+    let bad = |message: &str| ApiError::new(StatusCode::BAD_REQUEST, message);
+    let sprints = body.sprints;
+    if !sprints["enabled"].is_boolean() && !sprints["enabled"].is_null() {
+        return Err(bad("Sprints are on or off."));
+    }
+    let list = sprints["list"].as_array().map_or(&[][..], Vec::as_slice);
+    if list.len() > MAX_SPRINTS {
+        return Err(bad("A project keeps 500 sprints at most."));
+    }
+    let text = |value: &Value, key: &str| value[key].as_str().is_some_and(|t| !t.trim().is_empty());
+    if !list
+        .iter()
+        .all(|sprint| text(sprint, "id") && text(sprint, "name") && text(sprint, "start") && text(sprint, "end"))
+    {
+        return Err(bad("A sprint has an id, a name and its dates."));
+    }
+    s.db.set_sprints(&id, &sprints).map_err(ApiError::internal)?;
+    s.audit(&login, "project.sprints", Some(&id), &format!("{} sprints", list.len()));
+    s.publish(&id, json!({ "kind": "sprints", "sprints": sprints, "by": login }));
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -1210,6 +1520,169 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
     }
 
+    #[tokio::test]
+    async fn the_board_carries_its_columns() {
+        let app = app();
+        let id = shared(&app).await;
+        let (_, snapshot) = call(&app, "GET", &format!("/projects/{id}"), "ta", Value::Null).await;
+        assert_eq!(snapshot["workflow"], json!([]), "the default columns: none stored");
+        let columns = json!([
+            { "id": "todo", "name": "Todo", "category": "todo" },
+            { "id": "doing", "name": "Doing", "category": "started", "colour": "warning" },
+            { "id": "done", "name": "Done", "category": "done" },
+        ]);
+        let (status, _) = call(
+            &app,
+            "PUT",
+            &format!("/projects/{id}/workflow"),
+            "ta",
+            json!({ "workflow": columns }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, snapshot) = call(&app, "GET", &format!("/projects/{id}"), "ta", Value::Null).await;
+        assert_eq!(snapshot["workflow"], columns);
+        let bad = json!({ "workflow": [{ "id": "x", "name": "X", "category": "someday" }] });
+        let (status, _) = call(&app, "PUT", &format!("/projects/{id}/workflow"), "ta", bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        // Not a viewer.
+        call(
+            &app,
+            "PUT",
+            &format!("/projects/{id}/members/bob"),
+            "ta",
+            json!({ "role": "viewer" }),
+        )
+        .await;
+        let (status, _) = call(
+            &app,
+            "PUT",
+            &format!("/projects/{id}/workflow"),
+            "tb",
+            json!({ "workflow": [] }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn the_project_carries_its_properties() {
+        let app = app();
+        let id = shared(&app).await;
+        let (_, snapshot) = call(&app, "GET", &format!("/projects/{id}"), "ta", Value::Null).await;
+        assert_eq!(snapshot["properties"], json!([]), "none stored");
+        let properties = json!([{
+            "id": "project", "name": "Project", "type": "multiSelect",
+            "options": [{ "id": "odp", "name": "ODP", "colour": "accent" }, { "id": "dae", "name": "DAE" }],
+        }]);
+        let path = format!("/projects/{id}/properties");
+        let (status, _) = call(&app, "PUT", &path, "ta", json!({ "properties": properties })).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, snapshot) = call(&app, "GET", &format!("/projects/{id}"), "ta", Value::Null).await;
+        assert_eq!(snapshot["properties"], properties);
+        // A task's values travel with it, as any field.
+        let (_, answer) = call(
+            &app,
+            "PUT",
+            &format!("/projects/{id}/tasks/t1"),
+            "ta",
+            json!({ "fields": { "properties": { "project": ["odp"] } } }),
+        )
+        .await;
+        assert_eq!(answer["task"]["properties"], json!({ "project": ["odp"] }));
+        let bad = json!({ "properties": [{ "id": "x", "name": "X", "type": "date" }] });
+        let (status, _) = call(&app, "PUT", &path, "ta", bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let bad = json!({ "properties": [{ "id": "x", "name": "X", "type": "select", "options": [{ "name": "A" }] }] });
+        let (status, _) = call(&app, "PUT", &path, "ta", bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn the_project_carries_its_sprints() {
+        let app = app();
+        let id = shared(&app).await;
+        let (_, snapshot) = call(&app, "GET", &format!("/projects/{id}"), "ta", Value::Null).await;
+        assert_eq!(
+            snapshot["sprints"],
+            json!({ "enabled": false, "list": [] }),
+            "none stored"
+        );
+        let sprints = json!({ "enabled": true, "list": [{
+            "id": "s1", "name": "Sprint 1", "start": "2026-12-01", "end": "2026-12-14", "state": "active",
+            "capacity": { "you": 8 },
+        }] });
+        let path = format!("/projects/{id}/sprints");
+        let (status, _) = call(&app, "PUT", &path, "ta", json!({ "sprints": sprints })).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, snapshot) = call(&app, "GET", &format!("/projects/{id}"), "ta", Value::Null).await;
+        assert_eq!(snapshot["sprints"], sprints);
+        // A task's sprint travels with it, as any field.
+        let (_, answer) = call(
+            &app,
+            "PUT",
+            &format!("/projects/{id}/tasks/t1"),
+            "ta",
+            json!({ "fields": { "sprintId": "s1" } }),
+        )
+        .await;
+        assert_eq!(answer["task"]["sprintId"], "s1");
+        let bad = json!({ "sprints": { "enabled": true, "list": [{ "id": "s2", "name": "No dates" }] } });
+        let (status, _) = call(&app, "PUT", &path, "ta", bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn older_clients_see_tasks_in_default_columns() {
+        let app = app();
+        let id = shared(&app).await;
+        let columns = json!([
+            { "id": "backlog", "name": "Backlog", "category": "backlog" },
+            { "id": "todo", "name": "Todo", "category": "todo" },
+            { "id": "doing", "name": "Doing", "category": "started" },
+            { "id": "staging", "name": "Testing in staging", "category": "review" },
+            { "id": "done", "name": "Done", "category": "done" },
+        ]);
+        call(
+            &app,
+            "PUT",
+            &format!("/projects/{id}/workflow"),
+            "ta",
+            json!({ "workflow": columns }),
+        )
+        .await;
+        // An older AVA (no header) moves nothing it did not touch: it hears the default column of the same kind.
+        let (_, answer) = call(
+            &app,
+            "PUT",
+            &format!("/projects/{id}/tasks/t1"),
+            "ta",
+            json!({ "fields": { "status": "staging" } }),
+        )
+        .await;
+        assert_eq!(answer["task"]["status"], "inReview");
+        let (_, snapshot) = call(&app, "GET", &format!("/projects/{id}"), "tb", Value::Null).await;
+        assert_eq!(snapshot["tasks"][0]["status"], "inReview");
+        // One that reads columns gets the board's own.
+        let request = Request::builder()
+            .uri(format!("/projects/{id}"))
+            .header("authorization", "Bearer tb")
+            .header(COLUMNS_HEADER, "1")
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let snapshot: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(snapshot["tasks"][0]["status"], "staging");
+        // A column the board no longer has reads as todo; the default ones as they are.
+        let mut task = json!({ "status": "gone" });
+        to_default_column(&columns, &mut task);
+        assert_eq!(task["status"], "todo");
+        let mut task = json!({ "status": "waitingForMerge" });
+        to_default_column(&columns, &mut task);
+        assert_eq!(task["status"], "waitingForMerge");
+    }
+
     async fn page(app: &Router, uri: &str) -> (StatusCode, String) {
         let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
         let response = app.clone().oneshot(request).await.unwrap();
@@ -1436,8 +1909,54 @@ mod tests {
             dev_orgs: HashMap::from([("carol".to_owned(), vec!["Halden".to_owned()])]),
             console: false,
             accept_github_tokens: true,
+            ..Access::default()
         };
         AppState::with_access(Db::open(":memory:").unwrap(), Verifier::Fixed(tokens), access)
+    }
+
+    /// A stand-in for a GitLab instance's device flow and `userinfo`: Dana, in `halden/platform`. The device grant
+    /// gives `a1`, a refresh `a2`; any other token is refused.
+    async fn fake_gitlab() -> String {
+        let app = Router::new()
+            .route(
+                "/oauth/authorize_device",
+                post(|body: String| async move {
+                    assert!(body.contains("client_id=gl-app") && body.contains("scope=openid%20read_user"));
+                    Json(json!({
+                        "device_code": "gdc", "user_code": "GLAB-1234", "verification_uri": "https://gitlab.test/oauth/device",
+                        "verification_uri_complete": "https://gitlab.test/oauth/device?user_code=GLAB-1234",
+                        "expires_in": 300, "interval": 0
+                    }))
+                }),
+            )
+            .route(
+                "/oauth/token",
+                post(|body: String| async move {
+                    if body.contains("grant_type=refresh_token") {
+                        assert!(body.contains("refresh_token=r1"), "{body}");
+                        return Json(json!({ "access_token": "a2", "refresh_token": "r2", "expires_in": 7200 }));
+                    }
+                    assert!(body.contains("device_code=gdc"), "{body}");
+                    Json(json!({ "access_token": "a1", "refresh_token": "r1", "expires_in": 7200 }))
+                }),
+            )
+            .route(
+                "/oauth/userinfo",
+                axum::routing::get(|headers: HeaderMap| async move {
+                    let bearer = headers.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("");
+                    if bearer == "Bearer a1" || bearer == "Bearer a2" {
+                        Json(json!({ "sub": "7", "nickname": "dana", "preferred_username": "Dana",
+                                     "groups": ["halden/platform", "oss"] }))
+                        .into_response()
+                    } else {
+                        StatusCode::UNAUTHORIZED.into_response()
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
     }
 
     /// A stand-in for github.com's device flow: every sign-in comes back as the token in `token`.
@@ -1934,6 +2453,77 @@ mod tests {
         let (status, found) = call(&app, "GET", "/projects?repo=-", &session, Value::Null).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(found["login"], "bob");
+    }
+
+    #[tokio::test]
+    async fn members_sign_in_with_gitlab_and_groups_let_them_in() {
+        let gitlab = fake_gitlab().await;
+        let host = gitlab::host_of(&gitlab);
+        let access = Access {
+            open: false,
+            gitlab_web: gitlab.clone(),
+            gitlab_client_id: "gl-app".into(),
+            ..Access::default()
+        };
+        let state = AppState::with_access(Db::open(":memory:").unwrap(), Verifier::Fixed(fixed_tokens()), access);
+        state.db.claim_server("alice", 1).unwrap();
+        state.setup.lock().unwrap().code = None;
+        let app = router(state.clone());
+
+        let (_, offered) = call(&app, "GET", "/auth/providers", "", Value::Null).await;
+        assert_eq!(offered["gitlab"], json!(host));
+        let (status, started) = call(&app, "POST", "/auth/device", "", json!({ "provider": "gitlab" })).await;
+        assert_eq!(status, StatusCode::OK, "{started}");
+        assert_eq!(started["provider"], "gitlab");
+        assert_eq!(started["userCode"], "GLAB-1234");
+        assert_eq!(
+            started["verificationUri"],
+            "https://gitlab.test/oauth/device?user_code=GLAB-1234"
+        );
+        let handle = started["handle"].as_str().unwrap();
+        let (_, done) = call(&app, "POST", "/auth/poll", "", json!({ "handle": handle })).await;
+        let login = format!("dana@{host}");
+        assert_eq!(done["login"], json!(login));
+        let session = done["token"].as_str().unwrap().to_owned();
+        let hash = admin::hash(&session);
+        let kept = state.db.member_session(&hash, state.wall()).unwrap().unwrap().github;
+        assert!(gitlab::is_grant(&kept), "GitLab's grant stays on the server");
+
+        let (status, refused) = call(&app, "GET", "/projects?repo=-", &session, Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "not on the allowlist yet");
+        assert_eq!(refused["code"], "not-allowed");
+        state.db.allow("group:halden", "alice", 1).unwrap();
+        let (status, found) = call(&app, "GET", "/projects?repo=-", &session, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "in a subgroup of halden");
+        assert_eq!(found["login"], json!(login));
+
+        // Two hours on, the grant is refreshed and kept.
+        let mut old = gitlab::Grant::decode(&kept).unwrap();
+        old.expires = 0;
+        state.db.set_member_grant(&hash, &old.encode()).unwrap();
+        state.gitlab_groups.lock().unwrap().clear();
+        let (status, _) = call(&app, "GET", "/projects?repo=-", &session, Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        let fresh = state.db.member_session(&hash, state.wall()).unwrap().unwrap().github;
+        assert_eq!(gitlab::Grant::decode(&fresh).unwrap().access, "a2");
+
+        // A grant is the server's own: one sent as a bearer is not taken.
+        let (status, _) = call(&app, "GET", "/projects?repo=-", &fresh, Value::Null).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        // Taken off the allowlist, the group lets no one in.
+        state.disallow("group:halden", "alice").unwrap();
+        let (status, _) = call(&app, "GET", "/projects?repo=-", &session, Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn gitlab_sign_in_waits_for_its_application() {
+        let (app, _) = owned_with_github("ta").await;
+        let (_, offered) = call(&app, "GET", "/auth/providers", "", Value::Null).await;
+        assert_eq!(offered, json!({ "github": true, "gitlab": null }));
+        let (status, refused) = call(&app, "POST", "/auth/device", "", json!({ "provider": "gitlab" })).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(refused["error"].as_str().unwrap().contains("GitLab"));
     }
 
     #[tokio::test]

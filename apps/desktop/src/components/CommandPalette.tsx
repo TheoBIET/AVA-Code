@@ -1,20 +1,23 @@
 import {
-  Braces,
-  CircleDashed,
-  CornerDownLeft,
-  type LucideIcon,
-  Search,
-  SquareCheck,
-  SquareSlash,
-  Users,
-  X,
-} from 'lucide-react';
+  ArrowElbowDownLeftIcon,
+  BracketsCurlyIcon,
+  CheckSquareIcon,
+  CircleDashedIcon,
+  FolderPlusIcon,
+  GitPullRequestIcon,
+  MagnifyingGlassIcon,
+  UsersIcon,
+  XIcon,
+} from '@getnothing/icons';
+import { SquareSlash } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Project, api } from '@/lib/api';
 import { COMMANDS, commandShortcut, runCommand, shortcutLabel, VIEW_SLOTS } from '@/lib/commands';
 import { baseName } from '@/lib/format';
+import type { IconComponent } from '@/lib/icons';
 import { openAbsolute } from '@/lib/lsp';
+import { findPullUrl, projectOfPull, pullLabel, pullNoun, type PullRef } from '@/lib/pulls';
 import { recentFiles } from '@/lib/recent';
 import {
   type FileSymbol,
@@ -24,7 +27,7 @@ import {
   revealSymbol,
   workspaceSymbols,
 } from '@/lib/symbols';
-import { isStarted } from '@/lib/tasks';
+import { isDone, isStarted } from '@/lib/tasks';
 
 import { FileIcon } from './FileExplorer';
 import { ProjectLogo } from './ProjectLogo';
@@ -77,8 +80,13 @@ export function CommandPalette({
   onOpenView,
   onOpenFile,
   onJoinShared,
+  onOpenPull,
+  onAddRepo,
   onClose,
+  pick,
 }: {
+  /** The files alone, to choose one (what to compare with): the field's text. */
+  pick?: string;
   mode: PaletteMode;
   projects: Project[];
   current: Project | null;
@@ -89,6 +97,10 @@ export function CommandPalette({
   onOpenFile: (path: string, line?: number) => void;
   /** A shared project's link pasted in the field: the join dialog, with that link. */
   onJoinShared: (link: string) => void;
+  /** A GitHub pull request's link pasted in the field: that pull request, in AVA. */
+  onOpenPull: (pull: PullRef, projectId: string | null) => void;
+  /** The same of a repository no project has: a project for it. */
+  onAddRepo: (pull: PullRef) => void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
@@ -148,7 +160,7 @@ export function CommandPalette({
         hint:
           project.id === current?.id
             ? 'Open'
-            : `${project.tasks.filter((t) => t.status !== 'done' && !t.archived).length} open tasks`,
+            : `${project.tasks.filter((t) => !isDone(project, t.status) && !t.archived).length} open tasks`,
         icon: <ProjectLogo project={project} className="size-6 text-[10px]" />,
         run: () => onOpenProject(project.id),
         weight: project.id === current?.id ? 1 : 0,
@@ -173,7 +185,7 @@ export function CommandPalette({
         group: 'symbols',
         label: `${'  '.repeat(symbol.depth)}${symbol.name}`.trimStart(),
         hint: `${symbol.kind}${symbol.detail ? ` · ${symbol.detail}` : ''} · line ${symbol.line}`,
-        icon: <TileIcon icon={Braces} />,
+        icon: <TileIcon icon={BracketsCurlyIcon} />,
         run: () => {
           if (view) revealSymbol(view, symbol);
         },
@@ -188,22 +200,26 @@ export function CommandPalette({
         group: 'workspace',
         label: symbol.name,
         hint: `${symbol.kind}${symbol.container ? ` · ${symbol.container}` : ''} · ${where}:${symbol.line}`,
-        icon: <TileIcon icon={Braces} />,
+        icon: <TileIcon icon={BracketsCurlyIcon} />,
         run: () => openAbsolute(symbol.path, symbol.line),
         weight: -index,
       });
     });
     for (const project of projects) {
       for (const task of project.tasks.filter((t) => !t.archived)) {
-        if (task.status === 'done') continue;
+        if (isDone(project, task.status)) continue;
         all.push({
           key: `t:${task.id}`,
           group: 'tasks',
           label: task.title,
           hint: project.name,
-          icon: isStarted(task.status) ? <TileIcon icon={CircleDashed} accent /> : <TileIcon icon={SquareCheck} />,
+          icon: isStarted(project, task.status) ? (
+            <TileIcon icon={CircleDashedIcon} accent />
+          ) : (
+            <TileIcon icon={CheckSquareIcon} />
+          ),
           run: () => onOpenTask(project.id),
-          weight: isStarted(task.status) ? 1 : 0,
+          weight: isStarted(project, task.status) ? 1 : 0,
         });
       }
     }
@@ -224,7 +240,7 @@ export function CommandPalette({
     }
     for (const command of COMMANDS) {
       if (command.hidden || (VIEW_SLOTS as readonly string[]).includes(command.id)) continue;
-      if (!current && ['Views', 'Files', 'Editor'].includes(command.group)) continue;
+      if (!current && ['Views', 'Files', 'Editor', 'Editing', 'Testing', 'Design'].includes(command.group)) continue;
       all.push({
         key: `c:${command.id}`,
         group: 'commands',
@@ -283,6 +299,29 @@ export function CommandPalette({
       ? bestFirst(groups)
       : ['projects', 'tasks', 'files', 'commands', 'symbols', 'workspace'];
     const found = order.flatMap((g) => groups.get(g) ?? []);
+    const first = (item: Item) => ({ item, match: { score: Infinity, ranges: [], label: true } });
+    // A pull request's link: it opens in AVA, or its repository is offered as a project.
+    const pull = findPullUrl(raw);
+    if (pull && (filter === 'all' || filter === 'commands')) {
+      const owner = projectOfPull(projects, pull);
+      const open: Item = {
+        key: 'pull',
+        group: 'commands',
+        label: `Open ${pullNoun(pull.url)} ${pullLabel(pull)}`,
+        hint: `${pull.owner}/${pull.repo}${owner ? ` · ${owner.name}` : ''}`,
+        icon: <TileIcon icon={GitPullRequestIcon} accent />,
+        run: () => onOpenPull(pull, owner?.id ?? null),
+      };
+      const add: Item = {
+        key: 'pull-repo',
+        group: 'commands',
+        label: `Add ${pull.owner}/${pull.repo} as a project`,
+        hint: 'No project has this repository',
+        icon: <TileIcon icon={FolderPlusIcon} />,
+        run: () => onAddRepo(pull),
+      };
+      return owner ? [first(open), ...found] : [first(open), first(add), ...found];
+    }
     // A shared project's link: joining it comes first.
     const link = raw.split(/\s+/).find(isJoinLink);
     if (!link || (filter !== 'all' && filter !== 'commands')) return found;
@@ -291,11 +330,11 @@ export function CommandPalette({
       group: 'commands',
       label: 'Join shared project',
       hint: link,
-      icon: <TileIcon icon={Users} />,
+      icon: <TileIcon icon={UsersIcon} />,
       run: () => onJoinShared(link),
     };
-    return [{ item: join, match: { score: Infinity, ranges: [], label: true } }, ...found];
-  }, [items, query, filter, onJoinShared]);
+    return [first(join), ...found];
+  }, [items, query, filter, projects, onJoinShared, onOpenPull, onAddRepo]);
 
   useEffect(() => setActive(0), [query, filter]);
 
@@ -323,6 +362,7 @@ export function CommandPalette({
       onClose();
     } else if (event.key === 'Tab') {
       event.preventDefault();
+      if (pick) return;
       const at = FILTERS.findIndex((f) => f.id === filter);
       const step = event.shiftKey ? -1 : 1;
       setFilter(FILTERS[(at + step + FILTERS.length) % FILTERS.length]?.id ?? 'all');
@@ -336,19 +376,19 @@ export function CommandPalette({
     >
       <div
         role="dialog"
-        aria-label="Search everything"
+        aria-label={pick ?? 'Search everything'}
         className="flex max-h-[70vh] w-[min(680px,92vw)] animate-enter flex-col overflow-hidden rounded-xl border border-border-strong bg-panel shadow-[0_24px_64px_rgb(0_0_0/0.45)]"
       >
         <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
-          <Search className="size-4 shrink-0 text-muted" />
+          <MagnifyingGlassIcon className="size-4 shrink-0 text-muted" />
           <input
             autoFocus
             role="combobox"
             aria-expanded
             aria-controls="palette-results"
             aria-activedescendant={results[active] ? `palette-${active}` : undefined}
-            aria-label="Search projects, files, tasks and commands"
-            placeholder={PLACEHOLDERS[filter]}
+            aria-label={pick ?? 'Search projects, files, tasks and commands'}
+            placeholder={pick ?? PLACEHOLDERS[filter]}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
@@ -360,7 +400,7 @@ export function CommandPalette({
             onClick={onClose}
             className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-foreground"
           >
-            <X className="size-4" />
+            <XIcon className="size-4" />
           </button>
         </div>
 
@@ -397,7 +437,7 @@ export function CommandPalette({
                       {item.group === 'commands' ? item.hint : highlight(item.hint, m.label ? [] : m.ranges)}
                     </span>
                   )}
-                  {i === active && <CornerDownLeft className="size-3.5 shrink-0 text-faint" />}
+                  {i === active && <ArrowElbowDownLeftIcon className="size-3.5 shrink-0 text-faint" />}
                 </div>
               </div>
             );
@@ -405,7 +445,7 @@ export function CommandPalette({
         </div>
 
         <div className="flex h-11 shrink-0 items-center gap-1 border-t border-border bg-window px-2">
-          {FILTERS.map((f) => (
+          {(pick ? [] : FILTERS).map((f) => (
             <button
               key={f.id}
               type="button"
@@ -420,7 +460,7 @@ export function CommandPalette({
           <span className="ml-auto flex items-center gap-3 pr-1 text-[11px] text-faint">
             <Kbd keys="↑↓">navigate</Kbd>
             <Kbd keys="↵">open</Kbd>
-            <Kbd keys="⇥">filter</Kbd>
+            {!pick && <Kbd keys="⇥">filter</Kbd>}
             <Kbd keys="esc">close</Kbd>
           </span>
         </div>
@@ -444,7 +484,7 @@ function isJoinLink(text: string): boolean {
   return /^https?:\/\/\S+\/join\/[^/\s]+\/?$/.test(text);
 }
 
-function TileIcon({ icon: Icon, accent = false }: { icon: LucideIcon; accent?: boolean }) {
+function TileIcon({ icon: Icon, accent = false }: { icon: IconComponent; accent?: boolean }) {
   return <Icon className={`size-4 ${accent ? 'text-accent' : 'text-muted'}`} />;
 }
 

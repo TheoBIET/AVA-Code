@@ -1,16 +1,39 @@
-import { Folder, GitBranch, Laptop, MessageSquare, PanelRight, SquareTerminal } from 'lucide-react';
+import {
+  ChatIcon,
+  ChatsIcon,
+  FolderIcon,
+  GitBranchIcon,
+  LaptopIcon,
+  PictureInPictureIcon,
+  SidebarSimpleIcon,
+  TargetIcon,
+  TerminalWindowIcon,
+} from '@getnothing/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useLimitHits } from '@/lib/activity';
+import { GOAL_CHANGED, noteInput, registerAgentInput } from '@/lib/agentInput';
 import { AGENT_NAMES, type AgentKind, api, type ChatEvent, type Project, type ProjectSessions } from '@/lib/api';
 import { useBranchStatus } from '@/lib/branchStatus';
 import { peek } from '@/lib/cache';
+import { quoteLabel, removeQuote, takeQuotes, useQuotes, withQuotes } from '@/lib/chatQuote';
 import { type ChatState, emptyChat, foldChat, hasConversation, replayChat } from '@/lib/chatRows';
 import { runCommand } from '@/lib/commands';
 import { type DemoChat, playDemoChat } from '@/lib/demoChat';
 import { baseName } from '@/lib/format';
-import { chatAnswer, chatClose, chatHistory, chatInterrupt, chatOpen, chatSend, native } from '@/lib/native';
+import {
+  chatAnswer,
+  chatAttach,
+  chatClose,
+  chatHistory,
+  chatInterrupt,
+  chatOpen,
+  chatSend,
+  native,
+} from '@/lib/native';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
+import { processStarted, requestPopout, usePoppedOut } from '@/lib/popout';
 import { agentAsking, agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 import { keyOf } from '@/lib/tasks';
 import { gateLaunch, type LaunchWait, launchLabel } from '@/lib/watchdog';
@@ -30,18 +53,36 @@ import {
   useMachineName,
 } from './chat/ComposerParts';
 import { LaunchWaiting } from './LaunchWaiting';
+import { LimitBanner } from './LimitHandover';
 import { plainText } from './MarkdownEditor';
+import { PoppedOutNotice } from './PoppedOut';
 import { useSessionsWithAgent } from './room/useRoomAgents';
+import { openSessionPanel } from './SessionPanel';
 import { type TabOption, Tabs } from './Tabs';
 import { IconButton } from './ui';
 
 const VIEWS: TabOption<'chat' | 'terminal'>[] = [
-  { id: 'chat', label: 'Chat', icon: MessageSquare },
-  { id: 'terminal', label: 'Terminal', icon: SquareTerminal },
+  { id: 'chat', label: 'Chat', icon: ChatIcon },
+  { id: 'terminal', label: 'Terminal', icon: TerminalWindowIcon },
 ];
 
 /** The agents of the chats, by chat: to end one before its conversation goes on elsewhere. */
 const processes = new Map<string, number>();
+
+/** The process of a chat open in this window, for a pop-out window to attach to. */
+export function chatProcess(chatId: string): number | null {
+  return processes.get(chatId) ?? null;
+}
+
+/** Whether the events since the last user message have not ended its turn yet. */
+function turnRunning(events: ChatEvent[]): boolean {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const type = events[i]?.type;
+    if (type === 'turnEnd' || type === 'exit') return false;
+    if (type === 'user') return true;
+  }
+  return false;
+}
 
 /** Ends a chat's agent and waits for it to be gone. */
 export async function stopChat(chatId: string): Promise<void> {
@@ -88,6 +129,7 @@ export function ChatPane({
   project = null,
   chatId,
   agent,
+  account = null,
   workspace,
   conversation,
   resume,
@@ -95,15 +137,23 @@ export function ChatPane({
   notice,
   mode,
   visible,
+  home = false,
+  title = null,
+  demoPlay = null,
   onConversation,
+  onSent,
   onOpenFile,
   onSwitch,
+  attach = null,
+  popOut = true,
 }: {
   projectId: string;
   /** For the session's task, shown in the bar and the side panel. */
   project?: Project | null;
   chatId: string;
   agent: AgentKind;
+  /** An account id of the agent; the project's (or the active one) when null. */
+  account?: string | null;
   /** The folder the agent works in: its activity shows on the session. */
   workspace: string | null;
   conversation: string | null;
@@ -115,9 +165,22 @@ export function ChatPane({
   /** Claude Code's permission mode, or Codex's approval setting. */
   mode: string | null;
   visible: boolean;
+  /** Home's chat: the lead, across every project, in a folder of the Mac rather than a project's. */
+  home?: boolean;
+  /** What the bar calls the chat; the session's or the agent's name by default. */
+  title?: string | null;
+  /** In `pnpm dev:web`, what plays instead of the project chat's recording: its history, then its answers. */
+  demoPlay?: { history: ChatEvent[]; play: (agent: string, emit: (event: ChatEvent) => void) => DemoChat } | null;
   onConversation: (id: string) => void;
+  /** A message went out (or waits in line): its words. */
+  onSent?: (text: string) => void;
   onOpenFile: (path: string) => void;
-  onSwitch: () => void;
+  /** Shows the agent in a terminal instead; without it, the chat has no Terminal view. */
+  onSwitch?: () => void;
+  /** A chat already open in the main window (a pop-out window's): shown here, its agent left running when this goes. */
+  attach?: number | null;
+  /** The bar offers to open the chat in a window of its own. */
+  popOut?: boolean;
 }) {
   const [chat, setChat] = useState<ChatState>(emptyChat);
   const [running, setRunning] = useState(false);
@@ -132,7 +195,10 @@ export function ChatPane({
   const [panelOpened, setPanelOpened] = useState(panel);
   if (panel && !panelOpened) setPanelOpened(true);
   const [picks, setPicks] = useState(() => savedPicks(chatId));
+  const limits = useLimitHits();
+  const limit = workspace && !home ? limits.get(workspace) : undefined;
   const files = useAttachments();
+  const quotes = useQuotes(chatId);
   // The process id, as state too: the side panel reads its processes.
   const [processId, setProcessId] = useState<number | null>(null);
   const [waiting, setWaiting] = useState<LaunchWait | null>(null);
@@ -140,9 +206,13 @@ export function ChatPane({
   const demo = useRef<DemoChat | null>(null);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
-  const latest = useRef({ onConversation, workspace, prompt, picks });
-  latest.current = { onConversation, workspace, prompt, picks };
+  const latest = useRef({ onConversation, workspace, prompt, picks, demoPlay });
+  latest.current = { onConversation, workspace, prompt, picks, demoPlay };
   const known = useRef(conversation);
+  // Shown in a pop-out window: this pane steps aside, then takes the chat back.
+  const popped = usePoppedOut(attach === null ? `chat:${chatId}` : null);
+  /** Where the agent's events go in this pane, set once the chat starts. */
+  const eventsTo = useRef<(event: ChatEvent) => void>(() => {});
 
   useEffect(() => {
     if (visible && workspace) seen(workspace);
@@ -201,8 +271,35 @@ export function ChatPane({
         }
       }
     };
+    eventsTo.current = onEvent;
     setStopped(false);
     setReady(false);
+    // A pop-out window's pane attaches to the chat the main window started: no launch, no new process.
+    if (attach !== null && native) {
+      void (async () => {
+        const history = await chatHistory(chatId);
+        if (cancelled) return;
+        setChat(replayChat(history));
+        setRunning(turnRunning(history));
+        try {
+          await chatAttach(attach, onEvent);
+        } catch (e: unknown) {
+          onEvent({ type: 'exit', error: e instanceof Error ? e.message : String(e) });
+          return;
+        }
+        if (cancelled) return;
+        process.current = attach;
+        setProcessId(attach);
+        setReady(true);
+      })();
+      return () => {
+        cancelled = true;
+        cancelAnimationFrame(frame.current);
+        frame.current = 0;
+        process.current = null;
+        setProcessId(null);
+      };
+    }
     // The agent asks the watchdog first: it may wait in line while the machine is short of resources.
     const launch = gateLaunch(projectId, launchLabel(agent, null, latest.current.workspace), setWaiting);
     void (async () => {
@@ -219,8 +316,9 @@ export function ChatPane({
         return;
       }
       if (!native) {
-        setChat(emptyChat);
-        demo.current = playDemoChat(agent, onEvent);
+        const recorded = latest.current.demoPlay;
+        setChat(recorded ? replayChat(recorded.history) : emptyChat);
+        demo.current = (recorded?.play ?? playDemoChat)(agent, onEvent);
         return;
       }
       const started = await chatOpen(
@@ -236,6 +334,7 @@ export function ChatPane({
           model: latest.current.picks.model,
           effort: latest.current.picks.effort,
           ticket: decided.ticket,
+          account,
         },
         onEvent,
       ).catch((e: unknown) => {
@@ -248,6 +347,7 @@ export function ChatPane({
         process.current = started;
         setProcessId(started);
         processes.set(chatId, started);
+        processStarted();
       }
     })();
     return () => {
@@ -267,6 +367,31 @@ export function ChatPane({
     // The agent starts when the tab opens (or restarts); the rest is read as it is then.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId, generation]);
+
+  // Back from a pop-out window: what was said there shows, and the events come here again.
+  const wasPopped = useRef(false);
+  useEffect(() => {
+    if (popped) {
+      wasPopped.current = true;
+      return;
+    }
+    if (!wasPopped.current) return;
+    wasPopped.current = false;
+    const id = process.current;
+    if (!native || id === null) return;
+    let cancelled = false;
+    void chatHistory(chatId).then(async (history) => {
+      if (cancelled) return;
+      setChat(replayChat(history));
+      setRunning(turnRunning(history));
+      await chatAttach(id, (event) => eventsTo.current(event)).catch((e: unknown) =>
+        notify.error('Couldn’t bring the chat back', e),
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [popped, chatId]);
 
   // What is said while a turn runs, or before the agent is ready, goes out afterwards.
   useEffect(() => {
@@ -289,13 +414,76 @@ export function ChatPane({
 
   function submit() {
     // The agent reads plain text: the editor's Markdown escapes (`snake\_case`) are taken out.
-    const message = { text: plainText(draft).trim(), attachments: files.attachments };
+    const typed = plainText(draft).trim();
+    const message = { text: withQuotes(typed, quotes), attachments: files.attachments };
     if (!message.text && !message.attachments.length) return;
+    // In a session, `/btw …` is asked aside and `/goal …` sets the session's goal (goals.rs).
+    if (session && quotes.length === 0 && intercept(message.text)) {
+      setDraft('');
+      return;
+    }
     setDraft('');
     files.clear();
+    takeQuotes(chatId);
+    if (workspace) noteInput(workspace);
+    onSent?.(typed || quotes.map(quoteLabel).join(', ') || message.attachments.map(baseName).join(', '));
+    send(message);
+  }
+
+  /** Sends now, or after the turn in progress. */
+  function send(message: Message) {
     if (running || !ready) setQueue((q) => [...q, message]);
     else doSend(message);
   }
+
+  /** `/btw <question>` and `/goal <text>` (or `/goal clear`) in a session's chat: AVA's, not the agent's. */
+  function intercept(text: string): boolean {
+    if (!workspace) return false;
+    const aside = /^\/btw\b\s*([\s\S]*)$/i.exec(text);
+    if (aside) {
+      openSessionPanel(projectId, workspace, 'aside', aside[1]?.trim() || undefined);
+      return true;
+    }
+    const goal = /^\/goal\b\s*([\s\S]*)$/i.exec(text);
+    if (!goal) return false;
+    const words = goal[1]?.trim() ?? '';
+    // `/goal` alone shows the goal, as Claude Code does.
+    if (!words) {
+      openSessionPanel(projectId, workspace, 'session');
+      return true;
+    }
+    const where = workspace;
+    const told = () => window.dispatchEvent(new CustomEvent(GOAL_CHANGED, { detail: where }));
+    if (words.toLowerCase() === 'clear') {
+      api.clearSessionGoal(projectId, where).then(
+        (say) => {
+          if (say) send({ text: say, attachments: [] });
+          told();
+        },
+        (e: unknown) => notify.error('Couldn’t clear the goal', e),
+      );
+      return true;
+    }
+    api.setSessionGoal(projectId, where, words, agent, null).then(
+      (start) => {
+        send({ text: start.prompt, attachments: [] });
+        told();
+      },
+      (e: unknown) => notify.error('Couldn’t set the goal', e),
+    );
+    return true;
+  }
+
+  // A goal's next prompt or a re-brief reaches this chat's agent (lib/agentInput.ts).
+  const outside = useRef({ send, stop });
+  outside.current = { send, stop };
+  useEffect(() => {
+    if (!workspace || home) return;
+    return registerAgentInput(workspace, {
+      send: (text) => outside.current.send({ text, attachments: [] }),
+      interrupt: () => outside.current.stop(),
+    });
+  }, [workspace, home]);
 
   /** A picker changed: kept for the chat, and told to the agent at once (Codex takes it with its next turn). */
   function pick(change: Partial<Picks>) {
@@ -373,10 +561,15 @@ export function ChatPane({
   const models = chat.models ?? [];
   const model = currentModel(models, picks.model, chat.model);
   const effort = picks.effort ?? chat.effort ?? model?.defaultEffort ?? null;
-  const shownMode = picks.mode ?? chat.mode ?? mode ?? (agent === 'codex' ? 'on-request' : 'default');
+  // An ACP agent's own modes (OpenCode's build and plan) replace Claude Code's permission modes.
+  const ownModes = chat.modes?.map((m) => ({ id: m.id, label: m.label, detail: m.detail || undefined })) ?? null;
+  const permissioned = agent === 'claude' || agent === 'codex';
+  let shownMode = picks.mode ?? chat.mode ?? mode ?? (agent === 'codex' ? 'on-request' : 'default');
+  if (!permissioned) shownMode = (ownModes?.some((m) => m.id === picks.mode) ? picks.mode : chat.mode) ?? '';
 
   return (
     <div className="relative flex min-h-0 flex-1">
+      {popped && <PoppedOutNotice label={popped} what="chat" />}
       {waiting && <LaunchWaiting wait={waiting} />}
       <ChatThread
         who={who}
@@ -386,7 +579,13 @@ export function ChatPane({
         focus={focus}
         projectId={projectId}
         files={files}
-        empty={<p className="py-10 text-center text-muted">Ask {AGENT_NAMES[agent]} anything about this project.</p>}
+        empty={
+          <p className="py-10 text-center text-muted">
+            {home
+              ? `Ask ${AGENT_NAMES[agent]} anything across your projects: it reads every board, the teams and the memory.`
+              : `Ask ${AGENT_NAMES[agent]} anything about this project.`}
+          </p>
+        }
         onOpenFile={onOpenFile}
         onAnswer={answer}
         onRestart={() => setGeneration((g) => g + 1)}
@@ -396,14 +595,14 @@ export function ChatPane({
             {/* The bar: the agent as its mark, where it works, Chat or Terminal, and the side panel. */}
             <AgentMark kind={agent} bot={bot} state={state} size={22} ring="var(--color-glass-ring)" />
             <span className="shrink-0 font-semibold whitespace-nowrap">
-              {session?.name ?? bot?.name ?? AGENT_NAMES[agent]}
+              {title ?? session?.name ?? bot?.name ?? AGENT_NAMES[agent]}
             </span>
             {session?.branch && (
               <span
                 title={`Branch ${session.branch}`}
                 className="hidden h-[22px] min-w-0 items-center gap-1.5 rounded-chip px-[7px] text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)] @[560px]/chat:inline-flex"
               >
-                <GitBranch className="size-3.5 shrink-0" />
+                <GitBranchIcon className="size-3.5 shrink-0" />
                 <span className="truncate font-mono text-[11.5px]">{session.branch}</span>
                 {session.ahead > 0 && <span className="num shrink-0 text-faint">↑{session.ahead}</span>}
               </span>
@@ -416,79 +615,135 @@ export function ChatPane({
                 {keyOf(project, task)}
               </span>
             )}
+            {session?.goal && workspace && (
+              <button
+                type="button"
+                onClick={() => openSessionPanel(projectId, workspace, 'session')}
+                title={`Goal: ${session.goal.text}`}
+                className="hidden h-[22px] min-w-0 items-center gap-1.5 rounded-chip px-[7px] text-xs text-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)] hover:bg-hover hover:text-foreground @[640px]/chat:inline-flex"
+              >
+                <TargetIcon
+                  className={`size-3.5 shrink-0 ${session.goal.status === 'met' ? 'text-success' : 'text-accent-text'}`}
+                />
+                <span className="max-w-40 truncate">{session.goal.text}</span>
+                {!session.goal.native && (
+                  <span className="num shrink-0 text-faint">
+                    {session.goal.turns}/{session.goal.maxTurns}
+                  </span>
+                )}
+              </button>
+            )}
             <span className="flex-1" />
-            <Tabs
-              label="Show the agent as"
-              value="chat"
-              options={VIEWS}
-              onChange={(view) => view === 'terminal' && onSwitch()}
-            />
+            {session && workspace && (
+              <IconButton
+                label="Ask aside (/btw): a question about this session, while its agent keeps working"
+                onClick={() => openSessionPanel(projectId, workspace, 'aside')}
+              >
+                <ChatsIcon />
+              </IconButton>
+            )}
+            {onSwitch && (
+              <Tabs
+                label="Show the agent as"
+                value="chat"
+                options={VIEWS}
+                onChange={(view) => view === 'terminal' && onSwitch()}
+              />
+            )}
+            {popOut && attach === null && !home && (
+              <IconButton
+                label="Open in new window"
+                onClick={() => void requestPopout({ projectId, tab: `chat:${chatId}` })}
+              >
+                <PictureInPictureIcon />
+              </IconButton>
+            )}
             <IconButton
               label={panel ? 'Hide the side panel' : 'Show the task, tools, changes and a terminal'}
               aria-pressed={panel}
               className={panel ? 'bg-active text-foreground' : ''}
               onClick={togglePanel}
             >
-              <PanelRight />
+              <SidebarSimpleIcon className="-scale-x-100" />
             </IconButton>
           </>
         }
         composer={
-          <ChatComposer
-            projectId={projectId}
-            agentName={AGENT_NAMES[agent]}
-            commands={chat.commands}
-            draft={draft}
-            onDraft={setDraft}
-            onSubmit={submit}
-            onStop={stop}
-            running={running}
-            stopped={stopped}
-            files={files}
-            usage={chat.usage}
-            controls={
-              <ModePicker modes={permissionModes(agent)} value={shownMode} onChange={(m) => pick({ mode: m })} />
-            }
-            model={
-              <ModelPicker
-                models={chat.models}
-                model={model}
-                fallback={chat.model}
-                effort={effort}
-                onModel={(value) => pick({ model: value })}
-                onEffort={(value) => pick({ effort: value })}
-              />
-            }
-            footer={
-              <>
-                {machine && (
-                  <FooterItem icon={Laptop} className="hidden shrink-0 @[560px]/composer:flex">
-                    {machine}
-                  </FooterItem>
-                )}
-                {folder && (
-                  <FooterItem
-                    icon={Folder}
-                    title={`${workspace ?? project?.path ?? ''}: show in the explorer`}
-                    onClick={() => runCommand('showFiles')}
-                  >
-                    {folder}
-                    <span className="text-faint"> · {session ? session.name : 'Project folder'}</span>
-                  </FooterItem>
-                )}
-                {branch && (
-                  <FooterItem
-                    icon={GitBranch}
-                    mono
-                    title={`Branch ${branch}: open source control`}
-                    onClick={() => runCommand('showChanges')}
-                  >
-                    {branch}
-                  </FooterItem>
-                )}
-              </>
-            }
-          />
+          <>
+            {limit && (
+              <div className="mb-2 overflow-hidden rounded-plate shadow-[inset_0_0_0_1px_var(--color-border)]">
+                <LimitBanner hit={limit} projectId={projectId} />
+              </div>
+            )}
+            <ChatComposer
+              projectId={projectId}
+              agentName={AGENT_NAMES[agent]}
+              commands={chat.commands}
+              draft={draft}
+              onDraft={setDraft}
+              onSubmit={submit}
+              onStop={stop}
+              running={running}
+              stopped={stopped}
+              files={files}
+              quotes={{ list: quotes, remove: (quote) => removeQuote(chatId, quote) }}
+              usage={chat.usage}
+              controls={
+                permissioned || ownModes ? (
+                  <ModePicker
+                    modes={ownModes ?? permissionModes(agent)}
+                    own={ownModes !== null}
+                    value={shownMode}
+                    onChange={(m) => pick({ mode: m })}
+                  />
+                ) : null
+              }
+              model={
+                <ModelPicker
+                  models={chat.models}
+                  model={model}
+                  fallback={chat.model}
+                  effort={effort}
+                  onModel={(value) => pick({ model: value })}
+                  onEffort={(value) => pick({ effort: value })}
+                />
+              }
+              footer={
+                <>
+                  {machine && (
+                    <FooterItem icon={LaptopIcon} className="hidden shrink-0 @[560px]/composer:flex">
+                      {machine}
+                    </FooterItem>
+                  )}
+                  {home && (
+                    <FooterItem icon={FolderIcon} title={workspace ?? 'Your home folder'}>
+                      {folder || 'Home folder'}
+                    </FooterItem>
+                  )}
+                  {!home && folder && (
+                    <FooterItem
+                      icon={FolderIcon}
+                      title={`${workspace ?? project?.path ?? ''}: show in the explorer`}
+                      onClick={() => runCommand('showFiles')}
+                    >
+                      {folder}
+                      <span className="text-faint"> · {session ? session.name : 'Project folder'}</span>
+                    </FooterItem>
+                  )}
+                  {!home && branch && (
+                    <FooterItem
+                      icon={GitBranchIcon}
+                      mono
+                      title={`Branch ${branch}: open source control`}
+                      onClick={() => runCommand('showChanges')}
+                    >
+                      {branch}
+                    </FooterItem>
+                  )}
+                </>
+              }
+            />
+          </>
         }
       />
       {panelOpened && (
@@ -503,6 +758,7 @@ export function ChatPane({
           project={project}
           cost={chat.cost}
           visible={visible && panel}
+          tabs={home ? ['activity', 'terminal'] : undefined}
           onJump={(id) => setFocus((f) => ({ id, n: (f?.n ?? 0) + 1 }))}
           onOpenFile={onOpenFile}
         />

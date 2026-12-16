@@ -1,8 +1,20 @@
-import { Ban, FileText } from 'lucide-react';
+import { FileTextIcon, ProhibitIcon } from '@getnothing/icons';
 
-import { CHAT_AGENTS, INTERFACE_KEY, agentInterface, interfaceKey } from '@/lib/agentInterface';
-import { AGENT_NAMES, type AgentKind } from '@/lib/api';
+import { CHAT_AGENTS, INTERFACE_KEY, agentInterface, interfaceKey, useOwnInterfaces } from '@/lib/agentInterface';
+import { AGENT_NAMES, type AgentKind, type Project } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
+import {
+  BADGE_KEY,
+  COUNT_FYI_KEY,
+  type InboxLevel,
+  KIND_LABELS,
+  KINDS,
+  LEVEL_LABELS,
+  LEVELS_KEY,
+  NOTIFY_KEY,
+  useInboxLevels,
+  withLevel,
+} from '@/lib/inbox';
 import { MACHINE } from '@/lib/platform';
 import { DEFAULT_RESUME_PROMPT, RESUME_MODE_KEY, RESUME_MODES, RESUME_PROMPT_KEY, resumeMode } from '@/lib/resume';
 import { SOUND_KEY } from '@/lib/sessionActivity';
@@ -16,9 +28,12 @@ import {
   sessionAgent,
 } from '@/lib/sessionAgent';
 import type { Agents } from '@/lib/useAgents';
+import { DEFAULT_RUNTIME_KEY, MEMBER_RUNTIMES, defaultRuntime, modelKey } from '@/lib/workforce';
 
 import { AgentList } from './AgentsView';
+import { AvaServersSettings } from './AvaServersSettings';
 import { MarkdownEditor } from './MarkdownEditor';
+import { ModelField } from './ModelField';
 import { ProviderIcon } from './ProviderIcon';
 import { Card, type Choice, Choices, Row, Section, Stepper, Toggle, save } from './SettingsParts';
 import { Tabs } from './Tabs';
@@ -28,6 +43,8 @@ import { Button } from './ui';
 const TINTS: Partial<Record<AgentKind, string>> = {
   claude: 'bg-series-claude/12',
   codex: 'bg-series-codex/12',
+  opencode: 'bg-agent-opencode/12',
+  kilo: 'bg-agent-kilo/12',
 };
 
 /** An agent's logo, Codex's in OpenAI's green. */
@@ -52,10 +69,24 @@ export const SESSION_AGENTS: Choice<SessionAgent>[] = [
     tint: TINTS.codex,
   },
   {
+    id: 'opencode',
+    label: 'OpenCode',
+    detail: 'Any model its config declares, your own servers’ included.',
+    icon: <AgentMark kind="opencode" />,
+    tint: TINTS.opencode,
+  },
+  {
+    id: 'kilo',
+    label: 'Kilo',
+    detail: 'Kilo Code’s CLI, on its gateway or your keys.',
+    icon: <AgentMark kind="kilo" />,
+    tint: TINTS.kilo,
+  },
+  {
     id: 'none',
     label: 'None',
     detail: 'Sessions open on their files. You start an agent yourself.',
-    icon: <Ban className="size-4 text-muted" />,
+    icon: <ProhibitIcon className="size-4 text-muted" />,
   },
 ];
 
@@ -93,7 +124,7 @@ function ChatPreview() {
         Fix the cart total rounding
       </span>
       <span className="flex items-center gap-1 self-start rounded border border-border px-1.5 py-0.5 text-muted">
-        <FileText className="size-2.5" /> Read src/cart/total.ts
+        <FileTextIcon className="size-2.5" /> Read src/cart/total.ts
       </span>
       <span className="self-start text-foreground">Fixed: the total now rounds once, at the end.</span>
       <span className="mt-auto flex items-center rounded-md border border-border px-2 py-1 text-faint">
@@ -114,13 +145,23 @@ const INTERFACES: Choice<'cli' | 'chat'>[] = [
   {
     id: 'chat',
     label: 'Chat',
-    detail: 'A conversation, with tool calls, diffs and questions shown in the page. Claude Code and Codex only.',
+    detail:
+      'A conversation, with tool calls, diffs and questions shown in the page. Only Claude Code and Codex move between the two.',
     preview: <ChatPreview />,
   },
 ];
 
 /** Settings › Agents: the agent sessions start with, how agents open, and the agents installed on this Mac. */
-export function AgentSettings({ agents }: { agents: Agents }) {
+export function AgentSettings({
+  agents,
+  projects = [],
+  project = null,
+}: {
+  agents: Agents;
+  projects?: Project[];
+  /** The open project: AVA's servers show for it first. */
+  project?: Project | null;
+}) {
   const agent = sessionAgent(useSettingValue(AGENT_KEY));
   return (
     <>
@@ -137,23 +178,85 @@ export function AgentSettings({ agents }: { agents: Agents }) {
         />
       </Section>
       <InterfaceSettings />
+      <TeamRuntimeSettings />
       <Section
         title="Installed agents"
         detail={`The coding agents found on this ${MACHINE}. Add accounts to switch between logins: each signs in through its own CLI, in Terminal. AVA reads usage and limits for Claude Code and Codex.`}
       >
         <AgentList agents={agents} />
       </Section>
+      <AvaServersSettings projects={projects} project={project} />
     </>
+  );
+}
+
+/** The runtime members run on when they have none of their own, and the model each runtime is given. */
+function TeamRuntimeSettings() {
+  const runtime = defaultRuntime(null, useSettingValue(DEFAULT_RUNTIME_KEY));
+  const models: Record<string, unknown> = {
+    claude: useSettingValue(modelKey('claude')),
+    codex: useSettingValue(modelKey('codex')),
+    opencode: useSettingValue(modelKey('opencode')),
+    kilo: useSettingValue(modelKey('kilo')),
+  };
+  const options: Choice<string>[] = [
+    {
+      id: 'bot',
+      label: 'Each bot’s own',
+      detail: 'A member runs on the first runtime its bot lists.',
+      icon: <ProhibitIcon className="size-4 text-muted" />,
+    },
+    ...MEMBER_RUNTIMES.map((kind) => ({
+      id: kind,
+      label: AGENT_NAMES[kind],
+      detail:
+        kind === 'opencode'
+          ? 'Every member on OpenCode: internal models work as declared in opencode.json.'
+          : `Every member on ${AGENT_NAMES[kind]}, unless it has a runtime of its own.`,
+      icon: <AgentMark kind={kind} />,
+      tint: TINTS[kind],
+    })),
+  ];
+  return (
+    <Section
+      title="Team runtime"
+      detail="What your team’s members run on when they have no runtime of their own in a project: headless runs, delegations and their terminals. A project can pick another in its own settings."
+    >
+      <Choices
+        label="Team runtime"
+        value={runtime ?? 'bot'}
+        options={options}
+        onChange={(v) => save(DEFAULT_RUNTIME_KEY, v === 'bot' ? null : v)}
+        columns={3}
+      />
+      <Card>
+        {MEMBER_RUNTIMES.map((kind) => (
+          <Row
+            key={kind}
+            label={`${AGENT_NAMES[kind]} model`}
+            detail={
+              kind === 'opencode' || kind === 'kilo'
+                ? 'provider/model, as its CLI lists them: pick one or type a provider of your own config.'
+                : 'For members on it without a model of their own. Empty: the agent’s own.'
+            }
+          >
+            <ModelField
+              kind={kind}
+              label={`${AGENT_NAMES[kind]} model`}
+              value={typeof models[kind] === 'string' ? models[kind] : null}
+              onSave={(model) => save(modelKey(kind), model)}
+            />
+          </Row>
+        ))}
+      </Card>
+    </Section>
   );
 }
 
 /** How agents open, for all of them and for each one: a chat or a terminal. */
 function InterfaceSettings() {
   const global = agentInterface('claude', useSettingValue(INTERFACE_KEY), null);
-  const own: Partial<Record<AgentKind, unknown>> = {
-    claude: useSettingValue(interfaceKey('claude')),
-    codex: useSettingValue(interfaceKey('codex')),
-  };
+  const own = useOwnInterfaces();
   const name = (id: string) => INTERFACES.find((i) => i.id === id)?.label ?? id;
   const terminalOnly = Object.keys(AGENT_NAMES).filter(
     (k): k is AgentKind => k in AGENT_NAMES && !CHAT_AGENTS.some((c) => c === k),
@@ -203,12 +306,14 @@ function InterfaceSettings() {
           );
         })}
       </Card>
-      <p className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-muted">
-        {terminalOnly.map((kind) => (
-          <AgentMark key={kind} kind={kind} className="size-3.5" />
-        ))}
-        {new Intl.ListFormat('en').format(terminalOnly.map((k) => AGENT_NAMES[k]))} always open in a terminal.
-      </p>
+      {terminalOnly.length > 0 && (
+        <p className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-muted">
+          {terminalOnly.map((kind) => (
+            <AgentMark key={kind} kind={kind} className="size-3.5" />
+          ))}
+          {new Intl.ListFormat('en').format(terminalOnly.map((k) => AGENT_NAMES[k]))} always open in a terminal.
+        </p>
+      )}
     </Section>
   );
 }
@@ -252,11 +357,174 @@ export function SessionSettings() {
               onChange={(on) => save(SOUND_KEY, on ? null : false)}
             />
           </Row>
+          <InboxNotifications />
         </Card>
       </Section>
+      <InboxLevels />
+      <RunSettings />
+      <DelegationSettings />
       <WatchdogSettings />
+      <LimitSettings />
       <ResumeSettings />
     </>
+  );
+}
+
+/** Settings › Sessions › Background runs: what headless runs (automations, the memory's consolidation) are billed to. */
+function RunSettings() {
+  const useKey = useSettingValue('runs.useApiKey') === true;
+  return (
+    <Section
+      title="Background runs"
+      detail="Automations and the memory’s consolidation run your own Claude Code or Codex headless, on this Mac."
+    >
+      <Card>
+        <Row
+          label="Use an API key when one is set"
+          detail="Off: runs drop ANTHROPIC_API_KEY and OPENAI_API_KEY from their environment, so they count against your subscription rather than API credits."
+        >
+          <Toggle
+            label="Use an API key when one is set"
+            on={useKey}
+            onChange={(on) => save('runs.useApiKey', on ? true : null)}
+          />
+        </Row>
+      </Card>
+    </Section>
+  );
+}
+
+/**
+ * Settings › Sessions › Delegations (delegations.rs): the review by the other model family, and the caps that stop
+ * agents handing work to each other without you.
+ */
+function DelegationSettings() {
+  const review = useSettingValue('team.crossReview') !== false;
+  const roundsSet = useSettingValue('team.maxReviewRounds');
+  const handoffsSet = useSettingValue('team.maxHandoffs');
+  const rounds = typeof roundsSet === 'number' ? roundsSet : 2;
+  const handoffs = typeof handoffsSet === 'number' ? handoffsSet : 3;
+  return (
+    <Section
+      title="Delegations"
+      detail="When an agent hands work to a child agent (delegate_task), AVA checks its brief when it stops: the files it changed, then the command that says it is done."
+    >
+      <Card>
+        <Row
+          label="Review by the other family"
+          detail="When the checks pass, Codex reviews Claude Code's work and Claude Code reviews Codex's, read-only; its verdict joins the result."
+        >
+          <Toggle
+            label="Review by the other family"
+            on={review}
+            onChange={(on) => save('team.crossReview', on ? null : false)}
+          />
+        </Row>
+        <Row
+          label="Review rounds"
+          detail="How many times a reviewer may send the work back to the child before you decide, in the inbox."
+        >
+          <Stepper
+            label="review rounds"
+            value={rounds}
+            min={0}
+            max={5}
+            step={1}
+            unit=""
+            onChange={(next) => save('team.maxReviewRounds', next === 2 ? null : next)}
+          />
+        </Row>
+        <Row
+          label="Handoffs without you"
+          detail="Agent-to-agent handoffs in a row (a delegation, a child delegating, a round of fixes) before the work waits for you in the inbox."
+        >
+          <Stepper
+            label="handoffs"
+            value={handoffs}
+            min={1}
+            max={10}
+            step={1}
+            unit=""
+            onChange={(next) => save('team.maxHandoffs', next === 3 ? null : next)}
+          />
+        </Row>
+      </Card>
+    </Section>
+  );
+}
+
+/** The inbox: a macOS notification when something new needs you while AVA is behind, and the Dock icon's count. */
+function InboxNotifications() {
+  const notifications = useSettingValue(NOTIFY_KEY) !== false;
+  const badge = useSettingValue(BADGE_KEY) !== false;
+  return (
+    <>
+      <Row
+        label="Notify me when something needs me"
+        detail="A macOS notification when something that needs you arrives (not FYI) while AVA is not in front."
+      >
+        <Toggle
+          label="Notify me when something needs me"
+          on={notifications}
+          onChange={(on) => save(NOTIFY_KEY, on ? null : false)}
+        />
+      </Row>
+      <Row label="Count on the Dock icon" detail="How many things wait in the inbox, on AVA's icon in the Dock.">
+        <Toggle label="Count on the Dock icon" on={badge} onChange={(on) => save(BADGE_KEY, on ? null : false)} />
+      </Row>
+    </>
+  );
+}
+
+/** What each kind of inbox item does, the detail its row says. */
+const KIND_DETAILS: Record<(typeof KINDS)[number], string> = {
+  ask: 'An agent’s questionnaire or design review, answered from the inbox.',
+  question: 'An agent asks a permission or a question in its session.',
+  blocker: 'A bot reports it is stuck.',
+  delegation: 'Agents handed the work around as often as allowed: you decide.',
+  review: 'A task in review, or a pull or merge request an agent opened.',
+  mention: 'A comment or a message that names you.',
+  limitHit: 'An agent stopped at its usage limit.',
+  ciFailed: 'An agent’s pull or merge request has failing checks.',
+  ciInfra:
+    'CI could not run at all (billing, spending limit, no runner, cancelled): one item per project, never sent to an agent.',
+  stopped: 'An agent ended before its task was done.',
+};
+
+const LEVEL_OPTIONS: { id: InboxLevel; label: string }[] = (['shown', 'quiet', 'hidden'] as const).map((id) => ({
+  id,
+  label: LEVEL_LABELS[id],
+}));
+
+/**
+ * Settings › Sessions › Inbox: per kind, whether it needs you (on top, counted), is FYI (below, folded, counted only if
+ * chosen) or never shows (settings.json `inbox.levels`, `inbox.countFyi`).
+ */
+function InboxLevels() {
+  const stored = useSettingValue(LEVELS_KEY);
+  const { levels, countFyi } = useInboxLevels();
+  return (
+    <Section
+      title="Inbox"
+      detail="What needs you sits on top and in the counts; FYI waits below, folded; hidden never shows."
+    >
+      <Card>
+        {KINDS.map((kind) => (
+          <Row key={kind} label={KIND_LABELS[kind]} detail={KIND_DETAILS[kind]}>
+            <Tabs
+              compact
+              label={`${KIND_LABELS[kind]} in the inbox`}
+              value={levels[kind]}
+              options={LEVEL_OPTIONS}
+              onChange={(level) => save(LEVELS_KEY, withLevel(stored, kind, level))}
+            />
+          </Row>
+        ))}
+        <Row label="Count FYI too" detail="The FYI items in the counts on Home, a project's Inbox and the Dock icon.">
+          <Toggle label="Count FYI too" on={countFyi} onChange={(on) => save(COUNT_FYI_KEY, on ? true : null)} />
+        </Row>
+      </Card>
+    </Section>
   );
 }
 
@@ -334,6 +602,30 @@ function PermissionHeading({ kind }: { kind: 'claude' | 'codex' }) {
       <AgentMark kind={kind} className="size-4" />
       {AGENT_NAMES[kind]}
     </span>
+  );
+}
+
+/** Agents stopped by a usage limit: whether each resumes by itself when it resets (limit_resume.rs). */
+function LimitSettings() {
+  const automatic = useSettingValue('limits.resumeAutomatically') === true;
+  return (
+    <Section
+      title="Usage limits"
+      detail="An agent that hits its limit can go on with another account, or resume when the limit resets: you choose on its session, its task or in the inbox."
+    >
+      <Card>
+        <Row
+          label="Resume automatically when a limit resets"
+          detail="Every stopped agent and background run goes on by itself, in the same conversation, and spends the new window. Cancel one where it says when it resumes."
+        >
+          <Toggle
+            label="Resume automatically when a limit resets"
+            on={automatic}
+            onChange={(on) => save('limits.resumeAutomatically', on ? true : null)}
+          />
+        </Row>
+      </Card>
+    </Section>
   );
 }
 

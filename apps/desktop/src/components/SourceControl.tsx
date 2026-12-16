@@ -1,21 +1,22 @@
 import {
-  ArrowDown,
-  ArrowUp,
-  Check,
-  ChevronRight,
-  CloudUpload,
-  Ellipsis,
-  FileText,
-  GitBranch,
-  GitBranchPlus,
-  Minus,
-  Plus,
-  RefreshCw,
-  Undo2,
-} from 'lucide-react';
-import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useState } from 'react';
+  ArrowDownIcon,
+  ArrowUUpLeftIcon,
+  ArrowUpIcon,
+  ArrowsClockwiseIcon,
+  CaretRightIcon,
+  CheckIcon,
+  CloudArrowUpIcon,
+  DotsThreeIcon,
+  FileTextIcon,
+  GitBranchIcon,
+  GitMergeIcon,
+  MinusIcon,
+  PlusIcon,
+} from '@getnothing/icons';
+import { type MouseEvent as ReactMouseEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { type Project, type Scm, type ScmAction, type ScmBranch, type ScmChange, api, errorMessage } from '@/lib/api';
+import { parseConflicts } from '@/lib/conflicts';
 import { baseName } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
 import { MACHINE } from '@/lib/platform';
@@ -24,6 +25,7 @@ import type { ProjectActions } from '@/lib/useProjects';
 
 import { CommitBox } from './CommitBox';
 import { FileIcon } from './FileExplorer';
+import { CommitGraph, type CommitTarget, SideSection, useSectionOpen } from './GitHistory';
 import { useOverlay } from './Overlay';
 import { RepoSwitcher } from './RepoTools';
 import { Skeleton } from './Skeleton';
@@ -95,9 +97,12 @@ export function SourceControl({
   actions,
   refreshKey,
   pickBranch,
+  showGraph,
   onChanged,
   onOpenChanges,
   onOpenFile,
+  onOpenCommit,
+  onOpenMerge,
   onMenu,
 }: {
   project: Project;
@@ -106,13 +111,24 @@ export function SourceControl({
   refreshKey: unknown;
   /** Changes when the branch picker is asked for (the status bar's branch). */
   pickBranch: number | null;
+  /** Changes when the commit graph is asked for (the palette): it unfolds. */
+  showGraph: number | null;
   /** After an action here: the explorer reads git again too. */
   onChanged: () => void;
   onOpenChanges: (path: string, staged: boolean) => void;
   onOpenFile: (path: string) => void;
+  /** A file's change in one commit, from the graph. */
+  onOpenCommit: (path: string, commit: CommitTarget) => void;
+  /** A conflicted file in the merge editor. */
+  onOpenMerge: (path: string) => void;
   onMenu: (event: ReactMouseEvent, path: string) => void;
 }) {
   const { openMenu, choose } = useOverlay();
+  const [graphOpen, toggleGraph, setGraphOpen] = useSectionOpen('ava.scm.graph', false);
+  useEffect(() => {
+    if (showGraph !== null) setGraphOpen(true);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only a new request unfolds it
+  }, [showGraph]);
   const [scm, setScm] = useState<Scm | null | undefined>(undefined);
   const [busy, setBusy] = useState<string | null>(null);
   const [folded, setFolded] = useState<Set<Section>>(new Set());
@@ -124,10 +140,20 @@ export function SourceControl({
   const load = useCallback(() => {
     api.scmStatus(project.id).then(setScm, () => setScm(null));
   }, [project.id]);
-  // One repository at a time, picked here; a session open is its own repository.
-  const switcher = project.workspace ? null : <RepoSwitcher project={project} actions={actions} />;
-  // Read again when another repository is picked, in a project of several.
-  useEffect(() => load(), [load, refreshKey, project.repoFocus]);
+  // One repository at a time, picked here; a session open is its own repository, and a multi-repo session's are its
+  // own repositories.
+  const group = project.sessionGroups?.find((g) => g.path === project.workspace) ?? null;
+  const groupServices = group
+    ? project.services.filter((s) => project.sessions?.some((m) => m.groupId === group.id && m.serviceId === s.id))
+    : [];
+  let switcher: ReactNode = null;
+  if (!project.workspace) switcher = <RepoSwitcher project={project} actions={actions} />;
+  else if (group)
+    switcher = (
+      <RepoSwitcher project={project} actions={actions} services={groupServices} focus={group.focus ?? null} />
+    );
+  // Read again when another repository is picked, in a project of several or a multi-repo session.
+  useEffect(() => load(), [load, refreshKey, project.repoFocus, group?.focus]);
 
   /**
    * Runs a git action, then reads the state again. Staging, unstaging and discarding show at once (`guess`); a failure
@@ -158,6 +184,27 @@ export function SourceControl({
       () => api.scmUnstage(project.id, paths),
       (s) => unstaging(s, paths),
     );
+
+  /** `git add` on conflicted files, after a word when conflict markers are still in them (on disk). */
+  async function markResolved(paths: string[]) {
+    const counts = await Promise.all(
+      paths.map(async (path) => {
+        const file = await api.readFile(project.id, path).catch(() => null);
+        return file?.text ? parseConflicts(file.text).length : 0;
+      }),
+    );
+    const left = counts.reduce((sum, n) => sum + n, 0);
+    if (left > 0) {
+      const one = paths.length === 1 ? paths[0] : null;
+      const choice = await choose({
+        title: `${one ? baseName(one) : `${paths.length} files`} still ${left === 1 ? 'has a conflict' : `have ${left} conflicts`}`,
+        body: 'The conflict markers are still in the saved file: git would commit them as they are.',
+        choices: [{ id: 'stage', label: 'Mark resolved anyway' }],
+      });
+      if (choice !== 'stage') return;
+    }
+    await stage(paths);
+  }
 
   async function discard(changes: ScmChange[]) {
     if (changes.length === 0) return;
@@ -204,25 +251,25 @@ export function SourceControl({
 
   function moreMenu(event: ReactMouseEvent) {
     openMenu(event, [
-      { label: 'Fetch', icon: RefreshCw, onSelect: () => void sync('fetch') },
-      { label: 'Pull', icon: ArrowDown, onSelect: () => void sync('pull'), disabled: !scm?.upstream },
-      { label: 'Push', icon: ArrowUp, onSelect: () => void sync('push') },
+      { label: 'Fetch', icon: ArrowsClockwiseIcon, onSelect: () => void sync('fetch') },
+      { label: 'Pull', icon: ArrowDownIcon, onSelect: () => void sync('pull'), disabled: !scm?.upstream },
+      { label: 'Push', icon: ArrowUpIcon, onSelect: () => void sync('push') },
       'separator',
       {
         label: 'Stage all changes',
-        icon: Plus,
+        icon: PlusIcon,
         disabled: !scm?.changes.length,
         onSelect: () => void stage((scm?.changes ?? []).map((c) => c.path)),
       },
       {
         label: 'Unstage all changes',
-        icon: Minus,
+        icon: MinusIcon,
         disabled: !scm?.staged.length,
         onSelect: () => void unstage((scm?.staged ?? []).map((c) => c.path)),
       },
       {
         label: 'Discard all changes',
-        icon: Undo2,
+        icon: ArrowUUpLeftIcon,
         danger: true,
         disabled: !scm?.changes.length,
         onSelect: () => void discard(scm?.changes ?? []),
@@ -237,17 +284,17 @@ export function SourceControl({
   let syncIcon = (
     <>
       <span className="flex items-center">
-        <ArrowDown className="size-3.5" />
+        <ArrowDownIcon className="size-3.5" />
         {scm.behind}
       </span>
       <span className="flex items-center">
-        <ArrowUp className="size-3.5" />
+        <ArrowUpIcon className="size-3.5" />
         {scm.ahead}
       </span>
     </>
   );
-  if (!scm.upstream) syncIcon = <CloudUpload className="size-4" />;
-  if (syncing) syncIcon = <RefreshCw className="size-3.5 animate-spin" />;
+  if (!scm.upstream) syncIcon = <CloudArrowUpIcon className="size-4" />;
+  if (syncing) syncIcon = <ArrowsClockwiseIcon className="size-3.5 animate-spin" />;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -259,7 +306,7 @@ export function SourceControl({
           onClick={() => setBranching((b) => !b)}
           className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left text-[13px] hover:bg-hover"
         >
-          <GitBranch className="size-4 shrink-0 text-muted" />
+          <GitBranchIcon className="size-4 shrink-0 text-muted" />
           <span className="truncate font-medium">{scm.branch ?? 'Detached HEAD'}</span>
         </button>
         {scm.branch && (
@@ -275,7 +322,7 @@ export function SourceControl({
           </button>
         )}
         <IconButton label="More actions" size="sm" onClick={moreMenu}>
-          <Ellipsis className="size-4" />
+          <DotsThreeIcon className="size-4" />
         </IconButton>
         {branching && (
           <BranchPicker
@@ -315,17 +362,39 @@ export function SourceControl({
               items={scm.conflicts}
               folded={folded.has('conflicts')}
               onFold={() => fold('conflicts')}
-              actions={null}
+              actions={
+                scm.conflicts.length > 1 ? (
+                  <IconButton
+                    label="Mark all resolved (stage)"
+                    size="sm"
+                    onClick={() => void markResolved(scm.conflicts.map((c) => c.path))}
+                  >
+                    <CheckIcon className="size-3.5" />
+                  </IconButton>
+                ) : null
+              }
               row={(change) => (
                 <Row
                   key={change.path}
                   change={change}
-                  onOpen={() => onOpenFile(change.path)}
+                  onOpen={() => onOpenMerge(change.path)}
                   onMenu={(e) => onMenu(e, change.path)}
                   actions={
-                    <IconButton label="Mark as resolved (stage)" size="sm" onClick={() => void stage([change.path])}>
-                      <Check className="size-3.5" />
-                    </IconButton>
+                    <>
+                      <IconButton label="Open the file" size="sm" onClick={() => onOpenFile(change.path)}>
+                        <FileTextIcon className="size-3.5" />
+                      </IconButton>
+                      <IconButton label="Open in the merge editor" size="sm" onClick={() => onOpenMerge(change.path)}>
+                        <GitMergeIcon className="size-3.5" />
+                      </IconButton>
+                      <IconButton
+                        label="Mark resolved (stage)"
+                        size="sm"
+                        onClick={() => void markResolved([change.path])}
+                      >
+                        <CheckIcon className="size-3.5" />
+                      </IconButton>
+                    </>
                   }
                 />
               )}
@@ -339,7 +408,7 @@ export function SourceControl({
               onFold={() => fold('staged')}
               actions={
                 <IconButton label="Unstage all" size="sm" onClick={() => void unstage(scm.staged.map((c) => c.path))}>
-                  <Minus className="size-3.5" />
+                  <MinusIcon className="size-3.5" />
                 </IconButton>
               }
               row={(change) => (
@@ -352,11 +421,11 @@ export function SourceControl({
                     <>
                       {change.letter !== 'D' && (
                         <IconButton label="Open the file" size="sm" onClick={() => onOpenFile(change.path)}>
-                          <FileText className="size-3.5" />
+                          <FileTextIcon className="size-3.5" />
                         </IconButton>
                       )}
                       <IconButton label="Unstage" size="sm" onClick={() => void unstage([change.path])}>
-                        <Minus className="size-3.5" />
+                        <MinusIcon className="size-3.5" />
                       </IconButton>
                     </>
                   }
@@ -373,14 +442,14 @@ export function SourceControl({
               actions={
                 <>
                   <IconButton label="Discard all changes" size="sm" onClick={() => void discard(scm.changes)}>
-                    <Undo2 className="size-3.5" />
+                    <ArrowUUpLeftIcon className="size-3.5" />
                   </IconButton>
                   <IconButton
                     label="Stage all changes"
                     size="sm"
                     onClick={() => void stage(scm.changes.map((c) => c.path))}
                   >
-                    <Plus className="size-3.5" />
+                    <PlusIcon className="size-3.5" />
                   </IconButton>
                 </>
               }
@@ -394,14 +463,14 @@ export function SourceControl({
                     <>
                       {change.letter !== 'D' && (
                         <IconButton label="Open the file" size="sm" onClick={() => onOpenFile(change.path)}>
-                          <FileText className="size-3.5" />
+                          <FileTextIcon className="size-3.5" />
                         </IconButton>
                       )}
                       <IconButton label="Discard the changes" size="sm" onClick={() => void discard([change])}>
-                        <Undo2 className="size-3.5" />
+                        <ArrowUUpLeftIcon className="size-3.5" />
                       </IconButton>
                       <IconButton label="Stage" size="sm" onClick={() => void stage([change.path])}>
-                        <Plus className="size-3.5" />
+                        <PlusIcon className="size-3.5" />
                       </IconButton>
                     </>
                   }
@@ -411,6 +480,16 @@ export function SourceControl({
           )}
         </div>
       )}
+      {total === 0 && !graphOpen && <div className="flex-1" />}
+      <SideSection
+        title="Graph"
+        detail={scm.branch ? null : 'detached HEAD'}
+        open={graphOpen}
+        onToggle={toggleGraph}
+        grow
+      >
+        <CommitGraph projectId={project.id} refreshKey={refreshKey} onOpenCommit={onOpenCommit} />
+      </SideSection>
     </div>
   );
 }
@@ -441,7 +520,7 @@ function Group({
           onClick={onFold}
           className="flex min-w-0 flex-1 items-center gap-1 text-left text-xs font-medium text-muted"
         >
-          <ChevronRight
+          <CaretRightIcon
             className={`size-3.5 shrink-0 transition-transform duration-100 ${folded ? '' : 'rotate-90'}`}
           />
           <span className="truncate">{title}</span>
@@ -514,7 +593,10 @@ function BranchPicker({
   return (
     <>
       <div aria-hidden className="fixed inset-0 z-20" onClick={onClose} />
-      <div className="absolute top-full right-2 left-2 z-30 mt-0.5 animate-pop rounded-md border border-border-strong bg-panel shadow-[0_8px_24px_rgb(0_0_0/0.25)]">
+      <div
+        data-covers-browser
+        className="absolute top-full right-2 left-2 z-30 mt-0.5 animate-pop rounded-md border border-border-strong bg-panel shadow-[0_8px_24px_rgb(0_0_0/0.25)]"
+      >
         <input
           autoFocus
           aria-label="Branch"
@@ -535,7 +617,7 @@ function BranchPicker({
                 onClick={() => onPick(name, true)}
                 className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[13px] hover:bg-hover"
               >
-                <GitBranchPlus className="size-4 shrink-0 text-accent" />
+                <GitBranchIcon className="size-4 shrink-0 text-accent" />
                 <span className="truncate">
                   Create <span className="font-medium">{name}</span> from here
                 </span>
@@ -559,9 +641,9 @@ function BranchPicker({
                 className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[13px] hover:bg-hover disabled:cursor-default"
               >
                 {branch.current ? (
-                  <Check className="size-4 shrink-0 text-accent" />
+                  <CheckIcon className="size-4 shrink-0 text-accent" />
                 ) : (
-                  <GitBranch className={`size-4 shrink-0 ${branch.remote ? 'text-faint' : 'text-muted'}`} />
+                  <GitBranchIcon className={`size-4 shrink-0 ${branch.remote ? 'text-faint' : 'text-muted'}`} />
                 )}
                 <span className={`truncate ${branch.remote ? 'text-muted' : ''}`}>{branch.name}</span>
               </button>

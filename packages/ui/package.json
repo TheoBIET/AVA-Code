@@ -14,7 +14,7 @@
     "lint": "oxlint"
   },
   "dependencies": {
-    "lucide-react": "1.77.0"
+    "@getnothing/icons": "https://github.com/getnothing/icons/releases/download/v0.1.1/getnothing-icons-0.1.1.tgz"
   },
   "devDependencies": {
     "@ava/typescript": "workspace:*",

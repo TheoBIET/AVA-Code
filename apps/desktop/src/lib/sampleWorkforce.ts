@@ -52,6 +52,9 @@ export function sampleBots(): Bot[] {
     bot('bot-arch', 'Architect', 'Designs before building', '📐', 'purple', {
       ava: { body: 'body-graphite', eyes: 'eyes-original', accessories: ['acc-monocle', 'acc-tie'] },
       skills: ['architecture', 'planning'],
+      // On OpenCode, with the model Halden serves on its own machines (a provider of opencode.json).
+      runtimes: ['opencode', 'claude'],
+      model: 'halden-llm/qwen3-coder-480b',
     }),
   ];
 }
@@ -111,6 +114,37 @@ export function withTeams(projects: Project[]): Project[] {
           { id: 'p-ines', name: 'Inès Carvalho', login: 'ines-carvalho' },
           { id: 'p-copilot', name: 'Copilot', owner: 'p-mara' },
         ],
+        // The store's org chart: the orchestrator under Jules, an engineering and a quality department under it,
+        // payments under the Developer, and Mara's Copilot under Mara.
+        chart: {
+          nodes: [
+            { id: 'you', x: 420, y: 0 },
+            { id: 'orchestrator', x: 420, y: 130 },
+            { id: 'm-dev', x: 150, y: 300 },
+            { id: 'm-arch', x: 360, y: 300 },
+            { id: 'm-pay', x: 150, y: 420 },
+            { id: 'm-review', x: 630, y: 300 },
+            { id: 'm-qa', x: 840, y: 300 },
+            { id: 'p-mara', x: 660, y: 0 },
+            { id: 'p-kai', x: 870, y: 0 },
+            { id: 'p-tomasz', x: 1080, y: 0 },
+            { id: 'p-ines', x: 870, y: 130 },
+            { id: 'p-copilot', x: 660, y: 130 },
+          ],
+          departments: [
+            { id: 'd-eng', name: 'Engineering', color: 'blue', x: 120, y: 250, width: 450, height: 250 },
+            { id: 'd-quality', name: 'Quality', color: 'green', x: 600, y: 250, width: 450, height: 130 },
+          ],
+          links: [
+            { report: 'orchestrator', manager: 'you' },
+            { report: 'm-dev', manager: 'orchestrator' },
+            { report: 'm-arch', manager: 'orchestrator' },
+            { report: 'm-review', manager: 'orchestrator' },
+            { report: 'm-qa', manager: 'orchestrator' },
+            { report: 'm-pay', manager: 'm-dev' },
+            { report: 'p-copilot', manager: 'p-mara' },
+          ],
+        },
       },
       assignees: { t1b: 'm-dev', t1c: 'm-pay', t2: 'm-review', t3: 'm-pay', t6: 'm-qa', t1c1: 'm-qa' },
     },
@@ -186,7 +220,7 @@ export function sampleMessages(): TeamMessage[] {
     message(
       'msg1',
       3 * hour,
-      'hermes',
+      'lead',
       'member:m-dev',
       'delegation',
       'Over to you: “Apple Pay button”. The Payment Element is in: add the wallet button above it.',
@@ -214,7 +248,7 @@ export function sampleMessages(): TeamMessage[] {
       'msg4',
       25 * minute,
       'm-pay',
-      'hermes',
+      'lead',
       'blocker',
       'Partial refunds need the back office role `refunds:write`, which only the user can grant in Stripe.',
       't3',
@@ -308,6 +342,26 @@ export function sampleEvents(): AgentEvent[] {
       memberId: null,
       projectId: 'sample-atlas',
       cwd: '/Users/jules/ava/sessions/atlas/search-v2',
+    }),
+    // Claude Code ran out of its 5-hour window while it answered the review of the idempotency keys: the session, its
+    // card and the inbox offer to go on with another account or Codex (lib/limits.ts).
+    event(48 * minute, '', 'prompt', 'Address the review: store the key with the intent, and test a replay', {
+      memberId: null,
+      cwd: '/Users/jules/ava/sessions/halden-store/idempotency-keys',
+    }),
+    event(41 * minute, '', 'editing', 'services/payments/src/intents.ts', {
+      memberId: null,
+      cwd: '/Users/jules/ava/sessions/halden-store/idempotency-keys',
+    }),
+    event(36 * minute, '', 'limited', 'You’ve hit your limit · resets 6pm (Europe/Paris)', {
+      memberId: null,
+      cwd: '/Users/jules/ava/sessions/halden-store/idempotency-keys',
+      taskId: 't2',
+      account: 'claude-default',
+    }),
+    event(36 * minute, '', 'idle', null, {
+      memberId: null,
+      cwd: '/Users/jules/ava/sessions/halden-store/idempotency-keys',
     }),
   ];
 }

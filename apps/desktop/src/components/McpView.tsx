@@ -1,17 +1,17 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
 import {
-  ChevronRight,
-  ExternalLink,
-  Info,
-  KeyRound,
-  Plus,
-  RotateCw,
-  Search,
-  ShieldAlert,
-  ShieldCheck,
-  ShieldX,
-  X,
-} from 'lucide-react';
+  ArrowClockwiseIcon,
+  ArrowSquareOutIcon,
+  CaretRightIcon,
+  InfoIcon,
+  KeyIcon,
+  MagnifyingGlassIcon,
+  PlusIcon,
+  ShieldCheckIcon,
+  ShieldSlashIcon,
+  ShieldWarningIcon,
+  XIcon,
+} from '@getnothing/icons';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import {
@@ -31,6 +31,7 @@ import type { ProjectActions } from '@/lib/useProjects';
 import { BoardsMcpCard } from './BoardsMcpCard';
 import { IntegrationServersBlock } from './IntegrationServers';
 import { McpLogo, logoDomain } from './McpLogo';
+import { McpSharingBlock } from './McpSharing';
 import { useOverlay } from './Overlay';
 import { SkeletonList } from './Skeleton';
 import { Tabs } from './Tabs';
@@ -131,10 +132,10 @@ export function McpView({ project, actions }: Props) {
                 </div>
                 <div className="ml-auto flex shrink-0 gap-2">
                   <IconButton label={`Read ${FILE} again`} onClick={() => void load()}>
-                    <RotateCw className="size-4" />
+                    <ArrowClockwiseIcon className="size-4" />
                   </IconButton>
                   <Button variant={browsing ? 'secondary' : 'primary'} onClick={() => setBrowsing((b) => !b)}>
-                    <Search className="size-3.5" /> Browse the registry
+                    <MagnifyingGlassIcon className="size-3.5" /> Browse the registry
                   </Button>
                 </div>
               </header>
@@ -147,12 +148,12 @@ export function McpView({ project, actions }: Props) {
                 <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-border px-5 py-6">
                   <p className="max-w-[60ch] text-muted">
                     {canEdit
-                      ? `No MCP servers yet. They give Claude Code and other agents tools: a browser, GitHub, a database, your issue tracker. Listed in ${FILE}, they are shared with everyone who works on the project.`
+                      ? `No MCP servers yet. They give Claude Code and other agents tools: a browser, GitHub or GitLab, a database, your issue tracker. Listed in ${FILE}, they are shared with everyone who works on the project.`
                       : 'Choose the project’s folder to see its MCP servers and add new ones.'}
                   </p>
                   {canEdit ? (
                     <Button onClick={() => setBrowsing(true)}>
-                      <Plus className="size-3.5" /> Add a server
+                      <PlusIcon className="size-3.5" /> Add a server
                     </Button>
                   ) : (
                     <Button onClick={() => void actions.pickProjectPath(project.id)}>Choose folder</Button>
@@ -198,6 +199,7 @@ export function McpView({ project, actions }: Props) {
                   })}
                 </ul>
               )}
+              {canEdit && mcp && mcp.servers.length > 0 && <McpSharingBlock project={project} />}
             </>
           )}
         </div>
@@ -264,14 +266,14 @@ function ServerCard({
           <span className="truncate font-medium">{server.name}</span>
           <span className="text-xs text-muted">{server.url ? 'Remote' : `Local · ${server.command ?? 'command'}`}</span>
         </span>
-        <ChevronRight className="size-4 shrink-0 text-faint" />
+        <CaretRightIcon className="size-4 shrink-0 text-faint" />
       </span>
       <span className="truncate font-mono text-[11.5px] text-muted">{launchLine(server)}</span>
       <span className="mt-auto flex items-center gap-2">
         <Verdict findings={server.findings} />
         {server.env.length + server.headers.length > 0 && (
           <span className="flex items-center gap-1 text-xs text-muted">
-            <KeyRound className="size-3.5" /> {server.env.length + server.headers.length}
+            <KeyIcon className="size-3.5" /> {server.env.length + server.headers.length}
           </span>
         )}
       </span>
@@ -330,7 +332,7 @@ function InstalledServer({
         onClick={onBack}
         className="-ml-1 flex items-center gap-1 self-start rounded px-1 text-[13px] text-muted hover:text-foreground"
       >
-        <ChevronRight className="size-3.5 rotate-180" /> This project’s servers
+        <CaretRightIcon className="size-3.5 rotate-180" /> This project’s servers
       </button>
 
       <header className="flex items-start gap-4">
@@ -358,7 +360,7 @@ function InstalledServer({
             {copied ? 'Copied' : 'Copy configuration'}
           </Button>
           <IconButton label={`Open ${FILE}`} disabled={!canEdit} onClick={onOpenFile}>
-            <ExternalLink className="size-4" />
+            <ArrowSquareOutIcon className="size-4" />
           </IconButton>
         </div>
       </header>
@@ -385,7 +387,7 @@ function InstalledServer({
           <ul className="flex flex-wrap gap-1.5">
             {[...server.env, ...server.headers].map((name) => (
               <li key={name} className="flex items-center gap-1.5 rounded-md border border-border px-2 py-1">
-                <KeyRound className="size-3.5 text-faint" />
+                <KeyIcon className="size-3.5 text-faint" />
                 <code className="font-mono text-xs">{name}</code>
               </li>
             ))}
@@ -471,13 +473,13 @@ function BrowsePanel({
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
         {picked ? (
           <Button variant="ghost" className="-ml-1" onClick={() => setPicked(null)}>
-            <ChevronRight className="size-3.5 rotate-180" /> Results
+            <CaretRightIcon className="size-3.5 rotate-180" /> Results
           </Button>
         ) : (
           <span className="font-medium">MCP Registry</span>
         )}
         <IconButton label="Close" className="ml-auto" onClick={onClose}>
-          <X className="size-4" />
+          <XIcon className="size-4" />
         </IconButton>
       </div>
 
@@ -494,7 +496,7 @@ function BrowsePanel({
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="p-3">
             <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
+              <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" />
               <Input
                 autoFocus
                 aria-label="Search MCP servers"
@@ -604,7 +606,7 @@ function ServerDetail({
               className="flex items-center gap-1 text-muted hover:text-foreground"
               onClick={() => void openUrl(hit.repository ?? '')}
             >
-              Source <ExternalLink className="size-3.5" />
+              Source <ArrowSquareOutIcon className="size-3.5" />
             </button>
           )}
           {hit.website && (
@@ -613,7 +615,7 @@ function ServerDetail({
               className="flex items-center gap-1 text-muted hover:text-foreground"
               onClick={() => void openUrl(hit.website ?? '')}
             >
-              Website <ExternalLink className="size-3.5" />
+              Website <ArrowSquareOutIcon className="size-3.5" />
             </button>
           )}
         </div>
@@ -633,12 +635,12 @@ function ServerDetail({
         <div className="flex gap-2">
           {isInstalled && (
             <Button disabled>
-              <ShieldCheck className="size-3.5" /> Installed
+              <ShieldCheckIcon className="size-3.5" /> Installed
             </Button>
           )}
           {!isInstalled && canAdd && (
             <Button variant={flagged ? 'secondary' : 'primary'} onClick={() => void onAdd(option.key, option.config)}>
-              <Plus className="size-3.5" /> {flagged ? 'Add anyway' : 'Add to project'}
+              <PlusIcon className="size-3.5" /> {flagged ? 'Add anyway' : 'Add to project'}
             </Button>
           )}
           {!isInstalled && !canAdd && <Button onClick={onPickFolder}>Choose the project’s folder first</Button>}
@@ -660,7 +662,7 @@ function ServerDetail({
             {needed.map((input) => (
               <li key={input.name} className="flex flex-col">
                 <span className="flex items-center gap-1.5 font-mono text-xs">
-                  {input.secret && <KeyRound className="size-3.5 text-faint" aria-label="Secret" />}
+                  {input.secret && <KeyIcon className="size-3.5 text-faint" title="Secret" />}
                   {input.name}
                 </span>
                 {input.description && <span className="text-xs text-muted">{input.description}</span>}
@@ -687,16 +689,16 @@ const SUGGESTIONS = ['github', 'playwright', 'postgres', 'linear', 'sentry', 'fi
 
 type Verdict = 'clean' | 'review' | 'flagged';
 
-const VERDICTS: Record<Verdict, { label: string; icon: typeof ShieldCheck; tone: string }> = {
-  clean: { label: 'Clean', icon: ShieldCheck, tone: 'text-success' },
-  review: { label: 'Review', icon: ShieldAlert, tone: 'text-warning' },
-  flagged: { label: 'Flagged', icon: ShieldX, tone: 'text-danger' },
+const VERDICTS: Record<Verdict, { label: string; icon: typeof ShieldCheckIcon; tone: string }> = {
+  clean: { label: 'Clean', icon: ShieldCheckIcon, tone: 'text-success' },
+  review: { label: 'Review', icon: ShieldWarningIcon, tone: 'text-warning' },
+  flagged: { label: 'Flagged', icon: ShieldSlashIcon, tone: 'text-danger' },
 };
 
-const LEVELS: Record<McpFinding['level'], { icon: typeof ShieldCheck; tone: string }> = {
-  danger: { icon: ShieldX, tone: 'text-danger' },
-  warn: { icon: ShieldAlert, tone: 'text-warning' },
-  info: { icon: Info, tone: 'text-muted' },
+const LEVELS: Record<McpFinding['level'], { icon: typeof ShieldCheckIcon; tone: string }> = {
+  danger: { icon: ShieldSlashIcon, tone: 'text-danger' },
+  warn: { icon: ShieldWarningIcon, tone: 'text-warning' },
+  info: { icon: InfoIcon, tone: 'text-muted' },
 };
 
 function verdictOf(findings: McpFinding[]): Verdict {
@@ -718,7 +720,7 @@ function Findings({ findings }: { findings: McpFinding[] }) {
   if (findings.length === 0) {
     return (
       <p className="flex items-center gap-2 text-muted">
-        <ShieldCheck className="size-4 text-success" /> Nothing to report: no secret in the file, a pinned version.
+        <ShieldCheckIcon className="size-4 text-success" /> Nothing to report: no secret in the file, a pinned version.
       </p>
     );
   }

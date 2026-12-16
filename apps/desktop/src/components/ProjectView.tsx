@@ -1,14 +1,12 @@
 import {
-  ChevronRight,
-  Ellipsis,
-  PanelLeft,
-  PanelLeftClose,
-  PanelRight,
-  PanelRightClose,
-  Pencil,
-  Plus,
-  Trash2,
-} from 'lucide-react';
+  CaretRightIcon,
+  type IconProps,
+  DotsThreeIcon,
+  PencilSimpleIcon,
+  PlusIcon,
+  SidebarSimpleIcon,
+  TrashIcon,
+} from '@getnothing/icons';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAgentInterface } from '@/lib/agentInterface';
@@ -25,12 +23,35 @@ import {
 import { AUTOFETCH_KEY, ProjectSettings, useSettingValue } from '@/lib/appearance';
 import { setBranchStatus } from '@/lib/branchStatus';
 import { browserHomePage } from '@/lib/browserNav';
-import { ActiveProject, commandShortcut, useCommand, useOpenFileRequest, VIEW_SLOTS } from '@/lib/commands';
+import {
+  ActiveProject,
+  type CommandId,
+  commandShortcut,
+  useCommand,
+  useOpenFileRequest,
+  VIEW_SLOTS,
+} from '@/lib/commands';
+import {
+  debugState,
+  restartDebugging,
+  showConsole,
+  startDebugging,
+  step,
+  stopDebugging,
+  subscribeDebug,
+} from '@/lib/debug';
+import { editBreakpointAtCursor, toggleBreakpointAtCursor } from '@/lib/debugEditor';
+import { type Ask, onAsks, takeAsks } from '@/lib/design/asks';
+import { onServerRuns, takeServerLogs, takeServerRuns } from '@/lib/design/serverRuns';
+import type { ServerRun } from '@/lib/design/types';
 import { watchFolder } from '@/lib/folderWatch';
+import { type Handover, onHandovers, takeHandovers } from '@/lib/limits';
 import { type MemberRun, onRuns, ORCHESTRATOR, takeRuns } from '@/lib/memberRuns';
+import { notify } from '@/lib/notify';
 import { reportActivity } from '@/lib/presence';
 import { useProjectRequest } from '@/lib/projectRequest';
 import {
+  type CutOff,
   cutOff,
   DEFAULT_RESUME_PROMPT,
   onQueued,
@@ -42,33 +63,50 @@ import {
   takeQueued,
 } from '@/lib/resume';
 import { seen, setSound, SOUND_KEY } from '@/lib/sessionActivity';
-import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessionAgent } from '@/lib/sessionAgent';
+import {
+  AGENT_KEY,
+  agentArgs,
+  CLAUDE_PERMISSIONS_KEY,
+  CODEX_APPROVAL_KEY,
+  modeFor,
+  sessionAgent,
+} from '@/lib/sessionAgent';
+import { sprintsOn } from '@/lib/sprints';
 import { taskFields } from '@/lib/tasks';
+import { debugTestAtCursor } from '@/lib/testDebug';
+import { runTests, runTestsInEditor, setTestsRoot } from '@/lib/testing';
 import { useTimeTracking } from '@/lib/timeTracking';
 import { reportUnsaved } from '@/lib/unsaved';
 import { dirty, isFilePath, type OpenOptions, useEditor } from '@/lib/useEditor';
-import type { GitHub } from '@/lib/useGitHub';
 import type { ProjectActions } from '@/lib/useProjects';
 import { stepIndex } from '@/lib/viewLayout';
-import { botOf, runtimeOf, useBots } from '@/lib/workforce';
+import { botOf, DEFAULT_RUNTIME_KEY, defaultRuntime, runtimeOf, useBots } from '@/lib/workforce';
 
+import { AutomationsView } from './AutomationsView';
 import { CloudflareView } from './cloudflare/CloudflareView';
 import { CodeView } from './CodeView';
+import { defaultConfiguration } from './DebugPanel';
+import { DesignView } from './design/DesignView';
+import { DockerDashboard } from './DockerMonitor';
 import { ErrorBoundary } from './ErrorBoundary';
 import { type ExplorerRequest, type ExplorerView, FileExplorer } from './FileExplorer';
+import { InboxView } from './InboxView';
 import { McpView } from './McpView';
 import { MemoryView } from './MemoryView';
 import { useOverlay } from './Overlay';
+import { ProjectOverviewTabs } from './pages/ProjectPages';
 import { ProjectLogo } from './ProjectLogo';
-import { ProjectOverview } from './ProjectOverview';
 import { PROJECT_TABS, type ProjectTab, SKILLS_PARTS, TEAM_PARTS, usePart, useProjectViews } from './projectTabs';
 import { RailwayView } from './RailwayView';
 import { ReleasesView } from './ReleasesView';
 import { RenameDialog } from './RenameProject';
+import { SessionNudge } from './SessionNudge';
+import { SessionPanelHost } from './SessionPanel';
 import { useSessionTools } from './SessionsView';
 import { SharedBanner } from './SharedBanner';
 import { SidebarSlot } from './SidebarSlot';
 import { SkillsView } from './SkillsView';
+import { SprintView } from './SprintView';
 import { Tabs } from './Tabs';
 import { TaskBoard } from './TaskBoard';
 import { TeamView } from './team/TeamView';
@@ -82,7 +120,6 @@ const synced = new Set<string>();
 
 export type { ProjectTab } from './projectTabs';
 type ViewProps = Props & {
-  github: GitHub;
   onOpenSettings: () => void;
   tab: ProjectTab;
   onTab: (tab: ProjectTab) => void;
@@ -100,7 +137,6 @@ const RoomView = lazy(() => import('./room/RoomView').then((m) => ({ default: m.
 export function ProjectView({
   project,
   actions,
-  github,
   onOpenSettings,
   tab,
   onTab,
@@ -110,11 +146,18 @@ export function ProjectView({
 }: ViewProps) {
   // The views the sidebar lists, in the user's order: ⌃1…⌃9 and ⌘⇧] / ⌘⇧[ go through them.
   const shownTabs = useProjectViews(project).filter((t) => t.shown);
+  // Sprints turned off (here or by a teammate) while their view was open: the board instead.
+  const sprintsOff = !sprintsOn(project);
+  useEffect(() => {
+    if (tab === 'sprint' && sprintsOff) onTab('tasks');
+  }, [tab, sprintsOff, onTab]);
   const [explorer, setExplorer] = useExplorerOpen();
   // Team holds the members and the room, switched in the title bar; the room's "Open in Team" picks a member.
   const [teamPart, setTeamPart] = usePart('team');
   const [teamFocus, setTeamFocus] = useState<string | null>(null);
   const room = tab === 'team' && teamPart === 'room';
+  // The project's Inbox: Home's, for this project alone.
+  const onlyProject = useMemo(() => [project], [project]);
   // Skills & MCP: the agents' skills and the project's MCP servers, the same way.
   const [skillsPart, setSkillsPart] = usePart('skills');
   const editorState = useEditor(project.id, project.workspace, project.path !== null, project.path);
@@ -145,7 +188,7 @@ export function ProjectView({
   useEffect(() => {
     if (autoSave !== 'afterDelay' || unsaved().length === 0) return;
     const delay = typeof autoSaveDelay === 'number' && autoSaveDelay >= 100 ? autoSaveDelay : 1000;
-    const timer = window.setTimeout(() => void saveAll(), delay);
+    const timer = window.setTimeout(() => void saveAll(true), delay);
     return () => window.clearTimeout(timer);
   }, [autoSave, autoSaveDelay, editorBuffers, unsaved, saveAll]);
   useEffect(() => {
@@ -227,6 +270,8 @@ export function ProjectView({
 
   // The branch in the status bar, for the project on screen: read again when git's state moves.
   const [gitRead, setGitRead] = useState(0);
+  // In a multi-repo session, the repository in focus.
+  const groupFocus = project.sessionGroups?.find((g) => g.path === project.workspace)?.focus ?? null;
   useEffect(() => {
     if (!active || !project.path) return undefined;
     let live = true;
@@ -241,7 +286,7 @@ export function ProjectView({
     return () => {
       live = false;
     };
-  }, [active, project.id, project.path, project.workspace, project.repoFocus, gitRead]);
+  }, [active, project.id, project.path, project.workspace, project.repoFocus, groupFocus, gitRead]);
   useEffect(() => {
     if (!active || !project.path) return undefined;
     const again = () => setGitRead((n) => n + 1);
@@ -307,7 +352,7 @@ export function ProjectView({
       if (show) onTab('code');
       return;
     }
-    const args = agentArgs(agentSetting, agentSetting === 'claude' ? claudeMode : codexMode);
+    const args = agentArgs(agentSetting, modeFor(agentSetting, claudeMode, codexMode));
     const launch = agentSetting === 'claude' ? claudeLaunch(args) : { args, conversation: null };
     editorState.openTerminal(
       launch.args,
@@ -324,9 +369,10 @@ export function ProjectView({
   // is. It runs on its runtime, as itself: the backend gives it its identity, its memory and the hooks.
   // `background`: asked by an agent (start_member, or a task the orchestrator gave): the user stays where they are.
   const { bots } = useBots();
+  const runtimeDefault = defaultRuntime(project, useSettingValue(DEFAULT_RUNTIME_KEY));
   async function startMember(member: Member, taskId: string | null, background = false, by: string | null = null) {
     const bot = botOf(project, bots ?? [], member);
-    const kind = runtimeOf(member, bot);
+    const kind = runtimeOf(member, bot, runtimeDefault);
     const task = project.tasks.find((t) => t.id === taskId) ?? null;
     let workspace = project.workspace ?? project.path;
     if (task) {
@@ -354,7 +400,9 @@ export function ProjectView({
       edits: ['acceptEdits', 'on-request'],
       ask: [claudeMode, codexMode],
     };
-    const mode = modes[member.autonomy][kind === 'claude' ? 0 : 1];
+    // OpenCode and Kilo: everything approved (`--auto`) for full autonomy only, else as their own config says.
+    const [claude, codex] = modes[member.autonomy];
+    const mode = modeFor(kind, claude, codex, member.autonomy === 'full' ? 'full-auto' : null);
     // Started by an agent with no task: told where its work is, not left waiting at an empty prompt.
     let prompt: string | null = null;
     if (task)
@@ -380,6 +428,33 @@ export function ProjectView({
     if (!background) onTab('code');
   }
 
+  /**
+   * A delegation's child asked to work in a terminal (delegations.rs): its agent in its worktree, its brief as the
+   * first prompt, in the background. `stop` closes it.
+   */
+  function startChild(child: NonNullable<MemberRun['delegation']>, stop: boolean) {
+    if (stop) {
+      for (const t of editorState.tabs) if (t.agent && t.workspace === child.workspace) editorState.close(t.path);
+      return;
+    }
+    const kind = child.agent;
+    const mode = child.access === 'full' ? ['bypassPermissions', 'full-auto'] : ['acceptEdits', 'on-request'];
+    const args = [
+      ...agentArgs(kind, mode[kind === 'claude' ? 0 : 1]),
+      ...(child.model ? ['--model', child.model] : []),
+      child.prompt,
+    ];
+    const launch = kind === 'claude' ? claudeLaunch(args) : { args, conversation: null };
+    editorState.openTerminal(
+      launch.args,
+      `${AGENT_NAMES[kind]} · ${child.title}`,
+      child.workspace,
+      kind,
+      child.workspace,
+      launch.conversation,
+    );
+  }
+
   /** Closes a member's terminals: its agents stop. */
   function stopMember(memberId: string) {
     for (const t of editorState.tabs) if (t.member === memberId) editorState.close(t.path);
@@ -388,6 +463,10 @@ export function ProjectView({
   // Members an agent starts or stops (lib/memberRuns.ts), done here: the terminals are this view's.
   const runRef = useRef<(run: MemberRun) => Promise<void>>(async () => {});
   runRef.current = async (run) => {
+    if (run.delegation) {
+      startChild(run.delegation, run.action === 'stop');
+      return;
+    }
     const member = project.team?.members.find((m) => m.id === run.memberId);
     if (!member) return;
     if (run.action !== 'start') stopMember(member.id);
@@ -402,6 +481,86 @@ export function ProjectView({
     };
     drain();
     return onRuns(drain);
+  }, [project.id]);
+
+  // Work handed over after a usage limit (lib/limits.ts): a new agent tab in the same folder, on the account picked.
+  const handoverRef = useRef<(h: Handover) => Promise<void>>(async () => {});
+  handoverRef.current = async (h) => {
+    // The new tab goes with its session: that session comes on screen first.
+    const workspace = h.folder === project.path ? null : h.folder;
+    if ((project.workspace ?? null) !== workspace) await actions.setWorkspace(project.id, workspace);
+    const mode = h.agent === 'claude' ? claudeMode : codexMode;
+    const args = [...agentArgs(h.agent, mode), h.prompt];
+    const launch = h.agent === 'claude' ? claudeLaunch(args) : { args, conversation: null };
+    const name = h.folder.split('/').pop() ?? '';
+    editorState.openTerminal(
+      launch.args,
+      `${h.title} · ${name}`,
+      h.folder,
+      h.agent,
+      h.folder,
+      launch.conversation,
+      null,
+      h.account,
+    );
+    onTab('code');
+  };
+  useEffect(() => {
+    const drain = () => {
+      for (const h of takeHandovers(project.id))
+        void handoverRef.current(h).catch(logFailure('Couldn’t open the agent that takes over'));
+    };
+    drain();
+    return onHandovers(drain);
+  }, [project.id]);
+
+  // The design server's terminal (lib/design/serverRuns.ts): in the folder it serves, said outright so a session
+  // switch in between changes nothing; the user stays where they are.
+  const serverRunRef = useRef<(run: ServerRun) => void>(() => {});
+  serverRunRef.current = (run) => {
+    const dir = run.dir ? `${run.folder}/${run.dir}` : run.folder;
+    editorState.openTerminal(['sh', '-c', run.command], 'Dev server', dir, null, run.folder, null, null, null, true);
+  };
+  // "Logs" in the Design view's server bar: the server's terminal tab, in the Code tab.
+  const serverLogRef = useRef<(folder: string) => void>(() => {});
+  serverLogRef.current = (folder) => {
+    const tab = editorState.tabs.find((t) => t.kind === 'terminal' && t.designServer && t.workspace === folder);
+    if (!tab) {
+      notify.info('The dev server’s terminal is closed');
+      return;
+    }
+    editorState.setActive(tab.path);
+    onTab('code');
+  };
+  // An agent asked from the canvas (lib/design/asks.ts): the session's agent with the prompt, in the Code tab.
+  const askRef = useRef<(ask: Ask) => void>(() => {});
+  askRef.current = (ask) => {
+    const kind = agentSetting === 'none' ? 'claude' : agentSetting;
+    const args = [...agentArgs(kind, kind === 'claude' ? claudeMode : codexMode), ask.prompt];
+    const launch = kind === 'claude' ? claudeLaunch(args) : { args, conversation: null };
+    editorState.openTerminal(
+      launch.args,
+      `${AGENT_NAMES[kind]} · ${ask.title}`,
+      ask.folder,
+      kind,
+      ask.folder,
+      launch.conversation,
+    );
+    onTab('code');
+  };
+  useEffect(() => {
+    const drain = () => {
+      for (const run of takeServerRuns(project.id)) serverRunRef.current(run);
+      for (const folder of takeServerLogs(project.id)) serverLogRef.current(folder);
+      for (const ask of takeAsks(project.id)) askRef.current(ask);
+    };
+    drain();
+    const offRuns = onServerRuns(drain);
+    const offAsks = onAsks(drain);
+    return () => {
+      offRuns();
+      offAsks();
+    };
   }, [project.id]);
 
   // The agents at work, written down so a crash or a restart can resume them.
@@ -429,15 +588,49 @@ export function ProjectView({
 
   // Agents cut off by AVA's last stop, resumed here when asked.
   const resumeTemplate = useSettingValue(RESUME_PROMPT_KEY);
+  const tabsRef = useRef(editorState.tabs);
+  tabsRef.current = editorState.tabs;
   useEffect(() => {
+    /**
+     * Its usage limit reset and its terminal or chat is gone: the conversation goes on in a new tab of its
+     * session, without leaving the view on screen. With no conversation to resume, a new one is told what was done, as a handover is.
+     */
+    const resumeLimited = async (a: CutOff, limit: NonNullable<CutOff['limit']>, conversation: string | null) => {
+      const prompt = conversation ? limit.prompt : await api.limitHandover(project.id, a.cwd, null, a.agent);
+      if (a.ui === 'chat') {
+        // A tab still there keeps its ended agent: the conversation goes on in another.
+        const shown = tabsRef.current.some((t) => t.path === `chat:${a.chatId}`);
+        editorState.openChat(a.title, a.agent, a.workspace, conversation, {
+          chatId: shown ? undefined : a.chatId,
+          resume: conversation !== null,
+          prompt,
+        });
+        return;
+      }
+      const launch = resumeArgs(a.agent, a.agent === 'claude' ? claudeMode : codexMode, prompt, conversation);
+      editorState.openTerminal(
+        launch.args,
+        a.title,
+        a.dir,
+        a.agent,
+        a.workspace,
+        launch.conversation,
+        limit.member,
+        limit.account,
+      );
+    };
     const resumeQueued = () => {
       const { crashed, stopped, updated } = cutOff();
       for (const a of takeQueued(project.id)) {
         const template =
           typeof resumeTemplate === 'string' && resumeTemplate.trim() ? resumeTemplate : DEFAULT_RESUME_PROMPT;
-        const prompt = resumePrompt(template, a, project.name, null, crashed, stopped, updated);
+        const prompt = a.limit?.prompt ?? resumePrompt(template, a, project.name, null, crashed, stopped, updated);
         const mode = a.agent === 'claude' ? claudeMode : codexMode;
         const open = (conversation: string | null) => {
+          if (a.limit) {
+            void resumeLimited(a, a.limit, conversation).catch(logFailure('Couldn’t resume after the usage limit'));
+            return;
+          }
           if (a.ui === 'chat') {
             // The chat comes back with its transcript, and the agent is told what happened as a first message.
             editorState.openChat(a.title, a.agent, a.workspace, conversation, {
@@ -467,6 +660,58 @@ export function ProjectView({
     onTab('code');
   };
   useOpenFileRequest((path, line) => openFile(path, { pin: true, line }));
+  // Test reports write absolute paths: read from the folder the explorer shows.
+  useEffect(
+    () => setTestsRoot(project.id, project.workspace ?? project.path ?? null),
+    [project.id, project.workspace, project.path],
+  );
+  const activeFile = editorState.active && isFilePath(editorState.active) ? editorState.active : null;
+  function runDebugCommand(id: CommandId) {
+    if (id === 'showDebug') showExplorer('debug', false);
+    else if (id === 'debug.start') {
+      showExplorer('debug', false);
+      void defaultConfiguration(project.id, activeFile).then(({ config }) => {
+        if (config) void startDebugging(project.id, config, activeFile);
+        else notify.info('Nothing to debug', 'Add a .vscode/launch.json, or open a file AVA can debug.');
+      });
+    } else if (id === 'debug.continue') void step('continue');
+    else if (id === 'debug.stepOver') void step('next');
+    else if (id === 'debug.stepInto') void step('stepIn');
+    else if (id === 'debug.stepOut') void step('stepOut');
+    else if (id === 'debug.pause') void step('pause');
+    else if (id === 'debug.stop') void stopDebugging();
+    else if (id === 'debug.restart') void restartDebugging();
+    else if (id === 'debug.toggleBreakpoint') toggleBreakpointAtCursor(project.id);
+    else if (id === 'debug.editBreakpoint') editBreakpointAtCursor();
+    else if (id === 'debug.console') {
+      showConsole(!debugState().consoleOpen);
+      onTab('code');
+    }
+  }
+  // Where the program stopped (or the frame picked) opens in the editor.
+  const openRef = useRef(openFile);
+  openRef.current = openFile;
+  // A library's or Node's own source, outside the project: read only.
+  const openOutsideRef = useRef((_file: string) => {});
+  openOutsideRef.current = (file) => {
+    editorState.openOutside(file, null);
+    onTab('code');
+  };
+  useEffect(() => {
+    let last = debugState().location;
+    let lastOutside = debugState().outside;
+    return subscribeDebug(() => {
+      const s = debugState();
+      const mine = s.projectId === project.id;
+      if (s.outside !== lastOutside) {
+        lastOutside = s.outside;
+        if (s.outside && mine) openOutsideRef.current(s.outside.file);
+      }
+      if (s.location === last) return;
+      last = s.location;
+      if (s.location && mine) openRef.current(s.location.path, { pin: true, line: s.location.line });
+    });
+  }, [project.id]);
   function showExplorer(view: ExplorerView, focus: boolean) {
     setExplorer(true);
     // The Memory tab shows its notes in the explorer's place: the files are on the Code tab.
@@ -487,6 +732,8 @@ export function ProjectView({
       'gitSync',
       'gitSwitchBranch',
       'gitCommit',
+      'fileTimeline',
+      'gitGraph',
       'runTask',
       'nextView',
       'previousView',
@@ -501,6 +748,7 @@ export function ProjectView({
       'view.team',
       'view.room',
       'view.code',
+      'view.design',
       'view.skills',
       'view.mcp',
       'newTerminal',
@@ -508,8 +756,51 @@ export function ProjectView({
       'toggleSessions',
       'togglePanel',
       'newPanelTerminal',
+      'showProblems',
+      'showTests',
+      'testRunAll',
+      'testRerunFailed',
+      'testRunFile',
+      'testRunAtCursor',
+      'testDebugAtCursor',
+      'showDebug',
+      'debug.start',
+      'debug.continue',
+      'debug.stop',
+      'debug.restart',
+      'debug.stepOver',
+      'debug.stepInto',
+      'debug.stepOut',
+      'debug.pause',
+      'debug.toggleBreakpoint',
+      'debug.editBreakpoint',
+      'debug.console',
     ],
     (id) => {
+      if (id.startsWith('debug.') || id === 'showDebug') {
+        runDebugCommand(id);
+        return;
+      }
+      if (id === 'showProblems') {
+        showExplorer('problems', false);
+        return;
+      }
+      if (id === 'showTests') {
+        showExplorer('tests', false);
+        return;
+      }
+      if (id === 'testRunAll' || id === 'testRerunFailed') {
+        void runTests(project.id, id === 'testRunAll' ? 'all' : 'failed');
+        return;
+      }
+      if (id === 'testRunFile' || id === 'testRunAtCursor') {
+        void runTestsInEditor(project.id, id === 'testRunFile' ? 'file' : 'cursor');
+        return;
+      }
+      if (id === 'testDebugAtCursor') {
+        void debugTestAtCursor(project.id);
+        return;
+      }
       if (id === 'toggleSessions') {
         toggleRail();
         return;
@@ -553,7 +844,15 @@ export function ProjectView({
       else if (id === 'showFiles') showExplorer('files', false);
       else if (id === 'showChanges' || id === 'gitCommit') showExplorer('changes', false);
       else if (id === 'runTask') showExplorer('run', false);
-      else if (id === 'gitFetch') void gitSync('fetch');
+      else if (id === 'fileTimeline' || id === 'gitGraph') {
+        setExplorer(true);
+        if (tab === 'memory') onTab('code');
+        setExplorerRequest(
+          id === 'gitGraph'
+            ? { view: 'changes', focus: false, at: Date.now(), graph: true }
+            : { view: 'files', focus: false, at: Date.now(), timeline: true },
+        );
+      } else if (id === 'gitFetch') void gitSync('fetch');
       else if (id === 'gitPull') void gitSync('pull');
       else if (id === 'gitPush') void gitSync('push');
       else if (id === 'gitSync') void gitSync('sync');
@@ -584,6 +883,7 @@ export function ProjectView({
         else if (id === 'view.overview') onTab('overview');
         else if (id === 'view.tasks') onTab('tasks');
         else if (id === 'view.code') onTab('code');
+        else if (id === 'view.design') onTab('design');
       }
     },
   );
@@ -621,33 +921,35 @@ export function ProjectView({
   // the title bar's place.
   const viewTools = (
     <>
-      <IconButton
-        label={`${explorer ? 'Hide' : 'Show'} ${tab === 'memory' ? 'notes' : 'files'}`}
-        aria-pressed={explorer}
-        className={explorer ? 'text-foreground' : ''}
-        onClick={() => setExplorer(!explorer)}
-      >
-        <ExplorerIcon side={explorerSide} open={explorer} />
-      </IconButton>
+      {tab !== 'design' && tab !== 'inbox' && (
+        <IconButton
+          label={`${explorer ? 'Hide' : 'Show'} ${tab === 'memory' ? 'notes' : 'files'}`}
+          aria-pressed={explorer}
+          className={explorer ? 'text-foreground' : ''}
+          onClick={() => setExplorer(!explorer)}
+        >
+          <ExplorerIcon side={explorerSide} open={explorer} />
+        </IconButton>
+      )}
       <IconButton
         label="Project actions"
         onClick={(e) => {
           const box = e.currentTarget.getBoundingClientRect();
           openMenuAt(box.right - 220, box.bottom + 6, [
-            { label: 'Rename…', icon: Pencil, onSelect: rename },
-            ...(project.path ? [{ label: 'New session…', icon: Plus, onSelect: sessionTools.newSession }] : []),
+            { label: 'Rename…', icon: PencilSimpleIcon, onSelect: rename },
+            ...(project.path ? [{ label: 'New session…', icon: PlusIcon, onSelect: sessionTools.newSession }] : []),
             {
               label: rail ? 'Hide sessions' : 'Show sessions',
-              icon: rail ? PanelLeftClose : PanelLeft,
+              icon: rail ? SidebarOpenIcon : SidebarSimpleIcon,
               shortcut: commandShortcut('toggleSessions'),
               onSelect: toggleRail,
             },
             'separator',
-            { label: 'Delete project…', icon: Trash2, danger: true, onSelect: onDelete },
+            { label: 'Delete project…', icon: TrashIcon, danger: true, onSelect: onDelete },
           ]);
         }}
       >
-        <Ellipsis className="size-4" />
+        <DotsThreeIcon className="size-4" />
       </IconButton>
     </>
   );
@@ -667,7 +969,7 @@ export function ProjectView({
                 <ProjectLogo project={project} className="size-4 bg-active text-[9px]" />
                 <span className="truncate font-semibold">{project.name}</span>
               </button>
-              <ChevronRight aria-hidden className="size-3 shrink-0 text-faint" />
+              <CaretRightIcon aria-hidden className="size-3 shrink-0 text-faint" />
               <span className="truncate">{PROJECT_TABS.find((t) => t.id === tab)?.label}</span>
             </nav>
             {tab === 'team' && (
@@ -715,7 +1017,7 @@ export function ProjectView({
           )}
           <div className="flex min-w-0 flex-1 flex-col">
             <SharedBanner project={project} onJoin={onJoinShared} />
-            {tab === 'tasks' && (
+            {active && tab === 'tasks' && (
               <ErrorBoundary label="The tasks">
                 <TaskBoard
                   project={project}
@@ -729,27 +1031,49 @@ export function ProjectView({
                 />
               </ErrorBoundary>
             )}
-            {tab === 'releases' && (
+            {active && tab === 'sprint' && sprintsOn(project) && (
+              <ErrorBoundary label="The sprint">
+                <SprintView project={project} />
+              </ErrorBoundary>
+            )}
+            {active && tab === 'releases' && (
               <ErrorBoundary label="The releases">
                 <ReleasesView project={project} actions={actions} />
               </ErrorBoundary>
             )}
-            {tab === 'railway' && (
+            {active && tab === 'railway' && (
               <ErrorBoundary label="Railway">
                 <RailwayView project={project} />
               </ErrorBoundary>
             )}
-            {tab === 'cloudflare' && (
+            {active && tab === 'cloudflare' && (
               <ErrorBoundary label="Cloudflare">
                 <CloudflareView project={project} />
               </ErrorBoundary>
             )}
-            {tab === 'team' && !room && (
+            {active && tab === 'docker' && (
+              <ErrorBoundary label="Docker">
+                <DockerDashboard
+                  projectId={project.id}
+                  opener={{
+                    onTerminal: (command, title) => {
+                      editorState.openTerminal(command, title);
+                      onTab('code');
+                    },
+                    onBrowser: (url) => {
+                      editorState.openBrowser(url);
+                      onTab('code');
+                    },
+                  }}
+                />
+              </ErrorBoundary>
+            )}
+            {active && tab === 'team' && !room && (
               <ErrorBoundary label="The team">
                 <TeamView project={project} actions={actions} onStart={startMember} focus={teamFocus} />
               </ErrorBoundary>
             )}
-            {room && (
+            {active && room && (
               <ErrorBoundary label="The room">
                 <Suspense fallback={<div className="flex-1" />}>
                   <RoomView
@@ -782,44 +1106,72 @@ export function ProjectView({
                 />
               </ErrorBoundary>
             )}
-            {tab === 'skills' && skillsPart === 'skills' && (
+            {active && tab === 'skills' && skillsPart === 'skills' && (
               <ErrorBoundary label="The skills">
                 <SkillsView project={project} actions={actions} />
               </ErrorBoundary>
             )}
-            {tab === 'skills' && skillsPart === 'mcp' && (
+            {active && tab === 'skills' && skillsPart === 'mcp' && (
               <ErrorBoundary label="MCP">
                 <McpView project={project} actions={actions} />
               </ErrorBoundary>
             )}
-            {tab === 'memory' && (
+            {active && tab === 'automations' && (
+              <ErrorBoundary label="The automations">
+                <AutomationsView project={project} />
+              </ErrorBoundary>
+            )}
+            {tab === 'design' && (
+              // Keyed by the copy it shows: picking another session or repository opens the design there afresh.
+              <ErrorBoundary key={`${project.workspace ?? ''}|${project.repoFocus ?? ''}`} label="The design">
+                <DesignView
+                  project={project}
+                  actions={actions}
+                  visible={active}
+                  onBrowse={(url, title) => {
+                    editorState.openBrowser(url, title);
+                    onTab('code');
+                  }}
+                />
+              </ErrorBoundary>
+            )}
+            {/* Only on screen: the inbox answers its keys (j/k, d/f/r) on the whole window. */}
+            {active && tab === 'inbox' && (
+              <ErrorBoundary label="The inbox">
+                <InboxView projects={onlyProject} actions={actions} onOpen={(_, next) => onTab(next)} scoped />
+              </ErrorBoundary>
+            )}
+            {active && tab === 'memory' && (
               <ErrorBoundary label="The memory">
                 <MemoryView project={project} showNotes={explorer} />
               </ErrorBoundary>
             )}
 
-            <ErrorBoundary label="The overview" shown={tab === 'overview'}>
-              <ProjectOverview
-                project={project}
-                actions={actions}
-                github={github}
-                onOpenSettings={onOpenSettings}
-                titleBar={active && tab === 'overview'}
-                shown={tab === 'overview'}
-                editing={editing}
-                onEdit={() => setEditing(true)}
-                onEditingDone={() => setEditing(false)}
-                onTab={onTab}
-                onBrowse={(url, title) => {
-                  editorState.openBrowser(url, title);
-                  onTab('code');
-                }}
-              />
-            </ErrorBoundary>
+            {/* A project out of sight keeps only its Code tab (its terminals and agents run on): the other views, its
+                overview included, mount again when it comes back. */}
+            {active && (
+              <ErrorBoundary label="The overview" shown={tab === 'overview'}>
+                <ProjectOverviewTabs
+                  project={project}
+                  actions={actions}
+                  onOpenSettings={onOpenSettings}
+                  titleBar={tab === 'overview'}
+                  shown={tab === 'overview'}
+                  editing={editing}
+                  onEdit={() => setEditing(true)}
+                  onEditingDone={() => setEditing(false)}
+                  onTab={onTab}
+                  onBrowse={(url, title) => {
+                    editorState.openBrowser(url, title);
+                    onTab('code');
+                  }}
+                />
+              </ErrorBoundary>
+            )}
           </div>
           {/* The Memory tab has its own right panel, the notes, in the explorer's place: the files wait hidden. The
               files stand on the side chosen in Settings, the same on every tab. */}
-          {explorer && !room && (
+          {active && explorer && !room && (
             <div className={explorerPlace(tab, explorerSide)}>
               <ErrorBoundary label="The files" compact size="w-60 shrink-0">
                 <FileExplorer
@@ -849,27 +1201,57 @@ export function ProjectView({
                     editorState.openChanges(path, staged);
                     onTab('code');
                   }}
+                  onOpenCommit={(path, commit) => {
+                    editorState.openCommit(path, commit);
+                    onTab('code');
+                  }}
+                  onOpenMerge={(path) => {
+                    editorState.openMerge(path);
+                    onTab('code');
+                  }}
+                  onCompare={(left, right) => {
+                    editorState.openCompare(left, right);
+                    onTab('code');
+                  }}
                 />
               </ErrorBoundary>
             </div>
           )}
         </div>
         {sessionTools.dialogs}
+        {active && project.path && (
+          <>
+            <SessionPanelHost project={project} />
+            <SessionNudge project={project} />
+          </>
+        )}
         {renaming && <RenameDialog project={project} actions={actions} onClose={() => setRenaming(false)} />}
       </ProjectSettings>
     </ActiveProject>
   );
 }
 
-/** The explorer's toggle: the panel on its side, open or closed. */
-function ExplorerIcon({ side, open }: { side: 'left' | 'right'; open: boolean }) {
-  if (side === 'left') return open ? <PanelLeftClose className="size-4" /> : <PanelLeft className="size-4" />;
-  return open ? <PanelRightClose className="size-4" /> : <PanelRight className="size-4" />;
+/** The sidebar glyph with its panel filled in: a panel that shows, as Hide sessions says. */
+function SidebarOpenIcon(props: IconProps) {
+  return <SidebarSimpleIcon {...props} variant="duotone" />;
 }
 
-/** Where the explorer stands: hidden behind the Memory tab's notes, else first (left) or last (right). */
+/** The explorer's toggle: the panel on its side (getnothing draws it on the left), tinted while open. */
+function ExplorerIcon({ side, open }: { side: 'left' | 'right'; open: boolean }) {
+  return (
+    <SidebarSimpleIcon
+      variant={open ? 'duotone' : undefined}
+      className={`size-4 ${side === 'left' ? '' : '-scale-x-100'}`}
+    />
+  );
+}
+
+/**
+ * Where the explorer stands: hidden behind the Memory tab's notes, the Design tab's own panels and the Inbox, else first (left) or
+ * last (right).
+ */
 function explorerPlace(tab: ProjectTab, side: 'left' | 'right'): string {
-  if (tab === 'memory') return 'hidden';
+  if (tab === 'memory' || tab === 'design' || tab === 'inbox') return 'hidden';
   return side === 'left' ? 'order-first flex shrink-0' : 'contents';
 }
 

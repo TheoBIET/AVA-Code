@@ -1,5 +1,5 @@
+import { CaretRightIcon, LockIcon } from '@getnothing/icons';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
-import { ChevronRight, Lock } from 'lucide-react';
 import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -296,7 +296,7 @@ export function NoteTree({
             } ${cursor === entry.path && !current ? 'group-focus-visible/tree:bg-hover' : ''}`}
           >
             {isFolder ? (
-              <ChevronRight
+              <CaretRightIcon
                 className={`size-3.5 shrink-0 text-faint transition-transform duration-100 ${isOpen ? 'rotate-90' : ''}`}
               />
             ) : (
@@ -313,7 +313,7 @@ export function NoteTree({
 
 function RowIcon({ entry, open, locked }: { entry: Entry; open: boolean; locked: boolean }) {
   if (entry.kind === 'folder') return <FolderIcon name={entry.name} open={open} className="size-4 text-muted" />;
-  if (locked) return <Lock className="size-4 shrink-0 p-0.5 text-faint" />;
+  if (locked) return <LockIcon className="size-4 shrink-0 p-0.5 text-faint" />;
   return <FileIcon name={`${entry.name}.md`} className="size-4" />;
 }
 

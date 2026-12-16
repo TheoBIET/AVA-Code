@@ -48,7 +48,12 @@ export type LiveAgent = {
   chatId?: string;
 };
 
-export type CutOff = LiveAgent & { projectId: string };
+export type CutOff = LiveAgent & {
+  projectId: string;
+  /** Resumed because its usage limit reset (`lib/limitResume.ts`), not after a stop of AVA: with this prompt, on the
+   * account and as the member it ran on. */
+  limit?: { prompt: string; account: string | null; member: string | null };
+};
 
 const PREFIX = 'ava.agents.live.';
 
@@ -140,8 +145,24 @@ export function recordLive(projectId: string, agents: LiveAgent[]) {
 const queue = new Map<string, CutOff[]>();
 const listeners = new Set<() => void>();
 
+/** When each conversation was resumed, since launch: the list shown after a restart and a limit that resets may both
+ * name one, and a conversation never runs twice. */
+const resumed = new Map<string, number>();
+
+/** A limit's resume just after another of the same conversation is that one: it has not told the backend yet. */
+const JUST_RESUMED = 2 * 60_000;
+
+function alreadyResumed(a: CutOff): boolean {
+  const at = a.conversation ? resumed.get(a.conversation) : undefined;
+  return at !== undefined && (!a.limit || Date.now() - at < JUST_RESUMED);
+}
+
 export function queueResume(agents: CutOff[]) {
-  for (const a of agents) queue.set(a.projectId, [...(queue.get(a.projectId) ?? []), a]);
+  for (const a of agents) {
+    if (alreadyResumed(a)) continue;
+    if (a.conversation) resumed.set(a.conversation, Date.now());
+    queue.set(a.projectId, [...(queue.get(a.projectId) ?? []), a]);
+  }
   pending = pending.filter((p) => !agents.includes(p));
   for (const listener of listeners) listener();
 }

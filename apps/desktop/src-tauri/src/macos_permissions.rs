@@ -2,10 +2,10 @@
 //! Elsewhere every status is unknown and the UI hides the page.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
+use crate::wsl::Command;
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::PathBuf;
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 

@@ -1,11 +1,11 @@
 //! The file explorer: a project's folder, one directory at a time, with what git says about each file. Paths cross
 //! the bridge relative to the project's folder and never leave it.
 
+use crate::wsl::Command;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 use tauri::State;
@@ -82,6 +82,25 @@ pub async fn list_dir(store: State<'_, Store>, project_id: String, path: String)
 #[tauri::command]
 pub async fn git_status(store: State<'_, Store>, project_id: String) -> Result<Option<GitStatus>> {
     let root = root(&store, &project_id)?;
+    // A multi-repo session's folder is no repository: each member says its files', below its folder.
+    let members: Vec<(String, PathBuf)> = store.read(|d| {
+        let Some(p) = d.projects.iter().find(|p| p.id == project_id) else {
+            return Vec::new();
+        };
+        let Some(group) = p.session_groups.iter().find(|g| Path::new(&g.path) == root) else {
+            return Vec::new();
+        };
+        crate::session_groups::members_of(p, &group.id)
+            .into_iter()
+            .filter_map(|m| {
+                let rel = Path::new(&m.path).strip_prefix(&root).ok()?;
+                Some((rel.to_string_lossy().replace('\\', "/"), PathBuf::from(&m.path)))
+            })
+            .collect()
+    });
+    if !members.is_empty() {
+        return crate::github::blocking(move || Ok(Some(group_status(&members)))).await;
+    }
     crate::github::blocking(move || {
         let output = Command::new("git")
             .arg("-C")
@@ -95,6 +114,33 @@ pub async fn git_status(store: State<'_, Store>, project_id: String) -> Result<O
         Ok(Some(parse_status(&String::from_utf8_lossy(&output.stdout))))
     })
     .await
+}
+
+/// The members' statuses as one, their paths below the group's folder; no branch, since each member has its own.
+fn group_status(members: &[(String, PathBuf)]) -> GitStatus {
+    let mut all = GitStatus::default();
+    for (rel, dir) in members {
+        let Ok(output) = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["status", "--porcelain=v1", "-z", "-b", "--ignored"])
+            .output()
+        else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        let one = parse_status(&String::from_utf8_lossy(&output.stdout));
+        all.files.extend(
+            one.files
+                .into_iter()
+                .map(|(path, state)| (format!("{rel}/{path}"), state)),
+        );
+        all.ignored
+            .extend(one.ignored.into_iter().map(|path| format!("{rel}/{path}")));
+    }
+    all
 }
 
 /// Opens the file or folder in the first editor found, else with the app macOS picks for it.
@@ -124,6 +170,9 @@ pub fn open_with_default(store: State<'_, Store>, project_id: String, path: Stri
 pub(crate) fn open_default(target: &Path) -> Result<()> {
     let program = if cfg!(target_os = "macos") {
         "/usr/bin/open"
+    } else if cfg!(windows) {
+        // Explorer opens a WSL share's file with the Windows app for it, and its folders in a window.
+        "explorer.exe"
     } else {
         "xdg-open"
     };
@@ -148,9 +197,29 @@ pub(crate) fn open_terminal(dir: &Path) -> Result<()> {
     spawn(Command::new("/usr/bin/open").args(["-a", "Terminal"]).arg(dir))
 }
 
+/// A new terminal window on Windows: a WSL shell in Windows Terminal (a console window without it), in `target` when it
+/// is a folder, else running it (an executable script) from its folder.
+#[cfg(windows)]
+pub(crate) fn open_terminal(target: &Path) -> Result<()> {
+    let (dir, script) = if target.is_dir() {
+        (target, None)
+    } else {
+        (target.parent().unwrap_or(target), Some(target))
+    };
+    let mut wsl: Vec<std::ffi::OsString> = vec!["wsl.exe".into(), "--cd".into(), crate::wsl::linux_path(dir)];
+    if let Some(script) = script {
+        wsl.push("--exec".into());
+        wsl.push(crate::wsl::linux_path(script));
+    }
+    if spawn(Command::new("wt.exe").args(&wsl)).is_ok() {
+        return Ok(());
+    }
+    spawn(Command::new("cmd.exe").args(["/c", "start", ""]).args(&wsl))
+}
+
 /// A new terminal window on Linux, in `target` when it is a folder, else running it (an executable script) from its
 /// folder. `x-terminal-emulator` is the terminal Debian and Ubuntu chose; the others are tried when it is missing.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) fn open_terminal(target: &Path) -> Result<()> {
     let (dir, script) = if target.is_dir() {
         (target, None)
@@ -242,6 +311,7 @@ pub(crate) fn own_folder(store: &Store, project_id: &str, root: &Path, dir: &str
             own.extend(p.path.iter().map(PathBuf::from));
             own.extend(p.services.iter().filter_map(|s| s.folder.as_deref().map(PathBuf::from)));
             own.extend(p.sessions.iter().map(|s| PathBuf::from(&s.path)));
+            own.extend(p.session_groups.iter().map(|g| PathBuf::from(&g.path)));
         }
     });
     let plain = folder.components().all(|c| !matches!(c, Component::ParentDir));

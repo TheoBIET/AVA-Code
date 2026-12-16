@@ -1,14 +1,14 @@
 import type { AgentKind } from './api';
 
 /**
- * The agent a session opens with, as in Orca: settings.json's `sessions.agent` (`claude`, `codex` or `none`), started
- * in a terminal tab with its permission settings when one arrives on a session.
+ * The agent a session opens with, as in Orca: settings.json's `sessions.agent` (`claude`, `codex`, `opencode`, `kilo`
+ * or `none`), started in a terminal tab with its permission settings when one arrives on a session.
  */
 export const AGENT_KEY = 'sessions.agent';
 export const CLAUDE_PERMISSIONS_KEY = 'sessions.claude.permissionMode';
 export const CODEX_APPROVAL_KEY = 'sessions.codex.approval';
 
-export type SessionAgent = 'claude' | 'codex' | 'none';
+export type SessionAgent = 'claude' | 'codex' | 'opencode' | 'kilo' | 'none';
 
 export const CLAUDE_MODES = [
   { id: 'default', label: 'Ask each time', detail: 'Claude Code asks before it edits a file or runs a command.' },
@@ -41,7 +41,17 @@ export const CODEX_MODES = [
 ] as const;
 
 export function sessionAgent(value: unknown): SessionAgent {
-  return value === 'codex' || value === 'none' ? value : 'claude';
+  return value === 'codex' || value === 'opencode' || value === 'kilo' || value === 'none' ? value : 'claude';
+}
+
+/**
+ * The permission setting an agent goes by: Claude Code's, Codex's, or `own` for OpenCode and Kilo, which ask as their own
+ * config says (Codex's approval setting is not theirs).
+ */
+export function modeFor(kind: AgentKind, claude: unknown, codex: unknown, own: unknown = null): unknown {
+  if (kind === 'claude') return claude;
+  if (kind === 'codex') return codex;
+  return own;
 }
 
 /** The agent's arguments for its permission setting. */
@@ -56,5 +66,8 @@ export function agentArgs(kind: AgentKind, mode: unknown): string[] {
     if (mode === 'untrusted') return ['--ask-for-approval', 'untrusted'];
     return ['--ask-for-approval', 'on-request'];
   }
+  // OpenCode and Kilo ask by their own config; the modes that never ask approve everything (`--auto`).
+  if (kind === 'opencode' || kind === 'kilo')
+    return mode === 'bypassPermissions' || mode === 'full-auto' || mode === 'never' ? ['--auto'] : [];
   return [];
 }

@@ -4,8 +4,15 @@ import catalogJson from '../../src-tauri/src/integrations/catalog.json';
  * screenshots. Sample data, not persisted. The real rules (validation, URL parsing, GitHub calls) live in Rust.
  */
 import {
+  AGENT_NAMES,
+  type AgentKind,
   type AiProvider,
   type AppRelease,
+  type Ask,
+  type AskAnswer,
+  type DataSource,
+  type DataSourceKind,
+  type AskReply,
   type BoardAccess,
   type McpHit,
   type MoveReport,
@@ -23,6 +30,8 @@ import {
   type Service,
   type KeepAwakeStatus,
   type MacosPermission,
+  type WslStatus,
+  type WslDistros,
   type Port,
   type Backend,
   type GitHubAccount,
@@ -31,52 +40,131 @@ import {
   type GitHubOwner,
   type GitHubRepo,
   type GitHubRepoCard,
+  type GitLabAccount,
   type LinkPreview,
   type Profile,
   MAX_TASK_DEPTH,
   type IconBackground,
   type Project,
   type ProjectIntegration,
-  type HermesIntegration,
   type IntegrationServer,
   type ResolvedIntegration,
   type Repo,
   type ServiceRelease,
   type Session,
   type SettingsFile,
+  type VsCodeTheme,
   type Task,
+  type TaskFields,
+  type TaskActivity,
   type RailEntry,
   type Scm,
-  type HermesConnector,
   type Bot,
   type BotInput,
-  type FoundBot,
   type TeamMessage,
+  type ClaudeMemory,
+  type Inbox,
+  type InboxItem,
+  type LimitFallback,
+  type LimitStop,
+  type ProjectMemories,
   type Companion,
   type PendingJoin,
   type SharedState,
-  type ChatEvent,
-  type HermesSession,
+  type HomeChat,
   type WatchdogLevel,
   type WatchdogStatus,
   type WatchdogWaiting,
+  type Automation,
+  type AutomationRecord,
+  type PullCi,
+  type PullView,
+  type PullComment,
+  type CiCheck,
+  type PullDiscussion,
+  type Pipeline,
+  type PipelineJob,
+  type Run,
+  type Delegation,
+  DELEGATIONS_CHANGED,
+  type Isolation,
+  type SessionGoal,
+  type SessionSubagents,
+  type WorkflowColumn,
+  type Property,
+  type PropertyOption,
+  type ProjectPage,
 } from './api';
+import { questionnaireRefusal, skipNote } from './asks';
+import { defaultSpec, isScheduled, nextAfter, parseTemplate } from './automations';
+import { avaServersFor } from './avaMcp';
+import { delegationStats } from './delegationItems';
+import { sampleHomeChats } from './demoHomeChat';
+import { BrowserCanvases, BrowserMedia, browserDesignEvents, demoServer, stoppedServer } from './design/browserCanvas';
+import { reviewRefusal, sameFolder } from './design/reviewAsk';
+import type { Canvas, DesignServerConfig, ServerStatus } from './design/types';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
+import { applyTextEdits } from './lspProtocol';
 import { queueRun } from './memberRuns';
+import { managerLine, withoutNode } from './orgChart';
+import { PAGE_TEMPLATES, freeSlug, templatePage } from './pageTemplates';
 import { newBlock } from './profile';
+import { knownValues } from './properties';
+import { pullLabel } from './pulls';
 import { SAMPLE_DRAWN_AVATAR } from './sampleAvatar';
 import { SAMPLE_ZONES, sampleCloudflare, sampleZoneFor } from './sampleCloudflare';
 import {
+  HOME,
   ICONS,
   SESSIONS,
   sampleAgents,
+  sampleAutomations,
+  sampleRuns,
+  sampleTranscript,
+  sampleInbox,
+  samplePulls,
+  samplePullCommits,
+  samplePullDiscussion,
+  samplePullFiles,
+  samplePullFileTexts,
+  samplePullView,
+  SAMPLE_CI_LOG,
   sampleRailwayUsage,
   sampleFiles,
   sampleAvaProject,
+  sampleCanvas,
+  SAMPLE_DESIGN_PROJECT,
+  sampleFolderOfRepos,
+  samplePages,
   sampleProjects,
   sampleSessions,
   sampleTexts,
 } from './sampleData';
+import { sampleDebug } from './sampleDebug';
+import { sampleDelegations } from './sampleDelegations';
+import {
+  SAMPLE_EDITOR_KEYBINDINGS,
+  SAMPLE_IMPORTED_SNIPPETS,
+  SAMPLE_INSTALLED_THEMES,
+  SAMPLE_SNIPPETS,
+  SAMPLE_TEST_FILES,
+  sampleImportedTheme,
+  sampleTestRun,
+  sampleTestRunners,
+} from './sampleEditor';
+import {
+  sampleBase,
+  sampleBlame,
+  sampleCommitFiles,
+  sampleFileLog,
+  sampleGraph as sampleCommitGraph,
+  sampleMergeSides,
+  sampleShow,
+  sampleShowAt,
+  sampleStage,
+} from './sampleGit';
+import { asYaml, sampleGrafanaImport, sampleMetrics } from './sampleMetrics';
+import { sampleProblems } from './sampleProblems';
 import {
   sampleRailway,
   sampleRailwayCanvas,
@@ -84,8 +172,23 @@ import {
   sampleRailwayLogs,
   sampleRailwayMetrics,
 } from './sampleRailway';
+import { sampleVariableOptions } from './sampleSql';
+import { SAMPLE_E2E_MORE, sampleSubagents } from './sampleSubagents';
 import { joinGlobals, sampleBots, sampleEvents, sampleMessages, withTeams } from './sampleWorkforce';
-import { staffed } from './tasks';
+import { markWorking } from './sessionActivity';
+import { closedIn, sprintProblem } from './sprints';
+import {
+  CATEGORIES as COLUMN_KINDS,
+  DEFAULT_WORKFLOW,
+  columnId,
+  columnOf,
+  firstOf,
+  isDone,
+  pointsOf,
+  pullsOfTask,
+  staffed,
+  today,
+} from './tasks';
 import { deriveStates } from './workforce';
 
 const none = {
@@ -153,6 +256,8 @@ const day = 24 * hour;
 const sampleIcon = ICONS.store;
 
 let rail: RailEntry[] = [];
+/** Dictation on the sample Mac: whisper.cpp and the base model come with Set up. */
+const sampleStt = { program: false, base: false };
 
 /** As the backend keeps it: each project once, folders of two or more. */
 /** Sample notes of the memory vault, by path: a small linked vault for Halden. */
@@ -160,13 +265,13 @@ const sampleNotes: Record<string, string> = {
   'shared/MEMORY.md':
     '# Shared memory — index\n\n## Conventions\n\n- [[shared/conventions/writing-in-the-vault]] — one fact per file, append-only journals\n- [[language-and-tone]] — English, plain, no emojis\n\n## Decisions\n\n- [[ADR-0001-obsidian-vault-as-shared-memory]] — why the vault\n\n## References\n\n- [[ava-environment]] — where agents run #infra',
   'shared/conventions/writing-in-the-vault.md':
-    '# Writing in the vault\n\nOne fact per file. Link with [[shared/MEMORY]] so Hermes finds it. Journals are append-only. #convention',
+    '# Writing in the vault\n\nOne fact per file. Link with [[shared/MEMORY]] so every agent finds it. Journals are append-only. #convention',
   'shared/conventions/language-and-tone.md':
     '# Language and tone\n\nEnglish, plain sentences. See [[writing-in-the-vault]]. #convention',
   'shared/decisions/ADR-0001-obsidian-vault-as-shared-memory.md':
-    '# ADR-0001: an Obsidian vault as shared memory\n\nEvery agent reads and writes the same Markdown files, linked with [[shared/MEMORY]]. Hermes consolidates the [[inbox/2026-12-09-claude-code-release-day]] every night. #decision',
+    '# ADR-0001: an Obsidian vault as shared memory\n\nEvery agent reads and writes the same Markdown files, linked with [[shared/MEMORY]]. The nightly consolidation sorts the [[inbox/2026-12-09-claude-code-release-day]]. #decision',
   'shared/references/ava-environment.md':
-    '# AVA environment\n\nAgents run in AVA terminals with `AVA_PROJECT_ID` set; the boards are an MCP server. See [[agents/hermes/MEMORY]]. #infra',
+    '# AVA environment\n\nAgents run in AVA terminals with `AVA_PROJECT_ID` set; the boards are an MCP server. Home’s chat runs the user’s own agent across every board. #infra',
   'projects/halden-store/MEMORY.md':
     '# Halden Store — project index\n\n## Goal and status\n\n- [[projects/halden-store/notes/stripe-elements]] — Stripe Elements over Checkout\n- [[checkout-flow]] — the three steps\n- [[inventory-sync]] — nightly stock from the warehouse\n- [[shipping-rates]] — carrier tables\n- [[launch-checklist]] — what blocks the Friday release\n\nConventions: [[shared/MEMORY]].',
   'projects/halden-store/notes/stripe-elements.md':
@@ -180,19 +285,17 @@ const sampleNotes: Record<string, string> = {
   'projects/halden-store/notes/launch-checklist.md':
     '# Launch checklist\n\n- [ ] [[stripe-elements]] live keys\n- [ ] [[inventory-sync]] first run\n- [ ] [[shipping-rates]] reviewed\n\nReleases go out on Fridays, see [[release-process]]. #release',
   'projects/halden-store/log/2026-12-09.md':
-    '# 2026-12-09\n\n- 09:12 [claude-code] Moved the payment form to [[stripe-elements]].\n- 10:40 [hermes] index: Stripe Elements decision',
+    '# 2026-12-09\n\n- 09:12 [claude-code] Moved the payment form to [[stripe-elements]].\n- 10:40 [curator] index: Stripe Elements decision',
   'projects/tidewater/MEMORY.md':
     '# Tidewater — project index\n\n- [[tidewater-booking]] — the booking engine\n\nConventions: [[shared/MEMORY]].',
   'projects/tidewater/notes/tidewater-booking.md':
     '# Booking engine\n\nSlots are held for ten minutes. Payments reuse the pattern of [[stripe-elements]]. #payments',
   'journal/2026-12-09.md':
-    '# 2026-12-09\n\nHermes: consolidated [[inbox/2026-12-09-claude-code-release-day]] into [[projects/halden-store/MEMORY]].',
+    '# 2026-12-09\n\n- 03:04 [curator] consolidated [[inbox/2026-12-09-claude-code-release-day]] into [[projects/halden-store/MEMORY]].',
   'inbox/2026-12-09-claude-code-release-day.md':
     '# Release day\n\nProposal: ship [[launch-checklist]] items before Friday. #release',
-  'agents/hermes/MEMORY.md': 'Releases go out on Fridays after the checks pass.\n§\nThe checkout uses Stripe Elements.',
-  'agents/hermes/USER.md': 'Jules prefers short answers.\n§\nWorks from Lyon.',
-  'research/multi-agent-memory-hermes-obsidian.md':
-    '# Multi-agent memory\n\nNotes on Hermes and Obsidian. Leads to [[ADR-0001-obsidian-vault-as-shared-memory]]. #research',
+  'research/multi-agent-memory-obsidian.md':
+    '# Multi-agent memory\n\nNotes on agents sharing an Obsidian vault. Leads to [[ADR-0001-obsidian-vault-as-shared-memory]]. #research',
   'Home.md': '# Halden vault\n\n[[shared/MEMORY]] · [[projects/halden-store/MEMORY]] · [[projects/tidewater/MEMORY]]',
   'AGENTS.md': '# How agents use this vault\n\nStart from [[shared/MEMORY]], then your project index.',
 };
@@ -255,6 +358,359 @@ let bots: Bot[] = sampleBots();
 let messages: TeamMessage[] = sampleMessages();
 const events = sampleEvents();
 
+// The CI loop's pull requests: one running, one passing in review, one failing.
+const pulls: PullCi[] = samplePulls();
+
+// The pull requests opened in AVA, as reviewed and merged in this preview.
+const pullViews = new Map<string, PullView>();
+function pullView(url: string): PullView {
+  const known = samplePullView(url);
+  if (!known) throw new Error('This is not a GitHub pull request or GitLab merge request link.');
+  const pull = pullViews.get(known.url) ?? known;
+  pullViews.set(known.url, pull);
+  return pull;
+}
+
+// The threads and comments of the pull requests opened in this preview, as written in it.
+const pullDiscussions = new Map<string, PullDiscussion>();
+function discussionOf(url: string): PullDiscussion {
+  const pull = pullView(url);
+  const known = pullDiscussions.get(pull.url) ?? samplePullDiscussion(pull);
+  pullDiscussions.set(pull.url, known);
+  return known;
+}
+
+function myComment(pull: PullView, body: string): PullComment {
+  return {
+    id: crypto.randomUUID(),
+    author: pull.viewer,
+    avatar: null,
+    body: body.trim(),
+    createdAt: new Date().toISOString(),
+    mine: true,
+    review: null,
+  };
+}
+
+// The pipelines of the pull requests, as their checks in the CI loop say, retried and cancelled in this preview.
+const pipelineRuns = new Map<string, Pipeline[]>();
+function pipelinesOf(url: string): Pipeline[] {
+  const pull = pullView(url);
+  const known = pipelineRuns.get(pull.url);
+  if (known) return known;
+  const ci = pulls.find((p) => p.url === pull.url);
+  const gitlab = pull.provider === 'gitlab';
+  const jobOf = (check: CiCheck, i: number): PipelineJob => {
+    const id = /\/(?:job|jobs)\/(\d+)/.exec(check.url ?? '')?.[1] ?? String(9000 + i);
+    const status = {
+      passing: 'success',
+      failing: gitlab ? 'failed' : 'failure',
+      pending: gitlab ? 'running' : 'in_progress',
+      skipped: gitlab ? 'manual' : 'skipped',
+      none: 'created',
+    }[check.state];
+    return {
+      id,
+      name: check.name,
+      stage: gitlab ? check.workflow : null,
+      state: check.state,
+      status,
+      url: check.url,
+      startedAt: check.startedAt,
+      completedAt: check.completedAt,
+      canRetry: check.state === 'passing' || check.state === 'failing',
+      canCancel: gitlab && check.state === 'pending',
+      canPlay: gitlab && check.state === 'skipped',
+    };
+  };
+  const checks = (ci?.checks ?? []).filter((c) => gitlab || c.workflow);
+  const run = (name: string, id: string, list: CiCheck[]): Pipeline => {
+    const jobs = list.map(jobOf);
+    let state: 'failing' | 'pending' | 'passing' = 'passing';
+    if (jobs.some((j) => j.state === 'failing')) state = 'failing';
+    else if (jobs.some((j) => j.state === 'pending')) state = 'pending';
+    return {
+      id,
+      name,
+      state,
+      status: { failing: gitlab ? 'failed' : 'failure', pending: 'running', passing: 'success' }[state],
+      url: gitlab
+        ? `${pull.url.replace(/\/-\/merge_requests\/.*/, '')}/-/pipelines/${id}`
+        : `https://github.com/${pull.owner}/${pull.repo}/actions/runs/${id}`,
+      createdAt: list[0]?.startedAt ?? new Date(Date.now() - 3_600_000).toISOString(),
+      event: gitlab ? 'merge_request_event' : 'pull_request',
+      jobs,
+      canRetry: state !== 'pending',
+      canCancel: state === 'pending',
+    };
+  };
+  const list = gitlab
+    ? [run(`Pipeline #${18_400 + pull.number}`, String(18_400 + pull.number), checks)]
+    : [...new Set(checks.map((c) => c.workflow ?? 'CI'))].map((workflow) =>
+        run(
+          workflow,
+          /\/runs\/(\d+)/.exec(checks.find((c) => c.workflow === workflow)?.url ?? '')?.[1] ?? '1',
+          checks.filter((c) => c.workflow === workflow),
+        ),
+      );
+  pipelineRuns.set(pull.url, list);
+  return list;
+}
+
+/** A job's log in this preview: the steps it ran, the failure at the end of a failing one. */
+function sampleJobLog(pull: PullView, job: PipelineJob): string {
+  const lines = [
+    `Running ${job.name} on ${pull.head}`,
+    pull.provider === 'gitlab' ? 'Using docker image golang:1.23 ...' : 'Run actions/checkout@v4',
+    'Restoring cache ... done',
+    pull.provider === 'gitlab' ? '$ go test ./...' : '$ pnpm install --frozen-lockfile',
+    ...(pull.provider === 'gitlab'
+      ? [
+          'ok  \tgithub.com/halden/email-worker/internal/receipt\t0.412s',
+          'ok  \tgithub.com/halden/email-worker/internal/mjml\t0.128s',
+        ]
+      : ['Packages: +812', 'Done in 14.2s', `$ pnpm ${job.name}`]),
+  ];
+  if (job.state === 'failing') {
+    lines.push(
+      ' FAIL  src/refunds/partial.test.ts > partial refund > caps the amount at what was paid',
+      'AssertionError: expected 12000 to be 9900',
+      ' ❯ src/refunds/partial.test.ts:41:28',
+      'Error: Process completed with exit code 1.',
+    );
+  } else if (job.state === 'pending') {
+    lines.push('…');
+  } else {
+    lines.push('Job succeeded');
+  }
+  return lines.join('\n');
+}
+
+/** The request Fix it sends, as ci.rs writes it. */
+function sampleFixPrompt(pull: PullCi): string {
+  const project = projects.find((p) => p.id === pull.projectId);
+  const task = project?.tasks.find((t) => t.id === pull.taskId);
+  const key = task?.number && project?.key ? `${project.key}-${task.number}` : null;
+  const failing = pull.checks.filter((c) => c.state === 'failing');
+  return [
+    `CI failed on ${pull.url} (${pullLabel(pull)} “${pull.title}”, branch \`${pull.branch}\`, commit ${pull.headSha.slice(0, 7)}).`,
+    '',
+    'Failing checks:',
+    ...failing.map((c) => `- ${c.workflow ? `${c.workflow} / ` : ''}${c.name}: ${c.url ?? ''}`),
+    '',
+    'The log of `CI / test`, its failing step’s last lines:',
+    '',
+    '```text',
+    SAMPLE_CI_LOG,
+    '```',
+    '',
+    key
+      ? `Fix it, push, and report on the task ${key} (a comment through the boards' MCP server).`
+      : 'Fix it, push, and say what was wrong.',
+  ].join('\n');
+}
+
+// Claude Code's auto-memory for Halden's folders, from before the vault was the agents' only memory: what the Memory
+// view offers to move (memory_import.rs).
+const CLAUDE_HOME = '/Users/jules/.claude/projects';
+const claudeMemory = (folder: string, name: string, description: string, kind: string): ClaudeMemory => ({
+  path: `${CLAUDE_HOME}/${folder.replace(/[^A-Za-z0-9]/g, '-')}/memory/${name}`,
+  name,
+  description,
+  kind,
+  personal: kind === 'user' || kind === 'feedback',
+  folder,
+});
+let claudeMemories: ProjectMemories[] = [
+  {
+    projectId: 'sample-checkout',
+    projectName: 'Halden Store',
+    target: 'projects/halden-store/notes',
+    files: [
+      claudeMemory(
+        '/Users/jules/Developer/halden-store',
+        'stripe-webhooks.md',
+        'Webhooks verify against the raw body: no JSON middleware on /webhooks/stripe',
+        'project',
+      ),
+      claudeMemory(
+        '/Users/jules/Developer/halden-store',
+        'staging-deploys.md',
+        'Staging deploys from main on Railway; preview apps per pull request',
+        'reference',
+      ),
+      claudeMemory(
+        '/Users/jules/Developer/halden-store',
+        'tax-rounding.md',
+        'Round tax per line, then sum: the finance export expects it',
+        'project',
+      ),
+      claudeMemory(
+        '/Users/jules/ava/sessions/halden-store/partial-refunds',
+        'refund-roles.md',
+        'refunds:write is granted in Stripe by Jules only',
+        'project',
+      ),
+      claudeMemory(
+        '/Users/jules/Developer/halden-store',
+        'jules-review-style.md',
+        'Jules reads diffs file by file and wants a one-line summary first',
+        'feedback',
+      ),
+      claudeMemory(
+        '/Users/jules/Developer/halden-store',
+        'jules.md',
+        'Product lead at Halden; writes specs in English, talks in French',
+        'user',
+      ),
+    ],
+  },
+];
+
+/** The next time the clock says `hour` here. */
+function nextHour(hour: number): number {
+  const at = new Date();
+  at.setHours(hour, 0, 0, 0);
+  if (at.getTime() <= Date.now()) at.setDate(at.getDate() + 1);
+  return at.getTime();
+}
+
+/** The agent of the idempotency keys' session, stopped by its limit (`sampleWorkforce.ts`), as limit_resume.rs keeps it. */
+let limitStops: LimitStop[] = [
+  {
+    id: 'sample-stop',
+    projectId: 'sample-checkout',
+    folder: '/Users/jules/ava/sessions/halden-store/idempotency-keys',
+    agent: 'claude',
+    account: 'claude-default',
+    message: 'You’ve hit your limit · resets 6pm (Europe/Paris)',
+    at: Date.now() - 36 * 60_000,
+    resetsAt: nextHour(18),
+    waiting: false,
+  },
+];
+
+function setWaiting(folder: string, waiting: boolean): LimitStop[] {
+  limitStops = limitStops.map((s) => (s.folder === folder ? { ...s, waiting } : s));
+  return limitStops;
+}
+
+/** The accounts to go on with after a usage limit, as limits.rs orders them: the same agent first, the least used. */
+function sampleFallbacks(agent: AgentKind, account: string | null): LimitFallback[] {
+  const from = account ?? agents.agents.find((a) => a.kind === agent)?.accounts.find((x) => x.active)?.id ?? null;
+  const used = (quota: { windows: { usedPercent: number }[] } | null) =>
+    quota?.windows.length ? Math.max(...quota.windows.map((w) => w.usedPercent)) : null;
+  return agents.agents
+    .filter((a) => (a.kind === 'claude' || a.kind === 'codex') && a.path)
+    .flatMap((a) =>
+      a.accounts.map((x) => ({
+        agent: a.kind,
+        accountId: x.id,
+        label: a.accounts.length > 1 ? `${a.name} · ${x.email ?? x.label}` : a.name,
+        usedPercent: used(x.quota),
+        signedIn: x.signedIn,
+      })),
+    )
+    .filter((f) => !(f.agent === agent && f.accountId === from) && f.signedIn && (f.usedPercent ?? 0) < 100)
+    .map((f) => ({ agent: f.agent, accountId: f.accountId, label: f.label, usedPercent: f.usedPercent }))
+    .sort(
+      (a, b) =>
+        Number(a.agent !== agent) - Number(b.agent !== agent) ||
+        (a.usedPercent ?? Infinity) - (b.usedPercent ?? Infinity),
+    );
+}
+
+// The inbox: Halden's items as the app would derive them, with what the user did about them, in memory.
+const inboxItems: InboxItem[] = sampleInbox();
+const inboxDismissed = new Set<string>();
+/** The sample asks the user settled, as the backend refuses a second answer or skip. */
+const asksSettled = new Map<string, 'answered' | 'skipped'>();
+
+/**
+ * Settles a sample ask once, with the backend's errors; it then leaves the inbox and does not come back. A reply is
+ * checked first, as `asks::model::settle` does (a questionnaire's answers, a review against its folder's canvas):
+ * nothing is kept when it is refused. A skip keeps its note, as the agent reads it.
+ */
+function settleAsk(id: string, as: 'answered' | 'skipped', reply: AskReply | null, note: string | null = null): Inbox {
+  const item = inboxItems.find((i) => i.ask?.id === id);
+  const ask = item?.ask;
+  if (!item || !ask) throw new Error(`The ask ${id} is gone: the agent may have withdrawn it.`);
+  const settled = asksSettled.get(id);
+  if (settled) throw new Error(`This ask was already ${settled}.`);
+  let answer: AskAnswer | undefined;
+  if (reply) {
+    const refusal = questionnaireRefusal(ask, reply) ?? reviewRefusalOf(ask, reply);
+    if (refusal) throw new Error(refusal);
+    if (reply.kind === 'questionnaire') answer = { kind: 'questionnaire', answers: reply.answers, note: reply.note };
+  } else {
+    const kept = skipNote(note);
+    answer = { kind: 'skipped', ...(kept ? { note: kept } : {}) };
+  }
+  item.ask = { ...ask, status: as, settledAt: Date.now(), ...(answer ? { answer } : {}) };
+  asksSettled.set(id, as);
+  inboxSnoozed.delete(`ask:${id}`);
+  inboxDismissed.add(`ask:${id}`);
+  return sampleInboxNow();
+}
+
+/**
+ * A review reply against the canvas of the ask's folder, with Rust's sentences (`reviewRefusal`). The folder is the
+ * project's, a top-level service's clone or a live session's; any other has a blank canvas, as a missing file reads in
+ * Rust: its sections are gone.
+ */
+function reviewRefusalOf(ask: Ask, reply: AskReply): string | null {
+  let canvas: Canvas | null = null;
+  if (ask.body.kind === 'review') {
+    const project = find(ask.projectId);
+    const known =
+      (project.path !== null && sameFolder(ask.folder, project.path)) ||
+      project.services.some((s) => s.parentId === null && s.folder && sameFolder(s.folder, ask.folder)) ||
+      sessionsOf(project).some((s) => !s.missing && sameFolder(s.path, ask.folder));
+    // The canvas as it is, without opening it: a folder the Design view never showed has its file as it started.
+    const unopened = ask.projectId === SAMPLE_DESIGN_PROJECT ? sampleCanvas() : null;
+    canvas = known ? (designCanvases.peek(ask.folder) ?? unopened) : null;
+  }
+  return reviewRefusal(ask, reply, canvas);
+}
+const inboxSnoozed = new Map<string, number>(
+  inboxItems.flatMap((i) => (i.snoozedUntil ? [[i.id, i.snoozedUntil] as const] : [])),
+);
+
+/** The sample items as the backend arranges them: task keys and titles from the projects, snoozed ones aside. */
+function sampleInboxNow(): Inbox {
+  const now = Date.now();
+  const filled = inboxItems
+    .filter((i) => !inboxDismissed.has(i.id))
+    .map((i) => {
+      const project = projects.find((p) => p.id === i.projectId);
+      const task = project?.tasks.find((t) => t.id === i.taskId);
+      const until = inboxSnoozed.get(i.id) ?? null;
+      // A member's manager line on its team's chart, as inbox.rs gives it.
+      const who =
+        i.who?.memberId && project ? { ...i.who, managers: managerLine(project, bots, i.who.memberId) } : i.who;
+      return {
+        ...i,
+        who,
+        taskKey: task?.number && project?.key ? `${project.key}-${task.number}` : null,
+        taskTitle: task?.title ?? i.taskTitle ?? null,
+        snoozedUntil: until !== null && until > now ? until : null,
+      };
+    })
+    // A review the user accepted (the task moved on) leaves, as in the app.
+    .filter((i) => {
+      if (i.kind !== 'review' || !i.id.startsWith('review:')) return true;
+      const task = projects.find((p) => p.id === i.projectId)?.tasks.find((t) => t.id === i.taskId);
+      return task?.status === 'inReview';
+    })
+    .sort((a, b) => b.at - a.at);
+  return structuredClone({
+    items: filled.filter((i) => i.snoozedUntil === null),
+    snoozed: filled
+      .filter((i) => i.snoozedUntil !== null)
+      .sort((a, b) => (a.snoozedUntil ?? 0) - (b.snoozedUntil ?? 0)),
+  });
+}
+
 // The demo's Developer works through a loop (editing, testing, shipping, a rest), so the project's room shows it
 // walking from its desk to the lab, the launch pad and the dormitory.
 const DEV_STEPS: [kind: string, detail: string][] = [
@@ -314,7 +770,7 @@ export const demoAgents = {
     const next = save({
       ...project,
       tasks: project.tasks.map((t) =>
-        t.id === taskId ? staffed({ ...t, ...change, activity: [...(t.activity ?? []), ...logged] }) : t,
+        t.id === taskId ? staffed(project, { ...t, ...change, activity: [...(t.activity ?? []), ...logged] }) : t,
       ),
     });
     window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
@@ -382,27 +838,6 @@ function joinEveryProject(): void {
   }
 }
 
-/** What Hermes's profiles look like in the demo: Halden's agents from its old Hermes setup. */
-function hermesProfile(name: string, role: string, description: string, color: string, folder: string): FoundBot {
-  return {
-    bot: {
-      id: null,
-      name,
-      role,
-      emoji: '',
-      avatar: 'ava',
-      color,
-      description,
-      instructions: `## Identity\n\nYou are ${name}, ${role.toLowerCase()} at Halden.`,
-      skills: [],
-      runtimes: ['claude', 'codex'],
-      model: null,
-    },
-    source: `ava-hermes · profiles/${folder}`,
-    note: null,
-  };
-}
-
 /** A stand-in avatar: initials on a colour, as no real person's picture belongs in the demo. */
 function initials(name: string, color: string): string {
   const letters = name
@@ -441,9 +876,6 @@ let globalIntegrations: ProjectIntegration[] = [
   { id: 'linear', keys: ['LINEAR_API_KEY'] },
   { id: 'sentry', keys: ['SENTRY_AUTH_TOKEN'] },
 ];
-
-/** What a sample Hermes has of the global integrations. */
-let sampleHermes: HermesIntegration[] = [{ id: 'linear', server: true, terminal: false, own: false }];
 
 /** Services of the sample `.mcp.json` the user said not to suggest connecting. */
 const dismissedSamples = new Set<string>();
@@ -491,11 +923,21 @@ function sampleServers(projectId: string): IntegrationServer[] {
   return out;
 }
 
-let account: GitHubAccount | null = {
-  login: 'jules-moreau',
-  name: 'Jules Moreau',
-  avatarUrl: initials('Jules Moreau', '#5e6ad2'),
-};
+/**
+ * Which accounts the demo user has connected: `both` (GitHub and gitlab.com, the default), `github`, `gitlab` (gitlab.com
+ * and Halden's own instance, no GitHub) or `none`. Set with `?accounts=gitlab` or `localStorage['ava.sample.accounts']`.
+ */
+const DEMO_ACCOUNTS = (() => {
+  const asked =
+    (typeof location !== 'undefined' ? new URLSearchParams(location.search).get('accounts') : null) ??
+    (typeof localStorage !== 'undefined' ? localStorage.getItem('ava.sample.accounts') : null);
+  return asked === 'github' || asked === 'gitlab' || asked === 'none' ? asked : 'both';
+})();
+
+let account: GitHubAccount | null =
+  DEMO_ACCOUNTS === 'both' || DEMO_ACCOUNTS === 'github'
+    ? { login: 'jules-moreau', name: 'Jules Moreau', avatarUrl: initials('Jules Moreau', '#5e6ad2') }
+    : null;
 
 const inHours = (h: number) => Date.now() + h * hour;
 
@@ -617,6 +1059,48 @@ let agents: AgentsOverview = {
         },
       ],
     },
+    {
+      kind: 'opencode',
+      name: 'OpenCode',
+      path: '/Users/jules/.opencode/bin/opencode',
+      version: '1.19.6',
+      accounts: [
+        {
+          id: 'opencode-default',
+          kind: 'opencode',
+          label: 'Default',
+          home: '/Users/jules/.config/opencode',
+          isDefault: true,
+          active: true,
+          signedIn: true,
+          email: null,
+          // Halden runs its own models behind the VPN: a provider of opencode.json.
+          plan: 'opencode, halden-llm',
+          organization: null,
+          quota: null,
+        },
+      ],
+    },
+  ],
+};
+
+/** What `opencode models` and `kilo models` list in the demo: Halden's internal models first. */
+const AGENT_MODELS: Partial<Record<AgentKind, string[]>> = {
+  opencode: [
+    'halden-llm/qwen3-coder-480b',
+    'halden-llm/devstral-2-123b',
+    'halden-llm/gpt-oss-120b',
+    'opencode/big-pickle',
+    'opencode/deepseek-v4.1-flash-free',
+    'anthropic/claude-sonnet-4-5',
+    'openai/gpt-5.5',
+  ],
+  kilo: [
+    'kilo/kilo-auto/free',
+    'kilo/~anthropic/claude-sonnet-latest',
+    'kilo/~openai/gpt-sol-latest',
+    'kilo/~google/gemini-pro-latest',
+    'kilo/~z-ai/glm-latest:free',
   ],
 };
 
@@ -716,6 +1200,86 @@ const ORG_REPOS: Record<string, OrgRepo[]> = {
   ],
 };
 
+/** The demo vault's remote, once backed up. */
+let vaultRemote: string | null = null;
+
+/** The demo user's GitLab accounts: gitlab.com and Halden's own instance. */
+let gitLabAccounts: GitLabAccount[] = [
+  ...(DEMO_ACCOUNTS === 'both' || DEMO_ACCOUNTS === 'gitlab'
+    ? [
+        {
+          host: 'gitlab.com',
+          login: 'jules-moreau',
+          name: 'Jules Moreau',
+          avatarUrl: initials('Jules Moreau', '#5e6ad2'),
+          webUrl: 'https://gitlab.com/jules-moreau',
+        },
+      ]
+    : []),
+  ...(DEMO_ACCOUNTS === 'gitlab'
+    ? [
+        {
+          host: 'gitlab.halden.dev',
+          login: 'jmoreau',
+          name: 'Jules Moreau',
+          avatarUrl: initials('Jules Moreau', '#e24329'),
+          webUrl: 'https://gitlab.halden.dev/jmoreau',
+        },
+      ]
+    : []),
+];
+
+/** The hosts the demo's GitLab CLI is signed in to. */
+const GITLAB_HOSTS = ['gitlab.com', 'gitlab.halden.dev'];
+
+/** GitLab projects by group: name, description, private, pushed and created (hours ago), archived, fork. */
+const GITLAB_REPOS: Record<string, Record<string, OrgRepo[]>> = {
+  'gitlab.com': {
+    'halden/store': [
+      ['email-worker', 'Sends the store’s order and shipping emails', true, 6, 24 * 300],
+      ['search-indexer', 'Feeds the product search from the catalogue', true, 30, 24 * 20],
+    ],
+    'halden/platform': [
+      ['infra', 'Terraform and the Kubernetes manifests', true, 3, 24 * 520],
+      ['terraform-modules', 'Shared modules for every environment', false, 24 * 6, 24 * 410],
+      ['ci-templates', 'The pipelines every project includes', false, 24 * 14, 24 * 380, true],
+    ],
+    'jules-moreau': [['dotfiles', 'Shell, editor and git settings', false, 24 * 40, 24 * 900]],
+  },
+  'gitlab.halden.dev': {
+    'halden/warehouse': [
+      ['stock-sync', 'Stock levels from the warehouse system', true, 12, 24 * 200],
+      ['label-printer', 'Shipping labels for the packing stations', true, 24 * 9, 24 * 150],
+    ],
+  },
+};
+
+function gitLabProjects(host: string, group: string | null): GitHubRepo[] {
+  const groups = GITLAB_REPOS[host] ?? {};
+  return Object.entries(groups)
+    .filter(([g]) => group === null || g === group || g.startsWith(`${group}/`))
+    .flatMap(([g, list]) =>
+      list.map(([name, description, isPrivate, pushed, created, archived, fork]) => ({
+        name,
+        fullName: `${g}/${name}`,
+        url: `https://${host}/${g}/${name}`,
+        description,
+        private: isPrivate,
+        pushedAt: new Date(Date.now() - pushed * hour).toISOString(),
+        createdAt: new Date(Date.now() - created * hour).toISOString(),
+        archived: archived ?? false,
+        fork: fork ?? false,
+      })),
+    )
+    .sort((a, b) => b.pushedAt.localeCompare(a.pushedAt));
+}
+
+function gitLabAccountOf(host: string): GitLabAccount {
+  const found = gitLabAccounts.find((a) => a.host === host);
+  if (!found) throw new Error(`Connect your GitLab account on ${host} in Settings first.`);
+  return found;
+}
+
 function orgRepos(login: string): GitHubRepo[] {
   if (login === 'jules-moreau') return structuredClone(sampleRepos);
   return (ORG_REPOS[login] ?? []).map(([name, description, isPrivate, pushed, created, archived, fork]) => ({
@@ -747,8 +1311,12 @@ function repo(url: string): Repo | null {
   const match = /^(?:https?:\/\/)?([^/]+)\/(.+?)(?:\.git)?\/?$/.exec(url.trim());
   if (!match?.[1] || !match[2]?.includes('/')) return null;
   const host = match[1];
+  // Halden's own GitHub Enterprise answers as GitHub; any other host is a GitLab.
+  let provider: Repo['provider'] = 'gitlab';
+  if (host === 'github.com') provider = 'github';
+  else if (host === 'github.halden.dev') provider = 'githubEnterprise';
   return {
-    provider: host === 'github.com' ? 'github' : 'gitlab',
+    provider,
     url: `https://${host}/${match[2]}`,
     host,
     path: match[2],
@@ -871,6 +1439,46 @@ function sampleReleases(project: Project): ServiceRelease[] {
   ];
 }
 
+// The Design view's canvases and design servers. The Halden Store's copies all start from its sample canvas, with its
+// dev server running: its frames show the static pages of `public/design-demo/halden-store/`.
+const sampleDesignRoots = new Set<string>();
+const designCanvases = new BrowserCanvases({
+  emit: (state) => browserDesignEvents.canvas.emit(state),
+  seed: (root) => (sampleDesignRoots.has(root) ? sampleCanvas() : null),
+});
+const designMedia = new BrowserMedia();
+const designServers = new Map<string, ServerStatus>();
+const designConfigs = new Map<string, DesignServerConfig>();
+
+/** The copy the Design view shows: the open session's folder, else the project's (`design::open::ui_root`). */
+function designRoot(projectId: string): string {
+  const project = find(projectId);
+  const root = project.workspace ?? project.path ?? `${HOME}/dev/${project.id}`;
+  if (projectId === SAMPLE_DESIGN_PROJECT) sampleDesignRoots.add(root);
+  return root;
+}
+
+function shownDesignRoot(projectId: string, root: string): string {
+  if (designRoot(projectId) !== root) throw new Error('The design changed under you — reopen it.');
+  return root;
+}
+
+function designServer(projectId: string): ServerStatus {
+  const root = designRoot(projectId);
+  let status = designServers.get(root);
+  if (!status) {
+    status = projectId === SAMPLE_DESIGN_PROJECT ? demoServer(root) : stoppedServer(root);
+    designServers.set(root, status);
+  }
+  return structuredClone(status);
+}
+
+function setDesignServer(status: ServerStatus): ServerStatus {
+  designServers.set(status.folder, status);
+  browserDesignEvents.server.emit(structuredClone(status));
+  return structuredClone(status);
+}
+
 function find(id: string): Project {
   const project = projects.find((p) => p.id === id);
   if (!project) throw new Error('Not found: it may have been deleted.');
@@ -880,6 +1488,19 @@ function find(id: string): Project {
 function save(project: Project): Project {
   projects = projects.map((p) => (p.id === project.id ? project : p));
   return structuredClone(project);
+}
+
+/** What an edit changes that the activity feed and the sprints read: the status and the sprint. */
+function changesOf(project: Project, task: Task, fields: Partial<Pick<Task, 'status' | 'sprintId'>>): TaskActivity[] {
+  const out: TaskActivity[] = [];
+  const at = Date.now();
+  if (fields.status !== undefined && fields.status !== task.status)
+    out.push({ at, actor: 'you', action: 'status', from: task.status, to: fields.status });
+  if (fields.sprintId !== undefined && (fields.sprintId ?? null) !== (task.sprintId ?? null)) {
+    const name = (id: string | null | undefined) => project.sprints?.list.find((s) => s.id === id)?.name ?? null;
+    out.push({ at, actor: 'you', action: 'sprint', from: name(task.sprintId), to: name(fields.sprintId) });
+  }
+  return out;
 }
 
 function required(value: string, what: string): string {
@@ -936,6 +1557,29 @@ function port(number: number, name: string, address: string, folder: string | nu
 
 /** The demo projects' sessions by their first folder, so a project given a parent folder keeps them. */
 const SESSION_FOLDERS: Record<string, string> = { 'sample-checkout': 'halden-store', 'sample-tidewater': 'tidewater' };
+
+/** A task's pull requests after a change, as `tasks::pull_list` keeps them: the one-link field edits the first. */
+function pullsOf(task: Task, fields: TaskFields): Pick<Task, 'pullRequest' | 'pullRequests'> {
+  const list = [...(fields.pullRequests ?? pullsOfTask(task))];
+  const first = fields.pullRequest?.trim() || null;
+  if (first && list[0] !== first) {
+    if (list.length) list[0] = first;
+    else list.push(first);
+  } else if (!first && list.length) list.shift();
+  const pullRequests = [...new Set(list)];
+  return { pullRequest: pullRequests[0] ?? null, pullRequests };
+}
+
+/** A multi-repo session's numbers from its members', as `session_groups::aggregate` adds them up. */
+function regroup(group: Session): Session {
+  const members = group.members ?? [];
+  return {
+    ...group,
+    changes: members.reduce((n, m) => n + m.changes, 0),
+    ahead: members.reduce((n, m) => n + m.ahead, 0),
+    behind: Math.max(0, ...members.map((m) => m.behind)),
+  };
+}
 
 /** The sessions of a project, kept by its folder's name. */
 function sessionsOf(project: Project): Session[] {
@@ -1025,15 +1669,9 @@ function sharedAccess(id: string): 'member' | 'requested' | 'none' {
 function sharedChanged(projectId: string) {
   window.dispatchEvent(new CustomEvent('ava-sample-shared', { detail: { kind: 'changed', projectId } }));
 }
-// Hermes leads the teams: the boards are connected.
-let hermesBoards = true;
-const sampleConnectors: HermesConnector[] = [
-  { id: 'telegram', configured: true, allowed: '123456789', state: 'connected', error: null },
-  { id: 'discord', configured: true, allowed: '412093847561029632', state: 'connected', error: null },
-];
 const VAULT = '/Users/jules/Documents/Halden Vault';
-// Hermes owns the demo's vault, mounted at /vault: it keeps the memory every agent shares.
-let hermesVault: string | null = VAULT;
+/** Home's chat: the lead's conversations in the demo. */
+let homeChats: HomeChat[] = sampleHomeChats();
 const vaultHours: [string, number][] = [
   ['journal/2026-12-09.md', 1],
   ['projects/halden-store/log/2026-12-09.md', 2],
@@ -1051,9 +1689,7 @@ const vaultHours: [string, number][] = [
   ['shared/conventions/writing-in-the-vault.md', 300],
   ['shared/conventions/language-and-tone.md', 300],
   ['shared/references/ava-environment.md', 300],
-  ['agents/hermes/MEMORY.md', 6],
-  ['agents/hermes/USER.md', 80],
-  ['research/multi-agent-memory-hermes-obsidian.md', 900],
+  ['research/multi-agent-memory-obsidian.md', 900],
   ['skills/vault-memory/SKILL.md', 300],
   ['_meta/ARCHITECTURE.md', 300],
   ['_meta/DREAMS.md', 20],
@@ -1074,8 +1710,145 @@ const sampleScm: Scm = {
     { path: 'docs/old.md', letter: 'D', from: null },
     { path: 'apps/web/src/checkout/CouponField.tsx', letter: 'U', from: null },
   ],
-  conflicts: [],
+  conflicts: [{ path: 'apps/web/src/checkout/stripe.ts', letter: 'C', from: null }],
 };
+
+let demoAutomations: AutomationRecord[] = sampleAutomations();
+/** The automation templates, read from the same files as the backend's (automation_templates.rs). */
+const TEMPLATE_FILES = import.meta.glob<string>('../../src-tauri/resources/automation-templates/*.md', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+});
+const TEMPLATE_ORDER = ['dependency-updates', 'issue-triage', 'flaky-tests', 'stale-branches', 'daily-standup'];
+
+// The nudge's demo, for its screenshots only (`localStorage['ava.demo.nudge']`): Partial refunds' Codex has run 31 minutes
+// without the user.
+if (typeof localStorage !== 'undefined' && localStorage.getItem('ava.demo.nudge'))
+  markWorking(`${SESSIONS}/halden-store/partial-refunds`, Date.now() - 31 * 60_000);
+
+/** The stdio MCP servers Halden Store shares between its sessions (the demo starts with context7 shared). */
+const sharedMcp = new Set<string>(['sample-checkout/context7']);
+/** Halden Store's stdio servers and what one copy weighs. */
+const DEMO_MCP: [string, number][] = [
+  ['playwright', 148e6],
+  ['github', 61e6],
+  ['context7', 54e6],
+];
+
+/** A session's ports and database, as isolation.rs works them out from the demo projects' env files. */
+function demoIsolation(path: string): Isolation {
+  const all = Object.values(sampleSessions).flat();
+  const at = all.findIndex((s) => s.path === path);
+  const session = all[at];
+  const slot = Math.max(0, at);
+  const base = 41_000 + slot * 20;
+  const store = path.includes('/halden-store/');
+  const names = store ? ['PORT', 'VITE_PORT', 'API_PORT', 'STORYBOOK_PORT'] : ['PORT', 'VITE_PORT'];
+  const ports = names.map((name, i) => ({ name, port: base + i }));
+  const suffix = (session?.name ?? 'session')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+  let database: Isolation['database'] = null;
+  if (store) {
+    database = {
+      kind: 'postgres',
+      variable: 'DATABASE_URL',
+      url: `postgresql://halden:halden@localhost:5432/halden_store_${suffix}`,
+      name: `halden_store_${suffix}`,
+      original: 'halden_store',
+      source: '.env.example',
+    };
+  } else if (path.includes('/tidewater-app/') || path.includes('/bookings-api/')) {
+    database = {
+      kind: 'sqlite',
+      variable: 'DATABASE_URL',
+      url: `file:./data/bookings-${suffix}.db`,
+      name: `bookings-${suffix}.db`,
+      original: 'bookings.db',
+      source: '.env',
+    };
+  }
+  const env: [string, string][] = ports.map((p) => [p.name, String(p.port)]);
+  if (database) env.push([database.variable, database.url]);
+  return { slot, ports, database, file: `${path}/.env.ava`, env };
+}
+
+/** A side question's answer in the demo: about the session, in a few lines. */
+function asideAnswer(question: string, session: string): string {
+  const q = question.toLowerCase();
+  if (q.includes('left') || q.includes('remain') || q.includes('todo'))
+    return `Left in **${session}**: the 3-D Secure frame on Safari (2 specs), then removing the \`checkout.paymentElement\` flag. Nothing is uncommitted beyond \`CheckoutForm.tsx\` and \`pay.ts\`.`;
+  if (q.includes('why'))
+    return `From its last messages: it chose this to keep saved cards working while the new path ships behind a flag. The diff against \`main\` touches 6 files, all under \`apps/web/src/checkout/\`.`;
+  return `In **${session}**, the agent is on its third check of the goal. Its branch is 4 commits ahead of \`main\`; the last one is "Payment Element in place of the card input". Nothing it said contradicts the task's checklist.`;
+}
+let demoRuns: Run[] = sampleRuns();
+/** The delegations of the preview: Halden Store's lead and its children. */
+let demoDelegations: Delegation[] = sampleDelegations();
+function changeDelegation(id: string, change: (d: Delegation) => Delegation) {
+  demoDelegations = demoDelegations.map((d) => (d.id === id ? change(d) : d));
+  window.dispatchEvent(new Event(DELEGATIONS_CHANGED));
+}
+
+/** An automation as listed: when it is due (as automations.rs says it) and its last run. */
+function automationView(automation: AutomationRecord): Automation {
+  const anchor = new Date(automation.lastFired ?? automation.createdAt);
+  const next = automation.enabled && isScheduled(automation.trigger) ? nextAfter(automation.trigger, anchor) : null;
+  return {
+    ...automation,
+    nextRun: next ? Math.max(next.getTime(), Date.now()) : null,
+    lastRun: [...demoRuns].reverse().find((r) => r.automationId === automation.id) ?? null,
+  };
+}
+
+/** A demo run: queued, running a few seconds later, then done with a believable answer. */
+function demoRun(
+  fields: Pick<Run, 'projectId' | 'automationId' | 'taskId' | 'title'>,
+  spec: Automation['action'],
+): Run {
+  const run: Run = {
+    ...fields,
+    id: `run-${Date.now()}`,
+    agent: spec.agent,
+    model: spec.model,
+    place: spec.place,
+    cwd: null,
+    branch: null,
+    status: 'queued',
+    attempt: 1,
+    createdAt: Date.now(),
+    startedAt: null,
+    endedAt: null,
+    prompt: spec.prompt,
+    result: null,
+    error: null,
+    costUsd: null,
+    inputTokens: null,
+    outputTokens: null,
+    turns: null,
+    conversation: null,
+  };
+  demoRuns.push(run);
+  const change = (patch: Partial<Run>) => {
+    demoRuns = demoRuns.map((r) => (r.id === run.id ? { ...r, ...patch } : r));
+  };
+  setTimeout(() => change({ status: 'running', startedAt: Date.now() }), 1200);
+  setTimeout(() => {
+    if (demoRuns.find((r) => r.id === run.id)?.status !== 'running') return;
+    change({
+      status: 'done',
+      endedAt: Date.now(),
+      result: 'Done: nothing needed changing.',
+      costUsd: spec.agent === 'claude' ? 0.21 : null,
+      inputTokens: 48_000,
+      outputTokens: 1_200,
+      turns: 4,
+    });
+  }, 9000);
+  return run;
+}
 
 const sampleBackend: Backend = {
   listProjects: async () => structuredClone(projects),
@@ -1105,7 +1878,30 @@ const sampleBackend: Backend = {
     projects = [...projects, project];
     return structuredClone(project);
   },
-  openProjectFolder: async () => null,
+  // The picker always "chooses" Halden's folder of repositories: a project of all of them, at their places.
+  openProjectFolder: async () => {
+    await delay(600);
+    const folder = sampleFolderOfRepos();
+    const existing = projects.find((p) => p.path === folder.path);
+    if (existing) return structuredClone(existing);
+    const project = {
+      id: crypto.randomUUID(),
+      name: 'halden',
+      description: '',
+      createdAt: Date.now(),
+      services: folder.services,
+      tasks: [],
+      website: null,
+      icon: null,
+      parentFolder: true,
+      path: folder.path,
+      banner: null,
+      workspace: null,
+      team: joinGlobals({ bots: [], members: [] }, bots),
+    };
+    projects = [...projects, project];
+    return structuredClone(project);
+  },
   syncProjectRepo: async (projectId) => structuredClone(find(projectId)),
   updateProject: async (id, name, description) =>
     save({ ...find(id), name: required(name, 'project name'), description: description.trim() }),
@@ -1128,6 +1924,7 @@ const sampleBackend: Backend = {
   setProjectBanner: async (projectId, banner) => save({ ...find(projectId), banner }),
   setProjectLogo: async (projectId, logo) => save({ ...find(projectId), logo }),
   setProjectTabs: async (projectId, layout) => save({ ...find(projectId), tabLayout: layout }),
+  setProjectAddons: async (projectId, addons) => save({ ...find(projectId), addons: [...new Set(addons)] }),
   searchCovers: async (query) => {
     await delay();
     return Array.from({ length: query.trim() ? 12 : 0 }, (_, i) => ({
@@ -1142,7 +1939,7 @@ const sampleBackend: Backend = {
   },
   repoOverview: async (path) => {
     await new Promise((resolve) => setTimeout(resolve, 600));
-    return sampleOverview(path);
+    return isHostedKey(path) ? gitLabOverview(path) : sampleOverview(path);
   },
   profileReadme: async (login) => {
     await delay();
@@ -1150,7 +1947,7 @@ const sampleBackend: Backend = {
   },
   reposSummary: async (paths) => {
     await new Promise((resolve) => setTimeout(resolve, 400));
-    return paths.map(sampleSummary);
+    return paths.map((p) => (isHostedKey(p) ? gitLabSummary(p) : sampleSummary(p)));
   },
   readImage: async () =>
     'data:image/svg+xml;utf8,' +
@@ -1160,10 +1957,15 @@ const sampleBackend: Backend = {
   readFile: async (_projectId, path) => {
     await delay();
     if (/\.(png|jpe?g|ico|svg)$/.test(path)) {
-      return { text: null, size: 2048, binary: true, tooLarge: false, encoding: null, eol: null };
+      return { text: null, size: 2048, binary: true, tooLarge: false, encoding: null, eol: null, stamp: '' };
     }
     const text = sampleText.get(path) ?? sampleSource(path);
-    return { text, size: text.length, binary: false, tooLarge: false, encoding: 'utf-8', eol: 'lf' };
+    return { text, size: text.length, binary: false, tooLarge: false, encoding: 'utf-8', eol: 'lf', stamp: text };
+  },
+  // A sample's stamp is its text.
+  rereadFile: async (projectId, path, known) => {
+    const file = await browserBackend.readFile(projectId, path);
+    return known !== null && file.stamp === known ? null : file;
   },
   formatFile: async (_projectId, _path, text) => {
     await delay();
@@ -1171,12 +1973,13 @@ const sampleBackend: Backend = {
   },
   writeFile: async (_projectId, path, text) => {
     sampleText.set(path, text);
+    return text;
   },
   listFiles: async () => sampleFiles.filter((f) => !f.startsWith('node_modules/') && !f.includes('/.next/')),
   chatFile: async (_chatId, path) => {
     await delay();
     const text = sampleSource(path);
-    return { text, size: text.length, binary: false, tooLarge: false, encoding: 'utf-8', eol: 'lf' };
+    return { text, size: text.length, binary: false, tooLarge: false, encoding: 'utf-8', eol: 'lf', stamp: text };
   },
   chatConfigure: async () => {},
   chatStageFile: async (file) => `/var/folders/ava-drops/${file.name}`,
@@ -1255,6 +2058,10 @@ const sampleBackend: Backend = {
       ],
     };
   },
+  lintProject: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    return sampleProblems();
+  },
   settingsFile: async () => sampleSettings(),
   iconBackgrounds: async () => sampleBackgrounds,
   generateIconBackground: async (prompt) => {
@@ -1280,8 +2087,46 @@ const sampleBackend: Backend = {
     return sampleSettings();
   },
   openSettingsFile: async () => {},
-  keybindingsFile: async () => ({ path: '~/keybindings.json', entries: [], error: null, modified: 0 }),
+  keybindingsFile: async () => ({ ...sampleKeybindings }),
   openKeybindingsFile: async () => {},
+  saveKeybindings: async (entries) => {
+    sampleKeybindings = { ...sampleKeybindings, entries, modified: sampleKeybindings.modified + 1 };
+    return { ...sampleKeybindings };
+  },
+  editorKeybindings: async () => {
+    await delay();
+    return SAMPLE_EDITOR_KEYBINDINGS;
+  },
+  snippets: async () => ({ snippets: [...sampleSnippets], errors: [] }),
+  openSnippets: async () => {},
+  importSnippets: async () => {
+    await delay();
+    const missing = SAMPLE_IMPORTED_SNIPPETS.filter((s) => !sampleSnippets.includes(s));
+    sampleSnippets = [...sampleSnippets, ...missing];
+    return missing.length > 0 ? 2 : 0;
+  },
+  customThemes: async () => [...sampleThemes],
+  installedThemes: async () => {
+    await delay();
+    return SAMPLE_INSTALLED_THEMES;
+  },
+  importTheme: async (file, label) => {
+    await delay();
+    const theme = sampleImportedTheme(label ?? 'Night Owl', file);
+    sampleThemes = [...sampleThemes.filter((t) => t.id !== theme.id), theme];
+    return theme;
+  },
+  removeTheme: async (id) => {
+    sampleThemes = sampleThemes.filter((t) => t.id !== id);
+  },
+  pickThemeFile: async () => '/Users/jules/Downloads/night-owl.json',
+  testDiscover: async () => {
+    await delay();
+    return sampleTestRunners();
+  },
+  testRun: async (_projectId, runnerId, targets, onOutput) => sampleTestRun(runnerId, targets, onOutput),
+  testStop: async () => {},
+  ...sampleDebug,
   syncSettings: async () => {},
   listFonts: async () =>
     ['Avenir Next', 'Futura', 'Helvetica Neue', 'Menlo', 'Monaco', 'SF Pro', 'Times New Roman'].map((name) => ({
@@ -1321,6 +2166,105 @@ const sampleBackend: Backend = {
       .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true }));
   },
   pickVault: async () => '/Users/jules/Documents/Halden Vault',
+  claudeMemories: async () => {
+    await delay();
+    return structuredClone(claudeMemories.filter((p) => p.files.length > 0));
+  },
+  importClaudeMemories: async (projectId, paths, remove) => {
+    await delay(600);
+    const project = claudeMemories.find((p) => p.projectId === projectId);
+    const moved = project?.files.filter((f) => paths.includes(f.path)) ?? [];
+    if (moved.length === 0) throw new Error('Pick at least one memory.');
+    // Moved memories leave the offer: copied (or renamed `.moved`), they are the vault's now.
+    claudeMemories = claudeMemories.map((p) =>
+      p.projectId === projectId ? { ...p, files: p.files.filter((f) => !paths.includes(f.path)) } : p,
+    );
+    return {
+      notes: moved.map((f) => `${project?.target}/${f.name}`),
+      skipped: 0,
+      removed: remove ? moved.length : 0,
+    };
+  },
+  limitFallbacks: async (_projectId, agent, account) => {
+    await delay(200);
+    return sampleFallbacks(agent, account);
+  },
+  sessionSubagents: async (folder) => {
+    await delay(120);
+    const found = liveSubagents(folder);
+    // As the backend: the last steps only.
+    return { ...found, subagents: found.subagents.map((s) => ({ ...s, last: s.last.slice(-6) })) };
+  },
+  subagentCounts: async (folders) => {
+    await delay(80);
+    return folders.map((folder) => {
+      const { subagents } = liveSubagents(folder);
+      return { folder, total: subagents.length, running: subagents.filter((s) => s.status === 'running').length };
+    });
+  },
+  subagentTranscript: async (folder, id) => {
+    await delay(150);
+    const found = liveSubagents(folder).subagents.find((s) => s.id === id);
+    if (!found) throw new Error('This subagent is not in the session’s transcript.');
+    return found.last;
+  },
+  watchSubagents: async () => {},
+  unwatchSubagents: async () => {},
+  popoutOpen: async (label, _title, spec) => {
+    localStorage.setItem(`ava.popout.${label}`, JSON.stringify(spec));
+    const opened = window.open(`${window.location.pathname}?window=popout&id=${encodeURIComponent(label)}`, label);
+    opened?.focus();
+  },
+  popoutUpdate: async (label, _title, spec) => {
+    localStorage.setItem(`ava.popout.${label}`, JSON.stringify(spec));
+    popoutChannel?.postMessage({ type: 'spec', label });
+  },
+  popoutSpec: async (label) => {
+    const saved = localStorage.getItem(`ava.popout.${label}`);
+    return saved ? (JSON.parse(saved) as unknown) : null;
+  },
+  popoutClose: async (label) => {
+    popoutChannel?.postMessage({ type: 'close', label });
+  },
+  popoutFocus: async (label) => {
+    window.open('', label)?.focus();
+  },
+  limitHandover: async (projectId, folder, taskId, from) => {
+    await delay(300);
+    const project = find(projectId);
+    const task = project.tasks.find((t) => t.id === taskId);
+    const key = task?.number && project.key ? `${project.key}-${task.number} ` : '';
+    // The agent that takes over starts in the folder: the limit is behind it, and the one stopped does not resume.
+    setWaiting(folder, false);
+    events.push({
+      id: events.length + 1000,
+      at: Date.now(),
+      projectId,
+      memberId: null,
+      cwd: folder,
+      runtime: from,
+      kind: 'started',
+      detail: null,
+      taskId: taskId,
+      to: null,
+    });
+    return [
+      task ? `Continue task ${key}"${task.title}".\n\n${task.description}`.trim() : 'Continue the work in this folder.',
+      `${AGENT_NAMES[from]} was working on this and hit its usage limit. Its changes are in this folder; do not redo what is done. Read the changes first (git status, git diff), then finish the work.`,
+      'What changed so far:\n```\n services/payments/src/intents.ts       | 38 ++++++++++++++++++-----\n services/payments/src/intents.test.ts  | 24 +++++++++++++\n 2 files changed, 54 insertions(+), 8 deletions(-)\n```',
+      'Its last message:\n\n> The key is now stored with the intent. Next: a test that replays the same request twice.',
+    ].join('\n\n');
+  },
+  limitStops: async () => limitStops,
+  limitResume: async (folder) => {
+    await delay(120);
+    return setWaiting(folder, true);
+  },
+  limitResumeCancel: async (folder) => {
+    await delay(120);
+    return setWaiting(folder, false);
+  },
+  limitTakeReopens: async () => [],
   projectMemory: async () => {
     await delay();
     const now = Date.now() / 1000;
@@ -1370,155 +2314,8 @@ const sampleBackend: Backend = {
   writeVaultNote: async () => {
     await delay();
   },
-  hermesVault: async () => hermesVault,
-  hermesLinkVault: async (_install, vault) => {
-    await delay();
-    hermesVault = vault;
-  },
-  hermesConnectors: async () => sampleConnectors.map((c) => ({ ...c })),
-  hermesSetConnector: async (_install, id, token, allowed, remove) => {
-    await delay();
-    const connector = sampleConnectors.find((c) => c.id === id);
-    if (!connector) return;
-    connector.configured = remove ? false : connector.configured || token !== null;
-    connector.allowed = remove ? '' : allowed;
-    connector.state = connector.configured ? 'connected' : null;
-  },
   writeNote: async () => {
     await delay();
-  },
-  localModelServers: async () => [
-    {
-      name: 'Ollama',
-      provider: 'custom',
-      baseUrl: 'http://host.docker.internal:11434/v1',
-      models: ['qwen3:14b', 'llama3.3:70b'],
-    },
-  ],
-  hermesModel: async () => ({ provider: 'anthropic', model: 'claude-opus-5-5', baseUrl: 'https://api.anthropic.com' }),
-  hermesBoards: async () => hermesBoards,
-  hermesConnectBoards: async (_install, on) => {
-    await delay();
-    hermesBoards = on;
-  },
-  hermesUseModel: async () => {
-    await delay();
-  },
-  hermesProviders: async () => [
-    { id: 'anthropic', credentials: ['anthropic-oauth-1 (oauth)'] },
-    { id: 'openrouter', credentials: ['ava (api_key)'] },
-  ],
-  hermesAddKey: async () => {
-    await delay();
-  },
-  hermesCron: async () => [
-    {
-      id: 'e858be942cd6',
-      name: 'Memory consolidation',
-      prompt: 'Run the nightly memory consolidation described in the vault-memory skill.',
-      schedule: '0 3 * * *',
-      enabled: true,
-      state: 'scheduled',
-      deliver: 'local',
-      skills: ['vault-memory', 'obsidian'],
-      nextRun: '2026-12-10T03:00:00+00:00',
-      lastRun: '2026-12-09T03:00:12+00:00',
-      lastStatus: 'ok',
-      lastError: null,
-    },
-    {
-      id: 'a1b2c3d4e5f6',
-      name: 'Morning brief',
-      prompt: 'Every project: what moved yesterday, what is blocked, what needs me today.',
-      schedule: '0 8 * * 1-5',
-      enabled: true,
-      state: 'scheduled',
-      deliver: 'telegram',
-      skills: [],
-      nextRun: '2026-12-10T08:00:00+00:00',
-      lastRun: null,
-      lastStatus: null,
-      lastError: null,
-    },
-  ],
-  hermesCronAction: async () => {
-    await delay();
-  },
-  hermesCronCreate: async () => {
-    await delay();
-  },
-  hermesSessions: async () => hermesSessions.map((h) => ({ ...h })),
-  hermesChatHistory: async (_install, session) => {
-    await delay(250);
-    return sampleHermesChat(session);
-  },
-  hermesChatSend: async (_install, session, text, attachments, onEvent) => {
-    void playHermesTurn(session, text, attachments, onEvent);
-    return 'demo-run';
-  },
-  hermesChatStop: async () => {
-    hermesTurn.stopped = true;
-  },
-  hermesSetUp: async () => {
-    await delay();
-  },
-  hermesSignIn: async () => ({ username: 'ava', password: 'sample-password' }),
-  hermesState: async () => {
-    // Hermes takes a moment to start, as the real one does.
-    await delay(1200);
-    return 'ready';
-  },
-  hermesDashboardSignIn: async () => {},
-  hermesWriteSoul: async () => {
-    await delay();
-  },
-  hermesUsage: async () => ({
-    sessions: 42,
-    input: 1_840_000,
-    output: 212_000,
-    cacheRead: 5_100_000,
-    cost: 18.4,
-    days: [],
-    byModel: [
-      ['claude-opus-5-5', 30, 15.1],
-      ['gpt-5.6-terra', 12, 3.3],
-    ],
-    bySource: [
-      ['discord', 28],
-      ['cron', 9],
-      ['cli', 5],
-    ],
-  }),
-  hermesInstalls: async () => [
-    {
-      id: 'docker:ava-hermes',
-      name: 'ava-hermes',
-      running: true,
-      version: 'v0.23.6',
-      webapp: 'http://127.0.0.1:9129',
-      oldDashboard: false,
-    },
-  ],
-  hermesVersions: async () => ['v1.0.0', 'v0.23.6'],
-  hermesInstall: async () => {
-    await delay();
-  },
-  hermesSetVersion: async () => {
-    await delay();
-  },
-  hermesOverview: async () => {
-    await delay();
-    return {
-      soul: "# Ava\n\nI'm Ava, the team's orchestrator. I keep the projects moving and ask before anything irreversible.",
-      memory: ['Releases go out on Fridays after the checks pass.', 'The checkout uses Stripe Elements.'],
-      user: ['Prefers short answers.', 'Writes code and docs in English.'],
-      config: 'model:\n  default: claude-opus-5-5\n  provider: anthropic\nmemory:\n  memory_enabled: true\n',
-      model: 'claude-opus-5-5',
-      pendingSkills: [
-        { id: 'a1', action: 'create', summary: 'Release checklist for the checkout service' },
-        { id: 'b2', action: 'write_file', summary: 'Update the Stripe webhook notes' },
-      ],
-    };
   },
   commitSkill: async () =>
     '# Gitmoji commits\n\n- Subject: `<emoji> <message>`, English, imperative, 50 characters at most.',
@@ -1571,6 +2368,7 @@ const sampleBackend: Backend = {
   boardMcpUrl: async () => 'http://127.0.0.1:9130/mcp',
   boardMcpHeader: async () => 'X-Ava-Token: 3f9c2a7e5b1d4e8fa06c7d2b9e4f1a3c',
   boardMcpStatus: async (agent) => (agent === 'claude' ? 'outdated' : 'missing'),
+  avaMcpServers: async (projectId) => avaServersFor(projectId ? find(projectId) : null),
   boardAccess: async () => ({ ...boardAccess, links: [...boardAccess.links] }),
   setBoardAccess: async (access) => {
     boardAccess = { ...access, links: access.links.filter((l) => l.from !== l.to) };
@@ -1641,14 +2439,18 @@ const sampleBackend: Backend = {
   boardMcpInstall: async () => {
     await delay();
   },
-  vaultSyncStatus: async () => ({ git: false, remote: null, changes: 0, ahead: 0, behind: 0 }),
+  vaultSyncStatus: async () => ({ git: vaultRemote !== null, remote: vaultRemote, changes: 0, ahead: 0, behind: 0 }),
   vaultSync: async () => {
     await delay();
-    return { git: true, remote: 'https://github.com/you/obsidian-vault', changes: 0, ahead: 0, behind: 0 };
+    return { git: true, remote: vaultRemote, changes: 0, ahead: 0, behind: 0 };
   },
-  vaultPublish: async () => {
+  vaultPublish: async (_vault, name, gitlabHost) => {
     await delay();
-    return { git: true, remote: 'https://github.com/you/obsidian-vault', changes: 0, ahead: 0, behind: 0 };
+    const remote = gitlabHost
+      ? `https://${gitlabHost}/${gitLabAccountOf(gitlabHost).login}/${name}`
+      : `https://github.com/${account?.login ?? 'you'}/${name}`;
+    vaultRemote = remote;
+    return { git: true, remote, changes: 0, ahead: 0, behind: 0 };
   },
   codeComplete: async (_model, before) => {
     await delay();
@@ -1680,10 +2482,29 @@ const sampleBackend: Backend = {
   },
   sharingServer: async () => 'https://sync.halden.dev',
   // Signed in to Halden's server already; any other one signs in at the second poll.
-  syncSignIn: async () => {
+  syncSignIn: async (_server, provider) => {
     await delay();
-    return { handle: 'sample', userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', interval: 2 };
+    return provider === 'gitlab'
+      ? {
+          handle: 'sample',
+          userCode: 'KQ7P-M2XD',
+          verificationUri: 'https://gitlab.com/oauth/device?user_code=KQ7P-M2XD',
+          interval: 2,
+          provider: 'gitlab',
+        }
+      : {
+          handle: 'sample',
+          userCode: 'WDJB-MJHT',
+          verificationUri: 'https://github.com/login/device',
+          interval: 2,
+          provider: 'github',
+        };
   },
+  // Halden's server takes GitLab accounts too (its platform team is on gitlab.com).
+  syncSignInProviders: async (server) => ({
+    github: true,
+    gitlab: server.includes('halden') ? 'gitlab.com' : null,
+  }),
   syncSignInPoll: async (server) => {
     await delay();
     if (!samplePolled.has(server)) {
@@ -1727,7 +2548,7 @@ const sampleBackend: Backend = {
       views: [],
     };
     projects = [...projects.filter((p) => p.id !== joined.id), joined];
-    const openTasks = local.tasks.filter((t) => t.status !== 'done' && !t.archived && t.parentId === null).length;
+    const openTasks = local.tasks.filter((t) => !isDone(local, t.status) && !t.archived && t.parentId === null).length;
     return {
       access: 'joined',
       project: structuredClone(joined),
@@ -1736,7 +2557,8 @@ const sampleBackend: Backend = {
     };
   },
   copyOpenTasks: async (from, to) => {
-    const open = find(from).tasks.filter((t) => t.status !== 'done' && !t.archived && t.parentId === null);
+    const source = find(from);
+    const open = source.tasks.filter((t) => !isDone(source, t.status) && !t.archived && t.parentId === null);
     const copies = open.map((t) => ({ ...structuredClone(t), id: crypto.randomUUID() }));
     return save({ ...find(to), tasks: [...find(to).tasks, ...copies] });
   },
@@ -1778,6 +2600,13 @@ const sampleBackend: Backend = {
     sampleShared = { ...sampleShared, claims: sampleShared.claims.filter((c) => c.taskId !== taskId) };
     sharedChanged(projectId);
   },
+  resolveSharedConflict: async (projectId, taskId) => {
+    sampleShared = {
+      ...sampleShared,
+      refused: sampleShared.refused.filter((r) => !r.conflict || (taskId !== null && r.taskId !== taskId)),
+    };
+    sharedChanged(projectId);
+  },
   leaveShared: async (projectId) => {
     projects = projects.filter((p) => p.id !== projectId);
     window.dispatchEvent(new CustomEvent('ava-sample-shared', { detail: { kind: 'removed', projectId } }));
@@ -1805,10 +2634,11 @@ const sampleBackend: Backend = {
     },
   ],
   appReleases: async () => AVA_RELEASES.map((r) => ({ ...r })),
+  // A Mac without whisper.cpp nor a model, until "Set up" is pressed: the set-up pill shows the whole flow.
   sttStatus: async () => ({
-    program: '/opt/homebrew/bin/whisper-cli',
+    program: sampleStt.program ? '/opt/homebrew/bin/whisper-cli' : null,
     models: [
-      { id: 'base', sizeMb: 148, detail: 'Quick, fine for short English notes.', downloaded: true },
+      { id: 'base', sizeMb: 148, detail: 'Quick, fine for short English notes.', downloaded: sampleStt.base },
       { id: 'small', sizeMb: 488, detail: 'Better in French and other languages.', downloaded: false },
       {
         id: 'large-v3-turbo-q5_0',
@@ -1818,15 +2648,64 @@ const sampleBackend: Backend = {
       },
     ],
   }),
-  sttInstall: async () => {},
-  sttDownload: async (_model, onProgress) => {
+  sttInstall: async () => {
+    sampleStt.program = true;
+  },
+  sttSetupWhisper: async (onLine) => {
+    for (const line of [
+      'Fetching downloads for: whisper-cpp',
+      'Downloading https://ghcr.io/v2/homebrew/core/whisper-cpp/manifests/1.8.2',
+      'Pouring whisper-cpp--1.8.2.arm64_sequoia.bottle.tar.gz',
+      '/opt/homebrew/Cellar/whisper-cpp/1.8.2: 48 files, 6.1MB',
+    ]) {
+      await new Promise((r) => setTimeout(r, 450));
+      onLine(line);
+    }
+    sampleStt.program = true;
+  },
+  sttDownload: async (model, onProgress) => {
     for (let i = 1; i <= 10; i++) {
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 300));
       onProgress(i * 10, 100);
     }
+    if (model === 'base') sampleStt.base = true;
   },
   sttTranscribe: async () => 'Sample dictated text.',
-  lspStart: async () => ({ kind: 'none' }),
+  // YAML's server is missing until installed, as on a fresh Mac (the others stay quiet: the status line keeps its room).
+  lspStart: async (_projectId, path) => {
+    const ready = (name: string, language: string, languageId: string) => ({
+      kind: 'ready' as const,
+      id: `${name}:/Users/jules/dev/halden-store`,
+      name,
+      rootUri: 'file:///Users/jules/dev/halden-store',
+      fileUri: `file:///Users/jules/dev/halden-store/${path}`,
+      languageId,
+      language,
+      initializationOptions: null,
+      settings: null,
+    });
+    if (!/\.ya?ml$/.test(path)) return { kind: 'none' };
+    if (installedServers.has('yaml')) return ready('yaml-language-server', 'yaml', 'yaml');
+    return {
+      kind: 'missing',
+      name: 'yaml-language-server',
+      language: 'yaml',
+      label: 'YAML',
+      plan: { how: 'npm: yaml-language-server', blocked: null },
+    };
+  },
+  lspApplyEdit: async (_projectId, operations) => {
+    const root = '/Users/jules/dev/halden-store/';
+    for (const op of operations) {
+      if (op.kind !== 'edit' || !op.path.startsWith(root)) continue;
+      const path = op.path.slice(root.length);
+      sampleText.set(path, applyTextEdits(sampleText.get(path) ?? sampleSource(path), op.edits));
+    }
+  },
+  lspInstall: async (language) => {
+    await new Promise((resolve) => setTimeout(resolve, 2200));
+    installedServers.add(language);
+  },
   workspaceSettings: async () => ({}),
   editorConfig: async () => ({
     indentStyle: null,
@@ -1841,9 +2720,16 @@ const sampleBackend: Backend = {
     const cloned = clones(project);
     // A parent folder with no clone yet is no repository.
     if (project.parentFolder && cloned.length === 0) return null;
-    if (cloned.length < 2 || project.workspace) return structuredClone(sampleScm);
+    // A multi-repo session: its member in focus, below the session's folder.
+    const group = project.sessionGroups?.find((g) => g.path === project.workspace);
+    const members = group
+      ? cloned.filter((s) => project.sessions?.some((m) => m.groupId === group.id && m.serviceId === s.id))
+      : [];
+    if (cloned.length < 2 || (project.workspace && !group)) return structuredClone(sampleScm);
     // A project of several repositories: the focused clone's changes, below its folder.
-    const focused = cloned.find((s) => s.id === project.repoFocus) ?? cloned[0];
+    const focused = group
+      ? (members.find((s) => s.id === group.focus) ?? members[0])
+      : (cloned.find((s) => s.id === project.repoFocus) ?? cloned[0]);
     const dir = lastFolder(focused?.folder ?? '');
     const changes: Record<string, [string, string][]> = {
       'tidewater-app': [
@@ -1853,9 +2739,9 @@ const sampleBackend: Backend = {
       'bookings-api': [['src/routes/sync.ts', 'M']],
     };
     return {
-      branch: 'main',
-      upstream: 'origin/main',
-      ahead: 0,
+      branch: group?.branch ?? 'main',
+      upstream: group ? null : 'origin/main',
+      ahead: group ? 2 : 0,
       behind: dir === 'bookings-api' ? 1 : 0,
       hasCommits: true,
       staged: [],
@@ -1865,11 +2751,12 @@ const sampleBackend: Backend = {
     };
   },
   scmStage: async (_projectId, paths) => {
-    const moved = sampleScm.changes.filter((c) => paths.includes(c.path));
+    const moved = [...sampleScm.changes, ...sampleScm.conflicts].filter((c) => paths.includes(c.path));
     sampleScm.changes = sampleScm.changes.filter((c) => !paths.includes(c.path));
+    sampleScm.conflicts = sampleScm.conflicts.filter((c) => !paths.includes(c.path));
     for (const change of moved) {
       sampleScm.staged = sampleScm.staged.filter((c) => c.path !== change.path);
-      sampleScm.staged.push({ ...change, letter: change.letter === 'U' ? 'A' : change.letter });
+      sampleScm.staged.push({ ...change, letter: { U: 'A', C: 'M' }[change.letter] ?? change.letter });
     }
   },
   scmUnstage: async (_projectId, paths) => {
@@ -1883,20 +2770,42 @@ const sampleBackend: Backend = {
   scmDiscard: async (_projectId, paths) => {
     sampleScm.changes = sampleScm.changes.filter((c) => !paths.includes(c.path));
   },
-  scmShow: async (_projectId, path) => {
+  scmShow: async (_projectId, path, index) => {
     await delay();
-    return path.endsWith('.md') ? '# Notes\n\nFirst line.\n' : 'export const total = 1;\n';
+    return sampleShow(path, index);
   },
-  scmBase: async (_projectId, path) =>
-    path.endsWith('checkout/pay.ts')
-      ? "import { createPaymentIntent } from '@halden/checkout';\n\nexport const old = 1;\n"
-      : null,
-  scmBlame: async () => ({
-    hash: 'a1b2c3d4',
-    author: 'Ada',
-    time: Math.floor(Date.now() / 1000) - 3 * 86_400,
-    summary: '✨ pay',
-  }),
+  scmBase: async (_projectId, path) => sampleBase(path),
+  scmBlame: async (_projectId, path, line) => sampleBlame(path, line),
+  scmStageChanges: async (_projectId, path, changes, text, unstage) => {
+    await delay();
+    const staged = sampleStage(path, changes, text, unstage);
+    const saved = sampleText.get(path) ?? sampleSource(path);
+    // Every change staged: the file leaves the unstaged list; some: it is in both.
+    if (staged === saved) sampleScm.changes = sampleScm.changes.filter((c) => c.path !== path);
+    else if (!sampleScm.changes.some((c) => c.path === path)) sampleScm.changes.push({ path, letter: 'M', from: null });
+    if (staged === sampleShow(path, false)) sampleScm.staged = sampleScm.staged.filter((c) => c.path !== path);
+    else if (!sampleScm.staged.some((c) => c.path === path)) sampleScm.staged.push({ path, letter: 'M', from: null });
+  },
+  scmFileLog: async (_projectId, path) => {
+    await delay();
+    return sampleFileLog(path);
+  },
+  scmGraph: async () => {
+    await delay();
+    return sampleCommitGraph();
+  },
+  scmCommitFiles: async (_projectId, hash) => {
+    await delay();
+    return sampleCommitFiles(hash);
+  },
+  scmShowAt: async (_projectId, path, rev) => {
+    await delay();
+    return sampleShowAt(path, rev, sampleText.get(path) ?? sampleSource(path));
+  },
+  scmMergeSides: async (_projectId, path) => {
+    await delay();
+    return sampleMergeSides(sampleTexts[path] ?? sampleText.get(path) ?? '');
+  },
   scmCommit: async (_projectId, _message, _amend, all) => {
     await delay();
     if (all) sampleScm.changes = [];
@@ -1925,6 +2834,7 @@ const sampleBackend: Backend = {
       'apps/web/src/checkout/pay.ts': 'M',
       'packages/ui/src/button.tsx': 'A',
       'apps/web/src/checkout/CouponField.tsx': 'U',
+      'apps/web/src/checkout/stripe.ts': 'C',
       'docs/old.md': 'D',
     },
     ignored: ['node_modules/', '.env', 'apps/web/.next/'],
@@ -2006,6 +2916,15 @@ const sampleBackend: Backend = {
     const at = sampleMcp.findIndex((s) => s.name === key);
     if (at >= 0) sampleMcp.splice(at, 1);
   },
+  homeChats: async () => structuredClone(homeChats),
+  homeChatSave: async (chat) => {
+    homeChats = [chat, ...homeChats.filter((c) => c.id !== chat.id)].sort((a, b) => b.updatedAt - a.updatedAt);
+    return structuredClone(homeChats);
+  },
+  homeChatDelete: async (id) => {
+    homeChats = homeChats.filter((c) => c.id !== id);
+    return structuredClone(homeChats);
+  },
   listBots: async () => structuredClone(bots),
   canDrawBotAvatar: async () => agents.agents.some((a) => a.kind === 'codex' && a.path !== null),
   drawBotAvatar: async (name) => {
@@ -2013,47 +2932,6 @@ const sampleBackend: Backend = {
     // Codex takes about a minute; the demo, a few seconds.
     await delay(4000);
     return SAMPLE_DRAWN_AVATAR;
-  },
-  findHermesBots: async (pick) => {
-    await delay();
-    const found = pick
-      ? [
-          hermesProfile('Tove', 'Copywriter', 'Writes product copy and the newsletter.', 'pink', 'copywriter'),
-          hermesProfile(
-            'Elio',
-            'Designer',
-            'Writes screen specs: components, tokens, the four states.',
-            'purple',
-            'designer',
-          ),
-        ]
-      : [
-          hermesProfile(
-            'Mira',
-            'Product owner',
-            'Frames the need and the acceptance criteria.',
-            'orange',
-            'product-owner',
-          ),
-          hermesProfile(
-            'Sander',
-            'Backend developer',
-            'API, data and infra, from the lead’s cards.',
-            'teal',
-            'backend',
-          ),
-          hermesProfile('Hermes', 'Orchestrator', 'Routes the work and reports back.', 'gray', 'orchestrator'),
-        ];
-    return found.map((f) => {
-      if (bots.some((b) => b.name === f.bot.name)) return { ...f, note: 'Already in AVA' };
-      if (f.source.endsWith('orchestrator')) return { ...f, note: 'Hermes’s own role: Hermes leads the bots' };
-      return f;
-    });
-  },
-  importBots: async (inputs) => {
-    bots = [...bots, ...inputs.map((input) => botFrom({ ...input, id: null }, undefined))];
-    joinEveryProject();
-    return structuredClone(bots);
   },
   saveBot: async (input) => {
     const existing = bots.find((b) => b.id === input.id);
@@ -2110,6 +2988,15 @@ const sampleBackend: Backend = {
     const members = team.members.map((m) => (m.id === fields.id ? { ...m, ...fields } : m));
     return save({ ...project, team: { ...team, members } });
   },
+  saveTeamChart: async (projectId, chart) => {
+    const project = find(projectId);
+    const team = project.team ?? { bots: [], members: [] };
+    // One manager each, as the backend keeps it.
+    const links = chart.links.filter(
+      (l, i) => l.report !== l.manager && !chart.links.slice(i + 1).some((x) => x.report === l.report),
+    );
+    return save({ ...project, team: { ...team, chart: { ...chart, links } } });
+  },
   deleteMember: async (projectId, memberId) => {
     const project = find(projectId);
     const team = project.team ?? { bots: [], members: [] };
@@ -2121,7 +3008,11 @@ const sampleBackend: Backend = {
     }
     return save({
       ...project,
-      team: { ...team, members: team.members.filter((m) => m.id !== memberId) },
+      team: {
+        ...team,
+        members: team.members.filter((m) => m.id !== memberId),
+        chart: team.chart && withoutNode(team.chart, memberId),
+      },
       tasks: project.tasks.map((t) => ({ ...t, assignees: t.assignees?.filter((a) => a !== memberId) })),
     });
   },
@@ -2168,6 +3059,218 @@ const sampleBackend: Backend = {
       .filter((e) => (!projectId || e.projectId === projectId) && (!memberId || e.memberId === memberId))
       .slice(-limit),
   memberStates: async () => deriveStates(events),
+  inbox: async () => sampleInboxNow(),
+  inboxSnooze: async (id, until) => {
+    inboxSnoozed.set(id, until);
+    return sampleInboxNow();
+  },
+  inboxWake: async (id) => {
+    inboxSnoozed.delete(id);
+    return sampleInboxNow();
+  },
+  inboxDismiss: async (id) => {
+    if (id.startsWith('ask:')) throw new Error('An agent waits on this ask: skip it instead.');
+    inboxSnoozed.delete(id);
+    inboxDismissed.add(id);
+    return sampleInboxNow();
+  },
+  askReply: async (id, reply) => settleAsk(id, 'answered', reply),
+  askSkip: async (id, note) => settleAsk(id, 'skipped', null, note),
+  inboxAlert: async () => {},
+  ciStatus: async () => structuredClone(pulls),
+  ciRefresh: async () => {},
+  pullView: async (url) => structuredClone(pullView(url)),
+  pullReview: async (url, verdict, body) => {
+    const pull = pullView(url);
+    if (pull.mine && pull.provider === 'github') {
+      throw new Error('This is your pull request: GitHub does not let its author review it.');
+    }
+    if (verdict === 'requestChanges' && !body.trim()) throw new Error('Say what to change: GitHub needs a comment.');
+    await new Promise((r) => setTimeout(r, 400));
+    pull.reviews = [
+      ...pull.reviews.filter((r) => r.author !== pull.viewer),
+      {
+        author: pull.viewer,
+        state: verdict === 'approve' ? 'APPROVED' : 'CHANGES_REQUESTED',
+        submittedAt: new Date().toISOString(),
+      },
+    ];
+    pull.reviewDecision = verdict === 'approve' ? 'APPROVED' : 'CHANGES_REQUESTED';
+    pull.requested = pull.requested.filter((r) => r !== pull.viewer);
+    if (verdict === 'approve') pull.mergeState = 'CLEAN';
+    // The email worker's project asks for two approvals: the user's is the second.
+    if (
+      pull.provider === 'gitlab' &&
+      verdict === 'approve' &&
+      pull.reviews.filter((r) => r.state === 'APPROVED').length < 2
+    ) {
+      pull.reviewDecision = 'REVIEW_REQUIRED';
+      pull.mergeState = 'BLOCKED';
+    }
+    return structuredClone(pull);
+  },
+  pullMerge: async (url, _method, options) => {
+    const pull = pullView(url);
+    await new Promise((r) => setTimeout(r, 400));
+    if (options?.auto) {
+      if (!pull.autoMergeAllowed)
+        throw new Error('This repository does not allow auto-merge: turn it on in its settings on GitHub.');
+      pull.autoMerge = true;
+    } else if (pull.mergeQueue) pull.inMergeQueue = true;
+    else {
+      pull.state = 'merged';
+      pull.headExists = !options?.deleteBranch;
+    }
+    return structuredClone(pull);
+  },
+  pullAutoMergeOff: async (url) => {
+    const pull = pullView(url);
+    await delay(300);
+    pull.autoMerge = false;
+    return structuredClone(pull);
+  },
+  pullSetDraft: async (url, draft) => {
+    const pull = pullView(url);
+    await delay(300);
+    pull.draft = draft;
+    return structuredClone(pull);
+  },
+  pullDeleteBranch: async (url) => {
+    const pull = pullView(url);
+    if (pull.state === 'open') throw new Error('It is still open: merge or close it first.');
+    await delay(300);
+    pull.headExists = false;
+    return structuredClone(pull);
+  },
+  pullFiles: async (url) => {
+    const pull = pullView(url);
+    await delay(350);
+    return {
+      baseSha: '5f0c2a9d1e7b3c4a8f6e2d0b9a7c5e3f1d8b6a4c',
+      headSha: '2be81f4c90d1a7e3b5c9d2f4e6a8c0b1d3f5e7a9',
+      startSha: '5f0c2a9d1e7b3c4a8f6e2d0b9a7c5e3f1d8b6a4c',
+      files: samplePullFiles(pull),
+    };
+  },
+  pullFileTexts: async (url, file) => {
+    await delay(200);
+    return { ...samplePullFileTexts(pullView(url), file.path), binary: false, tooLarge: false };
+  },
+  pullCommits: async (url) => {
+    await delay(250);
+    return samplePullCommits(pullView(url));
+  },
+  pullDiscussion: async (url) => {
+    await delay(250);
+    return structuredClone(discussionOf(url));
+  },
+  pullComment: async (url, body) => {
+    const pull = pullView(url);
+    if (!body.trim()) throw new Error('Write something first.');
+    await delay(300);
+    discussionOf(url).comments.push(myComment(pull, body));
+    return structuredClone(discussionOf(url));
+  },
+  pullThreadStart: async (url, place, body) => {
+    const pull = pullView(url);
+    if (!body.trim()) throw new Error('Write something first.');
+    await delay(300);
+    discussionOf(url).threads.push({
+      id: crypto.randomUUID(),
+      path: place.path,
+      line: place.line,
+      oldLine: place.line === null ? place.oldLine : null,
+      resolved: false,
+      resolvable: true,
+      outdated: false,
+      comments: [myComment(pull, body)],
+    });
+    return structuredClone(discussionOf(url));
+  },
+  pullThreadReply: async (url, threadId, body) => {
+    const pull = pullView(url);
+    if (!body.trim()) throw new Error('Write something first.');
+    await delay(300);
+    discussionOf(url)
+      .threads.find((t) => t.id === threadId)
+      ?.comments.push(myComment(pull, body));
+    return structuredClone(discussionOf(url));
+  },
+  pullThreadResolve: async (url, threadId, resolved) => {
+    await delay(250);
+    const thread = discussionOf(url).threads.find((t) => t.id === threadId);
+    if (thread) thread.resolved = resolved;
+    return structuredClone(discussionOf(url));
+  },
+  pullPipelines: async (url) => {
+    await delay(400);
+    return structuredClone(pipelinesOf(url));
+  },
+  pullJobLog: async (url, jobId) => {
+    await delay(300);
+    const job = pipelinesOf(url)
+      .flatMap((p) => p.jobs)
+      .find((j) => j.id === jobId);
+    if (!job) throw new Error('This is not a job of this pull request.');
+    return sampleJobLog(pullView(url), job);
+  },
+  pullPipelineAction: async (url, pipelineId, action) => {
+    await delay(300);
+    const pipeline = pipelinesOf(url).find((p) => p.id === pipelineId);
+    if (pipeline) {
+      const running = action === 'retry';
+      pipeline.state = running ? 'pending' : 'skipped';
+      const cancelled = pullView(url).provider === 'gitlab' ? 'canceled' : 'cancelled';
+      pipeline.status = running ? 'running' : cancelled;
+      pipeline.canRetry = !running;
+      pipeline.canCancel = running;
+      for (const job of pipeline.jobs) {
+        if (running ? job.state === 'failing' : job.state === 'pending') {
+          job.state = running ? 'pending' : 'skipped';
+          job.status = pipeline.status;
+          job.canRetry = !running;
+        }
+      }
+    }
+    return structuredClone(pipelinesOf(url));
+  },
+  pullJobAction: async (url, jobId, action) => {
+    await delay(300);
+    const job = pipelinesOf(url)
+      .flatMap((p) => p.jobs)
+      .find((j) => j.id === jobId);
+    if (job) {
+      const running = action !== 'cancel';
+      job.state = running ? 'pending' : 'skipped';
+      job.status = running ? 'running' : 'canceled';
+      job.canRetry = !running;
+      job.canPlay = false;
+      job.canCancel = running && pullView(url).provider === 'gitlab';
+      job.startedAt = new Date().toISOString();
+      job.completedAt = null;
+    }
+    return structuredClone(pipelinesOf(url));
+  },
+  ciFixPlan: async (url) => {
+    await delay(700);
+    const pull = pulls.find((p) => p.url === url);
+    if (!pull) throw new Error('AVA has not read this pull request’s checks yet.');
+    const folder = `${SESSIONS}/halden-store/${pull.branch}`;
+    return { url, sha: pull.headSha, prompt: sampleFixPrompt(pull), folder };
+  },
+  ciFixSent: async (url, sha) => {
+    pulls.find((p) => p.url === url)?.fixes.push({ sha, at: Date.now(), auto: false });
+  },
+  ciFixRun: async (url, prompt) => {
+    const pull = pulls.find((p) => p.url === url);
+    if (!pull) throw new Error('This pull request is not watched.');
+    pull.fixes.push({ sha: pull.headSha, at: Date.now(), auto: false });
+    const run = demoRun(
+      { projectId: pull.projectId, taskId: pull.taskId, automationId: null, title: `Fix CI on ${pullLabel(pull)}` },
+      { ...defaultSpec(false), agent: 'codex', place: 'session', access: 'full', prompt },
+    );
+    return { ...run, cwd: `${SESSIONS}/halden-store/${pull.branch}`, branch: pull.branch };
+  },
   projectSessions: async (projectId) => {
     await delay();
     const project = find(projectId);
@@ -2207,6 +3310,70 @@ const sampleBackend: Backend = {
     await delay();
     const project = find(projectId);
     const task = project.tasks.find((t) => t.id === session.taskId);
+    // Several repositories (asked for, or the task's): one multi-repo session, a worktree of each in one folder.
+    const several = clones(project).filter((s) =>
+      (session.serviceIds ?? (session.serviceId ? [] : (task?.serviceIds ?? []))).includes(s.id),
+    );
+    if (several.length > 1) {
+      const name = session.name.trim() || task?.title || 'session';
+      const branch = folderSlug(name) || 'session';
+      const id = crypto.randomUUID();
+      const path = `${SESSIONS}/${lastFolder(project.path ?? 'project')}/${branch}`;
+      const members: Session[] = several.map((s) => ({
+        id: crypto.randomUUID(),
+        name: lastFolder(s.folder ?? s.name),
+        path: `${path}/${lastFolder(s.folder ?? s.name)}`,
+        branch,
+        base: session.bases?.[s.id] ?? 'main',
+        createdAt: Date.now(),
+        taskId: null,
+        agent: null,
+        serviceId: s.id,
+        changes: 0,
+        ahead: 0,
+        behind: 0,
+        lastCommit: { subject: 'Merge pull request #57', time: Date.now() - 26 * 3600_000 },
+        state: 'active',
+        missing: false,
+      }));
+      const first = members[0];
+      if (!first) throw new Error('Pick the repositories of the session.');
+      sessionsOf(project).unshift({
+        ...first,
+        id,
+        name,
+        path,
+        base: null,
+        taskId: session.taskId,
+        agent: session.agent,
+        memberId: session.memberId ?? null,
+        origin: session.memberId ? 'member' : 'user',
+        serviceId: null,
+        focus: several[0]?.id ?? null,
+        members,
+      });
+      save({
+        ...project,
+        sessionGroups: [
+          ...(project.sessionGroups ?? []),
+          {
+            id,
+            name,
+            path,
+            branch,
+            createdAt: Date.now(),
+            taskId: session.taskId,
+            agent: session.agent,
+            focus: several[0]?.id ?? null,
+          },
+        ],
+        sessions: [
+          ...(project.sessions ?? []),
+          ...members.map((m) => ({ path: m.path, serviceId: m.serviceId ?? null, groupId: id })),
+        ],
+      });
+      return id;
+    }
     // The repository asked for, else the task's service's, else the first: its sessions folder.
     const cloned = clones(project);
     const target =
@@ -2227,6 +3394,7 @@ const sampleBackend: Backend = {
       taskId: session.taskId,
       agent: session.agent,
       memberId: session.memberId ?? null,
+      origin: session.memberId ? 'member' : 'user',
       serviceId: target?.id ?? null,
       changes: 0,
       ahead: 0,
@@ -2261,10 +3429,168 @@ const sampleBackend: Backend = {
     const session = sessionsOf(find(projectId)).find((s) => s.path === path);
     if (session) session.name = name.trim();
   },
+  sessionIsolation: async (path) => {
+    await delay(250);
+    return demoIsolation(path);
+  },
+  setSessionGoal: async (projectId, path, text, agent, maxTurns) => {
+    await delay(200);
+    const session = sessionsOf(find(projectId)).find((s) => s.path === path);
+    if (!session) throw new Error('This session is not one AVA keeps.');
+    const native = (agent ?? session.agent) === 'claude';
+    const goal: SessionGoal = {
+      text: text.trim(),
+      native,
+      agent: agent ?? session.agent,
+      setAt: Date.now(),
+      turns: 0,
+      maxTurns: maxTurns ?? 8,
+      status: 'active',
+      last: null,
+      updatedAt: Date.now(),
+    };
+    session.goal = goal;
+    const prompt = native
+      ? `/goal ${goal.text}`
+      : `Goal for this session: ${goal.text}. Work toward it until it is fully met. When it is, end your reply with GOAL MET.`;
+    return { goal, prompt };
+  },
+  clearSessionGoal: async (projectId, path) => {
+    const session = sessionsOf(find(projectId)).find((s) => s.path === path);
+    const native = session?.goal?.native && session.goal.status === 'active';
+    if (session) session.goal = null;
+    return native ? '/goal clear' : null;
+  },
+  sessionGoalTurn: async () => null,
+  sessionAside: async (projectId, path, question, agent) => {
+    await delay(300);
+    const session = Object.values(sampleSessions)
+      .flat()
+      .find((s) => s.path === path);
+    const run: Run = {
+      ...demoRun(
+        { projectId, taskId: null, automationId: null, title: question.trim() },
+        {
+          ...defaultSpec(false),
+          agent: agent ?? (session?.agent === 'codex' ? 'codex' : 'claude'),
+          place: 'session',
+          access: 'readOnly',
+          prompt: question,
+        },
+      ),
+      cwd: path,
+      branch: session?.branch ?? null,
+      aside: path,
+    };
+    demoRuns = demoRuns.map((r) => (r.id === run.id ? run : r));
+    // A quicker, believable answer than a whole run's.
+    setTimeout(() => {
+      demoRuns = demoRuns.map((r) =>
+        r.id === run.id
+          ? {
+              ...r,
+              status: 'done',
+              endedAt: Date.now(),
+              result: asideAnswer(question, session?.name ?? 'this session'),
+              costUsd: r.agent === 'claude' ? 0.03 : null,
+              turns: 2,
+            }
+          : r,
+      );
+    }, 3500);
+    return run;
+  },
+  sessionAsides: async (path) => demoRuns.filter((r) => r.aside === path),
+  mcpSharing: async (projectId) => {
+    await delay(200);
+    const project = find(projectId);
+    if (!project.path) return { servers: [], sessions: 0 };
+    const sessions = 1 + sessionsOf(project).filter((s) => s.id !== null && !s.missing).length;
+    return {
+      sessions,
+      servers: sampleMcp
+        .filter((m) => m.transport === 'stdio')
+        .map((m) => {
+          const shared = sharedMcp.has(`${projectId}/${m.name}`);
+          return {
+            name: m.name,
+            shared,
+            running: shared,
+            pid: shared ? 71_204 + m.name.length : null,
+            clients: shared ? 4 : 0,
+            stateful: /playwright|browser|puppeteer|shell/.test(`${m.name} ${m.args.join(' ')}`),
+          };
+        }),
+    };
+  },
+  setMcpShared: async (projectId, name, shared) => {
+    await delay(200);
+    if (shared) sharedMcp.add(`${projectId}/${name}`);
+    else sharedMcp.delete(`${projectId}/${name}`);
+  },
   removeSession: async (projectId, path) => {
-    const sessions = sessionsOf(find(projectId));
+    const project = find(projectId);
+    const sessions = sessionsOf(project);
     const at = sessions.findIndex((s) => s.path === path);
     if (at >= 0) sessions.splice(at, 1);
+    const group = project.sessionGroups?.find((g) => g.path === path);
+    if (group)
+      save({
+        ...project,
+        workspace: project.workspace === path ? null : project.workspace,
+        sessionGroups: project.sessionGroups?.filter((g) => g !== group),
+        sessions: project.sessions?.filter((m) => m.groupId !== group.id),
+      });
+  },
+  addSessionRepo: async (projectId, path, serviceId, base) => {
+    await delay();
+    const project = find(projectId);
+    const tile = sessionsOf(project).find((s) => s.path === path);
+    const group = project.sessionGroups?.find((g) => g.path === path);
+    const service = clones(project).find((s) => s.id === serviceId);
+    if (!tile?.members || !group || !service) throw new Error('This multi-repo session is not in AVA anymore.');
+    if (tile.members.some((m) => m.serviceId === serviceId))
+      throw new Error('This repository is in the session already.');
+    const folder = lastFolder(service.folder ?? service.name);
+    const first = tile.members[0];
+    if (!first) throw new Error('This multi-repo session has no repository left.');
+    const member: Session = {
+      ...first,
+      id: crypto.randomUUID(),
+      name: folder,
+      path: `${path}/${folder}`,
+      base: base ?? 'main',
+      serviceId,
+      changes: 0,
+      ahead: 0,
+      behind: 0,
+    };
+    Object.assign(tile, regroup({ ...tile, members: [...tile.members, member] }));
+    save({
+      ...project,
+      sessions: [...(project.sessions ?? []), { path: member.path, serviceId, groupId: group.id }],
+    });
+  },
+  removeSessionRepo: async (projectId, path, memberPath) => {
+    await delay();
+    const project = find(projectId);
+    const tile = sessionsOf(project).find((s) => s.path === path);
+    if (!tile?.members) throw new Error('This multi-repo session is not in AVA anymore.');
+    if (tile.members.length < 2)
+      throw new Error('A session keeps one repository at least: remove the session instead.');
+    // Its links go with it: a library dropped is undone in its consumers.
+    const gone = tile.members.find((m) => m.path === memberPath)?.name;
+    Object.assign(
+      tile,
+      regroup({
+        ...tile,
+        members: tile.members.filter((m) => m.path !== memberPath),
+        links: tile.links?.filter(
+          (l) => l.library !== gone && l.consumer !== gone && !l.consumer.startsWith(`${gone}/`),
+        ),
+      }),
+    );
+    save({ ...project, sessions: project.sessions?.filter((m) => m.path !== memberPath) });
   },
   addService: async (projectId, name, repoUrl) => {
     const project = find(projectId);
@@ -2331,7 +3657,21 @@ const sampleBackend: Backend = {
   },
   createTask: async (
     projectId,
-    { title, parentId, status, serviceId, priority, version, type, description, tags, assignees, size },
+    {
+      title,
+      parentId,
+      status,
+      serviceId,
+      priority,
+      version,
+      type,
+      description,
+      tags,
+      assignees,
+      size,
+      properties,
+      sprintId,
+    },
   ) => {
     const project = find(projectId);
     const parent = project.tasks.find((t) => t.id === parentId);
@@ -2341,7 +3681,7 @@ const sampleBackend: Backend = {
       ...task(
         crypto.randomUUID(),
         required(title, 'task title'),
-        status ?? 'todo',
+        status ?? firstOf(project, 'todo'),
         serviceId || parent?.serviceId || null,
       ),
       parentId: parent?.id ?? null,
@@ -2355,8 +3695,15 @@ const sampleBackend: Backend = {
       ...(!serviceId && parent ? { serviceIds: parent.serviceIds, serviceId: parent.serviceId } : {}),
       // A sub-task is about what its parent is about, as the backend has it (`tasks::create`).
       tags: tags?.length ? tags : (parent?.tags ?? []),
+      properties: properties && Object.keys(properties).length ? properties : (parent?.properties ?? {}),
+      // Its parent's sprint unless it says otherwise and that sprint is still open (`tasks::create`).
+      sprintId:
+        sprintId ??
+        (parent?.sprintId && project.sprints?.list.some((s) => s.id === parent.sprintId && s.state !== 'closed')
+          ? parent.sprintId
+          : null),
     };
-    return save({ ...project, tasks: [...project.tasks, staffed(created)] });
+    return save({ ...project, tasks: [...project.tasks, staffed(project, created)] });
   },
   updateTask: async (projectId, taskId, fields) => {
     const project = find(projectId);
@@ -2372,12 +3719,14 @@ const sampleBackend: Backend = {
     }
     const tasks = project.tasks.map((t) =>
       t.id === taskId
-        ? staffed({
+        ? staffed(project, {
             ...t,
             ...fields,
+            ...pullsOf(t, fields),
             serviceId: fields.serviceIds[0] ?? null,
             title: required(fields.title, 'task title'),
             description: fields.description.trim(),
+            activity: [...(t.activity ?? []), ...changesOf(project, t, fields)],
           })
         : t,
     );
@@ -2410,8 +3759,163 @@ const sampleBackend: Backend = {
     if (!moved) throw new Error('Not found: it may have been deleted.');
     const tasks = project.tasks.filter((t) => t.id !== taskId);
     const at = beforeId === null ? tasks.length : tasks.findIndex((t) => t.id === beforeId);
-    tasks.splice(at, 0, staffed({ ...moved, status }));
+    tasks.splice(
+      at,
+      0,
+      staffed(project, {
+        ...moved,
+        status,
+        activity: [...(moved.activity ?? []), ...changesOf(project, moved, { status })],
+      }),
+    );
     return save({ ...project, tasks });
+  },
+  setWorkflow: async (projectId, given, moves) => {
+    const project = find(projectId);
+    const columns: WorkflowColumn[] = [];
+    for (const column of given) {
+      const name = required(column.name, 'column name');
+      const id = column.id.trim() || columnId(name, columns);
+      if (columns.some((c) => c.id.toLowerCase() === id.toLowerCase()))
+        throw new Error(`Two columns have the id “${id}”.`);
+      if (columns.some((c) => c.name.toLowerCase() === name.toLowerCase()))
+        throw new Error(`Two columns are named “${name}”.`);
+      columns.push({ ...column, id, name });
+    }
+    for (const { id } of COLUMN_KINDS)
+      if (!columns.some((c) => c.category === id))
+        throw new Error(`A board keeps at least one ${id} column: hide it rather than delete it.`);
+    const first = (category: string) =>
+      (columns.find((c) => c.category === category && !c.hidden) ?? columns.find((c) => c.category === category))?.id ??
+      'todo';
+    const tasks = project.tasks.map((t) => {
+      if (columns.some((c) => c.id === t.status)) return t;
+      const to = moves[t.status] ?? first(columnOf(project, t.status).category);
+      return {
+        ...t,
+        status: to,
+        activity: [
+          ...(t.activity ?? []),
+          { at: Date.now(), actor: 'you', action: 'status' as const, from: t.status, to },
+        ],
+      };
+    });
+    const same =
+      columns.length === DEFAULT_WORKFLOW.length &&
+      columns.every((c, i) => {
+        const d = DEFAULT_WORKFLOW[i];
+        return (
+          d !== undefined && c.id === d.id && c.name === d.name && c.category === d.category && !c.colour && !c.hidden
+        );
+      });
+    const next = save({ ...project, tasks, workflow: same ? undefined : columns });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
+  },
+  setProperties: async (projectId, given) => {
+    const project = find(projectId);
+    const newId = () => crypto.randomUUID().replaceAll('-', '').slice(0, 8);
+    const properties: Property[] = [];
+    for (const property of given) {
+      const name = required(property.name, 'property name');
+      if (properties.some((p) => p.name.toLowerCase() === name.toLowerCase()))
+        throw new Error(`Two properties are named “${name}”.`);
+      const options: PropertyOption[] = [];
+      for (const option of property.options) {
+        const optionName = required(option.name, 'option name');
+        if (options.some((o) => o.name.toLowerCase() === optionName.toLowerCase()))
+          throw new Error(`${name} has two options named “${optionName}”.`);
+        options.push({ ...option, id: option.id.trim() || newId(), name: optionName });
+      }
+      properties.push({ ...property, id: property.id.trim() || newId(), name, options });
+    }
+    const draft = { ...project, properties };
+    const tasks = project.tasks.map((t) => ({ ...t, properties: knownValues(draft, t.properties) }));
+    const services = project.services.map((s) => ({ ...s, properties: knownValues(draft, s.properties) }));
+    const next = save({ ...draft, tasks, services, properties: properties.length ? properties : undefined });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
+  },
+  setServiceProperties: async (projectId, serviceId, values) => {
+    const project = find(projectId);
+    const services = project.services.map((s) =>
+      s.id === serviceId ? { ...s, properties: knownValues(project, values) } : s,
+    );
+    return save({ ...project, services });
+  },
+  setSprintsEnabled: async (projectId, enabled) => {
+    const project = find(projectId);
+    const next = save({ ...project, sprints: { list: project.sprints?.list ?? [], enabled } });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
+  },
+  saveSprint: async (projectId, given) => {
+    const project = find(projectId);
+    const problem = sprintProblem(project, given);
+    if (problem) throw new Error(problem);
+    const list = project.sprints?.list ?? [];
+    const sprint = { ...given, name: given.name.trim(), goal: given.goal.trim() };
+    const next = save({
+      ...project,
+      sprints: {
+        enabled: project.sprints?.enabled ?? true,
+        list: given.id
+          ? list.map((s) =>
+              s.id === given.id
+                ? {
+                    ...s,
+                    name: sprint.name,
+                    start: sprint.start,
+                    end: sprint.end,
+                    goal: sprint.goal,
+                    capacity: sprint.capacity,
+                  }
+                : s,
+            )
+          : [...list, { ...sprint, id: crypto.randomUUID().slice(0, 8), state: 'planned' as const, result: null }],
+      },
+    });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
+  },
+  startSprint: async (projectId, sprintId) => {
+    const project = find(projectId);
+    const list = project.sprints?.list ?? [];
+    const running = list.find((s) => s.state === 'active' && s.id !== sprintId);
+    if (running) throw new Error(`${running.name} is still running: close it first.`);
+    const scope = project.tasks
+      .filter((t) => !t.archived && t.sprintId === sprintId)
+      .reduce((n, t) => n + pointsOf(t.size), 0);
+    const next = save({
+      ...project,
+      sprints: {
+        enabled: project.sprints?.enabled ?? true,
+        list: list.map((s) =>
+          s.id === sprintId && s.state === 'planned'
+            ? { ...s, state: 'active' as const, startedAt: Date.now(), committed: scope }
+            : s,
+        ),
+      },
+    });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
+  },
+  closeSprint: async (projectId, sprintId, rollover) => {
+    const next = save(closedIn(find(projectId), sprintId, rollover, today()));
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
+  },
+  deleteSprint: async (projectId, sprintId) => {
+    const project = find(projectId);
+    const list = project.sprints?.list ?? [];
+    const tasks = project.tasks.map((t) => (t.sprintId === sprintId ? { ...t, sprintId: null } : t));
+    const next = save({
+      ...project,
+      tasks,
+      sprints: { enabled: project.sprints?.enabled ?? true, list: list.filter((s) => s.id !== sprintId) },
+    });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
   },
   saveTaskView: async (projectId, view) => {
     const project = find(projectId);
@@ -2461,6 +3965,10 @@ const sampleBackend: Backend = {
     await delay();
     return structuredClone(agents);
   },
+  agentModels: async (kind) => {
+    await delay();
+    return [...(AGENT_MODELS[kind] ?? [])];
+  },
   addAgentAccount: async (kind, label) => {
     const list = agents.agents.find((a) => a.kind === kind);
     list?.accounts.push({
@@ -2502,6 +4010,8 @@ const sampleBackend: Backend = {
     return keepAwake;
   },
   // Halden's Mac: agents and dictation work; Full Disk Access still off (Safari bookmarks stay locked).
+  wslStatus: async (): Promise<WslStatus> => ({ active: false, distro: null, home: null, mirrored: false }),
+  wslDistros: async (): Promise<WslDistros> => ({ names: ['Ubuntu-24.04', 'Debian'], default: 'Ubuntu-24.04' }),
   macosPermissions: async (): Promise<MacosPermission[]> => [
     { id: 'accessibility', status: 'granted' },
     { id: 'screenRecording', status: 'granted' },
@@ -2513,6 +4023,7 @@ const sampleBackend: Backend = {
   cliUpdates: async () => [
     { kind: 'codex', name: 'Codex', current: '0.169.0', latest: '0.174.0' },
     { kind: 'kilo', name: 'Kilo', current: '7.0.46', latest: '7.0.52' },
+    { kind: 'opencode', name: 'OpenCode', current: '1.19.6', latest: '1.19.9' },
     { kind: 'claude', name: 'Claude Code', current: '2.1.339', latest: '2.1.352' },
   ],
   cliUpdate: async () => {},
@@ -2535,6 +4046,22 @@ const sampleBackend: Backend = {
         },
         processes: 6 + i * 5,
         elapsed: agent.elapsed,
+        // Each agent's own copy of the project's stdio MCP servers, unless the project shares them.
+        mcp: agent.cwd.includes('/halden-store/')
+          ? DEMO_MCP.filter(([name]) => !sharedMcp.has(`sample-checkout/${name}`)).map(([name, memory], j) => ({
+              pid: 66_800 + i * 311 + j,
+              name,
+              load: { cpu: 0.2 * wobble(i + j), memory: memory * wobble(i + j) },
+              processes: name === 'playwright' ? 3 : 2,
+            }))
+          : [],
+      })),
+      sharedMcp: DEMO_MCP.filter(([name]) => sharedMcp.has(`sample-checkout/${name}`)).map(([name, memory], j) => ({
+        projectId: 'sample-checkout',
+        name,
+        pid: 71_204 + name.length,
+        clients: 4,
+        load: { cpu: 0.3 * wobble(j), memory: memory * 1.2 * wobble(j) },
       })),
     };
   },
@@ -2562,6 +4089,116 @@ const sampleBackend: Backend = {
     return watchdogStatus();
   },
   stopAgentProcess: async () => {},
+  listRuns: async (projectId) =>
+    demoRuns.filter((r) => !r.aside && (projectId === null || r.projectId === projectId)).reverse(),
+  listDelegations: async (projectId) => {
+    const list = demoDelegations.filter((d) => projectId === null || d.projectId === projectId);
+    return structuredClone({ delegations: list, stats: delegationStats(list) });
+  },
+  cancelDelegation: async (id) => {
+    changeDelegation(id, (d) => ({ ...d, status: 'cancelled', endedAt: Date.now(), reason: 'Cancelled by you.' }));
+  },
+  verifyDelegation: async (id) => {
+    changeDelegation(id, (d) => ({ ...d, status: 'verifying' }));
+  },
+  approveDelegation: async (id) => {
+    changeDelegation(id, (d) => ({ ...d, status: 'queued', handoffs: 0, reason: null, pausedAt: null }));
+  },
+  startRun: async (projectId, taskId, title, spec) =>
+    demoRun({ projectId, taskId, automationId: null, title: title || 'Run' }, spec),
+  cancelRun: async (id) => {
+    demoRuns = demoRuns.map((r) =>
+      r.id === id && (r.status === 'queued' || r.status === 'running')
+        ? { ...r, status: 'cancelled', endedAt: Date.now() }
+        : r,
+    );
+  },
+  runTranscript: async (id) => {
+    await delay(200);
+    const run = demoRuns.find((r) => r.id === id);
+    if (!run) throw new Error('This run is gone.');
+    return sampleTranscript(run);
+  },
+  listAutomations: async (projectId) =>
+    demoAutomations
+      .filter((a) => projectId === null || a.projectId === projectId)
+      .sort((a, b) => Number(a.projectId !== null) - Number(b.projectId !== null))
+      .map(automationView),
+  saveAutomation: async (input) => {
+    if (!input.name.trim()) throw new Error('Name the automation.');
+    const runs = input.runAgent ?? true;
+    if (runs && !input.action.prompt.trim()) throw new Error('Say what the agent should do.');
+    if (!runs && !input.boardActions?.length)
+      throw new Error('Pick what it does: a change on the board, an agent’s run, or both.');
+    const existing = input.id ? demoAutomations.find((a) => a.id === input.id) : undefined;
+    const saved: AutomationRecord = existing
+      ? { ...existing, ...input, id: existing.id, name: input.name.trim() }
+      : { ...input, id: `auto-${Date.now()}`, createdAt: Date.now(), lastFired: null, builtin: null };
+    demoAutomations = existing
+      ? demoAutomations.map((a) => (a.id === saved.id ? saved : a))
+      : [...demoAutomations, saved];
+    return saved;
+  },
+  setAutomationEnabled: async (id, enabled) => {
+    demoAutomations = demoAutomations.map((a) =>
+      a.id === id ? { ...a, enabled, lastFired: enabled && !a.enabled ? Date.now() : a.lastFired } : a,
+    );
+  },
+  deleteAutomation: async (id) => {
+    demoAutomations = demoAutomations.filter((a) => a.id !== id);
+  },
+  runAutomationNow: async (id, taskId) => {
+    const automation = demoAutomations.find((a) => a.id === id);
+    if (!automation) throw new Error('This automation is gone.');
+    if (automation.runAgent === false)
+      throw new Error('A workflow rule answers the board’s and the forge’s events: it has no run to start by hand.');
+    return demoRun(
+      { projectId: automation.projectId, automationId: id, taskId, title: automation.name },
+      automation.action,
+    );
+  },
+  designSharpness: async () => {},
+  designCaptureDone: async () => {},
+  designCanvasOpen: async (projectId) => designCanvases.open(designRoot(projectId)),
+  designCanvasApply: async (projectId, root, label, changes) =>
+    designCanvases.apply(shownDesignRoot(projectId, root), 'you', label, changes),
+  designCanvasUndo: async (projectId, root) => designCanvases.undo(shownDesignRoot(projectId, root)),
+  designCanvasRedo: async (projectId, root) => designCanvases.redo(shownDesignRoot(projectId, root)),
+  designCanvasRefresh: async (projectId) => designCanvases.open(designRoot(projectId)),
+  // The demo's pages have no code to write in.
+  designSourceFind: async () => [],
+  designSourceWrite: async () => {
+    throw new Error('The demo’s pages have no code.');
+  },
+  designCanvasHistory: async (projectId) => designCanvases.history(designRoot(projectId)),
+  designFrameAdd: async (projectId, root, spec) =>
+    designCanvases.addFrame(shownDesignRoot(projectId, root), spec).state,
+  designMediaSave: async (projectId, kind, bytes, meta) => designMedia.save(designRoot(projectId), kind, bytes, meta),
+  designMediaUrl: async (projectId, file) => designMedia.url(designRoot(projectId), file),
+  designPickImage: async () => null,
+  designAssetFromPath: async () => {
+    throw new Error('Only in the AVA Code app.');
+  },
+  designExportPng: async (_bytes, name) => `${HOME}/Downloads/${name || 'Design'}.png`,
+  designServerConfig: async (projectId) => designConfigs.get(projectId) ?? { command: 'pnpm dev', dir: '', url: null },
+  designServerSetConfig: async (projectId, config) => {
+    designConfigs.set(projectId, structuredClone(config));
+  },
+  designServerStart: async (projectId) => {
+    const folder = designRoot(projectId);
+    const config = designConfigs.get(projectId) ?? { command: 'pnpm dev', dir: '', url: null };
+    // The dev server's terminal opens as in the app; its frames show the demo pages.
+    browserDesignEvents.run.emit({ projectId, folder, command: config.command, dir: config.dir, action: 'start' });
+    return setDesignServer({ ...demoServer(folder), command: config.command });
+  },
+  designServerStop: async (projectId) => setDesignServer(stoppedServer(designRoot(projectId))),
+  designServerStatus: async (projectId) => designServer(projectId),
+  automationTemplates: async () =>
+    TEMPLATE_ORDER.flatMap((id) => {
+      const text = Object.entries(TEMPLATE_FILES).find(([path]) => path.endsWith(`/${id}.md`))?.[1];
+      const template = text ? parseTemplate(id, text) : null;
+      return template ? [template] : [];
+    }),
   listeningPorts: async () => [
     port(1430, 'node', '[::1]:1430', '/Users/jules/dev/halden-store'),
     port(3000, 'node', '*:3000', '/Users/jules/dev/halden-store'),
@@ -2684,7 +4321,6 @@ const sampleBackend: Backend = {
     await delay();
     if (projectId === null) {
       globalIntegrations = globalIntegrations.filter((i) => i.id !== id);
-      sampleHermes = sampleHermes.filter((h) => h.id !== id);
       return globalIntegrations;
     }
     const project = find(projectId);
@@ -2736,19 +4372,6 @@ const sampleBackend: Backend = {
   integrationDismiss: async (_projectId, id) => {
     dismissedSamples.add(id);
   },
-  hermesIntegrations: async () => {
-    await delay();
-    return globalIntegrations.map(
-      (g) => sampleHermes.find((h) => h.id === g.id) ?? { id: g.id, server: false, terminal: false, own: false },
-    );
-  },
-  hermesIntegrationSet: async (_install, id, server, terminal) => {
-    await delay(800);
-    sampleHermes = [...sampleHermes.filter((h) => h.id !== id), { id, server, terminal, own: false }];
-    return globalIntegrations.map(
-      (g) => sampleHermes.find((h) => h.id === g.id) ?? { id: g.id, server: false, terminal: false, own: false },
-    );
-  },
   connectGitHub: async () => {
     await delay();
     account = { login: 'jules-moreau', name: 'Jules Moreau', avatarUrl: initials('Jules Moreau', '#5e6ad2') };
@@ -2773,12 +4396,64 @@ const sampleBackend: Backend = {
     if (!account) throw new Error('Connect your GitHub account in Settings first.');
     return orgRepos(login);
   },
-  linkProjectOrg: async (projectId, login) => {
+  gitLabAccounts: async () => structuredClone(gitLabAccounts),
+  gitLabCliStatus: async () => {
+    await delay();
+    return { installed: true, hosts: GITLAB_HOSTS.map((host) => ({ host, signedIn: true })) };
+  },
+  connectGitLab: async (host) => {
+    await delay();
+    const name = 'Jules Moreau';
+    const account: GitLabAccount = {
+      host,
+      login: host === 'gitlab.com' ? 'jules-moreau' : 'jmoreau',
+      name,
+      avatarUrl: initials(name, '#5e6ad2'),
+      webUrl: `https://${host}/${host === 'gitlab.com' ? 'jules-moreau' : 'jmoreau'}`,
+    };
+    gitLabAccounts = [...gitLabAccounts.filter((a) => a.host !== host), account];
+    return account;
+  },
+  disconnectGitLab: async (host) => {
+    gitLabAccounts = gitLabAccounts.filter((a) => a.host !== host);
+    return null;
+  },
+  gitLabRepos: async (host) => {
+    await delay(500);
+    gitLabAccountOf(host);
+    return gitLabProjects(host, null);
+  },
+  gitLabGroups: async (host) => {
+    await delay();
+    const account = gitLabAccountOf(host);
+    const groups = Object.keys(GITLAB_REPOS[host] ?? {}).filter((g) => g !== account.login);
+    const tops = [...new Set(groups.map((g) => g.split('/')[0] ?? g))];
+    return [
+      { login: account.login, name: account.name, avatarUrl: account.avatarUrl, kind: 'user' as const },
+      ...[...tops, ...groups.filter((g) => !tops.includes(g))].map((login) => ({
+        login,
+        name: null,
+        avatarUrl: initials(login.split('/').pop() ?? login, '#0f766e'),
+        kind: 'group' as const,
+      })),
+    ];
+  },
+  gitLabGroupRepos: async (host, group) => {
+    await delay(500);
+    gitLabAccountOf(host);
+    return gitLabProjects(host, group);
+  },
+  linkProjectOrg: async (projectId, login, provider, host) => {
     const project = find(projectId);
-    if (login && project.org?.login === login) return structuredClone(project);
+    const gitlab = provider === 'gitlab';
+    if (login && project.org?.login === login && (project.org.host ?? null) === (gitlab ? (host ?? null) : null))
+      return structuredClone(project);
+    if (!login) return save({ ...project, org: null });
     return save({
       ...project,
-      org: login ? { provider: 'github', login, linkedAt: Date.now(), dismissed: [] } : null,
+      org: gitlab
+        ? { provider: 'gitlab', host: host ?? 'gitlab.com', login, linkedAt: Date.now(), dismissed: [] }
+        : { provider: 'github', login, linkedAt: Date.now(), dismissed: [] },
     });
   },
   dismissOrgRepos: async (projectId, names) => {
@@ -2786,7 +4461,18 @@ const sampleBackend: Backend = {
     if (!project.org) throw new Error('This project follows no organization.');
     return save({ ...project, org: { ...project.org, dismissed: [...project.org.dismissed, ...names] } });
   },
-  setRepoFocus: async (projectId, serviceId) => save({ ...find(projectId), repoFocus: serviceId }),
+  setRepoFocus: async (projectId, serviceId) => {
+    const project = find(projectId);
+    // In a multi-repo session, the member the views follow.
+    if (project.sessionGroups?.some((g) => g.path === project.workspace))
+      return save({
+        ...project,
+        sessionGroups: project.sessionGroups.map((g) =>
+          g.path === project.workspace ? { ...g, focus: serviceId } : g,
+        ),
+      });
+    return save({ ...project, repoFocus: serviceId });
+  },
   locateServiceFolders: async (projectId) => structuredClone(find(projectId)),
   cloneService: async (projectId, serviceId) => {
     await delay(1800);
@@ -2795,10 +4481,15 @@ const sampleBackend: Backend = {
     if (!project.parentFolder)
       throw new Error('The project’s folder is a repository itself: use a parent folder first.');
     const base = project.path;
+    const service = project.services.find((s) => s.id === serviceId);
+    const failure = service && sampleCloneFailure(service, base);
+    if (failure) throw new Error(failure);
     return save({
       ...project,
       services: project.services.map((s) =>
-        s.id === serviceId && s.repo ? { ...s, folder: `${base}/${lastFolder(s.repo.path)}` } : s,
+        s.id === serviceId && (s.repo || s.remote)
+          ? { ...s, folder: `${base}/${s.place ?? lastFolder(s.repo?.path ?? s.remote ?? '').replace(/\.git$/, '')}` }
+          : s,
       ),
     });
   },
@@ -2839,10 +4530,216 @@ const sampleBackend: Backend = {
     if (!account) throw new Error('Connect your GitHub account in Settings first.');
     return sampleGitHubProfile();
   },
+  // The same year, as GitLab tells it: groups for organizations, the most starred projects for pinned ones.
+  gitLabProfile: async (host) => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const linked = gitLabAccounts.find((a) => !host || a.host === host);
+    if (!linked) throw new Error('Connect your GitLab account in Settings first.');
+    const gh = sampleGitHubProfile();
+    const projects = gh.topRepos.map((r) => ({
+      ...r,
+      fullName: `halden/${r.name}`,
+      url: `https://${linked.host}/halden/${r.name}`,
+      languageColor: null,
+    }));
+    return {
+      ...gh,
+      provider: 'gitlab',
+      login: linked.login,
+      avatarUrl: linked.avatarUrl,
+      url: linked.webUrl,
+      gists: 0,
+      hireable: false,
+      status: gh.status && { ...gh.status, emoji: null, emojiUrl: null },
+      orgs: [
+        { login: 'halden', name: 'Halden', avatarUrl: '', url: `https://${linked.host}/halden` },
+        { login: 'halden/platform', name: 'Platform', avatarUrl: '', url: `https://${linked.host}/halden/platform` },
+      ],
+      pinned: projects,
+      topRepos: projects,
+      active: gh.active.map((a) => ({
+        ...a,
+        repo: { ...a.repo, fullName: `halden/${a.repo.name}`, languageColor: null },
+      })),
+      languages: gh.languages.map((l) => ({ ...l, color: null })),
+      contributions: { ...gh.contributions, private: 0 },
+    };
+  },
   profile: async () => structuredClone(profile),
   saveProfile: async (next) => {
     profile = structuredClone(next);
     return structuredClone(profile);
+  },
+  pageTemplates: async () => structuredClone(PAGE_TEMPLATES),
+  pageTemplate: async (template) => templatePage(template),
+  projectPages: async (projectId) => structuredClone(pagesOf(projectId)),
+  createProjectPage: async (projectId, title, template) => {
+    const list = pagesOf(projectId);
+    const doc = templatePage(template);
+    const named = title.trim() || doc.title;
+    const page: ProjectPage = {
+      ...doc,
+      title: named,
+      slug: freeSlug(
+        named,
+        list.map((p) => p.slug),
+      ),
+      origin: 'user',
+      created: Date.now(),
+      file: null,
+    };
+    list.push(page);
+    return structuredClone(page);
+  },
+  saveProjectPage: async (projectId, page) => {
+    const list = pagesOf(projectId);
+    const saved: ProjectPage = { ...structuredClone(page), title: page.title.trim() || page.slug, origin: 'user' };
+    const at = list.findIndex((p) => p.slug === page.slug);
+    if (at === -1) list.push(saved);
+    else list[at] = saved;
+    return structuredClone(saved);
+  },
+  deleteProjectPage: async (projectId, slug) => {
+    pages[projectId] = pagesOf(projectId).filter((p) => p.slug !== slug);
+  },
+  grafanaPreview: async (projectId, json, mapping) => {
+    await delay(300);
+    return sampleGrafanaImport(json, find(projectId).sources ?? [], mapping, pagesOf(projectId));
+  },
+  importGrafanaPage: async (projectId, json, title, mapping, update) => {
+    await delay(400);
+    const list = pagesOf(projectId);
+    const imported = sampleGrafanaImport(json, find(projectId).sources ?? [], mapping, list);
+    const { doc } = imported;
+    const before = update && imported.update ? list.find((p) => p.slug === imported.update?.slug) : undefined;
+    const named = title?.trim() || before?.title || doc.title;
+    const page: ProjectPage = {
+      ...doc,
+      title: named,
+      slug:
+        before?.slug ??
+        freeSlug(
+          named,
+          list.map((p) => p.slug),
+        ),
+      origin: 'user',
+      template: null,
+      created: before?.created ?? Date.now(),
+      file: null,
+    };
+    const at = list.findIndex((p) => p.slug === page.slug);
+    if (at === -1) list.push(page);
+    else list[at] = page;
+    return structuredClone(page);
+  },
+  pageMonitoringYaml: async (projectId, slug) => {
+    const page = pagesOf(projectId).find((p) => p.slug === slug);
+    const blocks = (page?.blocks ?? []).filter((b) => b.kind.startsWith('metric'));
+    if (!page || blocks.length === 0) throw new Error(`“${page?.title ?? slug}” has no monitoring blocks.`);
+    return asYaml(
+      {
+        title: page.title,
+        columns: page.columns,
+        range: page.range,
+        refresh: page.refresh,
+        datasources: page.datasources,
+        variables: page.variables,
+        blocks,
+      },
+      `The monitoring blocks of “${page.title}”, from AVA`,
+    );
+  },
+  saveDataSource: async (projectId, input, secret) => {
+    await delay();
+    const project = find(projectId);
+    const sources = project.sources ?? [];
+    const before = input.id ? sources.find((x) => x.id === input.id) : undefined;
+    if (input.id && !before) throw new Error(`The project has no data source “${input.id}”.`);
+    const name = input.name.trim();
+    if (!name) throw new Error('A data source needs a name.');
+    if (input.type !== 'postgres' && !/^https?:\/\//.test(input.url.trim()))
+      throw new Error('The address starts with https:// or http://.');
+    if (input.type === 'postgres' && (!input.host.trim() || !input.database.trim() || !input.user.trim()))
+      throw new Error('A PostgreSQL source needs its host, its database and a user.');
+    // A saved secret goes on for the same way of signing in to the same server only, as datasources.rs keeps it.
+    const origin = (x: DataSourceKind) => {
+      if (x.type === 'postgres') return `${x.user}@${x.host.toLowerCase()}:${x.port}/${x.database}`;
+      try {
+        return new URL(x.url.trim()).origin;
+      } catch {
+        return null;
+      }
+    };
+    const needs = input.type === 'postgres' || input.type === 'grafana' || input.auth !== 'none';
+    const kept =
+      !!before?.secretSaved &&
+      before.type === input.type &&
+      origin(before) === origin(input) &&
+      (before.type !== 'prometheus' || input.type !== 'prometheus' || before.auth === input.auth);
+    if (needs && !secret && !kept)
+      throw new Error(
+        input.type === 'postgres' || (input.type === 'prometheus' && input.auth === 'basic')
+          ? 'Type the password.'
+          : 'Paste the token.',
+      );
+    const taken = sources.map((x) => x.id);
+    let id =
+      before?.id ??
+      (name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') ||
+        'source');
+    if (!before) for (let n = 2; taken.includes(id); n++) id = `${id.replace(/-\d+$/, '')}-${n}`;
+    const { id: _drop, ...rest } = input;
+    const source: DataSource = {
+      ...rest,
+      ...(rest.type === 'prometheus' || rest.type === 'grafana' ? { url: rest.url.trim().replace(/\/+$/, '') } : {}),
+      id,
+      name,
+      secretSaved: needs,
+    };
+    const next = save({
+      ...project,
+      sources: before ? sources.map((x) => (x.id === id ? source : x)) : [...sources, source],
+    });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return { project: next, id };
+  },
+  removeDataSource: async (projectId, sourceId) => {
+    await delay();
+    const project = find(projectId);
+    const next = save({ ...project, sources: (project.sources ?? []).filter((x) => x.id !== sourceId) });
+    window.dispatchEvent(new CustomEvent('ava-sample-project', { detail: next }));
+    return next;
+  },
+  testDataSource: async (projectId, sourceId) => {
+    await delay(500);
+    const source = (find(projectId).sources ?? []).find((x) => x.id === sourceId);
+    if (!source) throw new Error(`The project has no data source “${sourceId}”.`);
+    if (source.type === 'postgres') return `${source.database} on ${source.host} answers, read-only (PostgreSQL 16.4).`;
+    if (source.type === 'grafana') return `${source.url} answers: Grafana 11.3.0, 4 data sources.`;
+    return `${source.url} answers.`;
+  },
+  grafanaDatasources: async (projectId, sourceId) => {
+    await delay(300);
+    const source = (find(projectId).sources ?? []).find((x) => x.id === sourceId);
+    if (source?.type !== 'grafana') throw new Error('Only a Grafana source has data sources of its own.');
+    return [
+      { uid: 'P3A1F0C9D2E5B7A41', name: 'orders-db', type: 'grafana-postgresql-datasource', isDefault: false },
+      { uid: 'prometheus-prod', name: 'Prometheus', type: 'prometheus', isDefault: true },
+      { uid: 'loki-prod', name: 'Loki', type: 'loki', isDefault: false },
+    ];
+  },
+  metricsQuery: async (projectId, queries, range, instant, points, variables) => {
+    await delay(250);
+    const sources = find(projectId).sources ?? [];
+    if (sources.length === 0) throw new Error('No data source yet: add one in Settings.');
+    return sampleMetrics(queries, range, instant, points, sources, variables);
+  },
+  metricsVariableOptions: async (_projectId, _run, query) => {
+    await delay(200);
+    return sampleVariableOptions(query);
   },
   homeLayout: async () => structuredClone(homeLayout),
   saveHomeLayout: async (next) => {
@@ -2937,6 +4834,33 @@ function watchdogStatus(): WatchdogStatus {
   };
 }
 
+/** When the preview started: the running subagent goes on from there. */
+const previewStart = Date.now();
+
+/** A session's subagents in the preview, with every step; the running one does a little more every few seconds. */
+function liveSubagents(folder: string): SessionSubagents {
+  const found = sampleSubagents[folder];
+  if (!found) return { agent: null, conversation: null, subagents: [] };
+  const elapsed = Date.now() - previewStart;
+  const more = SAMPLE_E2E_MORE.slice(0, Math.floor(elapsed / 8000));
+  return {
+    ...found,
+    subagents: found.subagents.map((s) =>
+      s.status === 'running'
+        ? {
+            ...s,
+            tokens: (s.tokens ?? 0) + Math.floor(elapsed / 1000) * 37,
+            toolUses: (s.toolUses ?? 0) + more.filter((m) => m.kind === 'tool').length,
+            last: [...s.last, ...more],
+          }
+        : s,
+    ),
+  };
+}
+
+/** Pop-out windows in the preview are browser tabs; they talk to the main one on this channel. */
+const popoutChannel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('ava-popout');
+
 export const browserBackend: Backend = new URLSearchParams(location.search).has('fail')
   ? new Proxy(sampleBackend, {
       get(target, name, receiver) {
@@ -2993,6 +4917,9 @@ function samplePreview(url: string): LinkPreview {
 
 /** Home as Jules first sees it: the default dashboard. */
 let homeLayout: HomeLayout = { origin: 'user', columns: 6, blocks: null };
+/** The projects' Overview pages, kept in memory. */
+const pages: Record<string, ProjectPage[]> = samplePages();
+const pagesOf = (projectId: string): ProjectPage[] => (pages[projectId] ??= []);
 
 /** Jules's page: GitHub's summaries, then the widgets, so the profile shows what it can do. */
 let profile: Profile = {
@@ -3144,6 +5071,7 @@ function sampleGitHubProfile(): GitHubProfile {
     repoCard('release-bot', 41, 'Go', '#00ADD8'),
   ];
   return {
+    provider: 'github',
     login: account?.login ?? 'jules-moreau',
     name: account?.name ?? 'Jules Moreau',
     avatarUrl: account?.avatarUrl ?? '',
@@ -3283,7 +5211,18 @@ function sampleAudits(skill: string): Audit[] {
   ];
 }
 
-const sampleText = new Map<string, string>(Object.entries(sampleTexts));
+const sampleText = new Map<string, string>([...Object.entries(sampleTexts), ...Object.entries(SAMPLE_TEST_FILES)]);
+
+let sampleSnippets = SAMPLE_SNIPPETS;
+let sampleKeybindings = {
+  path: '/Users/jules/Library/Application Support/com.ava.desktop/keybindings.json',
+  entries: [] as unknown[],
+  error: null,
+  modified: 1,
+};
+let sampleThemes: VsCodeTheme[] = [];
+/** Language servers installed in the demo, by language. */
+const installedServers = new Set<string>();
 
 /** Plausible contents for a sample file, by its extension. */
 function sampleSource(path: string): string {
@@ -3296,6 +5235,109 @@ function sampleSource(path: string): string {
   if (/\.(tsx?|jsx?)$/.test(name))
     return `import { createPaymentIntent } from '@halden/checkout';\n\n/** Starts the payment for the cart, once per idempotency key. */\nexport async function pay(cartId: string, amount: number): Promise<string> {\n  const key = \`cart-\${cartId}\`;\n  const intent = await createPaymentIntent({ amount, currency: 'eur', idempotencyKey: key });\n  // TODO: handle 3-D Secure\n  return intent.clientSecret;\n}\n`;
   return `${name}\n`;
+}
+
+/** `host/path`: a repository off github.com (a GitLab project in the demo). */
+const isHostedKey = (key: string) => (key.split('/')[0] ?? '').includes('.');
+
+/** What a demo GitLab project is made with, its README's second line and how to run it, by name. */
+const GITLAB_STACKS: Record<string, { topics: string[]; languages: [string, number][]; about: string; run: string }> = {
+  'email-worker': {
+    topics: ['worker', 'email', 'go'],
+    languages: [
+      ['Go', 7152],
+      ['Dockerfile', 2400],
+      ['Shell', 448],
+    ],
+    about: 'Reads the order events from the queue and renders the templates with MJML.',
+    run: 'make run\nmake test',
+  },
+  infra: {
+    topics: ['terraform', 'kubernetes', 'infrastructure'],
+    languages: [
+      ['HCL', 18420],
+      ['Shell', 2210],
+      ['Makefile', 640],
+    ],
+    about:
+      'Every environment of the platform: the clusters, their databases and the DNS, planned on each merge request.',
+    run: 'make plan ENV=staging\nmake apply ENV=staging',
+  },
+};
+
+/** A demo GitLab project's overview: the store's numbers, GitLab's links, no watchers nor Pages. */
+function gitLabOverview(key: string): RepoOverview {
+  const [host = 'gitlab.com', ...rest] = key.split('/');
+  const path = rest.join('/');
+  const name = rest[rest.length - 1] ?? path;
+  const url = `https://${host}/${path}`;
+  const base = storeOverview(path);
+  const listed = Object.values(GITLAB_REPOS[host] ?? {})
+    .flat()
+    .find(([n]) => n === name);
+  const stack = GITLAB_STACKS[name] ?? GITLAB_STACKS['email-worker'];
+  const description = listed?.[1] ?? 'Sends the store’s order and shipping emails';
+  return {
+    ...base,
+    provider: 'gitlab',
+    path,
+    url,
+    description,
+    homepage: null,
+    pages: null,
+    topics: stack?.topics ?? [],
+    stars: 4,
+    forks: 1,
+    watchers: 0,
+    openIssues: 3,
+    license: null,
+    private: listed?.[2] ?? true,
+    languages: (stack?.languages ?? []).map(([language, bytes]) => ({ name: language, bytes })),
+    readmeHtml: `<h1 data-sourcepos="1:1-1:14" dir="auto">${name}</h1>
+<p data-sourcepos="3:1-3:80" dir="auto">${description}. ${stack?.about ?? ''}</p>
+<h2 data-sourcepos="5:1-5:15" dir="auto">Running it</h2>
+<pre class="code highlight"><code>${stack?.run ?? 'make run'}</code></pre>
+<p dir="auto">See <a href="${url}/-/blob/main/CONTRIBUTING.md">CONTRIBUTING</a>.</p>`,
+    readmePath: 'README.md',
+    releases: [
+      {
+        tag: 'v1.8.2',
+        name: 'Retries',
+        publishedAt: base.releases[0]?.publishedAt ?? null,
+        url: `${url}/-/releases/v1.8.2`,
+        prerelease: false,
+      },
+      {
+        tag: 'v1.8.1',
+        name: null,
+        publishedAt: base.releases[2]?.publishedAt ?? null,
+        url: `${url}/-/releases/v1.8.1`,
+        prerelease: false,
+      },
+    ],
+    tags: ['v1.8.2', 'v1.8.1', 'v1.8.0'],
+    contributors: base.contributors.slice(0, 4).map((c) => ({ ...c, url: `${url}/-/commits/main?author=${c.login}` })),
+    commits: base.commits.map((c) => ({ ...c, url: `${url}/-/commit/${c.sha}` })),
+  };
+}
+
+function gitLabSummary(key: string): RepoSummary {
+  const o = gitLabOverview(key);
+  return {
+    provider: 'gitlab',
+    path: o.path,
+    url: o.url,
+    private: o.private,
+    archived: false,
+    pushedAt: o.pushedAt,
+    stars: o.stars,
+    forks: o.forks,
+    watchers: 0,
+    openIssues: o.openIssues,
+    openPullRequests: 2,
+    languages: o.languages,
+    latestRelease: o.releases[0] ?? null,
+  };
 }
 
 /** What GitHub says of a demo repository: Tidewater's are the surf school's, the others read as Halden's store. */
@@ -3395,6 +5437,7 @@ function sampleSummary(path: string): RepoSummary {
   const overview = sampleOverview(path);
   const released = repo?.release;
   return {
+    provider: 'github',
     path,
     url: overview.url,
     private: overview.private,
@@ -3451,6 +5494,7 @@ function storeOverview(path: string): RepoOverview {
     return d.getTime() / 1000;
   })();
   return {
+    provider: 'github',
     path,
     url: `https://github.com/${path}`,
     description: 'The Halden web store: storefront, back office and the shared checkout.',
@@ -3538,6 +5582,17 @@ pnpm dev</pre></div>
 }
 
 const sampleMcp: McpServer[] = [
+  {
+    name: 'context7',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@upstash/context7-mcp@1.0.14'],
+    url: null,
+    env: [],
+    headers: [],
+    findings: [],
+    config: { command: 'npx', args: ['-y', '@upstash/context7-mcp@1.0.14'] },
+  },
   {
     name: 'playwright',
     transport: 'stdio',
@@ -3757,113 +5812,6 @@ function sampleSettings(): SettingsFile {
   };
 }
 
-/** Hermes's conversations in the demo; one started in the chat joins them. */
-const hermesSessions: HermesSession[] = [
-  {
-    id: 's1',
-    title: 'Weekly status of every project',
-    source: 'cron',
-    model: 'claude-sonnet-5-5',
-    lastActivity: Date.now() / 1000 - 3600,
-    messages: 14,
-    cost: 0.42,
-  },
-  {
-    id: 's2',
-    title: 'Triage new GitHub issues',
-    source: 'discord',
-    model: 'claude-haiku-5-5',
-    lastActivity: Date.now() / 1000 - 86400,
-    messages: 31,
-    cost: 0.08,
-  },
-  {
-    id: 's3',
-    title: '',
-    source: 'cli',
-    model: 'qwen2.5-coder',
-    lastActivity: Date.now() / 1000 - 3 * 86400,
-    messages: 6,
-    cost: 0,
-  },
-];
-
-/** A Hermes conversation of the demo, as chat events: the weekly status reads the boards and the vault. */
-function sampleHermesChat(session: string): ChatEvent[] {
-  const at = Date.now() - 3_600_000;
-  if (session !== 's1') {
-    return [
-      { type: 'user', text: 'Anything new on GitHub for Halden Store?', at },
-      {
-        type: 'tool',
-        id: 'h1',
-        name: 'terminal',
-        summary: 'gh issue list --repo halden/store --state open --limit 20',
-        status: 'running',
-        at: at + 2000,
-      },
-      { type: 'tool', id: 'h1', name: '', summary: '', status: 'done', output: '7 open issues', at: at + 3500 },
-      {
-        type: 'message',
-        text: 'Seven issues are open. Two are new since Monday: **#212** (checkout fails with an expired coupon) and **#214** (a typo on the returns page). I put #212 on the board as a bug.',
-        at: at + 9000,
-      },
-    ];
-  }
-  return [
-    {
-      type: 'user',
-      text: 'Give me the weekly status of every project: what moved, what is blocked, what needs me.',
-      at,
-    },
-    {
-      type: 'tool',
-      id: 'w1',
-      name: 'mcp_ava_boards_list_tasks',
-      summary: 'Halden Store',
-      status: 'running',
-      input: '{\n  "project": "Halden Store"\n}',
-      at: at + 1500,
-    },
-    { type: 'tool', id: 'w1', name: '', summary: '', status: 'done', output: '24 tasks, 6 in progress', at: at + 2600 },
-    {
-      type: 'tool',
-      id: 'w2',
-      name: 'mcp_ava_boards_list_tasks',
-      summary: 'Halden Website',
-      status: 'running',
-      at: at + 2700,
-    },
-    { type: 'tool', id: 'w2', name: '', summary: '', status: 'done', output: '11 tasks, 2 in progress', at: at + 3400 },
-    {
-      type: 'tool',
-      id: 'w3',
-      name: 'read_file',
-      summary: '/vault/projects/halden-store/MEMORY.md',
-      status: 'running',
-      at: at + 3500,
-    },
-    { type: 'tool', id: 'w3', name: '', summary: '', status: 'done', output: '48 lines', at: at + 3900 },
-    {
-      type: 'message',
-      text: `## This week
-
-**Halden Store** moved the most: the coupon rounding fix is merged and the PDF invoice shows the coupon line. Checkout's address autocomplete is in review.
-
-| Project | Done | In progress | Blocked |
-| --- | ---: | ---: | ---: |
-| Halden Store | 9 | 6 | 1 |
-| Halden Website | 4 | 2 | 0 |
-
-### Needs you
-
-- [ ] Approve the Stripe tax settings for the EU launch (blocks *Checkout: VAT by country*)
-- [ ] Pick a date for the spring catalogue shoot`,
-      at: at + 12_000,
-    },
-  ];
-}
-
 /**
  * What the demo's AI provider writes for Ctrl+K: the checkout's pay button, made to show its state while paying; any
  * other selection comes back as it was, with a note.
@@ -3881,102 +5829,108 @@ function demoInlineEdit(selection: string): string {
   return selection ? `${selection.trimEnd()} // reviewed\n` : '// written by the provider\n';
 }
 
-/** Whether the demo's Hermes turn was stopped: read through a call, as it changes while the turn plays. */
-const hermesTurn = { stopped: false };
-const hermesStopped = () => hermesTurn.stopped;
-/** The demo's tool calls, numbered across turns: a call's id is its own. */
-let hermesCalls = 0;
+/** A code action of the demo: the cursor's line rewritten, or nothing for the whole-file ones. */
+export type SampleCodeAction = {
+  title: string;
+  kind: string;
+  preferred: boolean;
+  disabled: string | null;
+  replacement: string | null;
+};
 
-/**
- * What Hermes does for a message in the demo: the tools it calls (name, summary, output) and its answer. Asked what
- * blocks, it reads every board and the team's messages; told to send it, it schedules it and posts it; else a look at
- * the store's board.
- */
-function hermesAnswer(text: string): { tools: [string, string, string][]; reply: string } {
-  if (/block/i.test(text)) {
-    return {
-      tools: [
-        ['mcp_ava_boards_list_projects', '', '4 projects'],
-        ['mcp_ava_boards_list_tasks', 'Halden Store', '26 tasks, 2 blocked'],
-        ['mcp_ava_boards_list_tasks', 'Tidewater', '7 tasks, 1 waiting on you'],
-        ['mcp_ava_boards_list_tasks', 'Atlas · Relay', '7 tasks, none blocked'],
-        ['mcp_ava_boards_get_messages', 'kind: blocked', '1 blocker reported'],
-        ['read_file', '/vault/projects/halden-store/MEMORY.md', '48 lines'],
-      ],
-      reply: `Three things hold the week back, two of them on you.
-
-| Project | Blocked | Waiting on |
-| --- | --- | --- |
-| Halden Store | **STO-7** Partial refunds | **You**: the \`refunds:write\` role in Stripe |
-| Halden Store | **STO-12** Load test at 5× the peak | **STO-6** Idempotency keys, in review |
-| Tidewater | **TID-4** App Store screenshots | **You**: the privacy labels, due in 9 days |
-
-Atlas and Relay are clear: search v2 and the preview environments are moving.
-
-### Needs you
-
-- [ ] Grant the Payments Specialist \`refunds:write\` in Stripe (2 min)
-- [ ] Answer the App Store’s privacy questions for Tidewater
-
-Want this every Monday morning?`,
-    };
+/** What TypeScript's server would offer on a line of the demo, given the problems on it. */
+export function sampleCodeActions(line: string, problems: string[]): SampleCodeAction[] {
+  const actions: SampleCodeAction[] = [];
+  const indent = /^\s*/.exec(line)?.[0] ?? '';
+  const declared = /\b(?:const|let|var|function)\s+(\w+)/.exec(line)?.[1] ?? /import\s+\{\s*(\w+)/.exec(line)?.[1];
+  const fix = (title: string, replacement: string | null, preferred = false) =>
+    actions.push({ title, kind: 'quickfix', preferred, disabled: null, replacement });
+  if (problems.some((p) => /never used|unused/i.test(p)) && declared) {
+    fix(`Remove unused declaration for: '${declared}'`, '', true);
+    fix(`Prefix '${declared}' with an underscore`, line.replace(new RegExp(`\\b${declared}\\b`), `_${declared}`));
   }
-  if (/telegram|discord|monday|yes/i.test(text)) {
-    return {
-      tools: [
-        ['cronjob', 'create · Blockers of the week · 0 9 * * 1', 'Scheduled, next run Monday 09:00'],
-        ['send_message', 'telegram · Jules', 'Sent'],
-        ['send_message', 'discord · #halden-eng', 'Sent'],
-      ],
-      reply:
-        'Done. You get it on **Telegram** every Monday at 9:00, and today’s is already there. I posted the two Halden Store blockers in **#halden-eng** on Discord, so Tomasz sees STO-6 holds the load test.',
-    };
+  if (problems.some((p) => /not assignable to type 'number'/.test(p))) {
+    const value = /=\s*(.+?);?\s*$/.exec(line)?.[1];
+    if (value && value.length < 24)
+      fix(`Convert to number with Number(${value})`, line.replace(value, `Number(${value})`), true);
+    fix("Add 'string' to the type", line.replace(/:\s*number/, ': number | string'));
+    fix('Ignore this error message', `${indent}// @ts-expect-error\n${line}`);
   }
-  return {
-    tools: [['mcp_ava_boards_list_tasks', 'Halden Store', '26 tasks, 6 in progress']],
-    reply:
-      'Six tasks are in progress on **Halden Store**. The one closest to done is *Checkout: address autocomplete*, in review since yesterday.',
-  };
-}
-
-/** A turn with Hermes in the demo: a look at the boards, then an answer, streamed. */
-async function playHermesTurn(
-  session: string | null,
-  text: string,
-  attachments: string[],
-  emit: (event: ChatEvent) => void,
-) {
-  hermesTurn.stopped = false;
-  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-  emit({ type: 'user', text, attachments });
-  await pause(500);
-  const id = session ?? `s${hermesSessions.length + 1}`;
-  if (!session) {
-    hermesSessions.unshift({
-      id,
-      title: text.length > 48 ? `${text.slice(0, 47)}…` : text,
-      source: 'cli',
-      model: 'claude-opus-5-5',
-      lastActivity: Date.now() / 1000,
-      messages: 4,
-      cost: 0.03,
+  if (/=/.test(line) && line.trim().length > 0) {
+    actions.push({
+      title: 'Extract to constant in enclosing scope',
+      kind: 'refactor.extract.constant',
+      preferred: false,
+      disabled: null,
+      replacement: null,
     });
   }
-  emit({ type: 'ready', conversation: id, model: 'claude-opus-5-5' });
-  const { tools, reply } = hermesAnswer(text);
-  for (const [name, summary, output] of tools) {
-    if (hermesStopped()) break;
-    const call = `d${++hermesCalls}`;
-    emit({ type: 'tool', id: call, name, summary, status: 'running' });
-    await pause(650);
-    emit({ type: 'tool', id: call, name: '', summary: '', status: 'done', output });
-    await pause(150);
+  if (/^\s*export\s/.test(line)) {
+    actions.push({
+      title: 'Move to a new file',
+      kind: 'refactor.move',
+      preferred: false,
+      disabled: null,
+      replacement: null,
+    });
   }
-  for (const word of reply.split(/(?<= )/)) {
-    if (hermesStopped()) break;
-    emit({ type: 'delta', text: word });
-    await pause(28);
+  actions.push({
+    title: 'Convert to arrow function',
+    kind: 'refactor.rewrite.arrow',
+    preferred: false,
+    disabled: /\bfunction\b/.test(line) ? null : 'No function declaration on this line',
+    replacement: null,
+  });
+  actions.push({
+    title: 'Organize imports',
+    kind: 'source.organizeImports',
+    preferred: false,
+    disabled: null,
+    replacement: null,
+  });
+  return actions;
+}
+
+/** Clones that failed once in the preview, so that Retry then works. */
+const failedClones = new Set<string>();
+
+/**
+ * The preview's clone failures, worded as the backend's (`clone.rs`): a GitLab repository always fails (glab over SSH
+ * refused, then HTTPS with an expired token); any other fails its first time (no network), then clones on Retry.
+ */
+function sampleCloneFailure(service: Service, base: string): string | null {
+  const repo = service.repo;
+  if (!repo) return null;
+  const target = `${base}/${service.place ?? lastFolder(repo.path)}`;
+  if (repo.provider === 'gitlab') {
+    return [
+      `Could not clone ${repo.path} from ${repo.host} into ${target}.`,
+      '',
+      `1. GitLab CLI over SSH (glab's git_protocol for ${repo.host})`,
+      `   $ GITLAB_HOST=${repo.host} glab repo clone ${repo.path} ${target}`,
+      `   Cloning into '${target}'...`,
+      `   git@${repo.host}: Permission denied (publickey).`,
+      '   fatal: Could not read from remote repository.',
+      '',
+      `2. HTTPS with glab's login for ${repo.host}`,
+      `   $ git -c credential.helper=<glab's token for ${repo.host}> clone ${repo.url} ${target}`,
+      "   remote: HTTP Basic: Access denied. If a password was provided for Git authentication, the password was incorrect or you're required to use a token instead of a password.",
+      `   fatal: Authentication failed for '${repo.url}/'`,
+      '',
+      `Hint: ${repo.host} refused this machine's SSH key (or has none it knows): AVA retried over HTTPS, below.`,
+      `Hint: ${repo.host} refused glab's login: run \`glab auth login --hostname ${repo.host}\` again (its token may have expired or lack the read_repository scope).`,
+    ].join('\n');
   }
-  if (!hermesStopped()) emit({ type: 'message', text: reply });
-  emit({ type: 'turnEnd' });
+  if (failedClones.has(service.id)) return null;
+  failedClones.add(service.id);
+  return [
+    `Could not clone ${repo.path} from ${repo.host} into ${target}.`,
+    '',
+    '1. GitHub CLI (gh)',
+    `   $ gh repo clone ${repo.path} ${target}`,
+    `   Cloning into '${target}'...`,
+    `   fatal: unable to access '${repo.url}/': Could not resolve host: ${repo.host}`,
+    '',
+    `Hint: ${repo.host} could not be found from this machine: check its name, your VPN or your DNS.`,
+  ].join('\n');
 }

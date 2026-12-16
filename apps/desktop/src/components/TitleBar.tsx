@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 
 import { isMac } from '@/lib/platform';
 
+import { WINDOW_CONTROLS_WIDTH, drawsWindowControls } from './WindowControls';
+
 const SLOT = 'title-bar-slot';
 
 /**
@@ -14,11 +16,14 @@ const SLOT = 'title-bar-slot';
  */
 export function TitleBar({ sidebar, compact, rail }: { sidebar: boolean; compact: boolean; rail: boolean }) {
   // Shrunk, the sidebar's own top: 8 px, or under the traffic lights when it is folded into its rail on a Mac.
+  // On Windows it keeps room for the caption buttons at the top right (`WindowControls`): their 32 px row when shrunk.
   let height = 'h-[52px]';
   if (compact) height = isMac && rail ? 'h-11' : 'h-2';
+  if (compact && drawsWindowControls) height = 'h-8';
   return (
     <div
       data-tauri-drag-region
+      style={drawsWindowControls ? { paddingRight: WINDOW_CONTROLS_WIDTH + 8 } : undefined}
       className={`flex ${height} shrink-0 items-center gap-2 pr-4 select-none ${sidebar || !isMac ? 'pl-1' : 'pl-[84px]'}`}
     >
       <div
