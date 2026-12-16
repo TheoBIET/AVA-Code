@@ -309,13 +309,18 @@ textarea {
  * The sidebar's one size scale (DESIGN.md › The shell): every mark in it (Home, the projects' logos, the sessions'
  * agent marks, the usage rings, the + and ⌘K, you) is `mark-sm` on a `target-sm` place in the full sidebar, and
  * `mark-md` on a `target-md` place in the rail, so each column lines up. `MARK` in `SidebarSlot.tsx` says the same
- * in numbers, for what draws itself at a size in pixels.
+ * in numbers, for what draws itself at a size in pixels. The full sidebar's grids (the projects, the views, the
+ * sessions, Home's conversations) share one tile: `mark-lg` on a `tile`, five to a row `tile-gap` apart, which fill
+ * its 232 px exactly (5 × 40 + 4 × 8), so the gap between two icons is the same in every grid.
  */
 @theme {
   --spacing-mark-sm: 28px;
   --spacing-target-sm: 34px;
   --spacing-mark-md: 28px;
   --spacing-target-md: 40px;
+  --spacing-mark-lg: 32px;
+  --spacing-tile: 40px;
+  --spacing-tile-gap: 8px;
 }
 @theme inline {
   --spacing-row: var(--ava-row);

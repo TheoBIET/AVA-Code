@@ -209,10 +209,20 @@ function useDismiss(box: React.RefObject<HTMLElement | null>, onClose: () => voi
 
 /**
  * The add-ons' gallery, opened by the views' +: every add-on with what it is for, Add on those not added and Remove on
- * the others. Adding one lists its view (and opens it); removing one hides it, its data kept. Beside the sidebar,
- * closed by a click outside or Escape.
+ * the others. Adding one lists its view (and opens it); removing one hides it, its data kept. Its foot leads to
+ * Customize views… (`onCustomize`). Beside the sidebar, closed by a click outside or Escape.
  */
-export function AddonsGallery({ addons, anchor, onClose }: { addons: Addons; anchor: DOMRect; onClose: () => void }) {
+export function AddonsGallery({
+  addons,
+  anchor,
+  onClose,
+  onCustomize,
+}: {
+  addons: Addons;
+  anchor: DOMRect;
+  onClose: () => void;
+  onCustomize: () => void;
+}) {
   const box = useRef<HTMLDivElement>(null);
   useDismiss(box, onClose);
   const [top, setTop] = useState(anchor.top);
@@ -283,6 +293,15 @@ export function AddonsGallery({ addons, anchor, onClose }: { addons: Addons; anc
             </ul>
           </>
         )}
+      </div>
+      <div className="mt-1 flex items-center justify-end border-t border-border px-1 pt-1.5">
+        <button
+          type="button"
+          onClick={onCustomize}
+          className="press rounded-chip px-2 py-1 text-[12px] text-muted hover:bg-hover hover:text-foreground"
+        >
+          Customize views…
+        </button>
       </div>
     </div>,
     document.body,
