@@ -1747,6 +1747,135 @@ mod tests {
         assert_eq!(pages::from_yaml(&imported.yaml).unwrap(), imported.doc);
     }
 
+    /// The user's own panels on a database shaped as theirs: every block's SQL, its macros and variables put in,
+    /// runs and gives what its block draws. Against a throwaway PostgreSQL:
+    /// `docker run --rm -d -p 55432:5432 -e POSTGRES_PASSWORD=ava postgres:17`, then
+    /// `cargo test -- --ignored runs_the_users_panels_on_a_real_postgres`.
+    #[test]
+    #[ignore = "needs a PostgreSQL on localhost:55432"]
+    fn runs_the_users_panels_on_a_real_postgres() {
+        use crate::datasources::Resolved;
+        use crate::metrics::{RunQuery, Window, run_query};
+        const SCHEMA: &str = r#"
+            DROP SCHEMA IF EXISTS pgstac CASCADE;
+            DROP TABLE IF EXISTS archive_monthly, archive_monthly_collection, collections, collection_monitoring,
+                job, product_type, processing_chain, task, product, collection_lint CASCADE;
+            CREATE SCHEMA pgstac;
+            CREATE TABLE pgstac.collections (id text);
+            INSERT INTO pgstac.collections VALUES ('S1_GRD'), ('S2_MSIL1C'), ('LANDSAT_C2L2');
+            CREATE TABLE pgstac.items (collection text);
+            INSERT INTO pgstac.items SELECT (ARRAY['S1_GRD','S2_MSIL1C','LANDSAT_C2L2'])[1 + g % 3] FROM generate_series(1, 30) g;
+            CREATE TABLE archive_monthly (month date, ingested_tb numeric, archived_tb numeric);
+            INSERT INTO archive_monthly SELECT date_trunc('month', now()) - make_interval(months => g), 40 + g, 38.5 + g
+                FROM generate_series(0, 5) g;
+            CREATE TABLE archive_monthly_collection (month date, platform text, platform_id int, products int,
+                ingested_tb numeric, archived_tb numeric);
+            INSERT INTO archive_monthly_collection SELECT date_trunc('month', now()) - make_interval(months => g % 3),
+                'Sentinel-' || (g % 2 + 1), g % 2, 100 * g, 2.5 * g, 2 * g FROM generate_series(1, 6) g;
+            CREATE TABLE collections (id serial PRIMARY KEY, collection text, product_types text[]);
+            INSERT INTO collections (collection, product_types) VALUES ('S2_MSIL1C', '{S2_MSIL1C}'), ('S1_GRD', '{S1_GRD,S1_SLC}');
+            CREATE TABLE collection_monitoring (collection_id int, created_at timestamp, obtained_count int, expected_count int);
+            INSERT INTO collection_monitoring SELECT 1 + g % 2, now() - make_interval(mins => 20 * g), 100 - g % 3, 100
+                FROM generate_series(0, 30) g;
+            CREATE TABLE product_type (id int, acronym text);
+            INSERT INTO product_type VALUES (1, 'S2_MSIL1C'), (2, 'S1_GRD');
+            CREATE TABLE processing_chain (id int, name text);
+            INSERT INTO processing_chain VALUES (1, 'INGEST'), (2, 'ARCHIVE');
+            CREATE TABLE task (id int, parameters jsonb);
+            INSERT INTO task VALUES (1, '{"productType": "S1_GRD", "productId": "S1A_0001"}');
+            CREATE TABLE product (id int, name text);
+            INSERT INTO product VALUES (1, 'S2A_MSIL1C_0001');
+            CREATE TABLE job (id serial, status text, "startedAt" timestamptz, "endedAt" timestamptz,
+                "updatedAt" timestamptz, "lastError" text, product_type_id int, chain_id int, task_id int, product_id int);
+            INSERT INTO job (status, "startedAt", "endedAt", "updatedAt", "lastError", product_type_id, chain_id, task_id, product_id)
+                SELECT (ARRAY['done','failed','running'])[1 + g % 3], now() - make_interval(mins => 7 * g + 3),
+                    now() - make_interval(mins => 7 * g), now() - make_interval(mins => 7 * g),
+                    CASE WHEN g % 3 = 1 THEN 'timeout reading the archive' END, 1 + g % 2, 1 + g % 2, 1, 1
+                FROM generate_series(0, 80) g;
+            CREATE TABLE collection_lint (created_at timestamptz);
+            INSERT INTO collection_lint VALUES (now() - interval '2 hours');
+        "#;
+        let source = DataSource {
+            id: "archive-db".into(),
+            name: "Archive DB".into(),
+            kind: SourceKind::Postgres {
+                host: "127.0.0.1".into(),
+                port: 55432,
+                database: "postgres".into(),
+                user: "postgres".into(),
+                sslmode: SslMode::Disable,
+                timeout: None,
+                max_rows: None,
+            },
+            secret_saved: true,
+        };
+        let resolved = Resolved {
+            source: source.clone(),
+            secret: Some("ava".into()),
+        };
+        let mut doc = import(ARCHIVE, std::slice::from_ref(&source), None, &none())
+            .unwrap()
+            .doc;
+        tauri::async_runtime::block_on(async {
+            let (client, connection) = tokio_postgres::connect(
+                "host=127.0.0.1 port=55432 user=postgres password=ava",
+                tokio_postgres::NoTls,
+            )
+            .await
+            .unwrap();
+            tauri::async_runtime::spawn(connection);
+            client.batch_execute(SCHEMA).await.unwrap();
+            // The collection picker's choices, from its query on the database.
+            let collection = doc.variables.iter_mut().find(|v| v.name == "collection").unwrap();
+            let window = Window::last(doc.range.as_deref(), Some(240)).unwrap();
+            let table = crate::metrics_sql::run("p", &resolved, collection.query.as_deref().unwrap())
+                .await
+                .unwrap();
+            collection.options = crate::metrics_vars::options_from(crate::metrics::table_values(&table), None).unwrap();
+            assert_eq!(collection.options.len(), 3);
+            let mut checked = 0;
+            for all in [false, true] {
+                if all {
+                    let collection = doc.variables.iter_mut().find(|v| v.name == "collection").unwrap();
+                    collection.current = vec![crate::metrics_vars::ALL.into()];
+                }
+                for block in doc.blocks.iter().filter(|b| metrics::is_metric(&b.kind)) {
+                    let title = block.title.clone().unwrap_or_default();
+                    let window = match block.range.as_deref() {
+                        Some(range) => Window::last(Some(range), Some(240)).unwrap(),
+                        None => window,
+                    };
+                    let table = block.kind == "metricTable";
+                    let mut series = 0;
+                    let mut rows = 0;
+                    for (i, query) in block.queries.iter().enumerate() {
+                        let run = RunQuery {
+                            query: query.clone(),
+                            source: Some("archive-db".into()),
+                            grafana: None,
+                            ds_type: Some("grafana-postgresql-datasource".into()),
+                        };
+                        let ran = run_query("p", &resolved, &run, &window, &doc.variables, table, i)
+                            .await
+                            .unwrap_or_else(|e| panic!("{title} (query {}): {e}", i + 1));
+                        series += ran.series.len();
+                        rows += ran.tables.iter().map(|t| t.rows.len()).sum::<usize>();
+                    }
+                    match title.as_str() {
+                        "Conform collections" | "Last lint" => assert_eq!(rows, 1, "{title}: a text"),
+                        _ if table => assert!(rows > 0, "{title}: no rows"),
+                        "Products per 5 minutes" => assert_eq!(series, 2, "{title}: succeeded and failed"),
+                        "INGEST job duration" => assert_eq!(series, 2, "{title}: mean and p95"),
+                        "Delta per collection" => assert_eq!(series, 2, "{title}: one per collection"),
+                        _ => assert!(series > 0, "{title}: no series"),
+                    }
+                    checked += 1;
+                }
+            }
+            assert_eq!(checked, 26, "the 13 panels, with two collections and with All");
+        });
+    }
+
     #[test]
     fn maps_to_a_grafana_source_first_and_keeps_the_map_on_reimport() {
         let sources = [archive_db(), grafana()];
