@@ -1,12 +1,12 @@
 ---
 name: ava-board
-description: Keep the project's task board in AVA Code in step with the work, through the ava-boards MCP server. Use when working on a task of a project AVA Code manages - when starting it, opening its pull request, finishing it - or when the user asks what is on the board.
+description: Keep the project's task board in AVA Code in step with the work, through AVA's ava-board MCP server (ava-boards in older setups). Use when working on a task of a project AVA Code manages - when starting it, opening its pull request, finishing it - or when the user asks what is on the board.
 ---
 
 # The project's board
 
-AVA Code shows each project's tasks on a board, and the `ava-boards` MCP server lets you read and move them. Keep the
-board true while you work, so the user sees where things stand without asking. Without the `ava-boards` tools, skip
+AVA Code shows each project's tasks on a board, and AVA's `ava-board` MCP server (`ava-boards` in older setups) lets you read and move them. Keep the
+board true while you work, so the user sees where things stand without asking. Without the board's tools, skip
 this skill.
 
 ## Find your task

@@ -13,7 +13,7 @@ Tonight, {{date}}:
 3. Fill each project's index. For every folder in `projects/`: list each note of its `notes/` that still holds under
    the right heading of its `MEMORY.md` (`- [[projects/<slug>/notes/<file>]] — summary of 150 characters at most`),
    fix the lines that point to missing files, and keep "Goal and status" to a few lines on what the project is and
-   where it stands, from its notes and recent logs. If the `ava-boards` MCP server is there, `list_tasks` tells you
+   where it stands, from its notes and recent logs. If AVA's board tools are there (the `ava-board` MCP server, `ava-boards` in older setups), `list_tasks` tells you
    where its board stands. A project with nothing to say keeps its index as it is: never invent.
 4. Guard rails: never remove more than a quarter of an index's lines in one night, 200 lines at most per index, one
    file per subject.

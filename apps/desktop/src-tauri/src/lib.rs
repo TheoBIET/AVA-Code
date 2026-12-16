@@ -11,6 +11,7 @@ mod asks;
 mod assignees;
 mod automation_templates;
 mod automations;
+mod ava_mcp;
 mod ava_skills;
 mod board;
 mod bots;
@@ -71,6 +72,7 @@ mod mcp_share;
 mod memory;
 mod memory_graph;
 mod memory_import;
+mod memory_mcp;
 mod org_chart;
 mod popout;
 mod prechecks;
@@ -631,6 +633,7 @@ pub fn run() {
             ide::ide_selection,
             ide::ide_diagnostics,
             ide::ide_at_mention,
+            ava_mcp::ava_mcp_servers,
             board::board_mcp_url,
             board::board_mcp_header,
             updates::update_check,

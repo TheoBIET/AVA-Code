@@ -745,8 +745,8 @@ pub(crate) fn identity(data: &Data, project: &Project, member: &Member, memory: 
         out.push_str(&format!(", {role}"));
     }
     out.push_str(&format!(
-        ", a member of the team of the project {} in AVA Code. Your member id is {}: AVA's boards MCP server \
-         (ava-boards) knows you by it.\n",
+        ", a member of the team of the project {} in AVA Code. Your member id is {}: AVA's MCP servers \
+         (ava-board, ava-orchestrator) know you by it.\n",
         project.name, member.id
     ));
     if let Some(text) = bot.map(|b| b.description.trim()).filter(|t| !t.is_empty()) {
@@ -786,7 +786,7 @@ pub(crate) fn identity(data: &Data, project: &Project, member: &Member, memory: 
     );
     out.push_str(
         "\n## How the team works\n\n\
-         The project's board in AVA (the ava-boards server) is the team's shared state: the tasks, who holds each \
+         The project's board in AVA (the ava-board server) is the team's shared state: the tasks, who holds each \
          one, and the messages between members, the lead and the user, who reads them too. Hold a task on the board \
          before working on it, so no one else does the same work, and keep its status true as you go. Messages can \
          arrive while you work: read them between pieces of work.\n\n\

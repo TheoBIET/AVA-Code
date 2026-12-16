@@ -175,6 +175,8 @@ pub struct Caller {
     pub terminal: Option<String>,
     /// How long its client waits for a tool call, in seconds (`X-Ava-Ask-Wait`): absent for a client AVA did not set up.
     pub ask_wait: Option<u64>,
+    /// Whether AVA gave it its own servers at launch (`X-Ava-Servers`, ava_mcp.rs): the old `/mcp` then lists nothing.
+    pub split: bool,
 }
 
 impl Caller {
@@ -237,6 +239,7 @@ pub async fn board_mcp_status(
                 "X-Ava-Branch",
                 TERMINAL_VARIABLE,
                 ASK_WAIT_HEADER,
+                crate::ava_mcp::SERVERS_VARIABLE,
                 &format!("{TOKEN_HEADER}: {}", token()),
             ]
             .iter()
@@ -337,6 +340,11 @@ fn claude_add_args(url: &str, token: &str) -> Vec<String> {
         format!("X-Ava-Branch: ${{{BRANCH_VARIABLE}:-}}"),
         format!("{TERMINAL_HEADER}: ${{{TERMINAL_VARIABLE}:-}}"),
         format!("{ASK_WAIT_HEADER}: {CLIENT_WAIT_SECS}"),
+        format!(
+            "{}: ${{{}:-}}",
+            crate::ava_mcp::SERVERS_HEADER,
+            crate::ava_mcp::SERVERS_VARIABLE
+        ),
         format!("{TOKEN_HEADER}: {token}"),
     ];
     let mut args = [
@@ -417,7 +425,9 @@ fn claude_needs_update(config: &Value, token: &str, url: Option<&str>) -> bool {
     config.pointer("/mcpServers/ava-boards").is_some_and(|boards| {
         let header = |name: &str| boards.get("headers").and_then(|h| h.get(name)).and_then(Value::as_str);
         header(TOKEN_HEADER) != Some(token)
-            || [TERMINAL_HEADER, ASK_WAIT_HEADER].iter().any(|h| header(h).is_none())
+            || [TERMINAL_HEADER, ASK_WAIT_HEADER, crate::ava_mcp::SERVERS_HEADER]
+                .iter()
+                .any(|h| header(h).is_none())
             || claude_with_timeout(config).is_some()
             || url.is_some_and(|url| boards.get("url").and_then(Value::as_str) != Some(url))
     })
@@ -516,24 +526,45 @@ fn codex_with_token(config: &str, token: &str, url: Option<&str>) -> Option<Stri
         .then_some(out)
 }
 
-/// What Codex is told when AVA launches it in a project: AVA's editor as an MCP server (`ava-ide`), and the project for
-/// the boards, if it has them. The token comes from AVA's terminal (`AVA_LOCAL_TOKEN`), never on the command line.
-pub fn codex_args(codex_home: Option<&std::path::Path>) -> Vec<String> {
+/// What Codex is told when AVA launches it in a project: AVA's editor as an MCP server (`ava-ide`), and AVA's servers
+/// the project gives (`servers`, ava_mcp.rs; `in_project`: false for the lead), its user-scope `ava-boards` turned off
+/// for the launch; with none, the project for the boards, if it has them. The token comes from AVA's terminal
+/// (`AVA_LOCAL_TOKEN`), never on the command line.
+pub fn codex_args(
+    codex_home: Option<&std::path::Path>,
+    servers: &[crate::ava_mcp::Server],
+    in_project: bool,
+) -> Vec<String> {
     let mut args = vec![
         "-c".to_owned(),
         format!("mcp_servers.ava-ide.url=\"http://{}:{PORT}/ide\"", wsl_host::host()),
         "-c".to_owned(),
         format!("mcp_servers.ava-ide.env_http_headers={{ \"{TOKEN_HEADER}\" = \"{TOKEN_VARIABLE}\" }}"),
     ];
-    args.extend(board_args(codex_home));
+    if servers.is_empty() {
+        args.extend(board_args(codex_home));
+    } else {
+        args.extend(crate::ava_mcp::codex_args(
+            servers,
+            has_codex_boards(codex_home),
+            in_project,
+        ));
+    }
     args
 }
 
-fn board_args(codex_home: Option<&std::path::Path>) -> Vec<String> {
+/// Whether the account's Codex config has the user-scope `ava-boards`.
+fn has_codex_boards(codex_home: Option<&std::path::Path>) -> bool {
     let home = codex_home.map_or_else(|| crate::agents::home().join(".codex"), std::path::Path::to_path_buf);
-    let has_boards = std::fs::read_to_string(home.join("config.toml"))
-        .is_ok_and(|config| config.contains("[mcp_servers.ava-boards]"));
-    if has_boards {
+    std::fs::read_to_string(home.join("config.toml")).is_ok_and(|config| {
+        config
+            .lines()
+            .any(|l| matches!(l.trim(), "[mcp_servers.ava-boards]" | "[mcp_servers.\"ava-boards\"]"))
+    })
+}
+
+fn board_args(codex_home: Option<&std::path::Path>) -> Vec<String> {
+    if has_codex_boards(codex_home) {
         vec![
             "-c".into(),
             format!("mcp_servers.ava-boards.bearer_token_env_var=\"{PROJECT_VARIABLE}\""),
@@ -596,6 +627,10 @@ fn read_head(reader: &mut impl BufRead) -> Option<Head> {
         }
         if name.eq_ignore_ascii_case(ASK_WAIT_HEADER) {
             head.caller.ask_wait = value.parse().ok();
+            continue;
+        }
+        if name.eq_ignore_ascii_case(crate::ava_mcp::SERVERS_HEADER) {
+            head.caller.split = !value.is_empty();
             continue;
         }
         match name.to_ascii_lowercase().as_str() {
@@ -676,9 +711,18 @@ fn serve(mut stream: TcpStream, app: &AppHandle) {
     let answered = if editor {
         crate::ide::mcp_answer(&request, app)
     } else {
+        // One of AVA's servers (`/mcp/board`…), or the old `/mcp` with every tool.
+        let at = crate::ava_mcp::endpoint(&head.path);
+        if at == crate::ava_mcp::Endpoint::Unknown {
+            let error = json!({
+                "jsonrpc": "2.0", "id": request.get("id").cloned().unwrap_or(Value::Null),
+                "error": { "code": -32601, "message": format!("AVA serves no MCP server at {}.", head.path) },
+            });
+            return reply(&mut stream, "404 Not Found", Some(error));
+        }
         // `ask_user` waits for the user: it stops when the client hangs up.
         let gone = || client_gone(&stream);
-        answer(&request, app, caller, &gone)
+        answer(&request, app, caller, at, &gone)
     };
     match answered {
         Some(answer) => reply(&mut stream, "200 OK", Some(answer)),
@@ -738,30 +782,43 @@ const INSTRUCTIONS: &str = "The task boards of the projects in AVA Code and thei
     board and messages in AVA. When you would ask the user to choose, call ask_user: they answer from AVA's inbox.";
 
 /// `gone` says whether the client hung up, for the calls that wait.
-fn answer(request: &Value, app: &AppHandle, caller: &Caller, gone: &dyn Fn() -> bool) -> Option<Value> {
+fn answer(
+    request: &Value,
+    app: &AppHandle,
+    caller: &Caller,
+    at: crate::ava_mcp::Endpoint,
+    gone: &dyn Fn() -> bool,
+) -> Option<Value> {
     let id = request.get("id")?.clone();
     let method = request.get("method").and_then(Value::as_str).unwrap_or_default();
     let result = match method {
-        "initialize" => json!({
-            "protocolVersion": request.pointer("/params/protocolVersion").cloned().unwrap_or(json!("2025-03-26")),
-            "capabilities": { "tools": { "listChanged": false } },
-            "serverInfo": { "name": "ava-code-boards", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": INSTRUCTIONS,
-        }),
-        "tools/list" => json!({ "tools": listed(caller) }),
+        "initialize" => {
+            let name = match at {
+                crate::ava_mcp::Endpoint::Server(server) => format!("ava-code-{}", server.slug()),
+                _ => "ava-code-boards".to_owned(),
+            };
+            json!({
+                "protocolVersion": request.pointer("/params/protocolVersion").cloned().unwrap_or(json!("2025-03-26")),
+                "capabilities": { "tools": { "listChanged": false } },
+                "serverInfo": { "name": name, "version": env!("CARGO_PKG_VERSION") },
+                "instructions": crate::ava_mcp::instructions(at, caller, INSTRUCTIONS),
+            })
+        }
+        "tools/list" => json!({ "tools": crate::ava_mcp::tools(at, caller, every_tool(caller)) }),
         "tools/call" => {
             let name = request
                 .pointer("/params/name")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let args = request.pointer("/params/arguments").cloned().unwrap_or(json!({}));
+            let text = |r: Result<String, String>| r.map(|text| vec![json!({ "type": "text", "text": text })]);
             // The design tools and the asks answer with content blocks of their own (a capture is an image).
-            let content = match route(name) {
-                Route::Design => crate::design::mcp::call(name, &args, app, caller),
-                Route::Asks => crate::asks::mcp::call(name, &args, app, caller, gone),
-                Route::Boards => {
-                    call(name, &args, app, caller).map(|text| vec![json!({ "type": "text", "text": text })])
-                }
+            let content = match (crate::ava_mcp::misplaced(at, name), route(name)) {
+                (Some(refused), _) => Err(refused),
+                (None, Route::Design) => crate::design::mcp::call(name, &args, app, caller),
+                (None, Route::Asks) => crate::asks::mcp::call(name, &args, app, caller, gone),
+                (None, Route::Memory) => text(crate::memory_mcp::call(name, &args, app, caller)),
+                (None, Route::Boards) => text(call(name, &args, app, caller)),
             };
             match content {
                 Ok(blocks) => json!({ "content": blocks }),
@@ -790,6 +847,7 @@ enum Route {
     Boards,
     Design,
     Asks,
+    Memory,
 }
 
 fn route(name: &str) -> Route {
@@ -797,6 +855,8 @@ fn route(name: &str) -> Route {
         Route::Design
     } else if name.starts_with(ASK_PREFIX) {
         Route::Asks
+    } else if name.starts_with(crate::memory_mcp::PREFIX) {
+        Route::Memory
     } else {
         Route::Boards
     }
@@ -817,6 +877,14 @@ fn listed(caller: &Caller) -> Vec<Value> {
     );
     all.extend(crate::design::mcp::tools());
     all.extend(crate::asks::mcp::tools());
+    all
+}
+
+/// Every tool the caller may see, on every server: the old `/mcp`'s list, the vault's tools added; each of AVA's
+/// servers lists its own share of it (`ava_mcp::tools`).
+pub(crate) fn every_tool(caller: &Caller) -> Vec<Value> {
+    let mut all = listed(caller);
+    all.extend(crate::memory_mcp::tools());
     all
 }
 
@@ -1906,6 +1974,10 @@ mod tests {
         }
         assert_eq!(with("").terminal, None);
         assert_eq!(with("").ask_wait, None);
+        // The servers AVA gave at launch: an empty header (an agent started elsewhere) is none.
+        assert!(with("X-Ava-Servers: board,ask\r\n").split);
+        assert!(!with("X-Ava-Servers: \r\n").split);
+        assert!(!with("").split);
     }
 
     /// A connected pair on loopback: the client's end and the server's.
@@ -2035,7 +2107,7 @@ mod tests {
         );
         assert_eq!(
             args.iter().filter(|a| *a == "--header").count(),
-            7,
+            8,
             "every header has its flag"
         );
         let current =
@@ -2045,7 +2117,9 @@ mod tests {
         assert!(claude_needs_update(&old, "secret", None));
         let other = current(json!({ "X-Ava-Token": "old", "X-Ava-Terminal": "t", "X-Ava-Ask-Wait": "3600" }));
         assert!(claude_needs_update(&other, "secret", None));
-        let ok = current(json!({ "X-Ava-Token": "secret", "X-Ava-Terminal": "t", "X-Ava-Ask-Wait": "3600" }));
+        let ok = current(
+            json!({ "X-Ava-Token": "secret", "X-Ava-Terminal": "t", "X-Ava-Ask-Wait": "3600", "X-Ava-Servers": "" }),
+        );
         assert!(!claude_needs_update(&ok, "secret", None));
         assert!(
             !claude_needs_update(&json!({ "mcpServers": {} }), "secret", None),
@@ -2063,6 +2137,8 @@ mod tests {
             .collect();
         assert!(headers.contains(&"X-Ava-Terminal: ${AVA_TERMINAL_ID:-}"), "{headers:?}");
         assert!(headers.contains(&"X-Ava-Ask-Wait: 3600"), "{headers:?}");
+        // An agent AVA launched with its own servers says so: the old entry then lists nothing to it.
+        assert!(headers.contains(&"X-Ava-Servers: ${AVA_MCP_SERVERS:-}"), "{headers:?}");
     }
 
     #[test]
@@ -2091,13 +2167,13 @@ mod tests {
     #[test]
     fn claude_needs_update_when_the_timeout_or_headers_are_missing() {
         let entry = |headers: Value, timeout: Value| json!({ "mcpServers": { "ava-boards": { "headers": headers, "timeout": timeout } } });
-        let all =
-            json!({ "X-Ava-Token": "secret", "X-Ava-Terminal": "${AVA_TERMINAL_ID:-}", "X-Ava-Ask-Wait": "3600" });
-        assert!(!claude_needs_update(
-            &entry(all.clone(), json!(3_660_000)),
-            "secret",
-            None
-        ));
+        let all = json!({
+            "X-Ava-Token": "secret",
+            "X-Ava-Terminal": "${AVA_TERMINAL_ID:-}",
+            "X-Ava-Ask-Wait": "3600",
+            "X-Ava-Servers": "${AVA_MCP_SERVERS:-}",
+        });
+        assert!(!claude_needs_update(&entry(all.clone(), json!(3_660_000)), "secret", None));
         assert!(
             claude_needs_update(&entry(all.clone(), json!(60_000)), "secret", None),
             "too short"
@@ -2106,7 +2182,7 @@ mod tests {
             claude_needs_update(&entry(all.clone(), Value::Null), "secret", None),
             "no timeout"
         );
-        for missing in ["X-Ava-Terminal", "X-Ava-Ask-Wait", "X-Ava-Token"] {
+        for missing in ["X-Ava-Terminal", "X-Ava-Ask-Wait", "X-Ava-Token", "X-Ava-Servers"] {
             let mut headers = all.clone();
             headers.as_object_mut().unwrap().remove(missing);
             assert!(
@@ -2287,12 +2363,25 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ava-codex-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("config.toml"), "[mcp_servers.ava-boards]\nurl = \"u\"\n").unwrap();
-        let args = codex_args(Some(&dir)).join(" ");
+        let args = codex_args(Some(&dir), &[], true).join(" ");
         assert!(args.contains("mcp_servers.ava-ide.env_http_headers={ \"X-Ava-Token\" = \"AVA_LOCAL_TOKEN\" }"));
         assert!(
             args.contains("mcp_servers.ava-boards.env_http_headers=")
                 && args.contains("\"X-Ava-Token\" = \"AVA_LOCAL_TOKEN\"")
         );
+        // With AVA's servers, the old entry is off for the launch, written either way TOML allows.
+        for table in ["[mcp_servers.ava-boards]", "[mcp_servers.\"ava-boards\"]"] {
+            std::fs::write(dir.join("config.toml"), format!("{table}\nurl = \"u\"\n")).unwrap();
+            let args = codex_args(Some(&dir), &[crate::ava_mcp::Server::Board], true);
+            assert!(
+                args.iter().any(|a| a == "mcp_servers.ava-boards.enabled=false"),
+                "{table}: {args:?}"
+            );
+            assert!(args.iter().any(|a| a.starts_with("mcp_servers.ava-board.url=")));
+        }
+        std::fs::write(dir.join("config.toml"), "[mcp_servers.other]\nurl = \"u\"\n").unwrap();
+        let args = codex_args(Some(&dir), &[crate::ava_mcp::Server::Board], true);
+        assert!(!args.iter().any(|a| a.contains("ava-boards")), "{args:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

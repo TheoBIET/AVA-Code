@@ -52,7 +52,7 @@ export function sampleHomeHistory(chatId: string, now = Date.now()): ChatEvent[]
       {
         type: 'tool',
         id: 'h2',
-        name: 'mcp__ava-boards__create_task',
+        name: 'mcp__ava-board__create_task',
         summary: 'Halden Store · Checkout fails with an expired coupon',
         status: 'running',
         at: at + 4000,
@@ -76,7 +76,7 @@ export function sampleHomeHistory(chatId: string, now = Date.now()): ChatEvent[]
     {
       type: 'tool',
       id: 'w1',
-      name: 'mcp__ava-boards__list_tasks',
+      name: 'mcp__ava-board__list_tasks',
       summary: 'Halden Store',
       status: 'running',
       input: '{\n  "project": "Halden Store"\n}',
@@ -86,7 +86,7 @@ export function sampleHomeHistory(chatId: string, now = Date.now()): ChatEvent[]
     {
       type: 'tool',
       id: 'w2',
-      name: 'mcp__ava-boards__list_tasks',
+      name: 'mcp__ava-board__list_tasks',
       summary: 'Halden Website',
       status: 'running',
       at: at + 2700,
@@ -131,11 +131,11 @@ function answer(text: string): { tools: [string, string, string][]; reply: strin
   if (/block/i.test(text) && !/unblock/i.test(text)) {
     return {
       tools: [
-        ['mcp__ava-boards__list_projects', 'Every project', '4 projects'],
-        ['mcp__ava-boards__list_tasks', 'Halden Store', '26 tasks, 2 blocked'],
-        ['mcp__ava-boards__list_tasks', 'Tidewater', '7 tasks, 1 waiting on you'],
-        ['mcp__ava-boards__list_tasks', 'Atlas · Relay', '7 tasks, none blocked'],
-        ['mcp__ava-boards__get_messages', 'Messages to the lead', '1 blocker reported'],
+        ['mcp__ava-board__list_projects', 'Every project', '4 projects'],
+        ['mcp__ava-board__list_tasks', 'Halden Store', '26 tasks, 2 blocked'],
+        ['mcp__ava-board__list_tasks', 'Tidewater', '7 tasks, 1 waiting on you'],
+        ['mcp__ava-board__list_tasks', 'Atlas · Relay', '7 tasks, none blocked'],
+        ['mcp__ava-orchestrator__get_messages', 'Messages to the lead', '1 blocker reported'],
         ['Read', 'projects/halden-store/MEMORY.md', 'Read 48 lines'],
       ],
       reply: `Three things hold the week back, two of them on you.
@@ -159,16 +159,16 @@ Shall I get STO-6 reviewed so the load test can start?`,
   if (/unblock|yes|review|start/i.test(text)) {
     return {
       tools: [
-        ['mcp__ava-boards__update_task', 'STO-6 · assignee Code Reviewer', 'Assigned, the member is starting'],
-        ['mcp__ava-boards__send_message', 'Code Reviewer · review STO-6', 'Sent'],
-        ['mcp__ava-boards__start_member', 'Load Tester · STO-12', 'Starting in a session of its own'],
+        ['mcp__ava-board__update_task', 'STO-6 · assignee Code Reviewer', 'Assigned, the member is starting'],
+        ['mcp__ava-orchestrator__send_message', 'Code Reviewer · review STO-6', 'Sent'],
+        ['mcp__ava-orchestrator__start_member', 'Load Tester · STO-12', 'Starting in a session of its own'],
       ],
       reply:
         'Done. The **Code Reviewer** has STO-6 and is reviewing it in a session of its own; the **Load Tester** is set up on STO-12 and starts the run as soon as the review passes. Both report to me, and you get the result in your inbox.',
     };
   }
   return {
-    tools: [['mcp__ava-boards__list_tasks', 'Halden Store', '26 tasks, 6 in progress']],
+    tools: [['mcp__ava-board__list_tasks', 'Halden Store', '26 tasks, 6 in progress']],
     reply:
       'Six tasks are in progress on **Halden Store**. The one closest to done is *Checkout: address autocomplete*, in review since yesterday.',
   };

@@ -12,7 +12,7 @@ Write the standup of {{project.name}} for {{date}}: what happened since the last
 
 AVA's precheck found: {{precheck}}
 
-1. The board, through the ava-boards MCP server: `list_tasks`, then the tasks that moved, were created or got comments since then. Note who works on what: the assignee, the agent.
+1. The board, through AVA's ava-board MCP server: `list_tasks`, then the tasks that moved, were created or got comments since then. Note who works on what: the assignee, the agent.
 2. The repository: `git fetch --quiet`, then `git log --branches --remotes --since="1 day ago" --format="%h %an %s"` (since Friday on a Monday), and `gh pr list --state all --search "updated:>=<that day>"` for the pull requests opened, merged or reviewed.
 3. What is stuck: tasks in progress with no activity for two days, pull requests waiting more than a day for a review, failing checks on open pull requests (`gh pr checks`).
 

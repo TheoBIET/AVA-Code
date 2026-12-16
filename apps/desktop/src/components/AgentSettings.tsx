@@ -1,7 +1,7 @@
 import { FileTextIcon, ProhibitIcon } from '@getnothing/icons';
 
 import { CHAT_AGENTS, INTERFACE_KEY, agentInterface, interfaceKey } from '@/lib/agentInterface';
-import { AGENT_NAMES, type AgentKind } from '@/lib/api';
+import { AGENT_NAMES, type AgentKind, type Project } from '@/lib/api';
 import { useSettingValue } from '@/lib/appearance';
 import { BADGE_KEY, NOTIFY_KEY } from '@/lib/inbox';
 import { MACHINE } from '@/lib/platform';
@@ -19,6 +19,7 @@ import {
 import type { Agents } from '@/lib/useAgents';
 
 import { AgentList } from './AgentsView';
+import { AvaServersSettings } from './AvaServersSettings';
 import { MarkdownEditor } from './MarkdownEditor';
 import { ProviderIcon } from './ProviderIcon';
 import { Card, type Choice, Choices, Row, Section, Stepper, Toggle, save } from './SettingsParts';
@@ -121,7 +122,16 @@ const INTERFACES: Choice<'cli' | 'chat'>[] = [
 ];
 
 /** Settings › Agents: the agent sessions start with, how agents open, and the agents installed on this Mac. */
-export function AgentSettings({ agents }: { agents: Agents }) {
+export function AgentSettings({
+  agents,
+  projects = [],
+  project = null,
+}: {
+  agents: Agents;
+  projects?: Project[];
+  /** The open project: AVA's servers show for it first. */
+  project?: Project | null;
+}) {
   const agent = sessionAgent(useSettingValue(AGENT_KEY));
   return (
     <>
@@ -144,6 +154,7 @@ export function AgentSettings({ agents }: { agents: Agents }) {
       >
         <AgentList agents={agents} />
       </Section>
+      <AvaServersSettings projects={projects} project={project} />
     </>
   );
 }

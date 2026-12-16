@@ -88,6 +88,7 @@ import {
 } from './api';
 import { questionnaireRefusal, skipNote } from './asks';
 import { defaultSpec, isScheduled, nextAfter, parseTemplate } from './automations';
+import { avaServersFor } from './avaMcp';
 import { delegationStats } from './delegationItems';
 import { sampleHomeChats } from './demoHomeChat';
 import { BrowserCanvases, BrowserMedia, browserDesignEvents, demoServer, stoppedServer } from './design/browserCanvas';
@@ -2149,6 +2150,7 @@ const sampleBackend: Backend = {
   boardMcpUrl: async () => 'http://127.0.0.1:9130/mcp',
   boardMcpHeader: async () => 'X-Ava-Token: 3f9c2a7e5b1d4e8fa06c7d2b9e4f1a3c',
   boardMcpStatus: async (agent) => (agent === 'claude' ? 'outdated' : 'missing'),
+  avaMcpServers: async (projectId) => avaServersFor(projectId ? find(projectId) : null),
   boardAccess: async () => ({ ...boardAccess, links: [...boardAccess.links] }),
   setBoardAccess: async (access) => {
     boardAccess = { ...access, links: access.links.filter((l) => l.from !== l.to) };

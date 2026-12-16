@@ -1,6 +1,6 @@
 ---
 name: ava-design
-description: Design UI as variants on AVA Code's code canvas - real pages of the app, 3 per surface, shown as live frames the user picks from - then build the pick and prove it with before/after captures. Use for any design question, a page change, a new component, or "make it look like", in a project AVA Code manages, through the design_* tools of the ava-boards MCP server.
+description: Design UI as variants on AVA Code's code canvas - real pages of the app, 3 per surface, shown as live frames the user picks from - then build the pick and prove it with before/after captures. Use for any design question, a page change, a new component, or "make it look like", in a project AVA Code manages, through the design_* tools of AVA's ava-design MCP server (ava-boards in older setups).
 ---
 
 # Design on the code canvas

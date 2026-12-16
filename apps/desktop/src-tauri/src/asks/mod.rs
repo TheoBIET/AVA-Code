@@ -32,21 +32,21 @@ pub enum Seat {
 
 /// What an agent in a terminal is told, with the placement rule (`sessions::agent_rules`).
 pub const ASK_RULE: &str = "When you would ask the user to choose (brainstorming, grilling, a plan's open questions, which \
-                            variant to build), call ask_user on the ava-boards MCP server instead of asking in chat or \
+                            variant to build), call ask_user (AVA's ava-ask MCP server) instead of asking in chat or \
                             with your own question tool: the user answers from AVA's inbox, wherever they are. Give 2–4 \
                             options per question; they can always write their own. If it answers status pending, end \
                             your turn: AVA types the answer into this terminal when it comes.";
 
 /// What an agent in a chat is told: nothing is typed into a chat.
 pub const ASK_RULE_CHAT: &str = "When you would ask the user to choose (brainstorming, grilling, a plan's open questions, \
-                                 which variant to build), use ask_user on the ava-boards MCP server for multiple-choice \
+                                 which variant to build), use ask_user (AVA's ava-ask MCP server) for multiple-choice \
                                  questions, not your own question tool: the user answers from AVA's inbox. Give 2–4 \
                                  options per question; they can always write their own. A pending answer is read with \
                                  ask_answer and the ask's id.";
 
 /// What a headless run is told: no one is at hand, and the run ends with its turn.
 pub const ASK_RULE_RUN: &str = "You run without the user at hand. Ask only when you cannot go on without the user's \
-                                choice: call ask_user on the ava-boards MCP server, with 2–4 options per question. If \
+                                choice: call ask_user (AVA's ava-ask MCP server), with 2–4 options per question. If \
                                 the answer is pending, end with a summary that names the ask id; AVA shows the answer \
                                 in the inbox.";
 

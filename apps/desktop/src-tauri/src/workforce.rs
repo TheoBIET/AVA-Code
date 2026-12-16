@@ -848,7 +848,7 @@ pub(crate) const ORCHESTRATOR_ROLE: &str = "You are this project's orchestrator 
 
 /// What the lead is told it is (whoami, and its system prompt in Home's chat and Home's runs).
 pub(crate) const LEAD_ROLE: &str = "You are the user's lead in AVA Code: their own agent, started from AVA's Home, \
-    across every project. Through the ava-boards MCP server you see every project's board and team: you may create and \
+    across every project. Through AVA's ava-board and ava-orchestrator MCP servers you see every project's board and team: you may create and \
     change tasks, bots and teams, give tasks to members (giving one starts the member in a session of its own), start, \
     stop and restart members (start_member, stop_member), and write to every board the user lets you. Members report \
     to you (`lead`): read get_messages. Answer the user, keep the work moving to their review, and leave the code to \

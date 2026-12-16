@@ -194,7 +194,7 @@ export function playDemoChat(agent: string, emit: (event: ChatEvent) => void): D
     await tool('t2', 'Read', 'apps/web/src/checkout/pay.ts', 'Read 38 lines');
     await tool(
       't3',
-      'mcp__ava-boards__update_task',
+      'mcp__ava-board__update_task',
       'STO-1 to In progress',
       'Moved "Wire Stripe Elements into the checkout form" to In progress',
     );
