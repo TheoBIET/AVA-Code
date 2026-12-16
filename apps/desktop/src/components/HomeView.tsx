@@ -30,6 +30,7 @@ import { baseName } from '@/lib/format';
 import type { IconComponent } from '@/lib/icons';
 import { useInboxCount } from '@/lib/inbox';
 import { useInterval } from '@/lib/interval';
+import { refOfUrl } from '@/lib/pulls';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { hoursLabel } from '@/lib/stats';
 import { keyOf, isDone, reviewColumn } from '@/lib/tasks';
@@ -515,12 +516,12 @@ function needsOf(projects: Project[], atWork: AtWork[], onOpen: (projectId: stri
   for (const project of projects) {
     for (const task of project.tasks) {
       if (task.archived || task.status !== reviewColumn(project)) continue;
-      const pr = task.pullRequest ? /\/pull\/(\d+)/.exec(task.pullRequest)?.[1] : undefined;
+      const pr = refOfUrl(task.pullRequest);
       needs.push({
         key: `review:${task.id}`,
         project,
         lead: <GitPullRequestIcon className="size-4" />,
-        title: `Review ${pr ? `#${pr} · ` : ''}${task.title}`,
+        title: `Review ${pr ? `${pr} · ` : ''}${task.title}`,
         meta: [project.name, keyOf(project, task), 'in review'].filter(Boolean).join(' · '),
         action: 'Review',
         run: () => (task.pullRequest ? void openUrl(task.pullRequest) : onOpen(project.id, 'tasks')),

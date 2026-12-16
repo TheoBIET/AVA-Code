@@ -114,7 +114,7 @@ export function DiscordSettings() {
               {toggle(
                 'discord.buttons.repository',
                 'Repository button',
-                "Adds a button to the project's GitHub repository. Anyone who sees your profile can open it.",
+                "Adds a button to the project's GitHub or GitLab repository. Anyone who sees your profile can open it.",
               )}
             </>
           )}

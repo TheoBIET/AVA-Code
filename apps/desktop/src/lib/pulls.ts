@@ -29,6 +29,12 @@ export function pullNoun(url: string): string {
   return isMergeRequestUrl(url) ? 'merge request' : 'pull request';
 }
 
+/** "#214" for a GitHub pull request's or issue's link, "!12" for a GitLab merge request's, else null. */
+export function refOfUrl(url: string | null | undefined): string | null {
+  const match = url ? /\/(pull|issues|merge_requests)\/(\d+)/.exec(url) : null;
+  return match ? `${match[1] === 'merge_requests' ? '!' : '#'}${match[2]}` : null;
+}
+
 export function isMergeRequestUrl(url: string): boolean {
   return /\/-\/merge_requests\/\d+/.test(url);
 }

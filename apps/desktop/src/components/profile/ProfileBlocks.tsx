@@ -43,7 +43,7 @@ export type BlockProps = {
   block: ProfileBlock;
   /** `null` while loading or without a linked account. */
   gh: GitHubProfile | null;
-  /** Whether a GitHub account is linked (its data may still be loading). */
+  /** Whether an account (GitHub or GitLab) is linked (its data may still be loading). */
   linked: boolean;
   profile: Profile;
   projects: Project[];
@@ -71,17 +71,17 @@ export function BlockBody(props: BlockProps) {
 function BlockContent(props: BlockProps) {
   switch (props.block.kind) {
     case 'stats':
-      return <GitHubOnly {...props}>{(gh) => <Stats gh={gh} block={props.block} />}</GitHubOnly>;
+      return <AccountOnly {...props}>{(gh) => <Stats gh={gh} block={props.block} />}</AccountOnly>;
     case 'contributions':
-      return <GitHubOnly {...props}>{(gh) => <Contributions gh={gh} block={props.block} />}</GitHubOnly>;
+      return <AccountOnly {...props}>{(gh) => <Contributions gh={gh} block={props.block} />}</AccountOnly>;
     case 'pinned':
-      return <GitHubOnly {...props}>{(gh) => <Pinned {...props} gh={gh} />}</GitHubOnly>;
+      return <AccountOnly {...props}>{(gh) => <Pinned {...props} gh={gh} />}</AccountOnly>;
     case 'activeRepos':
-      return <GitHubOnly {...props}>{(gh) => <ActiveRepos {...props} gh={gh} />}</GitHubOnly>;
+      return <AccountOnly {...props}>{(gh) => <ActiveRepos {...props} gh={gh} />}</AccountOnly>;
     case 'languages':
-      return <GitHubOnly {...props}>{(gh) => <Languages gh={gh} block={props.block} />}</GitHubOnly>;
+      return <AccountOnly {...props}>{(gh) => <Languages gh={gh} block={props.block} />}</AccountOnly>;
     case 'orgs':
-      return <GitHubOnly {...props}>{(gh) => <Orgs {...props} gh={gh} />}</GitHubOnly>;
+      return <AccountOnly {...props}>{(gh) => <Orgs {...props} gh={gh} />}</AccountOnly>;
     case 'repo':
       return <RepoTile {...props} />;
     case 'link':
@@ -143,7 +143,7 @@ function BlockContent(props: BlockProps) {
 /** GitLab gives no colours: GitHub's for the common languages, else a quiet one. */
 const languageColor = (name: string | null | undefined) => (name && LANGUAGE_COLORS[name]) ?? 'var(--color-faint)';
 
-function GitHubOnly({
+function AccountOnly({
   gh,
   linked,
   onConnect,
@@ -160,9 +160,9 @@ function GitHubOnly({
     );
   return (
     <div className="flex h-full flex-col items-start justify-center gap-2">
-      <p className="text-xs text-muted">{block.title ?? 'This block'} reads your GitHub account.</p>
+      <p className="text-xs text-muted">{block.title ?? 'This block'} reads your GitHub or GitLab account.</p>
       <button type="button" onClick={onConnect} className="text-xs font-medium text-accent hover:underline">
-        Link GitHub
+        Connect an account
       </button>
     </div>
   );
@@ -175,8 +175,16 @@ function Stats({ gh, block }: { gh: GitHubProfile; block: ProfileBlock }) {
     { label: 'Stars', value: formatCount(gh.stars), hint: 'on your repositories' },
     { label: 'Followers', value: formatCount(gh.followers), hint: `${formatCount(gh.following)} following` },
     { label: 'Streak', value: `${current} d`, hint: `longest ${longest} days` },
-    { label: 'Repositories', value: formatCount(gh.repositories), hint: `${gh.gists} gists` },
-    { label: 'Pull requests', value: formatCount(gh.contributions.pullRequests), hint: 'opened this year' },
+    {
+      label: 'Repositories',
+      value: formatCount(gh.repositories),
+      hint: `${gh.gists} ${gh.provider === 'gitlab' ? 'snippets' : 'gists'}`,
+    },
+    {
+      label: gh.provider === 'gitlab' ? 'Merge requests' : 'Pull requests',
+      value: formatCount(gh.contributions.pullRequests),
+      hint: 'opened this year',
+    },
   ];
   const cols = [2, 2, 3][block.w] ?? 6;
   const shown = tiles.slice(0, block.w === 1 && block.h === 1 ? 4 : cols * Math.max(block.h, block.w >= 3 ? 1 : 2));
@@ -488,8 +496,9 @@ function RepoTile({ block, gh, editing }: BlockProps) {
   const known = useMemo(
     () =>
       path && gh
-        ? [...gh.pinned, ...gh.topRepos, ...gh.active.map((a) => a.repo)].find(
-            (r) => r.fullName.toLowerCase() === path.toLowerCase(),
+        ? [...gh.pinned, ...gh.topRepos, ...gh.active.map((a) => a.repo)].find((r) =>
+            // A GitLab account's repositories are also named with their host, `gitlab.com/group/project`.
+            [r.fullName, `${hostOf(gh.url)}/${r.fullName}`].some((name) => name.toLowerCase() === path.toLowerCase()),
           )
         : undefined,
     [gh, path],
@@ -990,3 +999,6 @@ function Time({ block, projects }: BlockProps) {
     </div>
   );
 }
+
+/** The host of an account's page, `gitlab.com`. */
+const hostOf = (url: string) => /^https?:\/\/([^/]+)/.exec(url)?.[1] ?? '';

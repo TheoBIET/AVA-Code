@@ -2906,8 +2906,8 @@ export type Backend = CloudflareBackend & {
   vaultSyncStatus: (vault: string) => Promise<VaultSync>;
   /** Commits the notes, pulls, pushes. */
   vaultSync: (vault: string) => Promise<VaultSync>;
-  /** Makes the vault a private GitHub repository, through gh. */
-  vaultPublish: (vault: string, name: string) => Promise<VaultSync>;
+  /** Makes the vault a private repository: on GitHub through gh, or on the GitLab host given through glab. */
+  vaultPublish: (vault: string, name: string, gitlabHost?: string | null) => Promise<VaultSync>;
   /** The task boards' MCP server, for any agent. */
   boardMcpUrl: () => Promise<string>;
   /** The header any MCP client sends with every request: AVA's local token. */
@@ -3696,7 +3696,7 @@ const tauriBackend: Backend = {
   codeComplete: (model, before, after) => invoke('code_complete', { model, before, after }),
   vaultSyncStatus: (vault) => invoke('vault_sync_status', { vault }),
   vaultSync: (vault) => invoke('vault_sync', { vault }),
-  vaultPublish: (vault, name) => invoke('vault_publish', { vault, name }),
+  vaultPublish: (vault, name, gitlabHost) => invoke('vault_publish', { vault, name, gitlabHost: gitlabHost ?? null }),
   boardMcpUrl: () => invoke('board_mcp_url'),
   boardMcpHeader: () => invoke('board_mcp_header'),
   boardMcpInstall: (agent) => invoke('board_mcp_install', { agent }),

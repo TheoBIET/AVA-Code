@@ -78,6 +78,7 @@ import {
 } from '@/lib/boardTasks';
 import { mergeReady, pullOfTask, pullTitle, usePulls } from '@/lib/ci';
 import { ActiveProject } from '@/lib/commands';
+import { changeNoun, projectForge } from '@/lib/forge';
 import { optimistic } from '@/lib/optimistic';
 import {
   VIA,
@@ -89,6 +90,7 @@ import {
   valuesOf,
   withValue,
 } from '@/lib/properties';
+import { isMergeRequestUrl, pullNoun, refOfUrl as numberOf } from '@/lib/pulls';
 import { SharedContext, claimLabel, readOnlyOf, useClaim, useReadOnly, useShared } from '@/lib/shared';
 import { currentSprint, openSprints, sprintsOf, sprintsOn } from '@/lib/sprints';
 import type { TaskAgent } from '@/lib/taskAgents';
@@ -1058,7 +1060,7 @@ function Toolbar({
         icon: GitPullRequestIcon,
         submenu: [
           {
-            label: 'Has a pull request',
+            label: `Has a ${changeNoun(projectForge(project))}`,
             checked: has('links', 'pullRequest'),
             onSelect: () => toggle('links', 'pullRequest'),
           },
@@ -1489,7 +1491,12 @@ function chipsOf(
       chip('dues', 'Due', d, { overdue: 'Overdue', week: 'Next 7 days', none: 'No date' }[d]),
     ),
     ...(filter.links ?? []).map((l) =>
-      chip('links', 'Links', l, { pullRequest: 'Pull request', issue: 'Issue', none: 'None' }[l]),
+      chip(
+        'links',
+        'Links',
+        l,
+        { pullRequest: changeNoun(projectForge(project), { capital: true }), issue: 'Issue', none: 'None' }[l],
+      ),
     ),
     ...Object.entries(filter.properties ?? {}).flatMap(([key, values]) => {
       const found = propertyOfKey(project, key);
@@ -1917,13 +1924,6 @@ type CardProps = {
   readOnly: boolean;
 };
 
-/** `#214` for a GitHub or GitLab pull request or issue URL, else null. */
-function numberOf(url: string | null | undefined): string | null {
-  const match = url ? /\/(pull|issues|merge_requests)\/(\d+)/.exec(url) : null;
-  // GitLab names a merge request `!12`.
-  return match ? `${match[1] === 'merge_requests' ? '!' : '#'}${match[2]}` : null;
-}
-
 /**
  * A quiet card on a plate: its key, priority and people on top, the title, what blocks it, its facts as small chips,
  * and the agent working on it at its foot. Which facts show is the view's Display panel.
@@ -2004,9 +2004,14 @@ function Card({
       </span>
     ),
     show('links') && task.pullRequest && (
-      <span key="pr" className={`${CHIP} ${prTone}`} title={pull ? pullTitle(pull) : 'Linked pull request'}>
+      <span
+        key="pr"
+        className={`${CHIP} ${prTone}`}
+        title={pull ? pullTitle(pull) : `Linked ${pullNoun(task.pullRequest)}`}
+      >
         <GitPullRequestIcon />
-        {numberOf(task.pullRequest) ?? 'Pull request'}
+        {numberOf(task.pullRequest) ??
+          changeNoun(isMergeRequestUrl(task.pullRequest) ? 'gitlab' : 'github', { capital: true })}
         {pullsOfTask(task).length > 1 && (
           <span title={pullsOfTask(task).join('\n')}>+{pullsOfTask(task).length - 1}</span>
         )}

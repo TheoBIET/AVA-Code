@@ -17,7 +17,6 @@ import { type CSSProperties, type ReactNode, useCallback, useEffect, useState } 
 
 import {
   type GitHubProfile,
-  type GitLabAccount,
   type Profile,
   type ProfileBlock,
   type ProfileBlockKind,
@@ -44,8 +43,10 @@ import {
   unstack,
   withoutBlock,
   accountProfile,
+  profileOf,
   siteOf,
 } from '@/lib/profile';
+import { useAccounts } from '@/lib/useAccounts';
 import type { GitHub } from '@/lib/useGitHub';
 
 import { CoverPicker } from '../CoverPicker';
@@ -114,10 +115,9 @@ function accentStyle(accent: string | null, seed: string): CSSProperties | undef
  * dragged and resized, widgets come from a gallery sheet, and "Done" saves.
  */
 export function ProfileView({ github, projects, onOpenProject, onOpenSettings }: Props) {
-  const account = github.account;
-  // Without GitHub, the first linked GitLab account fills the page (undefined until known).
-  const [gitlab, setGitlab] = useState<GitLabAccount | null | undefined>(undefined);
-  const gitlabHost = account ? null : (gitlab?.host ?? null);
+  // The primary account fills the page: GitHub's, or a GitLab's (`undefined` until known).
+  const { primary: account } = useAccounts();
+  const gitlabHost = account?.forge === 'gitlab' ? account.host : null;
   const [gh, setGh] = useState<GitHubProfile | null>(() => peek('profile.github'));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -152,23 +152,11 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
     );
   }, [latest, load]);
 
-  useEffect(() => {
-    if (account !== null) return;
-    let alive = true;
-    void api.gitLabAccounts().then(
-      (list) => alive && setGitlab(list[0] ?? null),
-      () => alive && setGitlab(null),
-    );
-    return () => {
-      alive = false;
-    };
-  }, [account]);
-
   const loadGitHub = useCallback(
     (force: boolean) => {
       if (!force && Date.now() - fetchedAt < STALE_MS) return;
       setLoading(true);
-      (gitlabHost ? accountProfile(gitlabHost) : api.gitHubProfile())
+      accountProfile(account)
         .then(
           (p) => {
             fetchedAt = Date.now();
@@ -179,27 +167,27 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
         )
         .finally(() => setLoading(false));
     },
-    [gitlabHost],
+    [account],
   );
 
-  // A page cached from the other site is read again.
-  const matches = (p: GitHubProfile | null) => Boolean(p) && (p?.provider === 'gitlab') === Boolean(gitlabHost);
+  // A page cached from another account (another site, or another primary one) is read again.
+  const matches = (p: GitHubProfile | null) => profileOf(p, account);
   useEffect(() => {
-    if (account || gitlabHost) loadGitHub(!matches(gh));
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `matches` reads gitlabHost, already a dependency.
-  }, [account, gitlabHost, gh, loadGitHub]);
+    if (account) loadGitHub(!profileOf(gh, account));
+  }, [account, gh, loadGitHub]);
 
   if (!profile) return <ProfileSkeleton />;
 
   const blocks = blocksOf(profile);
-  const shown = gh && (account || gitlabHost) && matches(gh) ? gh : null;
-  const login = account?.login ?? gitlab?.login ?? shown?.login ?? 'you';
-  const linked = Boolean(account || gitlabHost);
+  const shown = gh && account && matches(gh) ? gh : null;
+  const seed = account?.login ?? shown?.login ?? 'you';
+  const linked = Boolean(account);
   const site = gitlabHost ? 'GitLab' : 'GitHub';
   const SiteMark = gitlabHost ? GitLabMark : GitHubMark;
   const setBlocks = (next: ProfileBlock[]) => change((p) => ({ ...p, blocks: next }));
   const updateBlock = (id: string, patch: Partial<ProfileBlock>) =>
     change((p) => ({ ...p, blocks: patchBlock(blocksOf(p), id, patch) }));
+  // Without any account: GitHub's CLI signed in links at once, else Settings › Accounts (GitHub or GitLab).
   const connect = () => (github.cli === 'ready' ? void github.connect() : onOpenSettings());
 
   // A removal can be undone: the notice offers it, and so do the toolbar and ⌘Z.
@@ -232,12 +220,11 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
     );
   }
 
-  const ownUrl = account ? `https://github.com/${account.login}` : null;
-  const githubUrl = shown?.url ?? ownUrl ?? (gitlabHost && gitlab ? gitlab.webUrl : null);
+  const githubUrl = shown?.url ?? account?.webUrl ?? null;
   const settingsBlock = typeof sheet === 'object' && sheet ? findBlock(blocks, sheet.block) : null;
 
   return (
-    <div className="flex min-h-0 flex-1" style={accentStyle(profile.accent, login)}>
+    <div className="flex min-h-0 flex-1" style={accentStyle(profile.accent, seed)}>
       <TitleBarSlot>
         <span className="ml-2 font-medium">Profile</span>
         <div className="ml-auto flex items-center gap-0.5">
@@ -285,7 +272,7 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
         >
           <Cover
             profile={profile}
-            seed={login}
+            seed={seed}
             editing={editing}
             onChange={(cover) => change((p) => ({ ...p, cover }))}
           />
@@ -299,16 +286,24 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
               {error}
             </p>
           )}
-          {!linked && account !== undefined && gitlab !== undefined && (
+          {account === null && (
             <div className="mx-auto mt-4 flex max-w-[1200px] items-center gap-3 px-8">
               <div className="flex flex-1 items-center gap-3 rounded-lg border border-border px-4 py-3">
-                <GitHubMark className="size-5 shrink-0" />
+                <span className="flex shrink-0 gap-1.5">
+                  <GitHubMark className="size-5" />
+                  <GitLabMark className="size-5" />
+                </span>
                 <p className="flex-1 text-muted">
-                  Link your GitHub account and this page fills itself: bio, contributions, pinned repositories,
+                  Link your GitHub or GitLab account and this page fills itself: bio, contributions, repositories,
                   languages.
                 </p>
-                <Button variant="primary" onClick={connect} disabled={github.busy}>
-                  Link GitHub
+                {github.cli === 'ready' && (
+                  <Button onClick={() => void github.connect()} disabled={github.busy}>
+                    Link GitHub
+                  </Button>
+                )}
+                <Button variant="primary" onClick={onOpenSettings}>
+                  Connect an account
                 </Button>
               </div>
             </div>
@@ -321,8 +316,8 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
               <Header
                 profile={profile}
                 gh={shown}
-                avatar={account?.avatarUrl ?? (gitlabHost ? (gitlab?.avatarUrl ?? null) : null)}
-                login={account?.login ?? (gitlabHost ? (gitlab?.login ?? null) : null)}
+                avatar={account?.avatarUrl ?? null}
+                login={account?.login ?? null}
                 centered={profile.layout === 'centered'}
                 editing={editing}
                 onEdit={() => {

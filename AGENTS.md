@@ -134,6 +134,8 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   gives it (`seededAva`); `components/ava/` draws them (`AvaPet`, the animated `AvaRig`, `lib/avaState.ts` for its states).
   Team's Room (`components/room/`, three.js, its own chunk) shows a project's agents' AVAs in a 3D office, in the room
   that matches their last event (`lib/room.ts`).
+- GitHub and GitLab accounts in one shape, and the primary one (settings.json `accounts.primary`): `lib/accounts.ts`,
+  `lib/useAccounts.ts`; the forge's words (pull/merge request, organization/group) in `lib/forge.ts`.
 - Commands and shortcuts live in one table, `lib/commands.ts` (⌘K palette, keybindings, the editor's commands too:
   `lib/editorCommands.ts` runs them, `lib/when.ts` reads `when` clauses, `lib/vscodeKeymap.ts` maps VS Code's ids); appearance (themes, fonts,
   zoom) in `lib/appearance.ts`, read from `settings.json`; file icons from Material Icon Theme in `lib/fileIcons.ts`.

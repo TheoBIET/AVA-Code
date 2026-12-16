@@ -20,6 +20,23 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.29 (2026-12-16)
+
+### New
+
+- **GitHub and GitLab side by side**: with only GitLab connected, the sidebar's foot shows your GitLab account (avatar, @login, the GitLab mark, and the host for a self-hosted GitLab) instead of "offline". "You" on the boards, Home and the Profile page use the same account, and with no account at all the foot offers to connect GitHub or GitLab.
+- **A primary account**: with GitHub and GitLab both connected, Settings → GitHub & GitLab lists your accounts with a "Make primary" button. The primary one is the one shown in the sidebar, on Home and the Profile page, and its repositories come first in the repository picker.
+- **Back up the vault to GitLab**: Memory's backup creates a private project on your GitLab and pushes to it, over SSH or HTTPS as glab is set up.
+
+### Improved
+
+- **The words follow the forge**: a GitLab project says merge request and group, a GitHub one pull request and organization. New project offers "A group" on GitLab, the project overview has a "From GitLab" button, merge requests show as `!17` on Home and in the overview, and the Services health block, automation triggers and inbox headlines use each project's own word.
+- **Profile's Repository block** suggests your GitLab repositories too and shows a GitLab repository's card.
+
+### Fixed
+
+- **"From GitHub" no longer lists your GitLab repositories** when only GitLab is connected: it asks you to connect GitHub first.
+
 ## 0.7.0-exp.28 (2026-12-16)
 
 ### Improved

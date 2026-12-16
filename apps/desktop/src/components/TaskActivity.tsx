@@ -6,6 +6,7 @@ import { useState } from 'react';
 import type { Project, Task, TaskActivity as Activity, TaskActor, TaskComment } from '@/lib/api';
 import { formatAgo } from '@/lib/format';
 import { keyLabel } from '@/lib/platform';
+import { pullNoun } from '@/lib/pulls';
 import { agentName, useReadOnly, useSharedContext } from '@/lib/shared';
 import { PRIORITIES, TASK_TYPES, formatDuration, statusLabel as columnName } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
@@ -154,7 +155,7 @@ export function sentence(
     case 'due':
       return set('the due date', to ? new Date(`${to}T00:00`).toLocaleDateString() : '');
     case 'pullRequest':
-      return to ? 'linked a pull request' : 'unlinked the pull request';
+      return to ? `linked a ${pullNoun(to)}` : `unlinked the ${from ? pullNoun(from) : 'pull request'}`;
     case 'issue':
       return to ? 'linked an issue' : 'unlinked the issue';
     case 'tags':

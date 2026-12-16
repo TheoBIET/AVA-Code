@@ -12,6 +12,7 @@ import type {
   RunSpec,
   RunStatus,
 } from './api';
+import { changeNoun, projectForge } from './forge';
 import { formatDuration } from './format';
 import { statusLabel } from './tasks';
 
@@ -45,8 +46,15 @@ export const finished = (status: RunStatus) => status !== 'queued' && status !==
 
 export const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-/** "Every day at 03:00", "Weekdays at 07:30", "When a task enters In review". */
-export function describeTrigger(trigger: AutomationTrigger, project?: Pick<Project, 'workflow'> | null): string {
+/**
+ * "Every day at 03:00", "Weekdays at 07:30", "When a task enters In review". A task's change is the project's forge's
+ * word (a merge request on GitLab), "pull or merge request" when it is not known.
+ */
+export function describeTrigger(
+  trigger: AutomationTrigger,
+  project?: (Pick<Project, 'workflow'> & Partial<Pick<Project, 'services' | 'org'>>) | null,
+): string {
+  const pr = changeNoun(project?.services ? projectForge({ services: project.services, org: project.org }) : null);
   switch (trigger.kind) {
     case 'daily':
       return `Every day at ${trigger.at}`;
@@ -62,17 +70,17 @@ export function describeTrigger(trigger: AutomationTrigger, project?: Pick<Proje
     case 'taskEnters':
       return `When a task enters ${statusLabel(project, trigger.status)}`;
     case 'pullRequest':
-      return 'When a task gets a pull request';
+      return `When a task gets a ${pr}`;
     case 'taskCreated':
       return trigger.tag ? `When a task tagged “${trigger.tag}” is created` : 'When a task is created';
     case 'ciFailed':
-      return 'When CI fails on a task’s pull request';
+      return `When CI fails on a task’s ${pr}`;
     case 'manual':
       return 'When started by hand';
     case 'pullMerged':
-      return 'When a task’s pull request is merged';
+      return `When a task’s ${pr} is merged`;
     case 'pullClosed':
-      return 'When a task’s pull request is closed without a merge';
+      return `When a task’s ${pr} is closed without a merge`;
     case 'tagged':
       return 'When a tag holds a task’s merge';
     case 'released':

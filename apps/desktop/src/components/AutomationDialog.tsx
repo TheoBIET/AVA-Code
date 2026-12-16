@@ -45,9 +45,11 @@ import {
   precheckOf,
   whenLabel,
 } from '@/lib/automations';
+import { changeNoun, projectForge } from '@/lib/forge';
 import type { IconComponent } from '@/lib/icons';
 import { optimistic } from '@/lib/optimistic';
 import { ownColumn, reviewColumn, shownColumns } from '@/lib/tasks';
+import { useAccounts } from '@/lib/useAccounts';
 import { useAgents } from '@/lib/useAgents';
 import { type RuleTemplate, ruleTemplates } from '@/lib/workflowRules';
 import { useBots } from '@/lib/workforce';
@@ -181,6 +183,9 @@ export function AutomationDialog({
   const [ruleName, setRuleName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { overview } = useAgents();
+  const hasGitHub = useAccounts().accounts.some((a) => a.forge === 'github');
+  // The forge's own word where the project lives on one: "merge request" on GitLab.
+  const pr = changeNoun(project ? projectForge(project) : null);
   const { bots } = useBots();
   const who = assigneeName(project, bots ?? []);
   const accounts = overview?.agents.find((a) => a.kind === spec.agent)?.accounts ?? [];
@@ -438,9 +443,9 @@ export function AutomationDialog({
                     }}
                   >
                     <option value="taskEnters">A task enters a column</option>
-                    <option value="pullRequest">A task gets a pull request</option>
+                    <option value="pullRequest">A task gets a {pr}</option>
                     <option value="taskCreated">A task is created</option>
-                    <option value="ciFailed">CI fails on a task’s pull request</option>
+                    <option value="ciFailed">CI fails on a task’s {pr}</option>
                   </select>
                   {event === 'taskEnters' && (
                     <select
@@ -483,8 +488,8 @@ export function AutomationDialog({
                     value={forgeEvent}
                     onChange={(e) => setForgeEvent(pick(FORGE_EVENTS, e.target.value, 'pullMerged'))}
                   >
-                    <option value="pullMerged">A task’s pull request is merged</option>
-                    <option value="pullClosed">A task’s pull request is closed unmerged</option>
+                    <option value="pullMerged">A task’s {pr} is merged</option>
+                    <option value="pullClosed">A task’s {pr} is closed unmerged</option>
                     <option value="pipeline">The merge’s pipeline ends</option>
                     <option value="tagged">A tag holds the merge</option>
                     <option value="released">A release holds the merge</option>
@@ -520,7 +525,7 @@ export function AutomationDialog({
                   trigger.kind !== 'ciFailed' &&
                   '. Not again on a task while its last run there is unfinished.'}
                 {trigger.kind === 'ciFailed' &&
-                  '. On the pull request’s branch; at most 3 runs per commit, and 5 until the checks pass.'}
+                  `. On the ${pr}’s branch; at most 3 runs per commit, and 5 until the checks pass.`}
                 {when === 'forge' &&
                   '. GitHub through gh, GitLab once its account is connected in Settings; only what happens after the rule is made, and after the merge, what holds it.'}
               </p>
@@ -572,11 +577,16 @@ export function AutomationDialog({
                           )
                         }
                       >
-                        {PRECHECKS.filter((p) => !home || !p.project).map((p) => (
-                          <option key={p.kind} value={p.kind}>
-                            {p.kind === 'none' ? p.label : `Only with ${p.label.toLowerCase()}`}
-                          </option>
-                        ))}
+                        {PRECHECKS.filter((p) => !home || !p.project).map((p) => {
+                          // GitHub's issues need a GitHub account: offered, but not taken, without one.
+                          const blocked = p.kind === 'newIssues' && !hasGitHub && precheckKind !== p.kind;
+                          const label = p.kind === 'none' ? p.label : `Only with ${lowerFirst(p.label)}`;
+                          return (
+                            <option key={p.kind} value={p.kind} disabled={blocked}>
+                              {blocked ? `${label} (connect GitHub in Settings)` : label}
+                            </option>
+                          );
+                        })}
                       </select>
                       {precheckKind === 'command' && (
                         <Input
@@ -659,7 +669,7 @@ export function AutomationDialog({
                     <select
                       className={FIELD}
                       disabled={trigger.kind === 'ciFailed'}
-                      title={trigger.kind === 'ciFailed' ? 'A fix works on the pull request’s branch' : undefined}
+                      title={trigger.kind === 'ciFailed' ? `A fix works on the ${pr}’s branch` : undefined}
                       value={trigger.kind === 'ciFailed' ? 'session' : spec.place}
                       onChange={(e) =>
                         set({
@@ -673,7 +683,7 @@ export function AutomationDialog({
                     >
                       {PLACES.filter((p) => p.home === home || (p.id === 'vault' && !home)).map((p) => (
                         <option key={p.id} value={p.id}>
-                          {trigger.kind === 'ciFailed' && p.id === 'session' ? 'The pull request’s branch' : p.label}
+                          {trigger.kind === 'ciFailed' && p.id === 'session' ? `The ${pr}’s branch` : p.label}
                         </option>
                       ))}
                     </select>
@@ -872,7 +882,7 @@ function Templates({
                     <span className="font-medium">{t.name}</span>
                     <span className="text-xs text-muted">{t.summary}</span>
                     <span className="text-xs text-faint">
-                      {[describeTrigger(t.trigger), describePrecheck(t.precheck)].filter(Boolean).join(' · ')}
+                      {[describeTrigger(t.trigger, project), describePrecheck(t.precheck)].filter(Boolean).join(' · ')}
                     </span>
                   </span>
                   <CaretRightIcon className="size-4 shrink-0 text-faint opacity-0 transition-opacity group-hover:opacity-100" />
@@ -936,3 +946,6 @@ function Limit({
     </label>
   );
 }
+
+/** "New GitHub issues" as "new GitHub issues": the first letter only, the brand kept. */
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);

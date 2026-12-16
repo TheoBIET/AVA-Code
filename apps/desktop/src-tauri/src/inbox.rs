@@ -503,6 +503,15 @@ fn pull_number(url: &str) -> Option<String> {
     (!number.is_empty() && number.chars().all(|c| c.is_ascii_digit())).then(|| format!("{noun}{number}"))
 }
 
+/// "merge request" for a GitLab merge request's link, else "pull request".
+fn pull_noun(url: Option<&str>) -> &'static str {
+    if url.is_some_and(|u| u.contains("/merge_requests/")) {
+        "merge request"
+    } else {
+        "pull request"
+    }
+}
+
 fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     chars
@@ -539,9 +548,9 @@ fn reviews(ctx: &Context) -> Vec<Item> {
                 let pulls = task.pulls().len();
                 let summary = match pr.and_then(pull_number) {
                     // A multi-repo session's task: one per repository.
-                    Some(_) if pulls > 1 => format!("{pulls} pull requests are ready for review"),
+                    Some(_) if pulls > 1 => format!("{pulls} {}s are ready for review", pull_noun(pr)),
                     Some(n) => format!("{} is ready for review", capitalized(&n)),
-                    None if pr.is_some() => "Its pull request is ready for review".to_owned(),
+                    None if pr.is_some() => format!("Its {} is ready for review", pull_noun(pr)),
                     None => "Ready for review".to_owned(),
                 };
                 let mut found = item(
@@ -570,7 +579,7 @@ fn reviews(ctx: &Context) -> Vec<Item> {
             }
             let summary = match pr.and_then(pull_number) {
                 Some(n) => format!("Opened {n}"),
-                None => "Opened a pull request".to_owned(),
+                None => format!("Opened a {}", pull_noun(pr)),
             };
             let mut found = item(
                 Kind::Review,
@@ -965,6 +974,20 @@ pub fn inbox_alert(app: AppHandle, count: u32, title: Option<String>, body: Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_merge_request_for_gitlab_links() {
+        assert_eq!(
+            pull_noun(Some("https://gitlab.com/acme/api/-/merge_requests/4")),
+            "merge request"
+        );
+        assert_eq!(pull_noun(Some("https://github.com/acme/api/pull/4")), "pull request");
+        assert_eq!(pull_noun(None), "pull request");
+        assert_eq!(
+            pull_number("https://gitlab.com/acme/api/-/merge_requests/4").as_deref(),
+            Some("merge request !4")
+        );
+    }
 
     const NOW: u64 = 1_800_000_000_000;
 

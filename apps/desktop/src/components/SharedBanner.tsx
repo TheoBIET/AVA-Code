@@ -356,8 +356,8 @@ export function JoinSharedDialog({
         {step === 'signIn' && signIn && (
           <>
             <p className="text-[13px] text-muted">
-              Sign in to {serverHost(signIn)} with GitHub first. The server gets a session of its own, never your GitHub
-              token.
+              Sign in to {serverHost(signIn)} with GitHub or GitLab first. The server gets a session of its own, never
+              your own token.
             </p>
             <SyncSignIn
               server={signIn}

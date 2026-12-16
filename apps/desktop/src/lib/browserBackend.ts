@@ -920,11 +920,21 @@ function sampleServers(projectId: string): IntegrationServer[] {
   return out;
 }
 
-let account: GitHubAccount | null = {
-  login: 'jules-moreau',
-  name: 'Jules Moreau',
-  avatarUrl: initials('Jules Moreau', '#5e6ad2'),
-};
+/**
+ * Which accounts the demo user has connected: `both` (GitHub and gitlab.com, the default), `github`, `gitlab` (gitlab.com
+ * and Halden's own instance, no GitHub) or `none`. Set with `?accounts=gitlab` or `localStorage['ava.sample.accounts']`.
+ */
+const DEMO_ACCOUNTS = (() => {
+  const asked =
+    (typeof location !== 'undefined' ? new URLSearchParams(location.search).get('accounts') : null) ??
+    (typeof localStorage !== 'undefined' ? localStorage.getItem('ava.sample.accounts') : null);
+  return asked === 'github' || asked === 'gitlab' || asked === 'none' ? asked : 'both';
+})();
+
+let account: GitHubAccount | null =
+  DEMO_ACCOUNTS === 'both' || DEMO_ACCOUNTS === 'github'
+    ? { login: 'jules-moreau', name: 'Jules Moreau', avatarUrl: initials('Jules Moreau', '#5e6ad2') }
+    : null;
 
 const inHours = (h: number) => Date.now() + h * hour;
 
@@ -1187,15 +1197,33 @@ const ORG_REPOS: Record<string, OrgRepo[]> = {
   ],
 };
 
+/** The demo vault's remote, once backed up. */
+let vaultRemote: string | null = null;
+
 /** The demo user's GitLab accounts: gitlab.com and Halden's own instance. */
 let gitLabAccounts: GitLabAccount[] = [
-  {
-    host: 'gitlab.com',
-    login: 'jules-moreau',
-    name: 'Jules Moreau',
-    avatarUrl: initials('Jules Moreau', '#5e6ad2'),
-    webUrl: 'https://gitlab.com/jules-moreau',
-  },
+  ...(DEMO_ACCOUNTS === 'both' || DEMO_ACCOUNTS === 'gitlab'
+    ? [
+        {
+          host: 'gitlab.com',
+          login: 'jules-moreau',
+          name: 'Jules Moreau',
+          avatarUrl: initials('Jules Moreau', '#5e6ad2'),
+          webUrl: 'https://gitlab.com/jules-moreau',
+        },
+      ]
+    : []),
+  ...(DEMO_ACCOUNTS === 'gitlab'
+    ? [
+        {
+          host: 'gitlab.halden.dev',
+          login: 'jmoreau',
+          name: 'Jules Moreau',
+          avatarUrl: initials('Jules Moreau', '#e24329'),
+          webUrl: 'https://gitlab.halden.dev/jmoreau',
+        },
+      ]
+    : []),
 ];
 
 /** The hosts the demo's GitLab CLI is signed in to. */
@@ -2408,14 +2436,18 @@ const sampleBackend: Backend = {
   boardMcpInstall: async () => {
     await delay();
   },
-  vaultSyncStatus: async () => ({ git: false, remote: null, changes: 0, ahead: 0, behind: 0 }),
+  vaultSyncStatus: async () => ({ git: vaultRemote !== null, remote: vaultRemote, changes: 0, ahead: 0, behind: 0 }),
   vaultSync: async () => {
     await delay();
-    return { git: true, remote: 'https://github.com/you/obsidian-vault', changes: 0, ahead: 0, behind: 0 };
+    return { git: true, remote: vaultRemote, changes: 0, ahead: 0, behind: 0 };
   },
-  vaultPublish: async () => {
+  vaultPublish: async (_vault, name, gitlabHost) => {
     await delay();
-    return { git: true, remote: 'https://github.com/you/obsidian-vault', changes: 0, ahead: 0, behind: 0 };
+    const remote = gitlabHost
+      ? `https://${gitlabHost}/${gitLabAccountOf(gitlabHost).login}/${name}`
+      : `https://github.com/${account?.login ?? 'you'}/${name}`;
+    vaultRemote = remote;
+    return { git: true, remote, changes: 0, ahead: 0, behind: 0 };
   },
   codeComplete: async (_model, before) => {
     await delay();

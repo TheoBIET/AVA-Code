@@ -22,6 +22,7 @@ import {
   api,
   errorMessage,
 } from '@/lib/api';
+import { changeNoun, commonForge, forgeName, forgeOfProvider } from '@/lib/forge';
 import { formatCount } from '@/lib/format';
 import { timeAgo } from '@/lib/time';
 
@@ -393,7 +394,9 @@ export function Activity({ repo }: { repo: RepoOverview }) {
   if (weeks === null) {
     return (
       <Card title="Activity">
-        <p className="text-xs text-muted">GitHub is counting the commits; they show in a moment.</p>
+        <p className="text-xs text-muted">
+          {repo.provider === 'gitlab' ? 'GitLab' : 'GitHub'} is counting the commits; they show in a moment.
+        </p>
       </Card>
     );
   }
@@ -818,8 +821,10 @@ export function AllRepoNumbers({ repos }: { repos: RepoSummary[] }) {
     github.length > 0 || !repos[0]
       ? `https://github.com/search?type=repositories&q=${encodeURIComponent(github.map((r) => `repo:${r.path}`).join(' '))}`
       : repos[0].url;
+  const forge = commonForge(repos.map((r) => forgeOfProvider(r.provider)));
   return (
     <NumberTiles
+      host={forge ? forgeName(forge) : 'GitHub and GitLab'}
       tiles={[
         {
           icon: StarIcon,
@@ -844,7 +849,7 @@ export function AllRepoNumbers({ repos }: { repos: RepoSummary[] }) {
         },
         {
           icon: GitPullRequestIcon,
-          label: 'Pull requests',
+          label: changeNoun(forge, { plural: true, capital: true }),
           value: sum((r) => r.openPullRequests),
           href: searchOpen(repos, 'pr'),
           title: each(repos, (r) => r.openPullRequests),

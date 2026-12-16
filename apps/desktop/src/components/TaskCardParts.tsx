@@ -54,7 +54,7 @@ export const CARD_FIELDS: { id: CardField; label: string; on: boolean }[] = [
   { id: 'estimate', label: 'Size', on: true },
   { id: 'tags', label: 'Tags', on: true },
   { id: 'properties', label: 'Properties', on: true },
-  { id: 'links', label: 'Pull request and issue', on: true },
+  { id: 'links', label: 'Pull or merge request, and issue', on: true },
   { id: 'checklist', label: 'Checklist progress', on: false },
   { id: 'services', label: 'Services', on: false },
   { id: 'version', label: 'Version', on: false },
@@ -508,7 +508,9 @@ export function useTaskMenu({
       'separator',
       ...(task.number ? [{ label: 'Copy key', hint: keyOf(project, task), onSelect: copy(keyOf(project, task)) }] : []),
       { label: 'Copy title', onSelect: copy(task.title) },
-      ...(task.pullRequest ? [{ label: 'Copy pull request link', onSelect: copy(task.pullRequest) }] : []),
+      ...(task.pullRequest
+        ? [{ label: `Copy ${pullNoun(task.pullRequest)} link`, onSelect: copy(task.pullRequest) }]
+        : []),
       ...(task.issue ? [{ label: 'Copy issue link', onSelect: copy(task.issue) }] : []),
       ...(readOnly
         ? []

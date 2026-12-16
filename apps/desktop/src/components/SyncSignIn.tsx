@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { type SyncDevice, type SyncProviders, api, errorMessage } from '@/lib/api';
 import { openExternal } from '@/lib/externalLinks';
+import { useAccounts } from '@/lib/useAccounts';
 
 import { GitHubMark } from './GitHubMark';
 import { GitLabMark } from './GitLabMark';
@@ -42,6 +43,7 @@ export function SyncSignIn({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [providers, setProviders] = useState<SyncProviders | null>(null);
+  const { primary } = useAccounts();
   // The latest callback, so a parent's render does not restart the poll.
   const signedIn = useRef(onSignedIn);
   useEffect(() => {
@@ -126,26 +128,38 @@ export function SyncSignIn({
   const gitlab = providers?.gitlab ?? null;
   // A server with a GitLab application only: its one button signs in with GitLab.
   const gitlabOnly = Boolean(gitlab) && providers?.github === false;
+  // Both: the primary account's site first.
+  const first = gitlabOnly || (gitlab && primary?.forge === 'gitlab') ? 'gitlab' : 'github';
+  const both = Boolean(gitlab) && !gitlabOnly;
+  const siteOf = (provider: 'github' | 'gitlab') => (provider === 'gitlab' ? (gitlab ?? 'GitLab') : 'GitHub');
   return (
     <div className="flex min-w-0 items-center gap-2">
       {error && <span className="min-w-0 truncate text-xs text-danger">{error}</span>}
       <Button
         variant={compact ? 'secondary' : 'primary'}
         disabled={busy}
-        onClick={() => void start(gitlabOnly ? 'gitlab' : 'github')}
-        title={gitlab ? `With your account on ${gitlabOnly ? gitlab : 'GitHub'}` : undefined}
+        onClick={() => void start(first)}
+        title={gitlab ? `With your account on ${siteOf(first)}` : undefined}
       >
-        {gitlab && (gitlabOnly ? <GitLabMark className="size-3.5" /> : <GitHubMark className="size-3.5" />)}
+        {gitlab && (first === 'gitlab' ? <GitLabMark className="size-3.5" /> : <GitHubMark className="size-3.5" />)}
         {busy ? 'Starting…' : `Sign in to ${serverHost(server)}`}
       </Button>
-      {gitlab && !gitlabOnly && (
+      {both && (
         <Button
           variant="secondary"
           disabled={busy}
-          onClick={() => void start('gitlab')}
-          title={`With your account on ${gitlab}`}
+          onClick={() => void start(first === 'gitlab' ? 'github' : 'gitlab')}
+          title={`With your account on ${siteOf(first === 'gitlab' ? 'github' : 'gitlab')}`}
         >
-          <GitLabMark className="size-3.5" /> With GitLab
+          {first === 'gitlab' ? (
+            <>
+              <GitHubMark className="size-3.5" /> With GitHub
+            </>
+          ) : (
+            <>
+              <GitLabMark className="size-3.5" /> With GitLab
+            </>
+          )}
         </Button>
       )}
     </div>
