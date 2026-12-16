@@ -13,7 +13,7 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `projects.rs`: project and service commands, `repo.rs`: GitHub/GitLab URL parsing (credentials dropped), `repos.rs`: a
   project's repositories on this Mac (clones found under its folder, `find_clones` up to 4 folders down and
   `adopt_clones` when a folder of many repositories is opened, each service's `place` and `remote` kept in `ava.json`,
-  missing clones cloned back there; `scripts/sample-workspace.mjs`, `pnpm sample:workspace <path>`, makes a sample
+  missing clones cloned back there by `clone.rs`: gh, else glab over SSH then HTTPS with glab's token for that command only, every way tried and a hint in the error, shown whole with Copy by `CloneFailures`; `scripts/sample-workspace.mjs`, `pnpm sample:workspace <path>`, makes a sample
   folder of 12 repos), `github.rs`: GitHub account
   through the GitHub CLI, and API, `gitlab.rs`: GitLab accounts through `glab`, one per host (no token stored),
   `gitlab_overview.rs`: a GitLab project's overview, releases and versions (`repo_overview.rs`'s twin; `lib/useGitLab.ts`), `gitlab_mr.rs`: GitLab merge requests wherever pull requests are (dialog, CI loop on pipelines, assignees; tokens only to known hosts, `gitlab::may_send_token`), `gitlab_profile.rs`: the Profile page from a GitLab account, `pulls.rs`: a pull request in AVA (its header, Approve, Request changes, Merge or Add

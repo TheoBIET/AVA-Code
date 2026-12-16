@@ -15,6 +15,7 @@ import {
   type TaskView,
   type TaskStatus,
   type RailEntry,
+  errorMessage,
 } from './api';
 import { onProjectChanged, onSharedEvent } from './native';
 import { notify } from './notify';
@@ -389,8 +390,15 @@ export function useProjects() {
             : { ...p, repoFocus: serviceId },
         () => api.setRepoFocus(projectId, serviceId),
       ),
-    cloneService: (projectId: string, serviceId: string) =>
-      run('Couldn’t clone the repository', () => api.cloneService(projectId, serviceId)),
+    /** Clones a service's repository: the backend's whole error when it fails (shown by `CloneFailures`), else null. */
+    cloneService: async (projectId: string, serviceId: string): Promise<string | null> => {
+      try {
+        replace(await api.cloneService(projectId, serviceId));
+        return null;
+      } catch (e) {
+        return errorMessage(e);
+      }
+    },
     setProjectFolder: (projectId: string, path: string) =>
       run('Couldn’t change the project’s folder', () => api.setProjectFolder(projectId, path)),
     clearProjectPath: (projectId: string) =>

@@ -82,3 +82,14 @@ export const focusedAmong = (project: Project, repos: Service[]): Service | null
   repos.find((s) => s.id === focusedService(project)?.id) ??
   repos[0] ??
   null;
+
+/** The `Hint:` lines of a clone's error, and the rest. */
+export function splitHints(error: string): { hints: string[]; log: string } {
+  const lines = error.split('\n');
+  const hints = lines.filter((l) => l.startsWith('Hint: ')).map((l) => l.slice('Hint: '.length));
+  const log = lines
+    .filter((l) => !l.startsWith('Hint: '))
+    .join('\n')
+    .trim();
+  return { hints, log };
+}

@@ -18,6 +18,7 @@ mod bots;
 mod browser;
 mod chat;
 mod ci;
+mod clone;
 mod cloudflare;
 mod code;
 mod commit;

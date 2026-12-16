@@ -273,14 +273,18 @@ pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + 
         .map_err(|e| e.to_string())?
 }
 
-/// The first `gh` that runs.
+/// The first `gh` that runs: on the PATH, in the usual install folders, then wherever `find_program` looks.
 pub(crate) fn gh_path() -> Option<PathBuf> {
-    GH_CANDIDATES.iter().map(PathBuf::from).find(|gh| {
-        Command::new(gh)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
-    })
+    GH_CANDIDATES
+        .iter()
+        .map(PathBuf::from)
+        .chain(crate::agents::find_program("gh"))
+        .find(|gh| {
+            Command::new(gh)
+                .arg("--version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+        })
 }
 
 fn gh_token_at(gh: &PathBuf) -> Option<String> {

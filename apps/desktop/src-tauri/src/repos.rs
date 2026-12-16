@@ -2,7 +2,6 @@
 //! cloned there), the one the one-repo views follow, the GitHub organization it follows, and turning a project of one
 //! repository into one of several, whose folder is a parent of their clones.
 
-use crate::wsl::Command;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -321,7 +320,7 @@ fn same_remote(a: &str, b: &str) -> bool {
 /// An `http(s)` URL without the user and token some clones carry (`https://oauth2:<token>@gitlab.com/...`): `ava.json`
 /// holds no token, and git asks its credential helper when it clones. Other URLs as they are (`git@host:...` names
 /// no secret).
-fn without_credentials(url: &str) -> String {
+pub(crate) fn without_credentials(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://").filter(|(s, _)| matches!(*s, "http" | "https")) else {
         return url.to_owned();
     };
@@ -600,7 +599,10 @@ pub async fn clone_service(store: State<'_, Store>, project_id: String, service_
     let base = PathBuf::from(base.ok_or("Choose the project's folder first.")?);
     let service = service.ok_or_else(crate::projects::not_found)?;
     if is_repo(&base) {
-        return Err("The project's folder is a repository itself: use a parent folder first.".into());
+        return Err(format!(
+            "The project's folder ({}) is a repository itself, so other repositories are not cloned into it: give the project a parent folder first (“Use a parent folder…” in its settings), then Clone again.",
+            base.display()
+        ));
     }
     let target = clone_target(&base, &service).ok_or("This service has no repository to clone.")?;
     let (repo, remote) = (service.repo, service.remote);
@@ -618,65 +620,39 @@ pub async fn clone_service(store: State<'_, Store>, project_id: String, service_
     })
 }
 
-/// Clones the repository at `target`, its parent folders made, or takes `target` when it is that repository already.
+/// Clones the repository at `target` (see [`crate::clone`]), or takes `target` when it is that repository already (or
+/// an empty folder, cloned into).
 fn clone_into(target: PathBuf, repo: Option<&crate::repo::Repo>, remote: Option<&str>) -> Result<PathBuf> {
+    let empty = std::fs::read_dir(&target).is_ok_and(|mut d| d.next().is_none());
+    if empty {
+        std::fs::remove_dir(&target)
+            .map_err(|e| format!("Could not use the empty folder {}: {e}", target.display()))?;
+    }
     if target.exists() {
-        let same = crate::folders::remotes_of(&target).iter().any(|r| {
+        let remotes = crate::folders::remotes_of(&target);
+        let same = remotes.iter().any(|r| {
             repo.is_some_and(|repo| crate::folders::same_repo(r, repo))
                 || remote.is_some_and(|remote| same_remote(r, remote))
         });
-        return if same {
-            Ok(target)
+        if same {
+            return Ok(target);
+        }
+        let what = repo.map_or_else(|| remote.unwrap_or("the repository").to_owned(), |r| r.url.clone());
+        return Err(if !target.join(".git").exists() {
+            format!(
+                "{} exists already and is not a git repository, so {what} cannot be cloned there: move or rename that folder, then Clone again.",
+                target.display()
+            )
         } else {
-            Err(format!("{} exists already and is another folder.", target.display()))
-        };
+            format!(
+                "{} exists already and is a clone of another repository ({}), not of {what}: move or rename it, then Clone again.",
+                target.display(),
+                remotes.first().map_or("no remote", String::as_str)
+            )
+        });
     }
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("Could not create {}: {e}", parent.display()))?;
-    }
-    let gh = repo
-        .filter(|r| r.provider == crate::repo::Provider::Github)
-        .and_then(|_| crate::github::gh_path());
-    // A GitLab repository through the GitLab CLI when it is signed in to the host: a private one clones with its
-    // login, as GitHub's do with gh's.
-    let glab = repo
-        .filter(|r| r.provider == crate::repo::Provider::Gitlab && gh.is_none())
-        .filter(|r| crate::gitlab::token(&r.host).is_some())
-        .and_then(|_| crate::gitlab::glab_path());
-    let mut command = match (gh, glab, repo) {
-        (Some(gh), _, Some(repo)) => {
-            let mut c = Command::new(gh);
-            c.args(["repo", "clone", &repo.path]).arg(&target);
-            c
-        }
-        (None, Some(glab), Some(repo)) => {
-            let mut c = Command::new(glab);
-            // By its path on the host, so that glab clones it with the protocol it was set up with (SSH, or HTTPS
-            // through its credential helper); a full URL would go to git as is, without glab's login.
-            c.args(["repo", "clone", &repo.path])
-                .arg(&target)
-                .env("GITLAB_HOST", &repo.host);
-            c
-        }
-        _ => {
-            let url = remote.map(str::to_owned).or_else(|| repo.map(|r| r.url.clone()));
-            let url = url.ok_or("This service has no repository to clone.")?;
-            let git = crate::agents::find_program("git").unwrap_or_else(|| "/usr/bin/git".into());
-            let mut c = Command::new(git);
-            // `--`: a URL is never taken for an option.
-            c.args(["clone", "--quiet", "--", &url]).arg(&target);
-            c
-        }
-    };
-    let output = command
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .map_err(|e| format!("Could not run the clone: {e}"))?;
-    if output.status.success() {
-        Ok(target)
-    } else {
-        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
-    }
+    crate::clone::clone_into(&target, repo, remote)?;
+    Ok(target)
 }
 
 /// Where a missing clone goes: its place below the project's folder, else a folder named after its repository there.
@@ -844,6 +820,7 @@ fn name_of(path: &Path) -> String {
 pub(crate) mod tests {
     use super::*;
     use crate::repo::{Provider, Repo};
+    use crate::wsl::Command;
 
     pub(crate) fn git(dir: &Path, args: &[&str]) {
         let ok = Command::new("git")

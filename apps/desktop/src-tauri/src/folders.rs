@@ -487,10 +487,14 @@ pub fn remote_urls(config: &str) -> Vec<String> {
 
 /// `git@github.com:acme/web.git` and `https://github.com/acme/web` are the same repository.
 pub fn same_repo(remote: &str, repo: &Repo) -> bool {
+    // A port is not part of the repository: an SSH URL names the SSH one, an HTTPS URL the web one, or none.
+    let name = |h: &str| h.split(':').next().unwrap_or(h).to_ascii_lowercase();
     if remote.starts_with("ssh://") {
-        // It may carry a port, which is not part of the repository.
         return repo::parse(remote)
-            .is_ok_and(|r| r.host.eq_ignore_ascii_case(&repo.host) && r.path.eq_ignore_ascii_case(&repo.path));
+            .is_ok_and(|r| name(&r.host) == name(&repo.host) && r.path.eq_ignore_ascii_case(&repo.path));
+    }
+    if repo::parse(remote).is_ok_and(|r| name(&r.host) == name(&repo.host) && r.path.eq_ignore_ascii_case(&repo.path)) {
+        return true;
     }
     let rest = remote
         .strip_prefix("https://")
@@ -593,6 +597,11 @@ mod tests {
         assert!(same_repo("ssh://git@github.com/acme/web.git", &r));
         let corp = repo::parse("https://git.acme.lan/team/api").unwrap();
         assert!(same_repo("ssh://git@git.acme.lan:2222/team/api.git", &corp));
+        // A self-hosted GitLab on another port, cloned over HTTPS or SSH.
+        let port = repo::parse("https://git.acme.lan:8443/team/api").unwrap();
+        assert!(same_repo("https://git.acme.lan:8443/team/api.git", &port));
+        assert!(same_repo("git@git.acme.lan:team/api.git", &port));
+        assert!(!same_repo("https://git.acme.lan:8443/team/web.git", &port));
         assert!(!same_repo("git@github.com:acme/web-admin.git", &r));
         assert!(!same_repo("git@gitlab.com:acme/web.git", &r));
     }

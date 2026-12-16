@@ -62,7 +62,14 @@ pub fn parse_as(input: &str, provider: Option<Provider>) -> Result<Repo, String>
         (host.rsplit_once('@').map_or(host, |(_, h)| h), rest)
     };
     let host = host.strip_prefix("www.").unwrap_or(host);
-    if host.is_empty() || (!host.contains('.') && host != "localhost") {
+    // A host name has a dot, but an intranet's may have none (`http://gitlab:8080/team/api`) when a scheme says it is
+    // a URL. A port stays.
+    let name = host.split(':').next().unwrap_or(host);
+    let scheme = ["https://", "http://", "ssh://", "git@"]
+        .iter()
+        .any(|p| input.starts_with(p));
+    let plain_name = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if name.is_empty() || !(name.contains('.') || name == "localhost" || (scheme && plain_name)) {
         return Err(invalid(input));
     }
     let provider = if host == "github.com" {
@@ -95,6 +102,10 @@ pub fn parse_as(input: &str, provider: Option<Provider>) -> Result<Repo, String>
 /// The repository with its host's provider made sure of: a host other than github.com and gitlab.com that answers as
 /// GitHub is a GitHub Enterprise, not a GitLab. Asked once per host while the app runs; unreachable, it stays GitLab.
 pub async fn resolve(repo: Repo) -> Repo {
+    // A host glab is signed in to is a GitLab, whatever a probe once said.
+    if repo.provider == Provider::GithubEnterprise && is_known_gitlab(&repo.host) {
+        return parse_as(&repo.url, Some(Provider::Gitlab)).unwrap_or(repo);
+    }
     if repo.provider != Provider::Gitlab || is_known_gitlab(&repo.host) {
         return repo;
     }
@@ -129,9 +140,11 @@ fn probes() -> &'static Mutex<HashMap<String, Provider>> {
     PROBES.get_or_init(Default::default)
 }
 
-/// gitlab.com, and the hosts the GitLab CLI is signed in to: no need to ask them.
+/// gitlab.com, and the hosts the GitLab CLI is signed in to (spelt as glab does or not, see
+/// [`crate::gitlab::match_host`]): no need to ask them, and never a GitHub.
 pub(crate) fn is_known_gitlab(host: &str) -> bool {
-    host == crate::gitlab::DEFAULT_HOST || crate::gitlab::config_hosts().iter().any(|(h, _)| h == host)
+    host.eq_ignore_ascii_case(crate::gitlab::DEFAULT_HOST)
+        || crate::gitlab::match_host(&crate::gitlab::config_hosts(), host).is_some()
 }
 
 /// Asks the host's GitHub API (`/api/v3/meta`): a GitHub Enterprise answers it, a GitLab does not. `None` when the
@@ -201,6 +214,31 @@ mod tests {
         // A clone of a repository on this Mac is no hosted repository.
         assert!(parse("/srv/git/api.git").is_err());
         assert!(parse("file:///srv/git/api.git").is_err());
+    }
+
+    #[test]
+    fn parses_self_hosted_gitlab_urls() {
+        // A web port stays in the host; an SSH port does not (it is no web address).
+        let repo = parse("https://gitlab.acme.lan:8443/platform/billing/api.git").unwrap();
+        assert_eq!(repo.host, "gitlab.acme.lan:8443");
+        assert_eq!(repo.path, "platform/billing/api");
+        assert_eq!(repo.url, "https://gitlab.acme.lan:8443/platform/billing/api");
+        let repo = parse("ssh://git@gitlab.acme.lan:2222/platform/billing/api.git").unwrap();
+        assert_eq!(
+            (repo.host.as_str(), repo.path.as_str()),
+            ("gitlab.acme.lan", "platform/billing/api")
+        );
+        // Nested groups, a page of the project.
+        let repo = parse("https://gitlab.acme.lan/a/b/c/d/-/tree/main").unwrap();
+        assert_eq!(repo.path, "a/b/c/d");
+        // GitLab under a sub-path: the URL is kept whole, so a clone over HTTPS reaches it.
+        let repo = parse("https://acme.lan/gitlab/team/api").unwrap();
+        assert_eq!(repo.url, "https://acme.lan/gitlab/team/api");
+        // A host without a dot, on a LAN, with a port.
+        assert_eq!(parse("http://localhost:8080/team/api").unwrap().host, "localhost:8080");
+        assert_eq!(parse("http://gitlab:8080/team/api").unwrap().host, "gitlab:8080");
+        assert_eq!(parse("git@gitlab:team/api.git").unwrap().host, "gitlab");
+        assert!(parse("gitlab/team/api").is_err(), "a path, not a URL");
     }
 
     #[test]

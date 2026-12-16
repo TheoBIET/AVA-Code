@@ -4431,6 +4431,9 @@ const sampleBackend: Backend = {
     if (!project.parentFolder)
       throw new Error('The project’s folder is a repository itself: use a parent folder first.');
     const base = project.path;
+    const service = project.services.find((s) => s.id === serviceId);
+    const failure = service && sampleCloneFailure(service, base);
+    if (failure) throw new Error(failure);
     return save({
       ...project,
       services: project.services.map((s) =>
@@ -5770,4 +5773,48 @@ export function sampleCodeActions(line: string, problems: string[]): SampleCodeA
     replacement: null,
   });
   return actions;
+}
+
+/** Clones that failed once in the preview, so that Retry then works. */
+const failedClones = new Set<string>();
+
+/**
+ * The preview's clone failures, worded as the backend's (`clone.rs`): a GitLab repository always fails (glab over SSH
+ * refused, then HTTPS with an expired token); any other fails its first time (no network), then clones on Retry.
+ */
+function sampleCloneFailure(service: Service, base: string): string | null {
+  const repo = service.repo;
+  if (!repo) return null;
+  const target = `${base}/${service.place ?? lastFolder(repo.path)}`;
+  if (repo.provider === 'gitlab') {
+    return [
+      `Could not clone ${repo.path} from ${repo.host} into ${target}.`,
+      '',
+      `1. GitLab CLI over SSH (glab's git_protocol for ${repo.host})`,
+      `   $ GITLAB_HOST=${repo.host} glab repo clone ${repo.path} ${target}`,
+      `   Cloning into '${target}'...`,
+      `   git@${repo.host}: Permission denied (publickey).`,
+      '   fatal: Could not read from remote repository.',
+      '',
+      `2. HTTPS with glab's login for ${repo.host}`,
+      `   $ git -c credential.helper=<glab's token for ${repo.host}> clone ${repo.url} ${target}`,
+      "   remote: HTTP Basic: Access denied. If a password was provided for Git authentication, the password was incorrect or you're required to use a token instead of a password.",
+      `   fatal: Authentication failed for '${repo.url}/'`,
+      '',
+      `Hint: ${repo.host} refused this machine's SSH key (or has none it knows): AVA retried over HTTPS, below.`,
+      `Hint: ${repo.host} refused glab's login: run \`glab auth login --hostname ${repo.host}\` again (its token may have expired or lack the read_repository scope).`,
+    ].join('\n');
+  }
+  if (failedClones.has(service.id)) return null;
+  failedClones.add(service.id);
+  return [
+    `Could not clone ${repo.path} from ${repo.host} into ${target}.`,
+    '',
+    '1. GitHub CLI (gh)',
+    `   $ gh repo clone ${repo.path} ${target}`,
+    `   Cloning into '${target}'...`,
+    `   fatal: unable to access '${repo.url}/': Could not resolve host: ${repo.host}`,
+    '',
+    `Hint: ${repo.host} could not be found from this machine: check its name, your VPN or your DNS.`,
+  ].join('\n');
 }

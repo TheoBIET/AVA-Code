@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Project, Repo, Service } from './api';
-import { clonedServices, hostedRepos, isMultiRepo, missingClones, repoKey, repoServices } from './repos';
+import { clonedServices, hostedRepos, isMultiRepo, missingClones, repoKey, repoServices, splitHints } from './repos';
 import { sampleFolderOfRepos, sampleProjects } from './sampleData';
 
 /** A project made by opening Halden's folder of repositories. */
@@ -79,5 +79,23 @@ describe('repositories off github.com', () => {
     };
     expect(hostedRepos(project).map((s) => s.id)).toEqual(['a', 'b', 'd']);
     expect(isMultiRepo(project)).toBe(true);
+  });
+});
+
+describe('splitHints', () => {
+  it('takes the hints out of a clone’s error and keeps the rest whole', () => {
+    const error = [
+      'Could not clone team/api from gitlab.acme.lan into /home/jules/acme/api.',
+      '',
+      '1. GitLab CLI over SSH',
+      '   git@gitlab.acme.lan: Permission denied (publickey).',
+      '',
+      'Hint: gitlab.acme.lan refused this machine’s SSH key: AVA retried over HTTPS, below.',
+    ].join('\n');
+    const { hints, log } = splitHints(error);
+    expect(hints).toEqual(['gitlab.acme.lan refused this machine’s SSH key: AVA retried over HTTPS, below.']);
+    expect(log.split('\n')).toHaveLength(4);
+    expect(log).toContain('Permission denied (publickey).');
+    expect(splitHints('fatal: nope')).toEqual({ hints: [], log: 'fatal: nope' });
   });
 });

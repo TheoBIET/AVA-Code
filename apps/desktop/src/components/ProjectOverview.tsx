@@ -63,7 +63,7 @@ import {
   useReposSummary,
 } from './RepoOverview';
 import { RepoPicker } from './RepoPicker';
-import { FolderPlanDialog, FollowOrgDialog, OrgSuggestions, useAllRepos, useCloning } from './RepoTools';
+import { CloneFailures, FolderPlanDialog, FollowOrgDialog, OrgSuggestions, useAllRepos, useCloning } from './RepoTools';
 import { useProjectEvents } from './room/useRoomAgents';
 import { ServiceForm } from './ServiceForm';
 import { ServiceRow } from './ServiceRow';
@@ -135,7 +135,7 @@ export function ProjectOverview({
   const [planning, setPlanning] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const services = shownServices(project.services);
-  const { cloning, clone, missing } = useCloning(project, actions);
+  const { cloning, clone, missing, failures, dismiss } = useCloning(project, actions);
   // Repositories by the key the backend reads them with: `owner/name` on GitHub, `host/path` on a GitLab.
   const repoPaths = [...new Set(project.services.flatMap((s) => (s.repo ? [repoKey(s.repo)] : [])))];
   const [repoChoice, setRepoChoice] = useState<string | null>(null);
@@ -542,6 +542,14 @@ export function ProjectOverview({
         />
       )}
       {planning && <FolderPlanDialog project={project} actions={actions} onClose={() => setPlanning(false)} />}
+      {failures.length > 0 && (
+        <CloneFailures
+          failures={failures}
+          onRetry={(ids) => void clone(ids)}
+          onParentFolder={() => setPlanning(true)}
+          onClose={dismiss}
+        />
+      )}
     </AssigneesProvider>
   );
 }

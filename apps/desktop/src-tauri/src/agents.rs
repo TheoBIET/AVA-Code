@@ -1075,6 +1075,7 @@ fn search_dirs() -> Vec<PathBuf> {
         ".yarn/bin",
         ".npm-global/bin",
         ".bun/bin",
+        ".linuxbrew/bin",
     ] {
         dirs.push(home.join(dir));
     }
@@ -1090,6 +1091,7 @@ fn search_dirs() -> Vec<PathBuf> {
             "/usr/local/bin",
             "/usr/bin",
             "/bin",
+            "/snap/bin",
         ]
         .map(crate::wsl::native_path),
     );

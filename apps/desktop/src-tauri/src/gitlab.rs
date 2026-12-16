@@ -137,7 +137,7 @@ pub async fn gitlab_cli_status(store: State<'_, Store>) -> Result<CliState> {
     blocking(move || {
         let glab = glab_path();
         let config = config_hosts();
-        hosts.extend(config.iter().map(|(h, _)| h.clone()));
+        hosts.extend(config.iter().map(|h| h.host.clone()));
         let mut seen = std::collections::HashSet::new();
         hosts.retain(|h| seen.insert(h.to_ascii_lowercase()));
         let hosts = hosts
@@ -317,31 +317,115 @@ async fn projects_page(
 // ---------------------------------------------------------------------------------------------------------------
 // The GitLab CLI and its token
 
-/// The first `glab` that runs.
+/// The first `glab` that runs: on the PATH, in the usual install folders, then wherever [`find_program`] looks (the
+/// login shell's PATH, `~/.local/bin`, Linuxbrew), as an app started from a desktop launcher gets a minimal PATH.
+///
+/// [`find_program`]: crate::agents::find_program
 pub(crate) fn glab_path() -> Option<PathBuf> {
-    GLAB_CANDIDATES.iter().map(PathBuf::from).find(|glab| {
+    let runs = |glab: &PathBuf| {
         Command::new(glab)
             .arg("--version")
             .output()
             .is_ok_and(|o| o.status.success())
+    };
+    GLAB_CANDIDATES
+        .iter()
+        .map(PathBuf::from)
+        .chain(crate::agents::find_program("glab"))
+        .find(runs)
+}
+
+/// A host in glab's config: its key, and what glab says of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct GlabHost {
+    /// The key under `hosts:`, as glab names the host (`gitlab.acme.lan`, `gitlab.acme.lan:8443`).
+    pub host: String,
+    /// The token, when written in the file (one in the keyring is not).
+    pub token: Option<String>,
+    /// Where its API is, when not on `host` itself.
+    pub api_host: Option<String>,
+    /// `https` or `http`.
+    pub api_protocol: Option<String>,
+    /// `ssh` or `https`: how `glab repo clone` clones from it.
+    pub git_protocol: Option<String>,
+}
+
+/// glab's config: the hosts and the default `git_protocol`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct GlabConfig {
+    pub git_protocol: Option<String>,
+    pub hosts: Vec<GlabHost>,
+}
+
+impl GlabConfig {
+    /// How glab clones from `host` (a key of its config): its own `git_protocol`, else the default one, else SSH (as
+    /// glab does).
+    pub fn git_protocol(&self, host: &str) -> &str {
+        self.hosts
+            .iter()
+            .find(|h| h.host.eq_ignore_ascii_case(host))
+            .and_then(|h| h.git_protocol.as_deref())
+            .or(self.git_protocol.as_deref())
+            .unwrap_or("ssh")
+    }
+}
+
+/// The host of glab's config that `host` (from a repository's URL) is: the same key, the key's `api_host`, or the same
+/// name with or without a port (`gitlab.acme.lan` and `gitlab.acme.lan:8443`, an SSH URL keeps none). Case aside.
+pub(crate) fn match_host<'a>(hosts: &'a [GlabHost], host: &str) -> Option<&'a GlabHost> {
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    let name = |h: &str| h.split(':').next().unwrap_or(h).to_owned();
+    hosts
+        .iter()
+        .find(|h| same(&h.host, host))
+        .or_else(|| {
+            hosts
+                .iter()
+                .find(|h| h.api_host.as_deref().is_some_and(|a| same(a, host)))
+        })
+        .or_else(|| hosts.iter().find(|h| same(&name(&h.host), &name(host))))
+        .or_else(|| {
+            hosts
+                .iter()
+                .find(|h| h.api_host.as_deref().is_some_and(|a| same(&name(a), &name(host))))
+        })
+}
+
+/// The same, then a host that differs only by a `gitlab.` or `git.` in front (`acme.lan` for `gitlab.acme.lan`) when
+/// exactly one does: for a clone, made from that host of glab's, never to send its token elsewhere.
+pub(crate) fn match_host_loosely<'a>(hosts: &'a [GlabHost], host: &str) -> Option<&'a GlabHost> {
+    match_host(hosts, host).or_else(|| {
+        let bare = |h: &str| {
+            let h = h.split(':').next().unwrap_or(h).to_ascii_lowercase();
+            ["gitlab.", "git."]
+                .iter()
+                .find_map(|p| h.strip_prefix(p).map(str::to_owned))
+                .unwrap_or(h)
+        };
+        let wanted = bare(host);
+        let mut found = hosts.iter().filter(|h| bare(&h.host) == wanted);
+        let first = found.next()?;
+        found.next().is_none().then_some(first)
     })
 }
 
 /// The token glab has for `host`: `glab auth token` (recent versions, the keyring too), else `glab config get token`,
-/// else its config file. `None` when signed out, or for a host glab is not signed in to (`may_send_token`).
+/// else its config file. `None` when signed out, or for a host glab is not signed in to (`may_send_token`). A host
+/// spelt otherwise than in glab's config ([`match_host`]) gets the token of the host it is.
 pub(crate) fn token(host: &str) -> Option<String> {
     let config = config_hosts();
     let env_host = std::env::var("GITLAB_HOST").ok();
     if !may_send_token(&config, env_host.as_deref(), host) {
         return None;
     }
-    token_with(glab_path().as_ref(), &config, host)
+    let key = match_host(&config, host).map_or(host, |h| h.host.as_str());
+    token_with(glab_path().as_ref(), &config, key)
 }
 
-/// Whether a token may be asked for `host` and sent there: gitlab.com, a host glab's config has, or the one
-/// `GITLAB_HOST` names. A link on a shared board (a merge request, a service) can name any host, and glab answers an
-/// unknown one with its global or `GITLAB_TOKEN` token, which must not leave for it.
-fn may_send_token(config: &[(String, Option<String>)], env_host: Option<&str>, host: &str) -> bool {
+/// Whether a token may be asked for `host` and sent there: gitlab.com, a host glab's config has ([`match_host`]), or
+/// the one `GITLAB_HOST` names. A link on a shared board (a merge request, a service) can name any host, and glab
+/// answers an unknown one with its global or `GITLAB_TOKEN` token, which must not leave for it.
+fn may_send_token(config: &[GlabHost], env_host: Option<&str>, host: &str) -> bool {
     let env_host = env_host.map(|h| {
         let h = h.trim().trim_end_matches('/');
         h.strip_prefix("https://")
@@ -350,11 +434,11 @@ fn may_send_token(config: &[(String, Option<String>)], env_host: Option<&str>, h
             .to_owned()
     });
     host.eq_ignore_ascii_case(DEFAULT_HOST)
-        || config.iter().any(|(h, _)| h.eq_ignore_ascii_case(host))
+        || match_host(config, host).is_some()
         || env_host.is_some_and(|h| h.eq_ignore_ascii_case(host))
 }
 
-fn token_with(glab: Option<&PathBuf>, config: &[(String, Option<String>)], host: &str) -> Option<String> {
+fn token_with(glab: Option<&PathBuf>, config: &[GlabHost], host: &str) -> Option<String> {
     let from_cli = glab.and_then(|glab| {
         let attempts: [&[&str]; 2] = [
             &["auth", "token", "--hostname", host],
@@ -383,9 +467,14 @@ fn token_with(glab: Option<&PathBuf>, config: &[(String, Option<String>)], host:
     from_cli.or_else(|| {
         config
             .iter()
-            .find(|(h, _)| h.eq_ignore_ascii_case(host))
-            .and_then(|(_, t)| t.clone())
+            .find(|h| h.host.eq_ignore_ascii_case(host))
+            .and_then(|h| h.token.clone())
     })
+}
+
+/// The token of a host of glab's config, by its key (see [`match_host`]).
+pub(crate) fn token_of(host: &GlabHost) -> Option<String> {
+    token_with(glab_path().as_ref(), std::slice::from_ref(host), &host.host)
 }
 
 /// The host's token, off the async runtime, or why there is none.
@@ -427,19 +516,25 @@ fn config_files() -> Vec<PathBuf> {
     dirs.into_iter().map(|d| d.join("config.yml")).collect()
 }
 
-/// The hosts in glab's config file and their tokens, if written there (a token in the keyring is not).
-pub(crate) fn config_hosts() -> Vec<(String, Option<String>)> {
+/// glab's config, from the first of its files there is.
+pub(crate) fn config() -> GlabConfig {
     config_files()
         .into_iter()
         .find_map(|f| std::fs::read_to_string(f).ok())
-        .map(|text| parse_config_hosts(&text))
+        .map(|text| parse_config(&text))
         .unwrap_or_default()
 }
 
-/// The `hosts:` map of glab's YAML config: each host's key, and its `token` when it has one. Read by indentation, as
-/// glab writes it; anything else in the file is skipped.
-fn parse_config_hosts(text: &str) -> Vec<(String, Option<String>)> {
-    let mut out: Vec<(String, Option<String>)> = Vec::new();
+/// The hosts in glab's config file.
+pub(crate) fn config_hosts() -> Vec<GlabHost> {
+    config().hosts
+}
+
+/// glab's YAML config: the default `git_protocol` and the `hosts:` map, each host's key and its `token`, `api_host`,
+/// `api_protocol` and `git_protocol`. Read by indentation, as glab writes it; anything else in the file is skipped. A
+/// key may hold a port (`gitlab.acme.lan:8443:`).
+fn parse_config(text: &str) -> GlabConfig {
+    let mut config = GlabConfig::default();
     let mut in_hosts = false;
     let mut host_indent: Option<usize> = None;
     for line in text.lines() {
@@ -449,33 +544,52 @@ fn parse_config_hosts(text: &str) -> Vec<(String, Option<String>)> {
             continue;
         }
         let indent = trimmed.len() - content.len();
+        let Some((key, value)) = key_value(content) else {
+            continue;
+        };
+        let (key, value) = (unquote(key), unquote(value));
+        let value = (!value.is_empty() && !value.starts_with("!!null")).then(|| value.to_owned());
         if indent == 0 {
-            in_hosts = content == "hosts:";
+            in_hosts = key == "hosts";
             host_indent = None;
+            if key == "git_protocol" {
+                config.git_protocol = value;
+            }
             continue;
         }
         if !in_hosts {
             continue;
         }
-        let Some((key, value)) = content.split_once(':') else {
-            continue;
-        };
-        let (key, value) = (unquote(key), unquote(value));
         let host_level = *host_indent.get_or_insert(indent);
         if indent == host_level {
             if !key.is_empty() {
-                out.push((key.to_owned(), None));
+                config.hosts.push(GlabHost {
+                    host: key.to_owned(),
+                    ..GlabHost::default()
+                });
             }
         } else if indent > host_level
-            && key == "token"
-            && !value.is_empty()
-            && !value.starts_with("!!null")
-            && let Some(last) = out.last_mut()
+            && let Some(last) = config.hosts.last_mut()
         {
-            last.1 = Some(value.to_owned());
+            match key {
+                "token" => last.token = value,
+                "api_host" => last.api_host = value,
+                "api_protocol" => last.api_protocol = value,
+                "git_protocol" => last.git_protocol = value,
+                _ => {}
+            }
         }
     }
-    out
+    config
+}
+
+/// A YAML line's key and value: split at the first `:` followed by a space or ending the line, so that a host's port
+/// stays in its key.
+fn key_value(content: &str) -> Option<(&str, &str)> {
+    let bytes = content.as_bytes();
+    let at =
+        (0..bytes.len()).find(|&i| bytes[i] == b':' && bytes.get(i + 1).is_none_or(|b| b.is_ascii_whitespace()))?;
+    Some((&content[..at], &content[at + 1..]))
 }
 
 /// The token in `glab auth status --show-token`'s report (`✓ Token: glpat-…`); `None` without one.
@@ -682,6 +796,77 @@ fn chain(error: &dyn std::error::Error) -> String {
 mod tests {
     use super::*;
 
+    fn host(name: &str, token: Option<&str>) -> GlabHost {
+        GlabHost {
+            host: name.to_owned(),
+            token: token.map(str::to_owned),
+            ..GlabHost::default()
+        }
+    }
+
+    #[test]
+    fn reads_self_hosted_hosts_with_ports_and_protocols() {
+        // A Linux machine signed in to a self-hosted GitLab only, as `glab auth login` writes it.
+        let config = r#"
+git_protocol: ssh
+host: gitlab.acme.lan:8443
+hosts:
+    gitlab.acme.lan:8443:
+        api_protocol: https
+        api_host: gitlab.acme.lan:8443
+        token: glpat-port
+        git_protocol: https
+        user: jules
+    "code.acme.io":
+        api_host: api.code.acme.io
+        git_protocol: ssh
+        token: !!null
+"#;
+        let parsed = parse_config(config);
+        assert_eq!(parsed.hosts.len(), 2);
+        let first = &parsed.hosts[0];
+        assert_eq!(first.host, "gitlab.acme.lan:8443");
+        assert_eq!(first.token.as_deref(), Some("glpat-port"));
+        assert_eq!(first.api_protocol.as_deref(), Some("https"));
+        assert_eq!(parsed.git_protocol("gitlab.acme.lan:8443"), "https");
+        assert_eq!(parsed.git_protocol("code.acme.io"), "ssh");
+        assert_eq!(parsed.hosts[1].token, None);
+        assert_eq!(parsed.hosts[1].api_host.as_deref(), Some("api.code.acme.io"));
+        // No protocol anywhere: glab's default, SSH.
+        assert_eq!(GlabConfig::default().git_protocol("x.org"), "ssh");
+        let https = parse_config("git_protocol: https\nhosts:\n  a.org:\n    token: t\n");
+        assert_eq!(https.git_protocol("a.org"), "https");
+    }
+
+    #[test]
+    fn matches_a_repositorys_host_to_glabs() {
+        let hosts = vec![
+            GlabHost {
+                api_host: Some("api.code.acme.io".into()),
+                ..host("code.acme.io", None)
+            },
+            host("gitlab.acme.lan:8443", None),
+            host("gitlab.halden.dev", None),
+        ];
+        let found = |h: &str| match_host(&hosts, h).map(|g| g.host.as_str());
+        assert_eq!(found("CODE.acme.io"), Some("code.acme.io"));
+        assert_eq!(found("api.code.acme.io"), Some("code.acme.io"));
+        // An SSH URL names no port; an HTTPS one may name another.
+        assert_eq!(found("gitlab.acme.lan"), Some("gitlab.acme.lan:8443"));
+        assert_eq!(found("gitlab.acme.lan:443"), Some("gitlab.acme.lan:8443"));
+        assert_eq!(found("gitlab.halden.dev:8443"), Some("gitlab.halden.dev"));
+        assert_eq!(found("halden.dev"), None, "no token for another name");
+        assert_eq!(found("evil.example"), None);
+        let loose = |h: &str| match_host_loosely(&hosts, h).map(|g| g.host.as_str());
+        assert_eq!(loose("halden.dev"), Some("gitlab.halden.dev"));
+        assert_eq!(loose("git.halden.dev"), Some("gitlab.halden.dev"));
+        assert_eq!(loose("acme.lan"), Some("gitlab.acme.lan:8443"));
+        assert_eq!(loose("evil.example"), None);
+        // Two candidates: neither.
+        let twins = vec![host("gitlab.acme.io", None), host("git.acme.io", None)];
+        assert_eq!(match_host_loosely(&twins, "acme.io"), None);
+    }
+
     #[test]
     fn reads_glabs_config_hosts_and_tokens() {
         let config = r#"
@@ -706,17 +891,23 @@ hosts:
 aliases:
     ci: pipeline ci
 "#;
-        let hosts = parse_config_hosts(config);
+        let parsed = parse_config(config);
+        assert_eq!(parsed.git_protocol.as_deref(), Some("ssh"));
+        let hosts: Vec<(&str, Option<&str>)> = parsed
+            .hosts
+            .iter()
+            .map(|h| (h.host.as_str(), h.token.as_deref()))
+            .collect();
         assert_eq!(
             hosts,
             vec![
-                ("gitlab.com".to_owned(), Some("glpat-AbC123".to_owned())),
-                ("gitlab.halden.dev".to_owned(), Some("glpat-xyz".to_owned())),
-                ("keyring.example.org".to_owned(), None),
+                ("gitlab.com", Some("glpat-AbC123")),
+                ("gitlab.halden.dev", Some("glpat-xyz")),
+                ("keyring.example.org", None),
             ]
         );
-        assert!(parse_config_hosts("git_protocol: ssh\n").is_empty());
-        let none = vec![("a.org".to_owned(), None)];
+        assert!(parse_config("git_protocol: ssh\n").hosts.is_empty());
+        let none = vec![host("a.org", None)];
         assert_eq!(token_with(None, &none, "a.org"), None);
         assert_eq!(as_token("glpat-AbC123\n").as_deref(), Some("glpat-AbC123"));
         assert_eq!(as_token("Manage glab's authentication state.\n\nUSAGE\n"), None);
@@ -726,14 +917,18 @@ aliases:
         assert_eq!(status_token(status).as_deref(), Some("glpat-Xy12"));
         assert_eq!(status_token("  ✓ Token: **************************\n"), None);
         assert_eq!(status_token("  x gitlab.acme.dev: not logged in\n"), None);
-        let some = vec![("A.org".to_owned(), Some("t".to_owned()))];
+        let some = vec![host("A.org", Some("t"))];
         assert_eq!(token_with(None, &some, "a.org").as_deref(), Some("t"));
     }
 
     #[test]
     fn tokens_go_only_to_hosts_glab_knows() {
-        let config = vec![("gitlab.halden.dev".to_owned(), None)];
+        let config = vec![host("gitlab.halden.dev", None)];
         assert!(may_send_token(&config, None, "gitlab.com"));
+        assert!(
+            may_send_token(&config, None, "gitlab.halden.dev:8443"),
+            "the same host, another port"
+        );
         assert!(may_send_token(&config, None, "GitLab.Halden.dev"));
         assert!(
             !may_send_token(&config, None, "evil.example"),
