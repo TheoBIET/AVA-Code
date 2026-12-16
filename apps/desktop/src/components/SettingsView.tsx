@@ -1969,6 +1969,7 @@ function ProjectSettingsPage({
     commits: quickAgent(useUserSettingValue(COMMIT_AGENT_KEY)),
     runtime: defaultRuntime(null, useUserSettingValue(DEFAULT_RUNTIME_KEY)),
     opencodeModel: useUserSettingValue(modelKey('opencode')),
+    kiloModel: useUserSettingValue(modelKey('kilo')),
   };
   const accounts = (kind: 'claude' | 'codex') => agents.overview?.agents.find((a) => a.kind === kind)?.accounts ?? [];
   const activeLabel = (kind: 'claude' | 'codex') => {
@@ -2018,10 +2019,24 @@ function ProjectSettingsPage({
           >
             <ModelField
               kind="opencode"
+              projectId={project.id}
               label="OpenCode model"
               value={value(modelKey('opencode')) || null}
               placeholder={typeof user.opencodeModel === 'string' ? `Default (${user.opencodeModel})` : undefined}
               onSave={(model) => set(modelKey('opencode'), model ?? '')}
+            />
+          </Row>
+          <Row
+            label="Kilo model"
+            detail="provider/model, as Kilo lists them in this project: its kilo.json’s providers included. Kilo skips a project kilo.json that reads a key with {env:…}: put such a provider in ~/.config/kilo/kilo.jsonc or use kilo auth."
+          >
+            <ModelField
+              kind="kilo"
+              projectId={project.id}
+              label="Kilo model"
+              value={value(modelKey('kilo')) || null}
+              placeholder={typeof user.kiloModel === 'string' ? `Default (${user.kiloModel})` : undefined}
+              onSave={(model) => set(modelKey('kilo'), model ?? '')}
             />
           </Row>
           <Row label="Claude Code account" detail="The login Claude Code uses in this project.">
