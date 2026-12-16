@@ -20,6 +20,21 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.25 (2026-12-16)
+
+### New
+
+- **Your own properties on tasks and services**: in Settings → Project → Properties, give a project its own single or multi-selects (a market, a tier…), each with coloured options. A task shows its values as fields you edit, and below them, read-only, the values of its services ("Market (via services)"). Each service on the Overview has a chip per property. The board filters and groups by a property or by its services' values, saved views keep them, and dropping a card in a property's lane sets it. Agents read and set them by name, and shared boards carry them.
+- **Add-ons**: every project has its core views (Overview, Inbox, Tasks, Code, Team). The rest (Releases, Memory, Automations, Skills & MCP, Design, Railway, Cloudflare and a new Docker view) are add-ons you pick from the gallery behind the Views header's +. Removing one hides it and keeps its data. New projects start with the core views; your projects keep the views they show. On Home, Team, Automations and Memory are add-ons too.
+- **Libraries linked in multi-repo sessions**: when a session holds a library and a repository that uses it, AVA links the library in while the session lives (Node's `node_modules`, or an editable install in Python's `.venv`), so the app runs against your branch of the library, without changing a tracked file. The tile shows what is linked, the agent is told, and everything is put back when the library leaves the session.
+- **GitLab merge requests**: a task's pull request field takes a merge request link. Cards, the palette and session tiles show !N, and the dialog shows its approvals and pipeline jobs, with Approve, Request changes, Merge, the merge train and Merge when the pipeline succeeds. The CI loop watches merge request pipelines and hands failing jobs' logs to the fix. Your Profile fills from a GitLab account, and a sync server can sign you in with GitLab.
+
+### Fixed
+
+- **Shared boards**: a task holding a value a teammate's change removed can be edited again, and updating AVA no longer sends every task of a shared board again.
+- **Switching projects**: with an add-on open that the next project doesn't have, you land on its Overview instead of an empty view.
+- **GitLab tokens**: a merge request link on a shared board can no longer get your GitLab token sent to an unknown host.
+
 ## 0.7.0-exp.24 (2026-12-16)
 
 ### New
