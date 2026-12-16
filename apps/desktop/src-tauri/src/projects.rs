@@ -191,14 +191,14 @@ pub fn delete_project(app: tauri::AppHandle, store: State<'_, Store>, id: String
 }
 
 #[tauri::command]
-pub fn add_service(
+pub async fn add_service(
     store: State<'_, Store>,
     project_id: String,
     name: String,
     repo_url: Option<String>,
 ) -> Result<Project> {
     let name = required(name, "service name")?;
-    let repo = parse_repo(repo_url)?;
+    let repo = resolve_repo(parse_repo(repo_url)?).await;
     store.write(|d| {
         let project = find(d, &project_id)?;
         record(project, "serviceAdded", None, Some(name.clone()));
@@ -233,8 +233,8 @@ pub struct NewService {
 
 /// Adds several services at once, saved together: all of them or none.
 #[tauri::command]
-pub fn add_services(store: State<'_, Store>, project_id: String, services: Vec<NewService>) -> Result<Project> {
-    let services = services
+pub async fn add_services(store: State<'_, Store>, project_id: String, services: Vec<NewService>) -> Result<Project> {
+    let mut services = services
         .into_iter()
         .map(|s| {
             Ok(Service {
@@ -255,6 +255,23 @@ pub fn add_services(store: State<'_, Store>, project_id: String, services: Vec<N
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    // One answer per host: a GitHub Enterprise's (or an unreachable host's) repositories are not asked about one by
+    // one.
+    let mut hosts: std::collections::HashMap<String, repo::Provider> = std::collections::HashMap::new();
+    for service in &mut services {
+        let Some(found) = service.repo.take() else {
+            continue;
+        };
+        let resolved = match hosts.get(&found.host) {
+            Some(&provider) => repo::parse_as(&found.url, Some(provider)).unwrap_or(found),
+            None => {
+                let resolved = repo::resolve(found).await;
+                hosts.insert(resolved.host.clone(), resolved.provider);
+                resolved
+            }
+        };
+        service.repo = Some(resolved);
+    }
     store.write(|d| {
         let project = find(d, &project_id)?;
         for service in &services {
@@ -349,7 +366,7 @@ pub fn set_project_tabs(
 }
 
 #[tauri::command]
-pub fn update_service(
+pub async fn update_service(
     store: State<'_, Store>,
     project_id: String,
     service_id: String,
@@ -357,7 +374,7 @@ pub fn update_service(
     repo_url: Option<String>,
 ) -> Result<Project> {
     let name = required(name, "service name")?;
-    let repo = parse_repo(repo_url)?;
+    let repo = resolve_repo(parse_repo(repo_url)?).await;
     store.write(|d| {
         let project = find(d, &project_id)?;
         let before = project
@@ -450,6 +467,14 @@ fn parse_repo(url: Option<String>) -> Result<Option<repo::Repo>> {
     match url.as_deref().map(str::trim) {
         None | Some("") => Ok(None),
         Some(url) => repo::parse(url).map(Some),
+    }
+}
+
+/// A self-hosted host that answers as GitHub is a GitHub Enterprise, not a GitLab.
+async fn resolve_repo(repo: Option<repo::Repo>) -> Option<repo::Repo> {
+    match repo {
+        Some(repo) => Some(repo::resolve(repo).await),
+        None => None,
     }
 }
 

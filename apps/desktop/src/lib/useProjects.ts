@@ -335,13 +335,29 @@ export function useProjects() {
         () => api.setWorkspace(projectId, path),
       ),
     pickProjectPath: (projectId: string) => run('Couldn’t choose the folder', () => api.pickProjectPath(projectId)),
-    /** Follows a GitHub organization or account; null stops following it, the services stay. */
-    linkOrg: (projectId: string, login: string | null) =>
+    /** Follows a GitHub organization, or a GitLab group (`provider` `gitlab` on `host`); null stops. */
+    linkOrg: (
+      projectId: string,
+      login: string | null,
+      provider: 'github' | 'gitlab' = 'github',
+      host?: string | null,
+    ) =>
       mutate(
         projectId,
         login ? 'Couldn’t follow the organization' : 'Couldn’t stop following the organization',
-        (p) => ({ ...p, org: login ? { provider: 'github', login, linkedAt: Date.now(), dismissed: [] } : null }),
-        () => api.linkProjectOrg(projectId, login),
+        (p) => ({
+          ...p,
+          org: login
+            ? {
+                provider,
+                host: provider === 'gitlab' ? (host ?? 'gitlab.com') : null,
+                login,
+                linkedAt: Date.now(),
+                dismissed: [],
+              }
+            : null,
+        }),
+        () => api.linkProjectOrg(projectId, login, provider, host),
       ),
     dismissOrgRepos: (projectId: string, names: string[]) =>
       mutate(

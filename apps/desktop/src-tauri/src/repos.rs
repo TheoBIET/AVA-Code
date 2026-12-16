@@ -470,14 +470,35 @@ pub fn locate_service_folders(store: State<'_, Store>, project_id: String) -> Re
     })
 }
 
-/// Follows a GitHub organization or account; `None` stops following it (the services stay).
+/// Follows a GitHub organization or account, or a GitLab group (`provider` `gitlab`, on `host`); `None` stops following
+/// it (the services stay).
 #[tauri::command]
-pub fn link_project_org(store: State<'_, Store>, project_id: String, login: Option<String>) -> Result<Project> {
-    let login = login.map(|l| l.trim().to_owned()).filter(|l| !l.is_empty());
+pub fn link_project_org(
+    store: State<'_, Store>,
+    project_id: String,
+    login: Option<String>,
+    provider: Option<String>,
+    host: Option<String>,
+) -> Result<Project> {
+    let login = login
+        .map(|l| l.trim().trim_matches('/').to_owned())
+        .filter(|l| !l.is_empty());
+    let gitlab = provider.as_deref() == Some("gitlab");
+    let host = if gitlab {
+        Some(crate::gitlab::clean_host(
+            host.as_deref().unwrap_or(crate::gitlab::DEFAULT_HOST),
+        )?)
+    } else {
+        None
+    };
     if let Some(login) = &login
-        && !login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && !valid_org(login, gitlab)
     {
-        return Err("This is not a GitHub account name.".into());
+        return Err(if gitlab {
+            "This is not a GitLab group.".into()
+        } else {
+            "This is not a GitHub account name.".into()
+        });
     }
     store.write(|d| {
         let project = find(d, &project_id)?;
@@ -485,10 +506,11 @@ pub fn link_project_org(store: State<'_, Store>, project_id: String, login: Opti
             .org
             .as_ref()
             .zip(login.as_ref())
-            .is_some_and(|(o, l)| o.login.eq_ignore_ascii_case(l));
+            .is_some_and(|(o, l)| o.login.eq_ignore_ascii_case(l) && o.host == host);
         if !same {
             project.org = login.map(|login| OrgLink {
-                provider: "github".into(),
+                provider: if gitlab { "gitlab" } else { "github" }.into(),
+                host,
                 login,
                 linked_at: now(),
                 dismissed: Vec::new(),
@@ -496,6 +518,17 @@ pub fn link_project_org(store: State<'_, Store>, project_id: String, login: Opti
         }
         Ok(project.clone())
     })
+}
+
+/// A GitHub login (letters, digits, dashes), or a GitLab group's full path (`acme/platform`, with `_` and `.` too).
+fn valid_org(login: &str, gitlab: bool) -> bool {
+    if gitlab {
+        login
+            .split('/')
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)))
+    } else {
+        login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    }
 }
 
 /// Repositories of the followed organization not to suggest again (`owner/name`).
@@ -578,10 +611,25 @@ fn clone_into(target: PathBuf, repo: Option<&crate::repo::Repo>, remote: Option<
     let gh = repo
         .filter(|r| r.provider == crate::repo::Provider::Github)
         .and_then(|_| crate::github::gh_path());
-    let mut command = match (gh, repo) {
-        (Some(gh), Some(repo)) => {
+    // A GitLab repository through the GitLab CLI when it is signed in to the host: a private one clones with its
+    // login, as GitHub's do with gh's.
+    let glab = repo
+        .filter(|r| r.provider == crate::repo::Provider::Gitlab && gh.is_none())
+        .filter(|r| crate::gitlab::token(&r.host).is_some())
+        .and_then(|_| crate::gitlab::glab_path());
+    let mut command = match (gh, glab, repo) {
+        (Some(gh), _, Some(repo)) => {
             let mut c = Command::new(gh);
             c.args(["repo", "clone", &repo.path]).arg(&target);
+            c
+        }
+        (None, Some(glab), Some(repo)) => {
+            let mut c = Command::new(glab);
+            // By its path on the host, so that glab clones it with the protocol it was set up with (SSH, or HTTPS
+            // through its credential helper); a full URL would go to git as is, without glab's login.
+            c.args(["repo", "clone", &repo.path])
+                .arg(&target)
+                .env("GITLAB_HOST", &repo.host);
             c
         }
         _ => {
@@ -781,6 +829,20 @@ pub(crate) mod tests {
             .status
             .success();
         assert!(ok, "git {args:?} failed in {}", dir.display());
+    }
+
+    #[test]
+    fn follows_github_accounts_and_gitlab_groups() {
+        assert!(valid_org("halden-labs", false));
+        assert!(!valid_org("halden/store", false));
+        assert!(valid_org("halden/store", true));
+        assert!(valid_org("halden.dev/my_group", true));
+        assert!(!valid_org("halden//store", true));
+        assert!(!valid_org("a b", true));
+        // A link saved before GitLab groups has no host, and saves none.
+        let saved: OrgLink = serde_json::from_str(r#"{"provider":"github","login":"halden"}"#).unwrap();
+        assert_eq!(saved.host, None);
+        assert!(!serde_json::to_string(&saved).unwrap().contains("host"));
     }
 
     /// A repository with one empty commit, pushing to `github.com/<remote>`.

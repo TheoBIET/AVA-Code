@@ -1,17 +1,21 @@
 //! What GitHub knows about a repository, for the project's overview: its numbers, README, languages, releases,
 //! contributors, last commits and a year of weekly commit counts. Read fresh each time; the UI keeps it a while.
+//! A GitLab project's come from `gitlab_overview.rs`, in the same shapes; a GitHub Enterprise's from its own API.
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
 use crate::github;
+use crate::repo::Provider;
 
 type Result<T> = std::result::Result<T, String>;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepoOverview {
-    /// `owner/name`.
+    /// Where it lives: its links and marks follow.
+    pub provider: Provider,
+    /// `owner/name` (a GitLab project's full path, `group/subgroup/name`).
     pub path: String,
     pub url: String,
     pub description: Option<String>,
@@ -176,14 +180,81 @@ struct ApiUser {
     avatar_url: String,
 }
 
+/// A repository as the UI names it: `owner/name` on github.com, else `host/path` (a GitLab project or a GitHub
+/// Enterprise repository), the provider read from the services on that host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RepoKey {
+    pub provider: Provider,
+    pub host: String,
+    pub path: String,
+}
+
+impl RepoKey {
+    pub(crate) fn parse(key: &str, store: &crate::store::Store) -> Result<RepoKey> {
+        let (first, rest) = key
+            .split_once('/')
+            .ok_or_else(|| format!("{key} is not a repository."))?;
+        let hosted = first.contains('.') || first.contains(':') || first == "localhost";
+        if !hosted {
+            return Ok(RepoKey {
+                provider: Provider::Github,
+                host: "github.com".into(),
+                path: key.to_owned(),
+            });
+        }
+        let host = first.to_ascii_lowercase();
+        let saved = store.read(|d| {
+            d.projects
+                .iter()
+                .flat_map(|p| &p.services)
+                .filter_map(|s| s.repo.as_ref())
+                .find(|r| r.host.eq_ignore_ascii_case(&host))
+                .map(|r| r.provider)
+        });
+        let provider = if host == "github.com" {
+            Provider::Github
+        } else {
+            saved
+                .or_else(|| crate::repo::known_provider(&host))
+                .unwrap_or(Provider::Gitlab)
+        };
+        Ok(RepoKey {
+            provider,
+            host,
+            path: rest.trim_matches('/').to_owned(),
+        })
+    }
+}
+
+fn is_github_path(path: &str) -> bool {
+    path.split('/').count() == 2 && path.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c))
+}
+
 #[tauri::command]
-pub async fn repo_overview(path: String) -> Result<RepoOverview> {
-    if path.split('/').count() != 2 || !path.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) {
+pub async fn repo_overview(store: tauri::State<'_, crate::store::Store>, path: String) -> Result<RepoOverview> {
+    let key = RepoKey::parse(&path, &store)?;
+    match key.provider {
+        Provider::Gitlab => crate::gitlab_overview::overview(&key.host, &key.path).await,
+        Provider::Github | Provider::GithubEnterprise => github_overview(&key.host, &key.path).await,
+    }
+}
+
+/// A repository on github.com, or on a GitHub Enterprise `host`.
+async fn github_overview(host: &str, path: &str) -> Result<RepoOverview> {
+    if !is_github_path(path) {
         return Err(format!("{path} is not a GitHub repository."));
     }
-    let token = github::blocking(github::gh_token).await?;
+    let path = path.to_owned();
+    let owned_host = host.to_owned();
+    let token = github::blocking(move || github::gh_token_for(&owned_host)).await?;
     let client = github::client()?;
-    let base = format!("/repos/{path}");
+    let enterprise = host != "github.com";
+    let api = if enterprise {
+        github::api_base(host)
+    } else {
+        String::new()
+    };
+    let base = format!("{api}/repos/{path}");
 
     let repo: ApiRepo = github::get(&client, &token, &base).await?;
     let pages = if repo.has_pages {
@@ -195,6 +266,9 @@ pub async fn repo_overview(path: String) -> Result<RepoOverview> {
             .await
             .ok();
         site.and_then(|p| p.html_url).or_else(|| {
+            if enterprise {
+                return None;
+            }
             let (owner, name) = repo.full_name.split_once('/')?;
             Some(format!("https://{}.github.io/{name}/", owner.to_lowercase()))
         })
@@ -246,6 +320,7 @@ pub async fn repo_overview(path: String) -> Result<RepoOverview> {
             inline_images(
                 &client,
                 &token,
+                &api,
                 &path,
                 &repo.default_branch,
                 readme_path.as_deref(),
@@ -317,6 +392,11 @@ pub async fn repo_overview(path: String) -> Result<RepoOverview> {
     let activity = activity.await.ok().and_then(Result::ok).flatten();
 
     Ok(RepoOverview {
+        provider: if enterprise {
+            Provider::GithubEnterprise
+        } else {
+            Provider::Github
+        },
         path: repo.full_name,
         url: repo.html_url,
         description: repo.description.filter(|d| !d.trim().is_empty()),
@@ -351,6 +431,7 @@ pub async fn repo_overview(path: String) -> Result<RepoOverview> {
 async fn inline_images(
     client: &reqwest::Client,
     token: &str,
+    api: &str,
     repo: &str,
     branch: &str,
     readme: Option<&str>,
@@ -373,7 +454,7 @@ async fn inline_images(
         .map(|(src, file)| {
             let (client, token) = (client.clone(), token.to_owned());
             let url = format!(
-                "/repos/{repo}/contents/{}?ref={}",
+                "{api}/repos/{repo}/contents/{}?ref={}",
                 crate::skills::encode(&file),
                 crate::skills::encode(branch)
             );
@@ -397,7 +478,7 @@ async fn inline_images(
 }
 
 /// The `src` of every `<img>`, as written.
-fn image_sources(html: &str) -> Vec<String> {
+pub(crate) fn image_sources(html: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = html;
     while let Some(at) = rest.find("<img") {
@@ -452,7 +533,7 @@ fn repo_file(src: &str, repo: &str, dir: &str) -> Option<String> {
     (!decoded.is_empty()).then_some(decoded)
 }
 
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -470,7 +551,7 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn mime_of(file: &str) -> Option<&'static str> {
+pub(crate) fn mime_of(file: &str) -> Option<&'static str> {
     let ext = file.rsplit_once('.')?.1.to_ascii_lowercase();
     Some(match ext.as_str() {
         "svg" => "image/svg+xml",
@@ -557,6 +638,46 @@ mod tests {
     }
 
     #[test]
+    fn names_repositories_by_host() {
+        let dir = std::env::temp_dir().join(format!("ava-repo-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = crate::store::Store::open(dir.join("ava-test.json")).unwrap();
+        let project: crate::store::Project = serde_json::from_value(serde_json::json!({
+            "id": "p1", "name": "Halden", "key": "HAL", "createdAt": 0,
+            "services": [{
+                "id": "s1", "name": "API", "createdAt": 0,
+                "repo": { "provider": "githubEnterprise", "url": "https://github.acme.corp/team/api",
+                          "host": "github.acme.corp", "path": "team/api" }
+            }]
+        }))
+        .unwrap();
+        store
+            .write(|d| {
+                d.projects.push(project);
+                Ok::<_, String>(())
+            })
+            .unwrap();
+        let key = RepoKey::parse("halden/store-web", &store).unwrap();
+        assert_eq!(
+            (key.provider, key.host.as_str(), key.path.as_str()),
+            (Provider::Github, "github.com", "halden/store-web")
+        );
+        let key = RepoKey::parse("gitlab.com/halden/store/email-worker", &store).unwrap();
+        assert_eq!(
+            (key.provider, key.host.as_str(), key.path.as_str()),
+            (Provider::Gitlab, "gitlab.com", "halden/store/email-worker")
+        );
+        // A GitHub Enterprise is known by its saved services.
+        let key = RepoKey::parse("GitHub.Acme.Corp/team/api", &store).unwrap();
+        assert_eq!(
+            (key.provider, key.host.as_str(), key.path.as_str()),
+            (Provider::GithubEnterprise, "github.acme.corp", "team/api")
+        );
+        assert!(RepoKey::parse("nothing", &store).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn reads_repository_summaries() {
         assert!(is_repo_path("tidewater-surf/bookings-api"));
         for bad in ["o/a\") { x", "o/a/b", "/a", "o"] {
@@ -590,7 +711,7 @@ mod tests {
     #[test]
     #[ignore = "network and GitHub CLI"]
     fn reads_a_real_repository() {
-        let o = tauri::async_runtime::block_on(repo_overview("tauri-apps/tauri".into())).unwrap();
+        let o = tauri::async_runtime::block_on(github_overview("github.com", "tauri-apps/tauri")).unwrap();
         assert!(o.stars > 1000);
         assert!(o.readme_html.is_some_and(|h| h.contains("<h")));
         assert!(!o.languages.is_empty());
@@ -617,22 +738,21 @@ pub struct ServiceRelease {
     pub url: String,
 }
 
-/// The published releases of a project's GitHub services, newest first: the Releases tab.
+/// The published releases of a project's services (GitHub, GitHub Enterprise and GitLab), newest first: the Releases
+/// tab.
 #[tauri::command]
 pub async fn project_releases(
     store: tauri::State<'_, crate::store::Store>,
     project_id: String,
 ) -> Result<Vec<ServiceRelease>> {
-    let repos: Vec<(String, String)> = store.read(|d| {
+    let repos: Vec<(String, crate::repo::Repo)> = store.read(|d| {
         d.projects
             .iter()
             .find(|p| p.id == project_id)
             .map(|p| {
                 p.services
                     .iter()
-                    .filter_map(|s| s.repo.as_ref().map(|r| (s.id.clone(), r)))
-                    .filter(|(_, r)| r.provider == crate::repo::Provider::Github)
-                    .map(|(id, r)| (id, r.path.clone()))
+                    .filter_map(|s| s.repo.as_ref().map(|r| (s.id.clone(), r.clone())))
                     .collect()
             })
             .unwrap_or_default()
@@ -640,30 +760,27 @@ pub async fn project_releases(
     if repos.is_empty() {
         return Ok(vec![]);
     }
-    let token = github::blocking(github::gh_token).await?;
     let client = github::client()?;
     let mut done = std::collections::HashSet::new();
     // Every repository at once; one that fails is left out, unless they all do.
     let tasks: Vec<_> = repos
         .into_iter()
         // Two services on one repository share its releases: listed once, under the first.
-        .filter(|(_, path)| done.insert(path.clone()))
-        .map(|(service_id, path)| {
-            let (client, token) = (client.clone(), token.clone());
+        .filter(|(_, r)| done.insert((r.host.clone(), r.path.clone())))
+        .map(|(service_id, repo)| {
+            let client = client.clone();
             tauri::async_runtime::spawn(async move {
-                let url = format!("/repos/{path}/releases?per_page=50");
-                let list = github::get::<Vec<ApiRelease>>(&client, &token, &url).await?;
+                let list = repo_releases(&client, &repo, 50).await?;
                 Ok::<_, String>(
                     list.into_iter()
-                        .filter(|r| !r.draft)
                         .map(|r| ServiceRelease {
                             service_id: service_id.clone(),
-                            name: r.name.filter(|n| !n.is_empty()).unwrap_or_else(|| r.tag_name.clone()),
-                            tag: r.tag_name,
-                            body: r.body.unwrap_or_default(),
+                            name: r.name.unwrap_or_else(|| r.tag.clone()),
+                            tag: r.tag,
+                            body: r.body,
                             published_at: r.published_at,
                             prerelease: r.prerelease,
-                            url: r.html_url,
+                            url: r.url,
                         })
                         .collect::<Vec<_>>(),
                 )
@@ -684,6 +801,56 @@ pub async fn project_releases(
     }
 }
 
+/// A repository's published releases (drafts left out), newest first, on whichever host it lives.
+async fn repo_releases(
+    client: &reqwest::Client,
+    repo: &crate::repo::Repo,
+    per_page: u32,
+) -> Result<Vec<crate::gitlab_overview::Published>> {
+    if repo.provider == Provider::Gitlab {
+        return crate::gitlab_overview::releases(&repo.host, &repo.path, per_page).await;
+    }
+    let (api, token) = github_access(repo).await?;
+    let url = format!("{api}/repos/{}/releases?per_page={per_page}", repo.path);
+    let list = github::get::<Vec<ApiRelease>>(client, &token, &url).await?;
+    Ok(list
+        .into_iter()
+        .filter(|r| !r.draft)
+        .map(|r| crate::gitlab_overview::Published {
+            name: r.name.filter(|n| !n.is_empty()),
+            tag: r.tag_name,
+            body: r.body.unwrap_or_default(),
+            published_at: r.published_at,
+            prerelease: r.prerelease,
+            url: r.html_url,
+        })
+        .collect())
+}
+
+/// A repository's latest tags' names.
+async fn repo_tags(client: &reqwest::Client, repo: &crate::repo::Repo, per_page: u32) -> Result<Vec<String>> {
+    if repo.provider == Provider::Gitlab {
+        return crate::gitlab_overview::tags(&repo.host, &repo.path, per_page).await;
+    }
+    let (api, token) = github_access(repo).await?;
+    let url = format!("{api}/repos/{}/tags?per_page={per_page}", repo.path);
+    let list = github::get::<Vec<ApiTag>>(client, &token, &url).await?;
+    Ok(list.into_iter().map(|t| t.name).collect())
+}
+
+/// The API's root for a GitHub repository (empty for github.com, whose paths `github::get` completes) and the token
+/// for its host.
+async fn github_access(repo: &crate::repo::Repo) -> Result<(String, String)> {
+    let host = repo.host.clone();
+    let token = github::blocking(move || github::gh_token_for(&host)).await?;
+    let api = if repo.provider == Provider::Github {
+        String::new()
+    } else {
+        github::api_base(&repo.host)
+    };
+    Ok((api, token))
+}
+
 /// Every repository's releases in one list, newest first; those without a date last. A repository's own order is kept
 /// between releases of the same moment.
 fn newest_first(lists: Vec<Vec<ServiceRelease>>) -> Vec<ServiceRelease> {
@@ -692,38 +859,32 @@ fn newest_first(lists: Vec<Vec<ServiceRelease>>) -> Vec<ServiceRelease> {
     out
 }
 
-/// The versions a project's GitHub services name: their releases' and tags' names, newest first, without repeats.
+/// The versions a project's services name (GitHub, GitHub Enterprise and GitLab): their releases' and tags' names,
+/// newest first, without repeats.
 #[tauri::command]
 pub async fn project_versions(store: tauri::State<'_, crate::store::Store>, project_id: String) -> Result<Vec<String>> {
-    let repos: Vec<String> = store.read(|d| {
+    let repos: Vec<crate::repo::Repo> = store.read(|d| {
         d.projects
             .iter()
             .find(|p| p.id == project_id)
-            .map(|p| {
-                p.services
-                    .iter()
-                    .filter_map(|s| s.repo.as_ref())
-                    .filter(|r| r.provider == crate::repo::Provider::Github)
-                    .map(|r| r.path.clone())
-                    .collect()
-            })
+            .map(|p| p.services.iter().filter_map(|s| s.repo.clone()).collect())
             .unwrap_or_default()
     });
     if repos.is_empty() {
         return Ok(vec![]);
     }
-    let token = github::blocking(github::gh_token).await?;
     let client = github::client()?;
     let mut names = Vec::new();
-    for path in repos.iter().collect::<std::collections::BTreeSet<_>>() {
-        if let Ok(list) =
-            github::get::<Vec<ApiRelease>>(&client, &token, &format!("/repos/{path}/releases?per_page=20")).await
-        {
-            names.extend(list.into_iter().map(|r| r.tag_name));
+    let mut seen_repos = std::collections::HashSet::new();
+    for repo in repos
+        .iter()
+        .filter(|r| seen_repos.insert((r.host.clone(), r.path.clone())))
+    {
+        if let Ok(list) = repo_releases(&client, repo, 20).await {
+            names.extend(list.into_iter().map(|r| r.tag));
         }
-        if let Ok(list) = github::get::<Vec<ApiTag>>(&client, &token, &format!("/repos/{path}/tags?per_page=20")).await
-        {
-            names.extend(list.into_iter().map(|t| t.name));
+        if let Ok(list) = repo_tags(&client, repo, 20).await {
+            names.extend(list);
         }
     }
     let mut seen = std::collections::HashSet::new();
@@ -787,7 +948,7 @@ pub async fn profile_readme(login: String) -> Result<Option<ProfileReadme>> {
     let default_branch = github::get::<ApiBranch>(&client, &token, &format!("/repos/{path}"))
         .await
         .map_or_else(|_| "HEAD".to_owned(), |r| r.default_branch);
-    let readme_html = inline_images(&client, &token, &path, &default_branch, Some(readme_path), html).await;
+    let readme_html = inline_images(&client, &token, "", &path, &default_branch, Some(readme_path), html).await;
     Ok(Some(ProfileReadme {
         login,
         organization,
@@ -803,7 +964,8 @@ pub async fn profile_readme(login: String) -> Result<Option<ProfileReadme>> {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepoSummary {
-    /// `owner/name`.
+    pub provider: Provider,
+    /// `owner/name` (a GitLab project's full path).
     pub path: String,
     pub url: String,
     pub private: bool,
@@ -871,6 +1033,7 @@ fn summaries_of(answer: &serde_json::Value, count: usize) -> Vec<RepoSummary> {
                 .unwrap_or_default();
             let release = &r["latestRelease"];
             Some(RepoSummary {
+                provider: Provider::Github,
                 path: text(&r["nameWithOwner"])?,
                 url: text(&r["url"])?,
                 private: r["isPrivate"].as_bool().unwrap_or(false),
@@ -894,19 +1057,68 @@ fn summaries_of(answer: &serde_json::Value, count: usize) -> Vec<RepoSummary> {
         .collect()
 }
 
-/// A few numbers of each of a project's GitHub repositories, in one query: the overview's "All repositories".
+/// A few numbers of each of a project's repositories: the overview's "All repositories". github.com's in one GraphQL
+/// query; GitLab's (`host/path` keys) and a GitHub Enterprise's one by one.
 #[tauri::command]
-pub async fn repos_summary(paths: Vec<String>) -> Result<Vec<RepoSummary>> {
-    let paths: Vec<String> = paths.into_iter().filter(|p| is_repo_path(p)).collect();
-    if paths.is_empty() {
-        return Ok(vec![]);
-    }
-    let token = github::blocking(github::gh_token).await?;
-    let client = github::client()?;
+pub async fn repos_summary(
+    store: tauri::State<'_, crate::store::Store>,
+    paths: Vec<String>,
+) -> Result<Vec<RepoSummary>> {
+    let keys: Vec<RepoKey> = paths.iter().filter_map(|p| RepoKey::parse(p, &store).ok()).collect();
+    let github_paths: Vec<String> = keys
+        .iter()
+        .filter(|k| k.provider == Provider::Github && is_repo_path(&k.path))
+        .map(|k| k.path.clone())
+        .collect();
     let mut out = Vec::new();
-    for chunk in paths.chunks(SUMMARY_BATCH) {
-        let answer: serde_json::Value = github::graphql(&client, &token, &summary_query(chunk)).await?;
-        out.extend(summaries_of(&answer, chunk.len()));
+    if !github_paths.is_empty() {
+        let token = github::blocking(github::gh_token).await?;
+        let client = github::client()?;
+        for chunk in github_paths.chunks(SUMMARY_BATCH) {
+            let answer: serde_json::Value = github::graphql(&client, &token, &summary_query(chunk)).await?;
+            out.extend(summaries_of(&answer, chunk.len()));
+        }
     }
-    Ok(out)
+    let others: Vec<_> = keys
+        .into_iter()
+        .filter(|k| k.provider != Provider::Github)
+        .map(|k| {
+            tauri::async_runtime::spawn(async move {
+                match k.provider {
+                    Provider::Gitlab => crate::gitlab_overview::summary(&k.host, &k.path).await,
+                    _ => github_overview(&k.host, &k.path).await.map(summary_of_overview),
+                }
+            })
+        })
+        .collect();
+    let mut failure = None;
+    for task in others {
+        match task.await.map_err(|e| e.to_string()).and_then(|r| r) {
+            Ok(summary) => out.push(summary),
+            Err(e) => failure = Some(e),
+        }
+    }
+    match failure {
+        Some(e) if out.is_empty() => Err(e),
+        _ => Ok(out),
+    }
+}
+
+/// A full overview cut down to a summary: a GitHub Enterprise's, read without GraphQL.
+fn summary_of_overview(o: RepoOverview) -> RepoSummary {
+    RepoSummary {
+        provider: o.provider,
+        path: o.path,
+        url: o.url,
+        private: o.private,
+        archived: o.archived,
+        pushed_at: o.pushed_at,
+        stars: o.stars,
+        forks: o.forks,
+        watchers: o.watchers,
+        open_issues: o.open_issues,
+        open_pull_requests: 0,
+        languages: o.languages,
+        latest_release: o.releases.into_iter().find(|r| !r.prerelease),
+    }
 }

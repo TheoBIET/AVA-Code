@@ -11,7 +11,7 @@ import { DictationIndicator } from './components/DictationIndicator';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HOME_TAB_KEY, HomeView } from './components/HomeView';
 import { LaunchUpdate } from './components/LaunchUpdate';
-import { NewProjectDialog, type NewProjectKind } from './components/NewProjectDialog';
+import { NewProjectDialog, type NewProjectKind, type OwnerRef } from './components/NewProjectDialog';
 import { type MenuItem, useOverlay } from './components/Overlay';
 import { ProfileView } from './components/profile/ProfileView';
 import { projectColor } from './components/ProjectBanner';
@@ -224,7 +224,7 @@ export function App() {
             onSelect: () => void actions.linkOrg(project.id, null),
           }
         : {
-            label: 'Follow a GitHub organization…',
+            label: 'Follow an organization…',
             onSelect: () => {
               openProject(project.id, 'overview');
               requestProject(project.id, 'followOrg');
@@ -375,10 +375,10 @@ export function App() {
   const [joining, setJoining] = useState<string | null>(null);
 
   /** One repository opens the new project; several, or an organization's, opens it on the repository picker. */
-  async function createProject(name: string, kind: NewProjectKind, owner: string | null) {
+  async function createProject(name: string, kind: NewProjectKind, owner: OwnerRef | null) {
     const project = await actions.createProject(name, '', kind !== 'repo');
     if (!project) return false;
-    if (owner) await actions.linkOrg(project.id, owner);
+    if (owner) await actions.linkOrg(project.id, owner.login, owner.provider, owner.host);
     openProject(project.id, 'overview');
     if (kind !== 'repo') requestProject(project.id, 'addRepos');
     return true;

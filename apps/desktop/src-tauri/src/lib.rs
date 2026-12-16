@@ -38,6 +38,8 @@ mod files;
 mod folders;
 mod format;
 mod github;
+mod gitlab;
+mod gitlab_overview;
 mod goals;
 mod home_chat;
 mod ide;
@@ -712,6 +714,13 @@ pub fn run() {
             github::github_connect,
             github::github_disconnect,
             github::github_repos,
+            gitlab::gitlab_accounts,
+            gitlab::gitlab_cli_status,
+            gitlab::gitlab_connect,
+            gitlab::gitlab_disconnect,
+            gitlab::gitlab_repos,
+            gitlab::gitlab_groups,
+            gitlab::gitlab_group_repos,
             profile::profile,
             profile::save_profile,
             profile::home_layout,

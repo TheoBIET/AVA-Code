@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, errorMessage, type GitHubRepo, type NewService } from '@/lib/api';
 import { timeAgo } from '@/lib/time';
+import { useGitLabAccounts } from '@/lib/useGitLab';
 
 import { SkeletonList } from './Skeleton';
 import { Tabs } from './Tabs';
@@ -14,30 +15,47 @@ type Props = {
   onAdd: (services: NewService[]) => Promise<boolean>;
   onClose: () => void;
   onOpenSettings: () => void;
+  /** GitHub is linked (GitLab's accounts are read here). */
   connected: boolean;
-  /** An organization's (or account's) repositories, rather than every one the user can reach. */
+  /** Where to pick from: GitHub, or GitLab on one of the linked hosts. */
+  provider?: 'github' | 'gitlab';
+  /** The GitLab host to start on; the first linked one by default. */
+  host?: string | null;
+  /** An organization's (or account's, or GitLab group's) repositories, rather than every one the user can reach. */
   owner?: string | null;
   /** Ticks them all at first, but the archived ones, the forks and those already added. */
   preselect?: boolean;
 };
 
-/** The last lists loaded, by owner (`''` for the user's), shown at once while a fresh one loads. */
+/** The last lists loaded, by provider, host and owner (`''` for the user's), shown at once while a fresh one loads. */
 const cachedRepos = new Map<string, GitHubRepo[]>();
 
-/** Picks GitHub repositories to turn into services, one service per repository, named after it. */
+/** Picks GitHub (or GitLab) repositories to turn into services, one service per repository, named after it. */
 export function RepoPicker({
   linkedUrls,
   onAdd,
   onClose,
   onOpenSettings,
-  connected,
+  connected: gitHubLinked,
+  provider = 'github',
+  host: startHost = null,
   owner = null,
   preselect = false,
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const gitlab = provider === 'gitlab';
+  const gitLabAccounts = useGitLabAccounts();
+  const [chosenHost, setHost] = useState<string | null>(startHost);
+  const host = gitlab ? (chosenHost ?? gitLabAccounts?.[0]?.host ?? null) : null;
+  // While GitLab's accounts load, the list's skeleton shows rather than "Connect GitLab first".
+  const connected = gitlab
+    ? gitLabAccounts === undefined || Boolean(host && gitLabAccounts.some((a) => a.host === host))
+    : gitHubLinked;
+  const hosts = gitlab && !owner ? (gitLabAccounts ?? []).map((a) => a.host) : [];
+  const name = gitlab ? 'GitLab' : 'GitHub';
   // The organization's repositories, or every one the user can reach: services from elsewhere are welcome too.
   const [scope, setScope] = useState<string | null>(owner);
-  const cacheKey = scope ?? '';
+  const cacheKey = `${provider}:${host ?? ''}:${scope ?? ''}`;
   const ticking = preselect && scope !== null && scope === owner;
   const [repos, setRepos] = useState<GitHubRepo[] | null>(cachedRepos.get(cacheKey) ?? null);
   const [attempt, setAttempt] = useState(0);
@@ -53,10 +71,14 @@ export function RepoPicker({
   }, []);
 
   useEffect(() => {
-    if (!connected) return;
+    if (!connected || (gitlab && !host)) return;
     let current = true;
     setRepos(cachedRepos.get(cacheKey) ?? null);
-    (scope ? api.gitHubOwnerRepos(scope) : api.gitHubRepos()).then(
+    let read: Promise<GitHubRepo[]>;
+    if (host) read = scope ? api.gitLabGroupRepos(host, scope) : api.gitLabRepos(host);
+    else read = scope ? api.gitHubOwnerRepos(scope) : api.gitHubRepos();
+    setError(null);
+    read.then(
       (list) => {
         cachedRepos.set(cacheKey, list);
         if (!current) return;
@@ -69,7 +91,7 @@ export function RepoPicker({
       current = false;
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- the added ones are read when the list comes
-  }, [connected, attempt, scope, cacheKey, ticking]);
+  }, [connected, attempt, scope, cacheKey, ticking, host, gitlab]);
 
   function retry() {
     setError(null);
@@ -123,6 +145,14 @@ export function RepoPicker({
               onChange={(e) => setQuery(e.target.value)}
               className="h-full flex-1 bg-transparent text-sm focus:outline-none focus-visible:outline-none"
             />
+            {hosts.length > 1 && (
+              <Tabs
+                label="GitLab instance"
+                value={host ?? ''}
+                options={hosts.map((h) => ({ id: h, label: h }))}
+                onChange={(id) => setHost(id)}
+              />
+            )}
             {owner && (
               <Tabs
                 label="Whose repositories"
@@ -143,7 +173,7 @@ export function RepoPicker({
                 <Button onClick={retry}>Try again</Button>
               </div>
             )}
-            {!repos && !error && <SkeletonList rows={8} dense label="Loading your repositories" />}
+            {!repos && !error && <SkeletonList rows={8} dense label={`Loading your ${name} repositories`} />}
             {repos && shown.length === 0 && <p className="px-3 py-2 text-muted">No repository matches “{query}”.</p>}
             {shown.map((repo) => {
               const linked = linkedUrls.has(repo.url);
@@ -169,8 +199,9 @@ export function RepoPicker({
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="flex items-center gap-1.5">
                       <span className="truncate">
-                        <span className="text-muted">{repo.fullName.split('/')[0]}/</span>
-                        <span className="font-medium">{repo.name}</span>
+                        {/* A GitLab project sits in groups and subgroups: all of them before its own name. */}
+                        <span className="text-muted">{repo.fullName.slice(0, repo.fullName.lastIndexOf('/') + 1)}</span>
+                        <span className="font-medium">{repo.fullName.slice(repo.fullName.lastIndexOf('/') + 1)}</span>
                       </span>
                       {repo.private && <LockIcon className="size-3.5 shrink-0 text-faint" title="Private" />}
                       {repo.archived && <Tag>Archived</Tag>}
@@ -199,8 +230,8 @@ export function RepoPicker({
         </>
       ) : (
         <div className="flex flex-col items-start gap-3 p-5">
-          <h2 className="font-medium">Connect GitHub first</h2>
-          <p className="text-muted">Link your GitHub account in Settings to pick repositories from it.</p>
+          <h2 className="font-medium">Connect {name} first</h2>
+          <p className="text-muted">Link your {name} account in Settings to pick repositories from it.</p>
           <div className="flex gap-2 self-end">
             <Button variant="ghost" onClick={onClose}>
               Cancel

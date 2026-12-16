@@ -9,8 +9,8 @@ import { MACHINE } from '@/lib/platform';
 import { clonedServices, focusedService, missingClones } from '@/lib/repos';
 import type { ProjectActions } from '@/lib/useProjects';
 
-import { GitHubMark } from './GitHubMark';
-import { OwnerList } from './NewProjectDialog';
+import { ProviderMark } from './GitLabMark';
+import { OwnerList, type OwnerRef } from './NewProjectDialog';
 import { Sheet } from './SessionsView';
 import { Tabs } from './Tabs';
 import { Button } from './ui';
@@ -125,7 +125,8 @@ export function FolderPlanDialog({
   );
 }
 
-/** Picks the GitHub organization (or account) the project follows; its repositories are offered next. */
+/** Picks the GitHub organization (or account), or the GitLab group, the project follows; its repositories are offered
+ * next. */
 export function FollowOrgDialog({
   connected,
   onFollow,
@@ -133,15 +134,15 @@ export function FollowOrgDialog({
   onClose,
 }: {
   connected: boolean;
-  onFollow: (login: string) => Promise<unknown>;
+  onFollow: (owner: OwnerRef) => Promise<unknown>;
   onOpenSettings: () => void;
   onClose: () => void;
 }) {
-  const [login, setLogin] = useState<string | null>(null);
+  const [login, setLogin] = useState<OwnerRef | null>(null);
   const [busy, setBusy] = useState(false);
   return (
     <Sheet
-      title="Follow a GitHub organization"
+      title="Follow an organization"
       onClose={onClose}
       onSubmit={() => {
         if (!login) return;
@@ -164,21 +165,23 @@ export function FollowOrgDialog({
   );
 }
 
-/** The followed organization's repositories, read once per visit and kept while the app runs. */
-function useOrgRepos(login: string | null): GitHubRepo[] | null {
-  const key = `org-repos:${login ?? ''}`;
+/** The followed organization's (or GitLab group's) repositories, read once per visit and kept while the app runs. */
+function useOrgRepos(org: Project['org']): GitHubRepo[] | null {
+  const login = org?.login ?? null;
+  const host = org?.provider === 'gitlab' ? (org.host ?? 'gitlab.com') : null;
+  const key = `org-repos:${host ?? ''}:${login ?? ''}`;
   const [repos, setRepos] = useState<GitHubRepo[] | null>(() => (login ? peek<GitHubRepo[]>(key) : null));
   useEffect(() => {
     if (!login) return;
     let live = true;
-    api.gitHubOwnerRepos(login).then(
+    (host ? api.gitLabGroupRepos(host, login) : api.gitHubOwnerRepos(login)).then(
       (list) => live && setRepos(keep(key, list)),
       () => {},
     );
     return () => {
       live = false;
     };
-  }, [login, key]);
+  }, [login, host, key]);
   return login ? repos : null;
 }
 
@@ -188,7 +191,7 @@ function useOrgRepos(login: string | null): GitHubRepo[] | null {
  */
 export function OrgSuggestions({ project, actions }: { project: Project; actions: ProjectActions }) {
   const org = project.org ?? null;
-  const repos = useOrgRepos(org?.login ?? null);
+  const repos = useOrgRepos(org);
   const fresh = useMemo(() => {
     if (!org || !repos) return [];
     const added = new Set(project.services.flatMap((s) => (s.repo ? [s.repo.url.toLowerCase()] : [])));
@@ -206,7 +209,7 @@ export function OrgSuggestions({ project, actions }: { project: Project; actions
   const names = fresh.map((r) => r.name);
   return (
     <div className="mt-2 flex items-center gap-2.5 rounded-plate bg-plate-2 px-3.5 py-2 text-xs text-muted">
-      <GitHubMark className="size-3.5! shrink-0" />
+      <ProviderMark provider={org.provider} className="size-3.5! shrink-0" />
       <span className="min-w-0 flex-1 truncate" title={names.join(', ')}>
         {fresh.length === 1 ? 'A new repository' : `${fresh.length} new repositories`} in{' '}
         <span className="text-foreground">{org.login}</span>: {names.join(', ')}
