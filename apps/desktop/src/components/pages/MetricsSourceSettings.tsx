@@ -13,6 +13,15 @@ const AUTHS: { id: MetricsSource['auth']; label: string }[] = [
   { id: 'basic', label: 'User and password' },
 ];
 
+/** An address' scheme, host and port; null when it is not one. */
+function originOf(url: string): string | null {
+  try {
+    return new URL(url.trim()).origin;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Settings › the project › Metrics source: the Prometheus-compatible API its pages' monitoring blocks read, and how AVA
  * signs in to it. The token or password goes with the integrations' keys (`metrics.rs`), never into `ava.json`.
@@ -31,7 +40,8 @@ export function MetricsSourceSettings({ project }: { project: Project }) {
     auth !== (source?.auth ?? 'none') ||
     (auth === 'basic' && user.trim() !== (source?.user ?? '')) ||
     secret.trim() !== '';
-  const saved = source?.secretSaved ?? false;
+  // A saved token or password goes on for the same way of signing in to the same server only (metrics.rs).
+  const kept = (source?.secretSaved ?? false) && source?.auth === auth && originOf(url) === originOf(source.url);
 
   const test = () =>
     api.testMetricsSource(project.id).then(
@@ -117,13 +127,13 @@ export function MetricsSourceSettings({ project }: { project: Project }) {
         {auth !== 'none' && (
           <Row
             label={auth === 'bearer' ? 'Token' : 'Password'}
-            detail={saved && source?.auth === auth ? 'Saved. Type a new one to replace it.' : undefined}
+            detail={kept ? 'Saved. Type a new one to replace it.' : undefined}
           >
             <Input
               aria-label={auth === 'bearer' ? 'Token' : 'Password'}
               type="password"
               className="w-72"
-              placeholder={saved && source?.auth === auth ? '••••••••' : ''}
+              placeholder={kept ? '••••••••' : ''}
               value={secret}
               onChange={(e) => setSecret(e.target.value)}
             />

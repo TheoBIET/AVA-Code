@@ -72,7 +72,7 @@ const MAX_THRESHOLDS: usize = 10;
 const MAX_SERIES: usize = 50;
 /// The shortest refresh: a page does not hammer the source.
 pub const MIN_REFRESH: u64 = 10;
-const MAX_RANGE: u64 = 400 * 86_400;
+pub const MAX_RANGE: u64 = 400 * 86_400;
 /// What a block shows when it says nothing.
 pub const DEFAULT_RANGE: &str = "6h";
 
@@ -127,6 +127,11 @@ pub fn format_duration(secs: u64) -> String {
         }
     }
     format!("{secs}s")
+}
+
+/// A window of `secs` as a block's range: kept between a minute and 400 days.
+pub fn window(secs: u64) -> String {
+    format_duration(secs.clamp(60, MAX_RANGE))
 }
 
 /// A block's range, checked: a duration of a minute to 400 days.
@@ -207,9 +212,21 @@ pub fn base_url(url: &str) -> Result<String> {
     Ok(url.to_owned())
 }
 
+/// The address' scheme, host and port: a saved token goes on only to the server it was saved for.
+fn origin(url: &str) -> Option<String> {
+    reqwest::Url::parse(url.trim())
+        .ok()
+        .map(|u| u.origin().ascii_serialization())
+}
+
 /// Where the source's secret is kept: beside the integrations' keys, under a name of its own.
 fn account(project_id: &str) -> String {
     format!("metrics/{project_id}")
+}
+
+/// Forgets a project's source's secret, when the project goes.
+pub fn forget_secret(project_id: &str) {
+    crate::integrations::secret_delete(&account(project_id));
 }
 
 /// What the settings send: the address, the way to sign in, and a new secret (empty keeps the saved one).
@@ -234,10 +251,12 @@ pub fn set_metrics_source(
 ) -> Result<Project> {
     let secret = secret.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
     let had = store.read(|d| {
-        d.projects
-            .iter()
-            .find(|p| p.id == project_id)
-            .map(|p| p.metrics.as_ref().filter(|m| m.secret_saved).map(|m| m.auth))
+        d.projects.iter().find(|p| p.id == project_id).map(|p| {
+            p.metrics
+                .as_ref()
+                .filter(|m| m.secret_saved)
+                .map(|m| (m.auth, origin(&m.url)))
+        })
     });
     let Some(had) = had else {
         return Err(crate::projects::not_found());
@@ -262,10 +281,24 @@ pub fn set_metrics_source(
                     crate::integrations::secret_set(&account(&project_id), &secret)?;
                     true
                 }
-                // The saved secret goes on only for the same way of signing in: a token is not a password.
-                (auth, None) if had == Some(auth) => true,
-                (Auth::Bearer, None) => return Err("Paste the token.".into()),
-                (Auth::Basic, None) => return Err("Type the password.".into()),
+                // The saved secret goes on only for the same way of signing in (a token is not a password) and the
+                // same server: a token is never sent to another host than the one it was saved for.
+                (auth, None) if had.as_ref() == Some(&(auth, origin(&url))) => true,
+                (auth, None) => {
+                    let moved = had.as_ref().is_some_and(|(a, _)| *a == auth);
+                    let ask = if auth == Auth::Bearer {
+                        "paste the token"
+                    } else {
+                        "type the password"
+                    };
+                    return Err(if moved {
+                        format!("The address is on another server: {ask} again, the saved one stays with its server.")
+                    } else {
+                        let mut ask = ask.to_owned();
+                        ask[..1].make_ascii_uppercase();
+                        format!("{ask}.")
+                    });
+                }
             };
             Some(MetricsSource {
                 url,
@@ -626,6 +659,16 @@ mod tests {
             "https://prometheus-prod.grafana.net/api/prom"
         );
         assert!(base_url("prom.example.com").is_err());
+    }
+
+    #[test]
+    fn a_saved_secret_stays_with_its_server() {
+        assert_eq!(
+            origin("https://prom.example.com/api/prom"),
+            origin("https://prom.example.com:443")
+        );
+        assert_ne!(origin("https://prom.example.com"), origin("https://other.example.com"));
+        assert_ne!(origin("https://prom.example.com"), origin("http://prom.example.com"));
     }
 
     #[test]

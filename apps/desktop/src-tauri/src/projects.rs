@@ -190,7 +190,10 @@ pub fn delete_project(app: tauri::AppHandle, store: State<'_, Store>, id: String
             d.workforce.messages.retain(|m| m.project_id != id);
             Ok(())
         }
-    })
+    })?;
+    // Its metrics source's token or password goes with it.
+    crate::metrics::forget_secret(&id);
+    Ok(())
 }
 
 #[tauri::command]

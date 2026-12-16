@@ -3614,7 +3614,17 @@ const sampleBackend: Backend = {
     const before = find(projectId).metrics;
     if (source && !/^https?:\/\//.test(source.url.trim()))
       throw new Error('The metrics source is an address that starts with https:// or http://.');
-    if (source && source.auth !== 'none' && !secret && !before?.secretSaved)
+    // A saved secret goes on for the same way of signing in to the same server only, as metrics.rs keeps it.
+    const origin = (url: string) => {
+      try {
+        return new URL(url.trim()).origin;
+      } catch {
+        return null;
+      }
+    };
+    const kept = (url: string, auth: string) =>
+      !!before?.secretSaved && before.auth === auth && origin(before.url) === origin(url);
+    if (source && source.auth !== 'none' && !secret && !kept(source.url, source.auth))
       throw new Error(source.auth === 'bearer' ? 'Paste the token.' : 'Type the password.');
     const metrics = source
       ? {
