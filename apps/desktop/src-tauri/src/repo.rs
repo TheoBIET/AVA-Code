@@ -120,7 +120,7 @@ fn probes() -> &'static Mutex<HashMap<String, Provider>> {
 }
 
 /// gitlab.com, and the hosts the GitLab CLI is signed in to: no need to ask them.
-fn is_known_gitlab(host: &str) -> bool {
+pub(crate) fn is_known_gitlab(host: &str) -> bool {
     host == crate::gitlab::DEFAULT_HOST || crate::gitlab::config_hosts().iter().any(|(h, _)| h == host)
 }
 

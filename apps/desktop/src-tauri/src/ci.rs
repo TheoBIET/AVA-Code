@@ -659,12 +659,15 @@ pub(crate) fn run_gh(args: &[&str], dir: Option<&Path>) -> Result<String> {
     }
 }
 
-/// The GitLab project a folder's `origin` is, `(host, path)`; `None` for GitHub (or a GitHub Enterprise known as one).
+/// The GitLab project a folder's `origin` is, `(host, path)`: on gitlab.com, a host the GitLab CLI is signed in to, or
+/// one found to be a GitLab. `None` for GitHub, and for a host not known yet (a GitHub Enterprise reads as a GitLab
+/// until probed): `gh` reads its branch as before.
 fn gitlab_origin(dir: &Path) -> Option<(String, String)> {
     let url = crate::sessions::git(dir, &["remote", "get-url", "origin"]).ok()?;
     let repo = crate::repo::parse(url.trim()).ok()?;
     let gitlab = repo.provider == crate::repo::Provider::Gitlab
-        && crate::repo::known_provider(&repo.host) != Some(crate::repo::Provider::GithubEnterprise);
+        && (crate::repo::is_known_gitlab(&repo.host)
+            || crate::repo::known_provider(&repo.host) == Some(crate::repo::Provider::Gitlab));
     gitlab.then_some((repo.host, repo.path))
 }
 
