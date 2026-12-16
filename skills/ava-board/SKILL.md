@@ -50,6 +50,10 @@ A project can also have properties of its own, Notion-style (`properties` in `li
 (`properties`) and, read-only, its services' (`propertiesViaServices`): the task's says who it is for, its services' who
 is impacted.
 
+A project may use sprints (`sprints: true` in `list_projects`; `list_sprints` gives each one's dates, goal, state and
+numbers in points, and the velocity). Plan a task into one with `create_task` or `update_task` (`sprint`: its name, or
+`current` for the one under way; empty takes it out). `list_tasks` shows each task's `sprint`.
+
 Every task has a key (`STO-12`, in `list_tasks` as `key`): `task_id` takes the key or its number as well as the id, and
 the key belongs in branch names and commit messages. The description's `- [ ]` list is the task's checklist
 (`checklist` in `list_tasks`): tick items with `- [x]` as you finish them. `size` is a T-shirt size, XS to XL; a

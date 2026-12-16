@@ -135,7 +135,8 @@ impl Db {
              CREATE INDEX IF NOT EXISTS usage_day ON usage (day);
              CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS workflows (project_id TEXT PRIMARY KEY, columns TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS properties (project_id TEXT PRIMARY KEY, properties TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS properties (project_id TEXT PRIMARY KEY, properties TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS sprints (project_id TEXT PRIMARY KEY, sprints TEXT NOT NULL);",
         )
         .map_err(sql)?;
         Ok(Self(Mutex::new(conn)))
@@ -498,6 +499,34 @@ impl Db {
                 "INSERT INTO properties (project_id, properties) VALUES (?1, ?2)
                  ON CONFLICT (project_id) DO UPDATE SET properties = excluded.properties",
                 params![project, properties.to_string()],
+            )
+            .map(|_| ())
+            .map_err(sql)
+    }
+
+    /// The project's sprints, as its members' AVA keeps them (`sprints.rs` there): whether it uses them and the list;
+    /// off and empty for none.
+    pub fn sprints(&self, project: &str) -> Result<Value> {
+        let sprints: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT sprints FROM sprints WHERE project_id = ?1",
+                params![project],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sql)?;
+        Ok(sprints
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(|| json!({ "enabled": false, "list": [] })))
+    }
+
+    pub fn set_sprints(&self, project: &str, sprints: &Value) -> Result<()> {
+        self.conn()
+            .execute(
+                "INSERT INTO sprints (project_id, sprints) VALUES (?1, ?2)
+                 ON CONFLICT (project_id) DO UPDATE SET sprints = excluded.sprints",
+                params![project, sprints.to_string()],
             )
             .map(|_| ())
             .map_err(sql)

@@ -600,6 +600,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/projects/{id}/order", put(set_order))
         .route("/projects/{id}/workflow", put(set_workflow))
         .route("/projects/{id}/properties", put(set_properties))
+        .route("/projects/{id}/sprints", put(set_sprints))
         .route("/projects/{id}/tasks/{task}/claim", post(claim).delete(release))
         .route("/projects/{id}/heartbeat", post(heartbeat))
         .route("/projects/{id}/usage", put(report_usage))
@@ -735,6 +736,7 @@ async fn snapshot(State(s): Shared, headers: HeaderMap, Path(id): Path<String>) 
         "order": order,
         "workflow": workflow,
         "properties": s.db.properties(&id).map_err(ApiError::internal)?,
+        "sprints": s.db.sprints(&id).map_err(ApiError::internal)?,
         "claims": s.db.claims(&id, s.wall()).map_err(ApiError::internal)?,
         "collectsUsage": s.db.collects_usage().map_err(ApiError::internal)?,
     })))
@@ -1112,6 +1114,46 @@ async fn set_properties(
 }
 
 #[derive(Deserialize)]
+struct SprintsBody {
+    sprints: Value,
+}
+
+/// The most sprints a project keeps (`sprints.rs` in AVA).
+const MAX_SPRINTS: usize = 500;
+
+/// Sets the project's sprints (whether it uses them, and the list) and tells every member. The latest write wins, as a
+/// whole: the tasks' sprints travel with the tasks.
+async fn set_sprints(
+    State(s): Shared,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<SprintsBody>,
+) -> ApiResult {
+    let (login, _) = s.login(&headers).await?;
+    s.writer(&id, &login)?;
+    let bad = |message: &str| ApiError::new(StatusCode::BAD_REQUEST, message);
+    let sprints = body.sprints;
+    if !sprints["enabled"].is_boolean() && !sprints["enabled"].is_null() {
+        return Err(bad("Sprints are on or off."));
+    }
+    let list = sprints["list"].as_array().map_or(&[][..], Vec::as_slice);
+    if list.len() > MAX_SPRINTS {
+        return Err(bad("A project keeps 500 sprints at most."));
+    }
+    let text = |value: &Value, key: &str| value[key].as_str().is_some_and(|t| !t.trim().is_empty());
+    if !list
+        .iter()
+        .all(|sprint| text(sprint, "id") && text(sprint, "name") && text(sprint, "start") && text(sprint, "end"))
+    {
+        return Err(bad("A sprint has an id, a name and its dates."));
+    }
+    s.db.set_sprints(&id, &sprints).map_err(ApiError::internal)?;
+    s.audit(&login, "project.sprints", Some(&id), &format!("{} sprints", list.len()));
+    s.publish(&id, json!({ "kind": "sprints", "sprints": sprints, "by": login }));
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
 struct ClaimBody {
     #[serde(default)]
     agent: String,
@@ -1461,6 +1503,40 @@ mod tests {
         let (status, _) = call(&app, "PUT", &path, "ta", bad).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         let bad = json!({ "properties": [{ "id": "x", "name": "X", "type": "select", "options": [{ "name": "A" }] }] });
+        let (status, _) = call(&app, "PUT", &path, "ta", bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn the_project_carries_its_sprints() {
+        let app = app();
+        let id = shared(&app).await;
+        let (_, snapshot) = call(&app, "GET", &format!("/projects/{id}"), "ta", Value::Null).await;
+        assert_eq!(
+            snapshot["sprints"],
+            json!({ "enabled": false, "list": [] }),
+            "none stored"
+        );
+        let sprints = json!({ "enabled": true, "list": [{
+            "id": "s1", "name": "Sprint 1", "start": "2026-12-01", "end": "2026-12-14", "state": "active",
+            "capacity": { "you": 8 },
+        }] });
+        let path = format!("/projects/{id}/sprints");
+        let (status, _) = call(&app, "PUT", &path, "ta", json!({ "sprints": sprints })).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, snapshot) = call(&app, "GET", &format!("/projects/{id}"), "ta", Value::Null).await;
+        assert_eq!(snapshot["sprints"], sprints);
+        // A task's sprint travels with it, as any field.
+        let (_, answer) = call(
+            &app,
+            "PUT",
+            &format!("/projects/{id}/tasks/t1"),
+            "ta",
+            json!({ "fields": { "sprintId": "s1" } }),
+        )
+        .await;
+        assert_eq!(answer["task"]["sprintId"], "s1");
+        let bad = json!({ "sprints": { "enabled": true, "list": [{ "id": "s2", "name": "No dates" }] } });
         let (status, _) = call(&app, "PUT", &path, "ta", bad).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }

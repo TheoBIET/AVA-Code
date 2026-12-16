@@ -87,6 +87,7 @@ use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::properties::{self, Property};
+use crate::sprints::Sprints;
 use crate::store::{Data, Project, Store};
 use crate::tasks::Task;
 use crate::workflow::{self, Column};
@@ -218,6 +219,9 @@ struct Mirror {
     /// The project's properties as the server last said them (empty: none), `None` until a server that keeps them
     /// answered, as `workflow`.
     properties: Option<Vec<Property>>,
+    /// The project's sprints as the server last said them, `None` until a server that keeps them answered, as
+    /// `workflow`.
+    sprints: Option<Sprints>,
 }
 
 /// Fields a merge without a base found changed on both sides: the local values are kept in the store and held back.
@@ -630,6 +634,25 @@ pub(crate) fn check_properties(project: &Project) -> Result<()> {
     } else {
         Err(format!(
             "{}'s sync server can't carry properties yet: update it to change them.",
+            project.name
+        ))
+    }
+}
+
+/// Refuses to change the sprints of a shared board whose sync server keeps none (an older one): its members would get
+/// tasks planned into sprints they cannot see.
+pub(crate) fn check_sprints(project: &Project) -> Result<()> {
+    if project.shared.is_none() {
+        return Ok(());
+    }
+    let carried = live()
+        .get(&project.id)
+        .is_some_and(|entry| entry.mirror.sprints.is_some());
+    if carried {
+        Ok(())
+    } else {
+        Err(format!(
+            "{}'s sync server can't carry sprints yet: update it to use them.",
             project.name
         ))
     }
@@ -1268,6 +1291,34 @@ fn take_properties(app: &impl Host, project_id: &str, base: Option<&[Property]>,
     }
 }
 
+/// The project's sprints a snapshot or a `sprints` event carries; `None` from a server that keeps none. What this AVA
+/// cannot read counts as none.
+fn sprints_in(value: &Value) -> Option<Sprints> {
+    let sprints = value.get("sprints")?;
+    Some(serde_json::from_value(sprints.clone()).unwrap_or_default())
+}
+
+/// The server's sprints, unless the ones here changed since the server last said them (`base`): those are sent with
+/// the next push instead, the latest write winning as a whole. Without a base, the server's win over none.
+fn take_sprints(app: &impl Host, project_id: &str, base: Option<&Sprints>, theirs: &Sprints) {
+    let store = app.store();
+    let project = store.write(|d| {
+        let project = d.projects.iter_mut().find(|p| p.id == project_id).ok_or("gone")?;
+        let unchanged = match base {
+            Some(base) => &project.sprints == base,
+            None => project.sprints.is_unused(),
+        };
+        if !unchanged || &project.sprints == theirs {
+            return Err("nothing to take".to_owned());
+        }
+        project.sprints = theirs.clone();
+        Ok(project.clone())
+    });
+    if let Ok(project) = project {
+        app.emit_json("project-changed", json!(&project));
+    }
+}
+
 fn to_task(value: &Value) -> Option<Task> {
     crate::tasks::from_value(value)
 }
@@ -1370,6 +1421,11 @@ fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
         let base = old_mirror.as_ref().and_then(|m| m.properties.clone());
         take_properties(app, id, base.as_deref(), theirs);
     }
+    let their_sprints = sprints_in(snapshot);
+    if let Some(theirs) = &their_sprints {
+        let base = old_mirror.as_ref().and_then(|m| m.sprints.clone());
+        take_sprints(app, id, base.as_ref(), theirs);
+    }
     if let Some(why) = no_base {
         let titles: Vec<&str> = found.iter().map(|(_, c)| c.title.as_str()).collect();
         eprintln!(
@@ -1392,6 +1448,7 @@ fn apply_snapshot(app: &impl Host, id: &str, snapshot: &Value) {
         m.link = link;
         m.workflow = their_workflow;
         m.properties = their_properties;
+        m.sprints = their_sprints;
         m.conflicts.extend(found);
     });
     if let Some(entry) = live().get_mut(id) {
@@ -1482,6 +1539,12 @@ fn apply_event(app: &impl Host, id: &str, event: &Value) {
             let base = live().get(id).and_then(|entry| entry.mirror.properties.clone());
             take_properties(app, id, base.as_deref(), &theirs);
             commit(app, id, |m| m.properties = Some(theirs));
+        }
+        Some("sprints") => {
+            let Some(theirs) = sprints_in(event) else { return };
+            let base = live().get(id).and_then(|entry| entry.mirror.sprints.clone());
+            take_sprints(app, id, base.as_ref(), &theirs);
+            commit(app, id, |m| m.sprints = Some(theirs));
         }
         Some("claims") => {
             if let Some(entry) = live().get_mut(id) {
@@ -1616,7 +1679,7 @@ fn diff(base: Option<&Value>, ours: &Value) -> Map<String, Value> {
     // an upgrade does not send every task of the board again.
     let unchanged = |k: &str, v: &Value| match base.get(k) {
         Some(b) => b == v,
-        None => k == "properties" && v.as_object().is_some_and(Map::is_empty),
+        None => (k == "properties" && v.as_object().is_some_and(Map::is_empty)) || (k == "sprintId" && v.is_null()),
     };
     let mut fields: Map<String, Value> = ours
         .iter()
@@ -1674,6 +1737,7 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
         link: _,
         workflow: their_workflow,
         properties: their_properties,
+        sprints: their_sprints,
     } = base;
     // The columns first, so the tasks moved out of a removed one land in columns the others already have.
     if let Some(theirs) = their_workflow {
@@ -1715,6 +1779,28 @@ fn push(app: &impl Host, id: &str, link: &SharedLink) {
                 Some(json!({ "properties": ours })),
             ) {
                 Ok(_) => commit(app, id, |m| m.properties = Some(ours)),
+                Err(e) => return failed(app, id, &e),
+            }
+        }
+    }
+    // The sprints before the tasks too, so the sprints the tasks are planned into are ones the others have.
+    if let Some(theirs) = their_sprints {
+        let ours = app.store().read(|d| {
+            d.projects
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.sprints.clone())
+                .unwrap_or_default()
+        });
+        if ours != theirs {
+            let path = format!("/projects/{}/sprints", link.id);
+            match http(
+                reqwest::Method::PUT,
+                &link.server,
+                &path,
+                Some(json!({ "sprints": ours })),
+            ) {
+                Ok(_) => commit(app, id, |m| m.sprints = Some(ours)),
                 Err(e) => return failed(app, id, &e),
             }
         }
@@ -2592,6 +2678,8 @@ fn copy_tasks(app: &impl Host, from: &str, to: &str) -> Result<Project> {
         for (mut task, category) in source {
             // The values of the properties both have, by name.
             task.properties = properties::carried(&from_properties, target, &task.properties);
+            // Sprints are each board's own.
+            task.sprint_id = None;
             // The shared board may have columns of its own: a column it lacks becomes its first of the same kind.
             if workflow::column(target, &task.status).is_none() {
                 task.status = workflow::first(target, category);
@@ -3409,6 +3497,65 @@ mod shared_tests {
             Some(json!({ "fields": { "properties": {} } })),
         );
         assert!(pump(&host, &rx, || project(&host).tasks[0].properties.is_empty()));
+    }
+
+    #[test]
+    fn the_sprints_travel_with_the_board() {
+        let server = server();
+        let host = host(&server);
+        let id = project_with_task(&host);
+        let link = share_with_bob(&host, &id);
+        let project = |host: &TestHost| {
+            host.store()
+                .read(|d| d.projects.iter().find(|p| p.id == id).unwrap().clone())
+        };
+        // Not synced yet: the server may keep no sprints, so none change.
+        assert!(check_sprints(&project(&host)).is_err());
+        let rx = follow(&host, &id);
+        assert!(pump(&host, &rx, || synced(&id)));
+        assert!(check_sprints(&project(&host)).is_ok(), "this server keeps them");
+        // Theo turns sprints on, adds one and plans the task into it: all go with the next push.
+        let task_id = project(&host).tasks[0].id.clone();
+        let sprint_id = host
+            .store()
+            .write(|d| {
+                let p = crate::projects::find(d, &id)?;
+                p.sprints.enabled = true;
+                let sprint = crate::sprints::following(p, None, crate::sprints::today());
+                let sprint_id = crate::sprints::save(p, sprint)?;
+                let mut fields = crate::tasks::TaskFields::of(&p.tasks[0]);
+                fields.sprint_id = Some(Some(sprint_id.clone()));
+                crate::tasks::update(p, &task_id, fields, crate::tasks::YOU)?;
+                Ok(sprint_id)
+            })
+            .unwrap();
+        push(&host, &id, &link);
+        let snapshot = bob(&server, reqwest::Method::GET, &format!("/projects/{}", link.id), None);
+        assert_eq!(snapshot["sprints"]["enabled"], true);
+        assert_eq!(snapshot["sprints"]["list"][0]["id"], json!(sprint_id));
+        assert_eq!(snapshot["tasks"][0]["sprintId"], json!(sprint_id));
+        // Bob renames it there: the change reaches this board.
+        let mut theirs = snapshot["sprints"].clone();
+        theirs["list"][0]["name"] = json!("Launch");
+        bob(
+            &server,
+            reqwest::Method::PUT,
+            &format!("/projects/{}/sprints", link.id),
+            Some(json!({ "sprints": theirs })),
+        );
+        assert!(pump(&host, &rx, || project(&host)
+            .sprints
+            .list
+            .first()
+            .is_some_and(|s| s.name == "Launch")));
+        // Bob takes the task out of it: the cleared sprint reaches this board too.
+        bob(
+            &server,
+            reqwest::Method::PUT,
+            &format!("/projects/{}/tasks/{task_id}", link.id),
+            Some(json!({ "fields": { "sprintId": null } })),
+        );
+        assert!(pump(&host, &rx, || project(&host).tasks[0].sprint_id.is_none()));
     }
 
     #[test]

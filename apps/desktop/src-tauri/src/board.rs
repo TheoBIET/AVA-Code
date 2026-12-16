@@ -850,6 +850,11 @@ fn tools() -> Vec<Value> {
             { "type": "null" },
         ] },
     });
+    let sprint = json!({
+        "type": "string",
+        "description": "The sprint it is planned into, when the project uses sprints (`sprints` in list_projects; \
+            list_sprints gives them): its name or id, `current` for the one under way, empty to take it out.",
+    });
     let assignees = json!({
         "type": "array",
         "items": { "type": "string" },
@@ -863,8 +868,9 @@ fn tools() -> Vec<Value> {
             "name": "list_projects",
             "description": "The projects in AVA Code: id, name, folder on this Mac, services, tasks per status, the people \
                 and bots tasks can be assigned to (`people`), its own properties of tasks and services (`properties`, \
-                by name: list_properties gives their options), whether it is the project you were launched in \
-                (`yours`) and whether you may write to its board (`writable`).",
+                by name: list_properties gives their options), whether it uses sprints (`sprints`: list_sprints gives \
+                them), whether it is the project you were launched in (`yours`) and whether you may write to its \
+                board (`writable`).",
             "inputSchema": { "type": "object", "properties": {} },
         }),
         json!({
@@ -872,8 +878,8 @@ fn tools() -> Vec<Value> {
             "description": "A project's board: every task with its id, key (STO-12), type, status, priority, size \
                 (XS to XL; and `points`, its size with its sub-tasks' as points, for a parent), version, parent, links, \
                 services, tags, assignees (by name), the project's own properties (`properties`, by name, and \
-                `propertiesViaServices`: what its services have, read-only), description, checklist progress and \
-                comments. Archived tasks are left out unless `archived` is true, which lists only them.",
+                `propertiesViaServices`: what its services have, read-only), its sprint (`sprint`, by name), \
+                description, checklist progress and comments. Archived tasks are left out unless `archived` is true, which lists only them.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -903,6 +909,7 @@ fn tools() -> Vec<Value> {
                     "assignees": assignees,
                     "size": size,
                     "properties": properties,
+                    "sprint": sprint,
                     "parent_id": { "type": "string" },
                 },
                 "required": ["project", "title"],
@@ -940,6 +947,7 @@ fn tools() -> Vec<Value> {
                     },
                     "assignees": assignees,
                     "properties": properties,
+                    "sprint": sprint,
                     "parent_id": {
                         "type": "string",
                         "description": "Moves the task under this one, with its sub-tasks; empty puts it back on the \
@@ -956,6 +964,19 @@ fn tools() -> Vec<Value> {
                 reads its services' values too, read-only (`propertiesViaServices` in list_tasks): the task's own \
                 value says who it is for, its services' who is impacted. Set a task's with create_task or \
                 update_task (`properties`).",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
+                "required": ["project"],
+            },
+        }),
+        json!({
+            "name": "list_sprints",
+            "description": "A project's sprints, when it uses them: each one's name, dates, goal and state (planned, \
+                active, closed), and its numbers in points from the tasks' sizes (XS 1, S 2, M 3, L 5, XL 8): \
+                committed when it started, scope now, completed, each member's capacity and planned and completed \
+                share; then the velocity of the closed sprints and its average over the last three. Plan a task into \
+                one with create_task or update_task (`sprint`).",
             "inputSchema": {
                 "type": "object",
                 "properties": { "project": project },
@@ -1012,6 +1033,28 @@ fn tools() -> Vec<Value> {
     ]
 }
 
+/// The `sprint` an agent gave: `Some(None)` to take the task out of sprints, `None` when not given.
+fn sprint_of(project: &Project, args: &Value) -> Result<Option<Option<String>>, String> {
+    let Some(word) = args.get("sprint") else {
+        return Ok(None);
+    };
+    let word = word.as_str().unwrap_or_default().trim();
+    if word.is_empty() || word.eq_ignore_ascii_case("none") {
+        return Ok(Some(None));
+    }
+    if !project.sprints.enabled {
+        return Err(format!("{} doesn't use sprints: leave `sprint` out.", project.name));
+    }
+    let sprint = crate::sprints::named(project, word).ok_or_else(|| {
+        if word.eq_ignore_ascii_case("current") {
+            "No sprint is under way: name one (list_sprints gives them).".to_owned()
+        } else {
+            format!("No sprint is named “{word}”: list_sprints gives them.")
+        }
+    })?;
+    Ok(Some(Some(sprint.id.clone())))
+}
+
 fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<String, String> {
     let store = app.state::<Store>();
     let by = |d: &Data| actor(d, caller);
@@ -1050,6 +1093,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                         "wipLimits": p.settings.get("board.wipLimits"),
                         "columns": columns_of(p),
                         "properties": p.properties.iter().map(|q| q.name.as_str()).collect::<Vec<_>>(),
+                        "sprints": p.sprints.enabled,
                     })
                 })
                 .collect();
@@ -1085,6 +1129,10 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                             } else {
                                 task.insert("properties".into(), Value::Object(own));
                             }
+                            task.remove("sprintId");
+                            if let Some(name) = crate::sprints::name_of(p, t.sprint_id.as_deref()) {
+                                task.insert("sprint".into(), json!(name));
+                            }
                             let via = crate::properties::rollup_by_name(p, t);
                             if !via.is_empty() {
                                 task.insert("propertiesViaServices".into(), Value::Object(via));
@@ -1103,6 +1151,16 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     })
                     .collect();
                 Ok(json!(tasks).to_string())
+            })
+        }
+        "list_sprints" => {
+            let project = text("project").unwrap_or_default();
+            store.read(|d| {
+                let p = resolve(&d.projects, &project)?;
+                if !p.sprints.enabled {
+                    return Err(format!("{} doesn't use sprints.", p.name));
+                }
+                Ok(crate::sprints::describe(p, |id| crate::assignees::name_of(d, p, id)).to_string())
             })
         }
         "list_properties" => {
@@ -1139,6 +1197,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 let version = text("version");
                 let services = services_of(p, args.get("services"))?;
                 let size = size_of(args)?;
+                let sprint = sprint_of(p, args)?;
                 let properties = match args.get("properties") {
                     Some(given) if !given.is_null() => {
                         let current = p.tasks.last().map(|t| t.properties.clone()).unwrap_or_default();
@@ -1153,6 +1212,7 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     || assignees.is_some()
                     || size.is_some()
                     || properties.is_some()
+                    || sprint.is_some()
                 {
                     let task = p.tasks.last().ok_or("The task was not created.")?;
                     let mut fields = TaskFields::of(task);
@@ -1171,6 +1231,9 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                     }
                     if properties.is_some() {
                         fields.properties = properties;
+                    }
+                    if sprint.is_some() {
+                        fields.sprint_id = sprint;
                     }
                     tasks::update(p, &created, fields, &actor)?;
                 }
@@ -1245,6 +1308,9 @@ fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Result<St
                 }
                 if let Some(given) = args.get("properties").filter(|v| !v.is_null()) {
                     fields.properties = Some(crate::properties::from_words(p, given, &task.properties)?);
+                }
+                if let Some(sprint) = sprint_of(p, args)? {
+                    fields.sprint_id = Some(sprint);
                 }
                 if let Some(kind) = text("type") {
                     fields.kind = Some(parse(&kind)?);

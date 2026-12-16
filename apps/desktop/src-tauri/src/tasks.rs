@@ -216,6 +216,10 @@ pub struct Task {
     /// cleared value as such.
     #[serde(default)]
     pub properties: crate::properties::Values,
+    /// The sprint it is planned into (`sprints.rs`). Always written, `null` for none: a shared board sends a cleared
+    /// one as such.
+    #[serde(default)]
+    pub sprint_id: Option<String>,
     #[serde(default)]
     pub comments: Vec<Comment>,
     /// What happened to the task, oldest first: who changed what, from what to what.
@@ -339,6 +343,9 @@ pub struct NewTask {
     /// Its values of the project's properties; a sub-task given none takes its parent's.
     #[serde(default)]
     pub(crate) properties: crate::properties::Values,
+    /// The sprint it is planned into; a sub-task given none takes its parent's.
+    #[serde(default)]
+    pub(crate) sprint_id: Option<String>,
     /// Who takes it when it starts in progress: `you` when none (see `staff`).
     #[serde(skip)]
     pub(crate) starter: Option<String>,
@@ -385,6 +392,9 @@ pub struct TaskFields {
     /// Its values of the project's properties, all of them; left out, they stay.
     #[serde(default)]
     pub(crate) properties: Option<crate::properties::Values>,
+    /// The sprint it is planned into: left out, it stays; `null`, none.
+    #[serde(default, deserialize_with = "given")]
+    pub(crate) sprint_id: Option<Option<String>>,
     /// Who takes it when it goes in progress with no one on it: `you` when none (see `staff`).
     #[serde(skip)]
     pub(crate) starter: Option<String>,
@@ -418,6 +428,7 @@ impl TaskFields {
             assignees: Some(task.assignees.clone()),
             size: Some(task.size),
             properties: Some(task.properties.clone()),
+            sprint_id: Some(task.sprint_id.clone()),
             starter: None,
         }
     }
@@ -533,6 +544,7 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
     // A sub-task is about what its parent is about: its services and tags, unless it says otherwise.
     let mut tags = clean_tags(task.tags);
     let mut properties = crate::properties::checked(project, task.properties)?;
+    let mut sprint_id = crate::sprints::checked(project, task.sprint_id)?;
     if let Some(parent_id) = &task.parent_id {
         let parent = project
             .tasks
@@ -550,6 +562,10 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
         }
         if properties.is_empty() {
             properties = crate::properties::known(project, &parent.properties);
+        }
+        if sprint_id.is_none() {
+            // Unless its parent's sprint is closed, or sprints are off.
+            sprint_id = crate::sprints::checked(project, parent.sprint_id.clone()).unwrap_or_default();
         }
     }
     let status = match task.status {
@@ -594,6 +610,7 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
             project.task_seq
         },
         properties,
+        sprint_id,
         comments: Vec::new(),
         activity: vec![Activity {
             at: created_at,
@@ -691,6 +708,22 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
         }
         None => Vec::new(),
     };
+    // A sprint is checked when it changes: a task of a closed sprint keeps it through other edits.
+    let current_sprint = project
+        .tasks
+        .iter()
+        .find(|t| t.id == id)
+        .and_then(|t| t.sprint_id.clone());
+    let sprint_id = match fields.sprint_id {
+        Some(given) if given != current_sprint => crate::sprints::checked(project, given)?,
+        _ => current_sprint.clone(),
+    };
+    let sprint_change = (sprint_id != current_sprint).then(|| {
+        (
+            crate::sprints::name_of(project, current_sprint.as_deref()),
+            crate::sprints::name_of(project, sprint_id.as_deref()),
+        )
+    });
     let starter = starter(project, fields.starter);
     let task = project.tasks.iter_mut().find(|t| t.id == id).ok_or_else(not_found)?;
     let size = fields.size.unwrap_or(task.size);
@@ -738,6 +771,9 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     for (from, to) in property_changes {
         changes.push(("property", from, to));
     }
+    if let Some((from, to)) = sprint_change {
+        changes.push(("sprint", from, to));
+    }
     if archiving {
         changes.push((if archived { "archived" } else { "restored" }, None, None));
     }
@@ -763,6 +799,7 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     if let Some(properties) = properties {
         task.properties = properties;
     }
+    task.sprint_id = sprint_id;
     if archiving {
         let family = descendants(project, id);
         for sub in project.tasks.iter_mut().filter(|t| family.contains(&t.id)) {
