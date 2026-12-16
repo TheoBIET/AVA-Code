@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::assignees::GitHubPerson;
 use crate::ci::{Check, CheckState, Fetched, PullState};
 use crate::gitlab::{self, encode};
-use crate::pulls::{PullReview, PullView};
+use crate::pulls::{MergeOptions, PullReview, PullView};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -32,11 +32,11 @@ impl MrRef {
         format!("https://{}/{}/-/merge_requests/{}", self.host, self.path, self.iid)
     }
 
-    fn project(&self) -> String {
+    pub(crate) fn project(&self) -> String {
         format!("/projects/{}", encode(&self.path))
     }
 
-    fn api(&self, tail: &str) -> String {
+    pub(crate) fn api(&self, tail: &str) -> String {
         format!("{}/merge_requests/{}{tail}", self.project(), self.iid)
     }
 }
@@ -128,6 +128,22 @@ pub(crate) struct ApiMr {
     /// Auto-merge is set: it merges once its pipeline passes, or rides a merge train.
     #[serde(default)]
     pub merge_when_pipeline_succeeds: bool,
+    /// The commits its diff is between: what a comment on a line is anchored to.
+    #[serde(default)]
+    pub diff_refs: Option<DiffRefs>,
+    /// Its source branch goes once merged.
+    #[serde(default)]
+    pub force_remove_source_branch: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub(crate) struct DiffRefs {
+    #[serde(default)]
+    pub base_sha: Option<String>,
+    #[serde(default)]
+    pub head_sha: Option<String>,
+    #[serde(default)]
+    pub start_sha: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -164,6 +180,8 @@ pub(crate) struct ApiProject {
     pub squash_option: Option<String>,
     #[serde(default)]
     pub merge_trains_enabled: bool,
+    #[serde(default)]
+    pub remove_source_branch_after_merge: Option<bool>,
 }
 
 /// What GitLab's GraphQL API says of the merge request's size.
@@ -255,7 +273,7 @@ fn merge_state(mr: &ApiMr) -> String {
 }
 
 /// The pipeline still has to run or is running: merging now would wait for it.
-fn pipeline_running(mr: &ApiMr) -> bool {
+pub(crate) fn pipeline_running(mr: &ApiMr) -> bool {
     mr.head_pipeline.as_ref().is_some_and(|p| {
         matches!(
             p.status.as_str(),
@@ -354,6 +372,14 @@ pub(crate) fn to_view(
         viewer: viewer.to_owned(),
         reviews,
         requested,
+        auto_merge: mr.merge_when_pipeline_succeeds && !train,
+        // GitLab sets a merge to wait for a pipeline still running; one that ended merges now or not at all.
+        auto_merge_allowed: !train && pipeline_running(mr),
+        delete_branch_default: mr
+            .force_remove_source_branch
+            .or(project.remove_source_branch_after_merge)
+            .unwrap_or(false),
+        head_exists: true,
     }
 }
 
@@ -371,8 +397,8 @@ fn size_of(answer: &Value) -> Option<Size> {
 // ---------------------------------------------------------------------------------------------------------------
 // Calls
 
-/// A write to GitLab's API: GitLab's own message when it refuses.
-async fn write(
+/// A write to GitLab's API (`POST`, `PUT` or `DELETE`): GitLab's own message when it refuses.
+pub(crate) async fn write(
     client: &reqwest::Client,
     host: &str,
     token: &str,
@@ -397,6 +423,7 @@ async fn write_or(
     let url = gitlab::url(host, path);
     let request = match method {
         "PUT" => client.put(&url),
+        "DELETE" => client.delete(&url),
         _ => client.post(&url),
     };
     let response = request
@@ -478,7 +505,12 @@ pub(crate) async fn view(url: &str) -> Result<PullView> {
         None => String::new(),
     };
     let size = size(&client, &r, token).await;
-    Ok(to_view(&r, &mr, &approvals, &reviewers, &project, &viewer, size))
+    let mut view = to_view(&r, &mr, &approvals, &reviewers, &project, &viewer, size);
+    if view.state != "open" {
+        let branch = format!("{}/repository/branches/{}", r.project(), encode(&mr.source_branch));
+        view.head_exists = gitlab::get::<Value>(&client, &r.host, token, &branch).await.is_ok();
+    }
+    Ok(view)
 }
 
 /// Approves the merge request, or asks for changes: a comment headed "Changes requested", and the approval taken back
@@ -532,8 +564,9 @@ pub(crate) async fn review(url: &str, verdict: &str, body: &str) -> Result<()> {
     Ok(())
 }
 
-/// What `PUT …/merge` gets: the method, the head it was looked at on, and auto-merge when its pipeline still runs.
-fn merge_body(view: &PullView, method: &str, sha: Option<&str>) -> Result<Value> {
+/// What `PUT …/merge` gets: the method, the head it was looked at on, auto-merge when its pipeline still runs (or when
+/// asked), the message edited and the source branch removed as the options say.
+fn merge_body(view: &PullView, method: &str, sha: Option<&str>, options: &MergeOptions) -> Result<Value> {
     let mut body = json!({});
     match method {
         "squash" => body["squash"] = json!(true),
@@ -547,15 +580,30 @@ fn merge_body(view: &PullView, method: &str, sha: Option<&str>) -> Result<Value>
     if let Some(sha) = sha {
         body["sha"] = json!(sha);
     }
-    if view.merge_queue && !view.merge_train {
+    if (view.merge_queue || options.auto) && !view.merge_train {
         body["merge_when_pipeline_succeeds"] = json!(true);
         body["auto_merge"] = json!(true);
+    }
+    if let Some(message) = options.message() {
+        let squashed = body
+            .get("squash")
+            .and_then(Value::as_bool)
+            .unwrap_or(view.merge_methods == ["squash"]);
+        let key = if squashed {
+            "squash_commit_message"
+        } else {
+            "merge_commit_message"
+        };
+        body[key] = json!(message);
+    }
+    if options.delete_branch {
+        body["should_remove_source_branch"] = json!(true);
     }
     Ok(body)
 }
 
 /// Merges the merge request now, sets it to merge once its pipeline passes, or adds it to its merge train.
-pub(crate) async fn merge(url: &str, method: &str, view: &PullView) -> Result<()> {
+pub(crate) async fn merge(url: &str, method: &str, view: &PullView, options: &MergeOptions) -> Result<()> {
     let r = parse(url).ok_or("This is not a GitLab merge request link.")?;
     let token = gitlab::token_for(&r.host).await?;
     let client = gitlab::client()?;
@@ -569,8 +617,59 @@ pub(crate) async fn merge(url: &str, method: &str, view: &PullView) -> Result<()
         write(&client, &r.host, &token, "POST", &path, body).await?;
         return Ok(());
     }
-    let body = merge_body(view, method, mr.sha.as_deref())?;
+    let body = merge_body(view, method, mr.sha.as_deref(), options)?;
     write(&client, &r.host, &token, "PUT", &r.api("/merge"), body).await?;
+    Ok(())
+}
+
+/// Takes back "merge when pipeline succeeds".
+pub(crate) async fn auto_merge_off(url: &str) -> Result<()> {
+    let r = parse(url).ok_or("This is not a GitLab merge request link.")?;
+    let token = gitlab::token_for(&r.host).await?;
+    let client = gitlab::client()?;
+    let path = r.api("/cancel_merge_when_pipeline_succeeds");
+    write(&client, &r.host, &token, "POST", &path, json!({})).await?;
+    Ok(())
+}
+
+/// The title without GitLab's draft markers (`Draft:`, `[Draft]`, `(Draft)`, `WIP:`, `[WIP]`), or with `Draft: `.
+pub(crate) fn draft_title(title: &str, draft: bool) -> String {
+    let mut rest = title.trim();
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let marker = ["draft:", "[draft]", "(draft)", "wip:", "[wip]"]
+            .iter()
+            .find(|m| lower.starts_with(*m));
+        match marker {
+            Some(m) => rest = rest[m.len()..].trim_start(),
+            None => break,
+        }
+    }
+    if draft {
+        format!("Draft: {rest}")
+    } else {
+        rest.to_owned()
+    }
+}
+
+/// Marks it ready, or a draft again: GitLab reads it from the title.
+pub(crate) async fn set_draft(url: &str, draft: bool) -> Result<()> {
+    let r = parse(url).ok_or("This is not a GitLab merge request link.")?;
+    let token = gitlab::token_for(&r.host).await?;
+    let client = gitlab::client()?;
+    let mr: ApiMr = gitlab::get(&client, &r.host, Some(&token), &r.api("")).await?;
+    let title = draft_title(&mr.title, draft);
+    write(&client, &r.host, &token, "PUT", &r.api(""), json!({ "title": title })).await?;
+    Ok(())
+}
+
+/// Deletes the merge request's source branch.
+pub(crate) async fn delete_branch(url: &str, branch: &str) -> Result<()> {
+    let r = parse(url).ok_or("This is not a GitLab merge request link.")?;
+    let token = gitlab::token_for(&r.host).await?;
+    let client = gitlab::client()?;
+    let path = format!("{}/repository/branches/{}", r.project(), encode(branch));
+    write(&client, &r.host, &token, "DELETE", &path, json!({})).await?;
     Ok(())
 }
 
@@ -578,7 +677,7 @@ pub(crate) async fn merge(url: &str, method: &str, view: &PullView) -> Result<()
 // The CI loop
 
 /// A job's state as a check's.
-fn job_state(status: &str, allow_failure: bool) -> CheckState {
+pub(crate) fn job_state(status: &str, allow_failure: bool) -> CheckState {
     match status {
         "success" => CheckState::Passing,
         "failed" if allow_failure => CheckState::Skipped,
@@ -939,21 +1038,55 @@ mod tests {
         value["head_pipeline"] = json!({ "id": 1, "status": "success" });
         let project = ApiProject::default();
         let view = to_view(&r, &mr(value), &ApiApprovals::default(), &[], &project, "", None);
+        let none = MergeOptions::default();
         assert_eq!(
-            merge_body(&view, "squash", Some("abc")).unwrap(),
+            merge_body(&view, "squash", Some("abc"), &none).unwrap(),
             json!({ "squash": true, "sha": "abc" })
         );
         let running = to_view(&r, &mr(sample()), &ApiApprovals::default(), &[], &project, "", None);
-        let body = merge_body(&running, "merge", None).unwrap();
+        let body = merge_body(&running, "merge", None, &none).unwrap();
         assert_eq!(body["merge_when_pipeline_succeeds"], json!(true));
         assert_eq!(body["squash"], json!(false));
-        assert!(merge_body(&view, "--admin", None).is_err());
+        assert!(merge_body(&view, "--admin", None, &none).is_err());
+        let options = MergeOptions {
+            subject: Some("Receipts in the shopper's language".into()),
+            body: Some("See !17".into()),
+            delete_branch: true,
+            auto: false,
+        };
+        let body = merge_body(&view, "squash", None, &options).unwrap();
+        assert_eq!(
+            body["squash_commit_message"],
+            json!("Receipts in the shopper's language\n\nSee !17")
+        );
+        assert_eq!(body["should_remove_source_branch"], json!(true));
+        let body = merge_body(&view, "merge", None, &options).unwrap();
+        assert!(body.get("squash_commit_message").is_none());
+        assert_eq!(
+            body["merge_commit_message"],
+            json!("Receipts in the shopper's language\n\nSee !17")
+        );
         let only = ApiProject {
             squash_option: Some("always".into()),
             ..ApiProject::default()
         };
         let view = to_view(&r, &mr(sample()), &ApiApprovals::default(), &[], &only, "", None);
-        assert!(merge_body(&view, "squash", None).unwrap().get("squash").is_none());
+        assert!(
+            merge_body(&view, "squash", None, &none)
+                .unwrap()
+                .get("squash")
+                .is_none()
+        );
+        let body = merge_body(&view, "squash", None, &options).unwrap();
+        assert!(body.get("squash_commit_message").is_some());
+    }
+
+    #[test]
+    fn marks_a_draft_in_the_title() {
+        assert_eq!(draft_title("Draft: Receipts", false), "Receipts");
+        assert_eq!(draft_title("[WIP] (Draft) Receipts", false), "Receipts");
+        assert_eq!(draft_title("Receipts", true), "Draft: Receipts");
+        assert_eq!(draft_title("draft: Receipts", true), "Draft: Receipts");
     }
 
     #[test]

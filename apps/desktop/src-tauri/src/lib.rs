@@ -42,6 +42,7 @@ mod gitlab;
 mod gitlab_mr;
 mod gitlab_overview;
 mod gitlab_profile;
+mod gitlab_review;
 mod goals;
 mod home_chat;
 mod ide;
@@ -69,6 +70,8 @@ mod prechecks;
 mod pricing;
 mod profile;
 mod projects;
+mod pull_pipelines;
+mod pull_review;
 mod pulls;
 mod quota;
 mod rail;
@@ -401,6 +404,21 @@ pub fn run() {
             pulls::pull_view,
             pulls::pull_review,
             pulls::pull_merge,
+            pulls::pull_auto_merge_off,
+            pulls::pull_set_draft,
+            pulls::pull_delete_branch,
+            pull_review::pull_files,
+            pull_review::pull_file_texts,
+            pull_review::pull_commits,
+            pull_review::pull_discussion,
+            pull_review::pull_comment,
+            pull_review::pull_thread_start,
+            pull_review::pull_thread_reply,
+            pull_review::pull_thread_resolve,
+            pull_pipelines::pull_pipelines,
+            pull_pipelines::pull_job_log,
+            pull_pipelines::pull_pipeline_action,
+            pull_pipelines::pull_job_action,
             ci::ci_fix_plan,
             ci::ci_fix_sent,
             ci::ci_fix_run,
