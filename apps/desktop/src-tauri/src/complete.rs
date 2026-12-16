@@ -18,7 +18,8 @@ fn request(model: &str, before: &str, after: &str) -> Value {
         "prompt": &before[start..],
         "suffix": &after[..end],
         "stream": false,
-        "keep_alive": "30m",
+        // The model stays loaded between completions while you type, and frees its gigabytes soon after you stop.
+        "keep_alive": "5m",
         "options": { "num_predict": 96, "temperature": 0.1, "stop": ["\n\n\n"] },
     })
 }

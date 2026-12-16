@@ -319,8 +319,12 @@ type Sessions = Arc<Mutex<HashMap<String, Sender<String>>>>;
 
 #[derive(Default)]
 pub struct Copilot {
-    lsp: Mutex<Option<Arc<Rpc>>>,
-    acp: Mutex<Option<Arc<Rpc>>>,
+    lsp: Arc<Mutex<Option<Arc<Rpc>>>>,
+    acp: Arc<Mutex<Option<Arc<Rpc>>>>,
+    /// When a server was last asked something, in seconds since the epoch: one idle for `IDLE` stops.
+    used: Arc<std::sync::atomic::AtomicU64>,
+    /// The thread that stops the idle servers, started with the first one.
+    reaper: std::sync::OnceLock<()>,
     documents: Mutex<Documents>,
     account: Arc<Mutex<Option<Account>>>,
     sessions: Sessions,
@@ -338,9 +342,41 @@ fn answer(method: &str, _params: &Value) -> Value {
     }
 }
 
+/// A Copilot server unused for this long stops (its Node process holds 150 to 300 MB); the next request starts it again.
+const IDLE: Duration = Duration::from_secs(15 * 60);
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
 impl Copilot {
+    /// Notes the servers were used, and starts the thread that stops them once they are idle.
+    fn touch(&self) {
+        self.used.store(now_secs(), std::sync::atomic::Ordering::Relaxed);
+        self.reaper.get_or_init(|| {
+            let (lsp, acp, used) = (self.lsp.clone(), self.acp.clone(), self.used.clone());
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_secs(60));
+                    let last = used.load(std::sync::atomic::Ordering::Relaxed);
+                    if now_secs().saturating_sub(last) < IDLE.as_secs() {
+                        continue;
+                    }
+                    for server in [&lsp, &acp] {
+                        // Dropped outside the lock: the Rpc's drop ends the process.
+                        let gone = server.lock().ok().and_then(|mut s| s.take());
+                        drop(gone);
+                    }
+                }
+            });
+        });
+    }
+
     /// The running language server, started (and initialized) when it is not.
     fn lsp(&self, store: &Store) -> Result<Arc<Rpc>> {
+        self.touch();
         let _one = self.starting.lock().map_err(|e| e.to_string())?;
         if let Some(rpc) = self.lsp.lock().map_err(|e| e.to_string())?.clone()
             && rpc.alive()
@@ -397,6 +433,7 @@ impl Copilot {
 
     /// The ACP server for Ctrl+K, started (and initialized) when it is not.
     fn acp(&self, store: &Store) -> Result<Arc<Rpc>> {
+        self.touch();
         let _one = self.starting.lock().map_err(|e| e.to_string())?;
         if let Some(rpc) = self.acp.lock().map_err(|e| e.to_string())?.clone()
             && rpc.alive()
@@ -885,7 +922,7 @@ mod tests {
         )
         .unwrap();
         let copilot = Copilot {
-            acp: Mutex::new(Some(Arc::new(acp))),
+            acp: Arc::new(Mutex::new(Some(Arc::new(acp)))),
             sessions,
             ..Copilot::default()
         };

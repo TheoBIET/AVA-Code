@@ -165,8 +165,9 @@ fn work_area(app: &tauri::AppHandle) -> Option<(f64, f64, f64, f64)> {
 pub fn companion_window(app: tauri::AppHandle, show: bool) -> Result<()> {
     let existing = app.get_webview_window(WINDOW);
     if !show {
+        // Closed, not hidden: its webview holds 80 to 150 MB, and the next one asks for its view when it loads.
         if let Some(window) = existing {
-            window.hide().map_err(|e| e.to_string())?;
+            window.destroy().map_err(|e| e.to_string())?;
         }
         return Ok(());
     }

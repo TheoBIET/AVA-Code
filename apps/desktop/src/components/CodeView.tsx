@@ -173,6 +173,23 @@ import { usePopouts } from './usePopouts';
  * next one until you edit it or double-click), a path above the text, line and column below. ⌘S saves, ⌘W closes,
  * ⌃Tab moves between files.
  */
+/** How long the Code tab stays out of sight before its file editors are let go. */
+const DORMANT_AFTER = 10 * 60_000;
+
+/** True once `visible` has been false for `DORMANT_AFTER`; false again as soon as it shows. */
+function useDormant(visible: boolean): boolean {
+  const [dormant, setDormant] = useState(false);
+  useEffect(() => {
+    if (visible) {
+      setDormant(false);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setDormant(true), DORMANT_AFTER);
+    return () => window.clearTimeout(timer);
+  }, [visible]);
+  return dormant;
+}
+
 export function CodeView({
   project,
   editor,
@@ -220,6 +237,9 @@ export function CodeView({
   // Claude Code's IDE link: the folder and open files, the selection, and the files it asks to open.
   const root = project.workspace ?? project.path;
   useSnippets(project.id, project.name, root, visible);
+  // Out of sight for a while: its file editors go (their language servers stop two minutes later), its terminals and
+  // chats stay. The text is kept in `buffers`; coming back opens the files again.
+  const dormant = useDormant(visible);
   // A `file:line` ⌘-clicked in a terminal: opened when it is in the project.
   const openFromTerminal = useCallback(
     (path: string, line: number, chat?: string) => {
@@ -1312,7 +1332,7 @@ export function CodeView({
                   }}
                 />
               )}
-              {file !== null && (
+              {file !== null && !dormant && (
                 <FileBody
                   proposal={tabs.find((t) => t.kind === 'diff' && t.file === file)}
                   onAnswerProposal={(tab, contents) => {

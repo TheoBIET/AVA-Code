@@ -51,7 +51,7 @@ fn defaults() -> Value {
         "terminal.enableMultiLinePasteWarning": "auto",
         "terminal.cursorStyle": "block",
         "terminal.cursorBlink": true,
-        "terminal.scrollback": 10000,
+        "terminal.scrollback": 5000,
         "terminal.macOptionIsMeta": true,
         "terminal.bellStyle": "none",
         "browser.homePage": "https://duckduckgo.com",

@@ -114,6 +114,9 @@ type Stand = { image: string | null } | null;
  * page lays out. Back, forward, reload, the address (or a search), devtools, open in the default browser. Links that ask
  * for a new window open in a new tab.
  */
+/** How long a hidden browser tab keeps its page loaded. */
+const DISCARD_AFTER = 10 * 60_000;
+
 export function BrowserPane({
   label,
   url,
@@ -209,6 +212,22 @@ export function BrowserPane({
       }),
     [label],
   );
+
+  // Out of sight for a while (another tab, another project), the page's view closes: each one is a web content process
+  // of 50 to 300 MB. Showing the pane again opens it afresh at the address it was on.
+  useEffect(() => {
+    if (!native || visible) return undefined;
+    const timer = window.setTimeout(() => {
+      const open = opened.current;
+      if (!open) return;
+      opened.current = null;
+      void open.then(() => {
+        placers.delete(label);
+        return browserClose(label);
+      });
+    }, DISCARD_AFTER);
+    return () => window.clearTimeout(timer);
+  }, [label, visible]);
 
   // Keeps the view over the pane: opened the first time it shows, then moved, resized, hidden. While something AVA
   // draws covers it (a menu, a dialog, the palette, a toast: `lib/browserCovers.ts`), the view hides, its picture
