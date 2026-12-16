@@ -1,8 +1,9 @@
 //! Multi-repo sessions: one session over several repositories of a project, for a task that touches a library and the
 //! services that use it. Each repository gets an ordinary git worktree, all on the same branch, kept together in one
-//! folder, `~/ava/sessions/<project>/<session>/<repo>`; the folder is not a repository and holds no links. Git sees
+//! folder, `~/ava/sessions/<project>/<session>/<repo>`; the folder is not a repository and holds no symlinks. Git sees
 //! normal worktrees, so changes, merge state, pull requests and CI stay per repository; AVA adds the group: one tile,
-//! the agent and terminals at the group's folder, and Source control on the member in `focus`.
+//! the agent and terminals at the group's folder, and Source control on the member in `focus`. A member that is a
+//! library of another is linked into it while the session lives (session_links.rs).
 //!
 //! The members are `Session`s with the group's id; the work's own fields (task, agent, member, goal) live on the group.
 //! A session of one repository is made, stored and shown as before (sessions.rs).
@@ -17,6 +18,7 @@ use uuid::Uuid;
 use crate::agents::{self, AgentKind};
 use crate::projects::{find, now, slug};
 use crate::repos::RepoRoot;
+use crate::session_links;
 use crate::sessions::{self, MergeState, Session, SessionView, git};
 use crate::store::{Project, Store};
 
@@ -526,6 +528,7 @@ pub(crate) fn aggregate(group: &SessionGroup, members: Vec<SessionView>) -> Sess
         goal: group.goal.clone(),
         focus: group.focus.clone(),
         members,
+        links: Vec::new(),
     }
 }
 
@@ -607,6 +610,8 @@ pub(crate) async fn create(
     for path in &paths {
         isolate(store, path);
     }
+    // Before the agent starts: the note on what is linked is in its folder.
+    relink(store, project_id, &id);
     if let Some(kind) = agent {
         let args: Vec<&str> = prompt.iter().map(String::as_str).collect();
         agents::open_with_active(store, kind, Path::new(&group.path), &args)?;
@@ -669,6 +674,7 @@ pub(crate) fn start(
     for member in &members {
         isolate(store, &member.path);
     }
+    relink(store, project_id, &group.id);
     Ok((group, members))
 }
 
@@ -720,7 +726,18 @@ pub(crate) async fn remove(
         for member in &members {
             crate::design::forget_folder(&handle, Path::new(&member.path));
         }
-        Ok(remove_members(&roots, Path::new(&group.path), &members, delete_branch))
+        // The links go first, so nothing removing a folder follows one into a library; an editable install is undone
+        // where its consumer stays and its library went.
+        let pairs = session_links::detect(&link_members(&group, &members));
+        let (node, python): (Vec<_>, Vec<_>) = pairs.into_iter().partition(|p| p.kind == session_links::LinkKind::Node);
+        session_links::undo(&node);
+        let removal = remove_members(&roots, Path::new(&group.path), &members, delete_branch);
+        let orphans: Vec<_> = python
+            .into_iter()
+            .filter(|p| p.consumer_root.exists() && !p.library_root.exists())
+            .collect();
+        session_links::undo(&orphans);
+        Ok(removal)
     })
     .await?;
     let group_path = path.to_owned();
@@ -784,6 +801,7 @@ pub async fn add_session_repo(
     })?;
     // Every member's `.env.ava` names the others' ports: the new one's too.
     reisolate(&store, &project_id, &group_id);
+    relink(&store, &project_id, &group_id);
     changed(&app, &store, &project_id);
     Ok(())
 }
@@ -816,6 +834,12 @@ pub async fn remove_session_repo(
     let target = gone.path.clone();
     let folder = group.path.clone();
     let handle = app.clone();
+    // The links of the library that goes, in the members that stay: undone once it is gone.
+    let orphans: Vec<session_links::Pair> =
+        session_links::detect(&link_members(&group, &members_now(&store, &project_id, &group.id)))
+            .into_iter()
+            .filter(|p| p.library_root == Path::new(&gone.path) && p.consumer_root != Path::new(&gone.path))
+            .collect();
     crate::github::blocking(move || {
         crate::design::forget_folder(&handle, Path::new(&target));
         match sessions::owner_of(&roots, &target).map(|(root, _)| root) {
@@ -832,6 +856,7 @@ pub async fn remove_session_repo(
             }
             dir = d.parent();
         }
+        session_links::undo(&orphans);
         Ok(())
     })
     .await?;
@@ -847,6 +872,7 @@ pub async fn remove_session_repo(
         Ok(())
     })?;
     reisolate(&store, &project_id, &group.id);
+    relink(&store, &project_id, &group.id);
     changed(&app, &store, &project_id);
     Ok(())
 }
@@ -870,6 +896,52 @@ fn reisolate(store: &Store, project_id: &str, group_id: &str) {
     });
     for path in &paths {
         isolate(store, path);
+    }
+}
+
+/// The group's members as linking sees them: their folder in the group and their worktree, the ones still there.
+fn link_members(group: &SessionGroup, members: &[Session]) -> Vec<session_links::Member> {
+    members
+        .iter()
+        .filter(|m| m.group_id.as_deref() == Some(group.id.as_str()) && Path::new(&m.path).is_dir())
+        .map(|m| session_links::Member {
+            folder: Path::new(&m.path)
+                .strip_prefix(&group.path)
+                .map_or_else(|_| m.name.clone(), |rel| rel.to_string_lossy().replace('\\', "/")),
+            path: PathBuf::from(&m.path),
+        })
+        .collect()
+}
+
+/// Links the group's libraries into the members that use them, and says where each stands (session_links.rs).
+/// `sessions` holds its members, among others.
+pub(crate) fn link(group: &SessionGroup, sessions: &[Session]) -> Vec<session_links::LinkView> {
+    session_links::reconcile(Path::new(&group.path), &group.branch, &link_members(group, sessions))
+}
+
+fn members_now(store: &Store, project_id: &str, group_id: &str) -> Vec<Session> {
+    store.read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .map(|p| members_of(p, group_id).into_iter().cloned().collect())
+            .unwrap_or_default()
+    })
+}
+
+/// Links the stored group's libraries again, after it was made, grew or shrank.
+fn relink(store: &Store, project_id: &str, group_id: &str) {
+    let group = store.read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == project_id)?
+            .session_groups
+            .iter()
+            .find(|g| g.id == group_id)
+            .cloned()
+    });
+    if let Some(group) = group {
+        link(&group, &members_now(store, project_id, group_id));
     }
 }
 

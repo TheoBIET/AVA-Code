@@ -3121,7 +3121,18 @@ const sampleBackend: Backend = {
     if (!tile?.members) throw new Error('This multi-repo session is not in AVA anymore.');
     if (tile.members.length < 2)
       throw new Error('A session keeps one repository at least: remove the session instead.');
-    Object.assign(tile, regroup({ ...tile, members: tile.members.filter((m) => m.path !== memberPath) }));
+    // Its links go with it: a library dropped is undone in its consumers.
+    const gone = tile.members.find((m) => m.path === memberPath)?.name;
+    Object.assign(
+      tile,
+      regroup({
+        ...tile,
+        members: tile.members.filter((m) => m.path !== memberPath),
+        links: tile.links?.filter(
+          (l) => l.library !== gone && l.consumer !== gone && !l.consumer.startsWith(`${gone}/`),
+        ),
+      }),
+    );
     save({ ...project, sessions: project.sessions?.filter((m) => m.path !== memberPath) });
   },
   addService: async (projectId, name, repoUrl) => {

@@ -626,7 +626,7 @@ fn workspace_patterns(root: &BTreeMap<String, String>) -> Option<(String, Vec<St
 }
 
 /// The items of a top-level YAML list: `packages:` then `  - 'apps/*'` lines.
-fn yaml_list(yaml: &str, key: &str) -> Vec<String> {
+pub(crate) fn yaml_list(yaml: &str, key: &str) -> Vec<String> {
     let mut items = Vec::new();
     let mut inside = false;
     for line in yaml.lines() {
@@ -650,7 +650,7 @@ fn strings(list: &[Value]) -> Vec<String> {
 }
 
 /// `*` is one folder, `**` any number of them.
-fn glob(pattern: &str, path: &str) -> bool {
+pub(crate) fn glob(pattern: &str, path: &str) -> bool {
     fn matches(pattern: &[&str], path: &[&str]) -> bool {
         match (pattern.first(), path.first()) {
             (None, None) => true,

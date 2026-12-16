@@ -97,6 +97,9 @@ pub struct SessionView {
     /// A multi-repo session: the service of the member Source control follows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub focus: Option<String>,
+    /// A multi-repo session: its libraries linked into the members that use them (session_links.rs).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<crate::session_links::LinkView>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -205,6 +208,12 @@ pub async fn project_sessions(store: State<'_, Store>, project_id: String) -> Re
             crate::session_groups::kept(&groups, &left)
         });
         overview.sessions = crate::session_groups::gather(std::mem::take(&mut overview.sessions), &groups);
+        // Each multi-repo session's libraries linked into its members, again after an install replaced a link.
+        for view in &mut overview.sessions {
+            if let Some(group) = groups.iter().find(|g| g.path == view.path) {
+                view.links = crate::session_groups::link(group, &stored);
+            }
+        }
         Ok((overview, kept.zip(groups_kept)))
     })
     .await?;
@@ -1037,7 +1046,9 @@ pub(crate) fn placement_rule(project_path: Option<&str>, project_name: &str) -> 
          clone a repository beside it. Put screenshots, scratch files and backups in ~/ava/var/{folder}/ (or your own \
          temp dir), never in the repository or its parent. In a multi-repo session (a folder of AVA's holding one \
          git worktree per repository, all on the same branch), each repository is its own folder: commit in each one \
-         you change and open one pull request per repository."
+         you change and open one pull request per repository; AVA links a library there into the repositories that \
+         use it (the session folder's AGENTS.md says what is linked), so never point a manifest or a lock file at a \
+         sibling's folder."
     )
 }
 
@@ -1193,6 +1204,7 @@ pub(crate) fn read(
                 goal: own.and_then(|s| s.goal.clone()),
                 members: Vec::new(),
                 focus: None,
+                links: Vec::new(),
             }
         })
         .collect();

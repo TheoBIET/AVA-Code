@@ -1595,6 +1595,28 @@ export type Session = {
   members?: Session[];
   /** A multi-repo session: the service of the member Source control follows. */
   focus?: string | null;
+  /** A multi-repo session: its libraries linked into the members that use them (session_links.rs). */
+  links?: SessionLink[];
+};
+
+/**
+ * A library of a multi-repo session and a member that uses it: linked through what no commit carries (a link in
+ * `node_modules`, an editable install in `.venv`), or why not.
+ */
+export type SessionLink = {
+  /** The library's folder in the session (`libs/core`). */
+  library: string;
+  /** The consumer's folder in the session, with a workspace package's own folder (`web/apps/site`). */
+  consumer: string;
+  package: string;
+  kind: 'node' | 'python';
+  /** `pnpm`, `npm`, `yarn`, `bun`, `uv`, `pip`, `Yarn Plug'n'Play`… */
+  manager: string;
+  /** `pending`: the consumer's dependencies are not installed yet; AVA links it once they are. */
+  state: 'linked' | 'pending' | 'linking' | 'notLinked';
+  reason: string | null;
+  /** A command that links it by hand. */
+  byHand: string | null;
 };
 
 /** A session's goal: Claude Code's own `/goal` (`native`), or AVA's loop that re-prompts at each turn's end. */
