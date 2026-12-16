@@ -4,6 +4,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ArrowsInLineHorizontalIcon,
+  CrosshairSimpleIcon,
   CalendarDotsIcon,
   CaretCircleDownIcon,
   CaretDownIcon,
@@ -35,6 +36,7 @@ import {
   TagIcon,
   TrashIcon,
   TreeStructureIcon,
+  TreeViewIcon,
   UserIcon,
   XIcon,
 } from '@getnothing/icons';
@@ -43,6 +45,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
   type MouseEvent,
+  createContext,
   useContext,
   useEffect,
   useMemo,
@@ -55,6 +58,7 @@ import {
   type Project,
   type SharedClaim,
   type NewTask,
+  type SubTaskMode,
   type Task,
   type TaskFilter,
   type TaskGroupBy,
@@ -63,6 +67,15 @@ import {
   type WorkflowColumn,
   api,
 } from '@/lib/api';
+import {
+  SUB_TASK_MODES,
+  boardTasks as tasksOnBoard,
+  focusOf,
+  parentsOf,
+  showsParent,
+  subTaskModeOf,
+  taskName,
+} from '@/lib/boardTasks';
 import { mergeReady, pullOfTask, pullTitle, usePulls } from '@/lib/ci';
 import { ActiveProject } from '@/lib/commands';
 import { optimistic } from '@/lib/optimistic';
@@ -90,9 +103,9 @@ import {
   filterCount,
   formatPoints,
   keyOf,
-  matches,
   ownColumn,
   pointsTotal,
+  progress,
   servicesOf,
   shownColumns,
   shownServices,
@@ -130,6 +143,7 @@ import {
   CardDisplayContext,
   CardFieldsButton,
   DEFAULT_CARD_FIELDS,
+  FocusContext,
   ProgressEdge,
   cardFieldsOf,
   sizeItems,
@@ -151,7 +165,41 @@ type Props = { project: Project; actions: ProjectActions };
 type Drop = { status: TaskStatus; beforeId: string | null; lane: string };
 
 /** What a view shows: saved views keep it, the default one starts empty. */
-type Draft = { layout: TaskView['layout']; filter: TaskFilter; groupBy: TaskGroupBy; cardFields: CardField[] };
+type Draft = {
+  layout: TaskView['layout'];
+  filter: TaskFilter;
+  groupBy: TaskGroupBy;
+  cardFields: CardField[];
+  subTasks: SubTaskMode;
+};
+
+/**
+ * How the cards show sub-tasks, for the cards and columns under the board: the view's mode, the parents focused on,
+ * what a card nests, which cards have theirs open, and what a nested sub-task does when clicked, dragged or menued.
+ */
+type Nest = {
+  mode: SubTaskMode;
+  focus: string[];
+  subsOf: (id: string) => Task[];
+  open: ReadonlySet<string>;
+  onToggle: (id: string) => void;
+  onOpen: (id: string) => void;
+  menuOf: (task: Task) => MenuItem[];
+  onDragStart: (id: string) => void;
+  onDragEnd: () => void;
+};
+
+const NestContext = createContext<Nest>({
+  mode: 'hidden',
+  focus: [],
+  subsOf: () => [],
+  open: new Set(),
+  onToggle: () => {},
+  onOpen: () => {},
+  menuOf: () => [],
+  onDragStart: () => {},
+  onDragEnd: () => {},
+});
 
 const LAYOUTS: TabOption<TaskView['layout']>[] = [
   { id: 'board', label: 'Board', icon: KanbanIcon },
@@ -199,6 +247,7 @@ const draftOf = (
   view: TaskView | null,
   layout: TaskView['layout'],
   cardFields: CardField[] = DEFAULT_CARD_FIELDS,
+  subTasks: SubTaskMode = 'hidden',
 ): Draft =>
   view
     ? {
@@ -206,8 +255,9 @@ const draftOf = (
         filter: view.filter,
         groupBy: view.groupBy ?? 'status',
         cardFields: cardFieldsOf(view.cardFields),
+        subTasks: subTaskModeOf(view.subTasks),
       }
-    : { layout, filter: {}, groupBy: 'status', cardFields };
+    : { layout, filter: {}, groupBy: 'status', cardFields, subTasks };
 
 /**
  * The project's tasks: a kanban or a list, filtered, in views saved with the project. The open task shows in a modal.
@@ -263,7 +313,10 @@ function Board({
   const viewKey = `ava.taskView.${project.id}`;
   const layoutKey = `ava.taskLayout.${project.id}`;
   const cardsKey = `ava.taskCards.${project.id}`;
+  const subTasksKey = `ava.taskSubTasks.${project.id}`;
   const defaultLayout = (): TaskView['layout'] => (localStorage.getItem(layoutKey) === 'list' ? 'list' : 'board');
+  // How the default view shows sub-tasks stays on this Mac too.
+  const defaultSubTasks = (): SubTaskMode => subTaskModeOf(localStorage.getItem(subTasksKey));
   // The default view's card fields stay on this Mac, as its layout does.
   const defaultCards = (): CardField[] => {
     try {
@@ -275,19 +328,20 @@ function Board({
   };
   const [viewId, setViewId] = useState<string | null>(() => localStorage.getItem(viewKey));
   const saved = views.find((v) => v.id === viewId) ?? null;
-  const [draft, setDraft] = useState<Draft>(() => draftOf(saved, defaultLayout(), defaultCards()));
+  const [draft, setDraft] = useState<Draft>(() => draftOf(saved, defaultLayout(), defaultCards(), defaultSubTasks()));
   const changed = saved !== null && JSON.stringify(draftOf(saved, 'board')) !== JSON.stringify(draft);
 
   function select(view: TaskView | null) {
     setViewId(view?.id ?? null);
     if (view) localStorage.setItem(viewKey, view.id);
     else localStorage.removeItem(viewKey);
-    setDraft(draftOf(view, defaultLayout(), defaultCards()));
+    setDraft(draftOf(view, defaultLayout(), defaultCards(), defaultSubTasks()));
   }
   function change(next: Partial<Draft>) {
     setDraft((d) => ({ ...d, ...next }));
     if (!saved && next.layout) localStorage.setItem(layoutKey, next.layout);
     if (!saved && next.cardFields) localStorage.setItem(cardsKey, JSON.stringify(next.cardFields));
+    if (!saved && next.subTasks) localStorage.setItem(subTasksKey, next.subTasks);
   }
 
   // What the cards show, and the agents on each task, for the cards and the list's rows.
@@ -303,7 +357,24 @@ function Board({
   );
 
   const open = project.tasks.find((t) => t.id === openId) ?? null;
-  const boardTasks = project.tasks.filter((t) => t.parentId === null && matches(project, t, draft.filter));
+  // The cards: the tasks without a parent, or the focused parents' sub-tasks, with theirs as the view shows them.
+  const { tasks: boardTasks, subsOf } = useMemo(
+    () => tasksOnBoard(project, draft.filter, draft.subTasks),
+    [project, draft.filter, draft.subTasks],
+  );
+  const focus = focusOf(draft.filter);
+  const focusing = useMemo(
+    () => ({
+      focus,
+      onFocus: (ids: string[]) =>
+        setDraft((d) => ({ ...d, filter: { ...d.filter, parents: ids.length ? ids : undefined } })),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the focus's ids, not the list's identity
+    [focus.join()],
+  );
+  // The cards whose nested sub-tasks are open.
+  const [nestOpen, setNestOpen] = useState<Set<string>>(new Set());
+  const ownPoints = draft.subTasks === 'cards';
 
   // Status is the columns themselves; any other grouping stacks lanes of columns.
   const nameOf = useAssigneeOf(project);
@@ -362,7 +433,9 @@ function Board({
   const [creating, setCreating] = useState<Omit<NewTask, 'title'> | null>(null);
   function addTask(defaults: Omit<NewTask, 'title'> = {}) {
     if (readOnly) return;
-    setCreating({ ...sprintDefault(project, draft.filter), ...defaults });
+    // Focused on one parent, a new task is one of its sub-tasks, so it shows where it was added.
+    const parentId = focus.length === 1 ? focus[0] : undefined;
+    setCreating({ ...sprintDefault(project, draft.filter), ...(parentId ? { parentId } : {}), ...defaults });
   }
   // ⌘K's New task, from any tab: the request is taken once.
   useEffect(() => {
@@ -412,7 +485,8 @@ function Board({
   }, [cursor]);
 
   const { openMenuAt } = useOverlay();
-  const taskMenu = useTaskMenu({ project, actions, readOnly, onOpen: setOpenId });
+  // Made above the FocusContext it provides, so it is given the focus: the nested sub-tasks' and the keys' menus.
+  const taskMenu = useTaskMenu({ project, actions, readOnly, onOpen: setOpenId, focus: focusing });
 
   function onKeyDown(event: KeyboardEvent) {
     const target = event.target;
@@ -594,6 +668,24 @@ function Board({
     endDrag();
   }
 
+  const nest: Nest = {
+    mode: draft.subTasks,
+    focus,
+    subsOf,
+    open: nestOpen,
+    onToggle: (id) =>
+      setNestOpen((set) => {
+        const next = new Set(set);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      }),
+    onOpen: setOpenId,
+    menuOf: taskMenu,
+    onDragStart: setDragId,
+    onDragEnd: endDrag,
+  };
+
   const columnOf = (lane: Group, status: WorkflowColumn) => (
     <Column
       key={status.id}
@@ -629,130 +721,136 @@ function Board({
 
   return (
     <CardDisplayContext value={display}>
-      <div className="flex min-h-0 flex-1 animate-enter flex-col">
-        <Toolbar
-          project={project}
-          actions={actions}
-          views={views}
-          current={saved}
-          draft={draft}
-          changed={changed}
-          onSelect={select}
-          onChange={change}
-          onNewTask={readOnly ? null : () => addTask()}
-        />
-        {draft.layout === 'list' ? (
-          <TaskList
-            project={project}
-            actions={actions}
-            tasks={boardTasks}
-            groupBy={draft.groupBy}
-            onOpen={setOpenId}
-            onNewTask={readOnly ? null : addTask}
-          />
-        ) : (
-          <div className="relative flex min-h-0 flex-1 flex-col">
-            <div
-              ref={region}
-              tabIndex={-1}
-              onKeyDown={onKeyDown}
-              onScroll={(e) => {
-                const below = e.currentTarget.scrollTop > 2;
-                if (below !== scrolled) setScrolled(below);
-              }}
-              onDragOver={(e) => {
-                if (!dragId) return;
-                edgeScroll(e, e.currentTarget, 'x');
-                // With lanes the board scrolls down as a whole; without, the column under the pointer does.
-                if (laned) edgeScroll(e, e.currentTarget, 'y');
-              }}
-              className={`min-h-0 min-w-0 flex-1 outline-none ${laned ? 'overflow-auto' : 'overflow-x-auto overflow-y-hidden'}`}
-            >
-              {laned ? (
-                <div className="flex w-max min-w-full flex-col gap-5 pt-1 pr-4 pb-6 pl-3">
-                  {laneList.map((lane) => (
-                    <section key={lane.id} aria-label={lane.label || 'Tasks'} className="flex flex-col gap-2">
-                      <h2 className="sticky left-3 flex w-fit items-center gap-1.5">
-                        <button
-                          type="button"
-                          aria-label={closedLanes.has(lane.id) ? `Show ${lane.label}` : `Hide ${lane.label}`}
-                          onClick={() =>
-                            setClosedLanes((set) => {
-                              const next = new Set(set);
-                              if (next.has(lane.id)) next.delete(lane.id);
-                              else next.add(lane.id);
-                              return next;
-                            })
-                          }
-                          className="flex h-7 press items-center gap-1.5 rounded-control pr-2 pl-1 text-[13px] font-semibold hover:bg-hover"
-                        >
-                          {closedLanes.has(lane.id) ? (
-                            <CaretRightIcon className="size-4 text-faint" />
-                          ) : (
-                            <CaretDownIcon className="size-4 text-faint" />
+      <FocusContext value={focusing}>
+        <NestContext value={nest}>
+          <div className="flex min-h-0 flex-1 animate-enter flex-col">
+            <Toolbar
+              project={project}
+              actions={actions}
+              views={views}
+              current={saved}
+              draft={draft}
+              changed={changed}
+              onSelect={select}
+              onChange={change}
+              onNewTask={readOnly ? null : () => addTask()}
+            />
+            {draft.layout === 'list' ? (
+              <TaskList
+                project={project}
+                actions={actions}
+                tasks={boardTasks}
+                subTasks={draft.subTasks}
+                subsOf={subsOf}
+                groupBy={draft.groupBy}
+                onOpen={setOpenId}
+                onNewTask={readOnly ? null : addTask}
+              />
+            ) : (
+              <div className="relative flex min-h-0 flex-1 flex-col">
+                <div
+                  ref={region}
+                  tabIndex={-1}
+                  onKeyDown={onKeyDown}
+                  onScroll={(e) => {
+                    const below = e.currentTarget.scrollTop > 2;
+                    if (below !== scrolled) setScrolled(below);
+                  }}
+                  onDragOver={(e) => {
+                    if (!dragId) return;
+                    edgeScroll(e, e.currentTarget, 'x');
+                    // With lanes the board scrolls down as a whole; without, the column under the pointer does.
+                    if (laned) edgeScroll(e, e.currentTarget, 'y');
+                  }}
+                  className={`min-h-0 min-w-0 flex-1 outline-none ${laned ? 'overflow-auto' : 'overflow-x-auto overflow-y-hidden'}`}
+                >
+                  {laned ? (
+                    <div className="flex w-max min-w-full flex-col gap-5 pt-1 pr-4 pb-6 pl-3">
+                      {laneList.map((lane) => (
+                        <section key={lane.id} aria-label={lane.label || 'Tasks'} className="flex flex-col gap-2">
+                          <h2 className="sticky left-3 flex w-fit items-center gap-1.5">
+                            <button
+                              type="button"
+                              aria-label={closedLanes.has(lane.id) ? `Show ${lane.label}` : `Hide ${lane.label}`}
+                              onClick={() =>
+                                setClosedLanes((set) => {
+                                  const next = new Set(set);
+                                  if (next.has(lane.id)) next.delete(lane.id);
+                                  else next.add(lane.id);
+                                  return next;
+                                })
+                              }
+                              className="flex h-7 press items-center gap-1.5 rounded-control pr-2 pl-1 text-[13px] font-semibold hover:bg-hover"
+                            >
+                              {closedLanes.has(lane.id) ? (
+                                <CaretRightIcon className="size-4 text-faint" />
+                              ) : (
+                                <CaretDownIcon className="size-4 text-faint" />
+                              )}
+                              {lane.icon}
+                              {lane.label}
+                              <span className="num font-normal text-faint">{lane.tasks.length}</span>
+                              {pointsTotal(lane.tasks, project.tasks, ownPoints) !== null && (
+                                <span className="num font-normal text-faint" title={pointsTitle(ownPoints)}>
+                                  {formatPoints(pointsTotal(lane.tasks, project.tasks, ownPoints) ?? 0)}
+                                </span>
+                              )}
+                            </button>
+                          </h2>
+                          {!closedLanes.has(lane.id) && (
+                            <div className="flex items-start gap-2.5">{columns.map((s) => columnOf(lane, s))}</div>
                           )}
-                          {lane.icon}
-                          {lane.label}
-                          <span className="num font-normal text-faint">{lane.tasks.length}</span>
-                          {pointsTotal(lane.tasks, project.tasks) !== null && (
-                            <span className="num font-normal text-faint" title="Sizes as points, with the sub-tasks">
-                              {formatPoints(pointsTotal(lane.tasks, project.tasks) ?? 0)}
-                            </span>
-                          )}
-                        </button>
-                      </h2>
-                      {!closedLanes.has(lane.id) && (
-                        <div className="flex items-start gap-2.5">{columns.map((s) => columnOf(lane, s))}</div>
-                      )}
-                    </section>
-                  ))}
+                        </section>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="flex h-full w-max min-w-full gap-2.5 pt-1 pr-4 pl-3">
+                      {columns.map((s) => columnOf(single, s))}
+                    </div>
+                  )}
                 </div>
-              ) : (
-                <div className="flex h-full w-max min-w-full gap-2.5 pt-1 pr-4 pl-3">
-                  {columns.map((s) => columnOf(single, s))}
-                </div>
-              )}
-            </div>
-            {pickedTasks.length > 0 && (
-              <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
-                <div className="pointer-events-auto">
-                  <BulkBar
-                    project={project}
-                    actions={actions}
-                    tasks={pickedTasks}
-                    onDone={() => setPicked(new Set())}
-                  />
-                </div>
+                {pickedTasks.length > 0 && (
+                  <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+                    <div className="pointer-events-auto">
+                      <BulkBar
+                        project={project}
+                        actions={actions}
+                        tasks={pickedTasks}
+                        onDone={() => setPicked(new Set())}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             )}
+            {creating && (
+              <TaskCreate
+                project={project}
+                actions={actions}
+                defaults={creating}
+                onOpen={setOpenId}
+                onClose={() => {
+                  setCreating(null);
+                  region.current?.focus({ preventScroll: true });
+                }}
+              />
+            )}
+            {open && (
+              <TaskModal
+                key={open.id}
+                project={project}
+                task={open}
+                actions={actions}
+                onOpen={setOpenId}
+                onClose={() => {
+                  setOpenId(null);
+                  region.current?.focus({ preventScroll: true });
+                }}
+              />
+            )}
           </div>
-        )}
-        {creating && (
-          <TaskCreate
-            project={project}
-            actions={actions}
-            defaults={creating}
-            onOpen={setOpenId}
-            onClose={() => {
-              setCreating(null);
-              region.current?.focus({ preventScroll: true });
-            }}
-          />
-        )}
-        {open && (
-          <TaskModal
-            key={open.id}
-            project={project}
-            task={open}
-            actions={actions}
-            onOpen={setOpenId}
-            onClose={() => {
-              setOpenId(null);
-              region.current?.focus({ preventScroll: true });
-            }}
-          />
-        )}
-      </div>
+        </NestContext>
+      </FocusContext>
     </CardDisplayContext>
   );
 }
@@ -790,6 +888,8 @@ function Toolbar({
   const tags = tagsOf(project.tasks);
   const everyone = useEveryone(project);
   const nameOf = useAssigneeOf(project);
+  const focus = focusOf(filter);
+  const parents = parentsOf(project);
 
   type ListKey = Exclude<keyof TaskFilter, 'text' | 'archived' | 'properties'>;
   const listOf = (key: ListKey): readonly string[] => filter[key] ?? [];
@@ -843,6 +943,23 @@ function Toolbar({
           'separator' as const,
           { label: 'No one', checked: has('members', 'none'), onSelect: () => toggle('members', 'none') },
         ],
+      },
+      {
+        label: 'Parent',
+        icon: CrosshairSimpleIcon,
+        hint: focus.length ? String(focus.length) : undefined,
+        submenu: parents.length
+          ? parents.map((t) => {
+              const done = progress(project.tasks, t.id, project);
+              return {
+                label: taskName(project, t),
+                mark: <TaskTypeIcon type={typeOf(t)} />,
+                hint: `${done.done}/${done.total}`,
+                checked: has('parents', t.id),
+                onSelect: () => toggle('parents', t.id),
+              };
+            })
+          : [{ label: 'No task has sub-tasks', disabled: true, onSelect: () => {} }],
       },
       ...(sprintsOn(project)
         ? [
@@ -1151,6 +1268,25 @@ function Toolbar({
             </button>
             <button
               type="button"
+              title={`Sub-tasks: ${subTaskLabel(draft.layout, draft.subTasks).toLowerCase()}`}
+              onClick={(e) =>
+                openMenu(
+                  e,
+                  SUB_TASK_MODES.map((m) => ({
+                    label: subTaskLabel(draft.layout, m.id),
+                    hint: draft.layout === 'list' && m.id === 'hidden' ? 'Folded under their parent' : m.detail,
+                    checked: draft.subTasks === m.id,
+                    onSelect: () => onChange({ subTasks: m.id }),
+                  })),
+                )
+              }
+              className={`${quiet} ${draft.subTasks === 'hidden' ? '' : 'text-foreground'}`}
+            >
+              <TreeViewIcon />
+              <span className="max-[1280px]:hidden">Sub-tasks: {subTaskShort(draft.layout, draft.subTasks)}</span>
+            </button>
+            <button
+              type="button"
               title={`Group by ${groupLabel(project, draft.groupBy).toLowerCase()}`}
               onClick={(e) =>
                 openMenu(e, [
@@ -1192,8 +1328,15 @@ function Toolbar({
           </div>
         </TitleBarSlot>
       )}
-      {chips.length > 0 && (
+      {(chips.length > 0 || focus.length > 0) && (
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 pt-1 pb-2">
+          {focus.length > 0 && (
+            <FocusChip
+              project={project}
+              focus={focus}
+              onClear={() => onChange({ filter: { ...filter, parents: undefined } })}
+            />
+          )}
           {chips.map((chip) => (
             <span
               key={chip.key}
@@ -1246,6 +1389,52 @@ function ViewNameInput({
         className="h-7 w-40 rounded-control border border-accent bg-panel px-2 text-[13px] ring-3 ring-accent/20 outline-none"
       />
     </form>
+  );
+}
+
+/** What a points total counts: each card its own size when sub-tasks are cards, else with its sub-tasks'. */
+export const pointsTitle = (own: boolean): string =>
+  own ? 'Sizes as points, each card its own' : 'Sizes as points, with the sub-tasks';
+
+/** A sub-task mode as the menu says it; the list folds its sub-tasks where the board hides them. */
+function subTaskLabel(layout: TaskView['layout'], mode: SubTaskMode): string {
+  if (layout === 'list' && mode === 'hidden') return 'Folded';
+  if (layout === 'list' && mode === 'cards') return 'As their own rows';
+  if (layout === 'list' && mode === 'nested') return 'Indented under their parent';
+  return SUB_TASK_MODES.find((m) => m.id === mode)?.label ?? 'Hidden';
+}
+
+/** The mode in a word, for the toolbar. */
+function subTaskShort(layout: TaskView['layout'], mode: SubTaskMode): string {
+  if (mode === 'cards') return layout === 'list' ? 'Rows' : 'Cards';
+  if (mode === 'nested') return 'Nested';
+  return layout === 'list' ? 'Folded' : 'Hidden';
+}
+
+/** The parents the board is focused on, by name; one click clears the focus. */
+function FocusChip({ project, focus, onClear }: { project: Project; focus: string[]; onClear: () => void }) {
+  const names = focus.map((id) => {
+    const parent = project.tasks.find((t) => t.id === id);
+    return parent ? taskName(project, parent, 40) : 'A task that went';
+  });
+  return (
+    <span
+      className="flex h-6 max-w-full min-w-0 items-center gap-1 rounded-chip bg-accent-soft pr-0.5 pl-2 text-xs text-accent-text"
+      title={`The sub-tasks of ${names.join(', ')}`}
+    >
+      <CrosshairSimpleIcon className="size-3.5 shrink-0" />
+      <span className="shrink-0">Sub-tasks of</span>
+      <span className="min-w-0 truncate font-medium">{names.join(', ')}</span>
+      <button
+        type="button"
+        aria-label="Clear the focus"
+        title="Clear the focus"
+        onClick={onClear}
+        className="grid size-5 shrink-0 place-items-center rounded-chip hover:bg-hover"
+      >
+        <XIcon className="size-3" />
+      </button>
+    </span>
   );
 }
 
@@ -1403,7 +1592,8 @@ function Column({
   const limit = wipLimit(project, status);
   const total = project.tasks.filter((t) => t.status === status && t.parentId === null && !t.archived).length;
   const over = limit !== null && total > limit && tasks.length > 0;
-  const points = pointsTotal(tasks, project.tasks);
+  const ownPoints = useContext(NestContext).mode === 'cards';
+  const points = pointsTotal(tasks, project.tasks, ownPoints);
   function columnMenu(event: MouseEvent) {
     event.preventDefault();
     const raw = project.settings?.['board.wipLimits'];
@@ -1617,7 +1807,7 @@ function Column({
         )}
         {count}
         {points !== null && (
-          <span className="num shrink-0 whitespace-nowrap text-faint" title="Sizes as points, with the sub-tasks">
+          <span className="num shrink-0 whitespace-nowrap text-faint" title={pointsTitle(ownPoints)}>
             {formatPoints(points)}
           </span>
         )}
@@ -1775,6 +1965,10 @@ function Card({
   const pull = pullOfTask(usePulls(), task);
   const ready = mergeReady(task, pull, project);
   const failing = pull?.pullState === 'open' && pull.state === 'failing';
+  // Its parent, named on a sub-task's card; its own sub-tasks, nested in it when the view says so.
+  const nest = useContext(NestContext);
+  const parent = showsParent(task, nest.focus) ? project.tasks.find((t) => t.id === task.parentId) : undefined;
+  const nested = nest.mode === 'nested' ? nest.subsOf(task.id) : [];
   let prTone = '';
   if (failing) prTone = 'bg-danger/10! text-danger!';
   else if (ready) prTone = 'bg-success/10! text-success!';
@@ -1895,6 +2089,20 @@ function Card({
           {assignees.length > 0 && <AvatarStack people={assignees} size={18} />}
         </span>
       )}
+      {parent && (
+        <button
+          type="button"
+          title={`Sub-task of ${parent.title}: open it`}
+          onClick={(event) => {
+            event.stopPropagation();
+            nest.onOpen(parent.id);
+          }}
+          className="-my-0.5 flex max-w-full min-w-0 items-center gap-1 self-start rounded-chip text-xs text-muted hover:text-foreground"
+        >
+          <TreeStructureIcon className="size-3.5 shrink-0" />
+          <span className="truncate">{taskName(project, parent, 60)}</span>
+        </button>
+      )}
       <span className={`line-clamp-3 leading-[18px] font-medium ${isDone(project, task.status) ? 'text-muted' : ''}`}>
         {task.title}
       </span>
@@ -1911,7 +2119,93 @@ function Card({
       {claim && <ClaimChip claim={claim} />}
       {chips.length > 0 && <span className="flex flex-wrap gap-1">{chips}</span>}
       {agents.length > 0 && <AgentLine agents={agents} projectId={project.id} />}
+      {nested.length > 0 && <NestedSubTasks project={project} task={task} subs={nested} readOnly={readOnly} />}
       <ProgressEdge progress={progress} />
+    </div>
+  );
+}
+
+/**
+ * A card's sub-tasks, nested in it: how many are done out of all, and, opened, one line each, which opens it, drags
+ * it to another column (it alone moves) and has its menu.
+ */
+function NestedSubTasks({
+  project,
+  task,
+  subs,
+  readOnly,
+}: {
+  project: Project;
+  task: Task;
+  subs: Task[];
+  readOnly: boolean;
+}) {
+  const nest = useContext(NestContext);
+  const { openMenu } = useOverlay();
+  const open = nest.open.has(task.id);
+  const count = progress(project.tasks, task.id, project);
+  return (
+    <div className="-mx-1.5 -mb-1 flex flex-col gap-0.5 border-t border-border pt-1.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        title={open ? 'Hide its sub-tasks' : 'Show its sub-tasks'}
+        onClick={(event) => {
+          event.stopPropagation();
+          nest.onToggle(task.id);
+        }}
+        className="flex h-6 items-center gap-1.5 self-start rounded-chip px-1 text-xs text-muted hover:bg-hover hover:text-foreground"
+      >
+        <CaretRightIcon className={`size-3 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+        Sub-tasks
+        <span className="num">
+          {count.done}/{count.total}
+        </span>
+      </button>
+      {open && (
+        <ul className="flex flex-col">
+          {subs.map((sub) => (
+            <li key={sub.id}>
+              <div
+                role="button"
+                tabIndex={0}
+                draggable={!readOnly}
+                title={sub.title}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  nest.onOpen(sub.id);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  nest.onOpen(sub.id);
+                }}
+                onContextMenu={(event) => {
+                  event.stopPropagation();
+                  openMenu(event, nest.menuOf(sub));
+                }}
+                onDragStart={(event) => {
+                  event.stopPropagation();
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('text/plain', sub.title);
+                  nest.onDragStart(sub.id);
+                }}
+                onDragEnd={nest.onDragEnd}
+                className="flex h-7 min-w-0 cursor-default items-center gap-1.5 rounded-chip px-1 text-xs outline-none hover:bg-hover focus-visible:bg-hover"
+              >
+                <ColumnIcon project={project} status={sub.status} className="size-3.5 shrink-0" />
+                {sub.number ? (
+                  <span className="num shrink-0 font-mono text-[11px] text-faint">{keyOf(project, sub)}</span>
+                ) : null}
+                <span className={`min-w-0 truncate ${isDone(project, sub.status) ? 'text-muted line-through' : ''}`}>
+                  {sub.title}
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

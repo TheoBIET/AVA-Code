@@ -16,13 +16,15 @@ import {
   TShirtIcon,
   TagIcon,
   TrashIcon,
+  TreeStructureIcon,
   UserIcon,
   XIcon,
 } from '@getnothing/icons';
-import { type CSSProperties, type MouseEvent, type ReactNode, useState } from 'react';
+import { type CSSProperties, type MouseEvent, type ReactNode, useContext, useState } from 'react';
 
-import type { NewTask, Project, PropertyOption, Task, TaskFields, TaskGroupBy } from '@/lib/api';
+import type { NewTask, Project, PropertyOption, SubTaskMode, Task, TaskFields, TaskGroupBy } from '@/lib/api';
 import { TASK_LIST_COLUMNS_KEY, setSetting, useSettingValue } from '@/lib/appearance';
+import { showsParent, taskName } from '@/lib/boardTasks';
 import { pullOfTask, usePulls } from '@/lib/ci';
 import { VIA, optionColour, propertyOfKey, rollupOf, valuesOf } from '@/lib/properties';
 import { useClaim, useReadOnly } from '@/lib/shared';
@@ -68,8 +70,16 @@ import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
 import { ColumnIcon } from './StatusIcon';
 import { TagChip, tagsOf } from './TaskActivity';
-import { ClaimChip, sizeTitle } from './TaskBoard';
-import { AgentsPill, ProgressEdge, sizeItems, sprintItems, useCardDisplay, useTaskMenu } from './TaskCardParts';
+import { ClaimChip, pointsTitle, sizeTitle } from './TaskBoard';
+import {
+  AgentsPill,
+  FocusContext,
+  ProgressEdge,
+  sizeItems,
+  sprintItems,
+  useCardDisplay,
+  useTaskMenu,
+} from './TaskCardParts';
 import { TaskTypeIcon } from './TaskTypeIcon';
 import { IconButton } from './ui';
 
@@ -78,6 +88,13 @@ type Props = {
   actions: ProjectActions;
   /** The board tasks that pass the filters. */
   tasks: Task[];
+  /**
+   * How the view shows sub-tasks: folded under their parent (hidden), as rows of their own (cards) or indented under
+   * it and open (nested).
+   */
+  subTasks?: SubTaskMode;
+  /** What shows under a row when it opens; every sub-task by default. */
+  subsOf?: (id: string) => Task[];
   groupBy: TaskGroupBy;
   onOpen: (id: string) => void;
   /** Opens the creation dialog with what the group starts its tasks with; null on a board that takes no change. */
@@ -201,7 +218,16 @@ function sortTasks(tasks: Task[], sort: Sort, rowOf: (task: Task) => Row): Task[
 }
 
 /** The tasks as rows, ClickUp-like: in collapsible groups, sub-tasks folded under their task. */
-export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }: Props) {
+export function TaskList({
+  project,
+  actions,
+  tasks,
+  subTasks: mode = 'hidden',
+  subsOf = (id) => subTasks(project.tasks, id),
+  groupBy,
+  onOpen,
+  onNewTask,
+}: Props) {
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const toggle = (id: string) =>
     setFolded((set) => {
@@ -279,7 +305,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }
     <div className="@container relative flex min-h-0 flex-1 flex-col gap-5 overflow-auto px-4 pt-1 pb-6">
       {groups.map((group) => {
         const closed = folded.has(group.id);
-        const points = pointsTotal(group.tasks, project.tasks);
+        const points = pointsTotal(group.tasks, project.tasks, mode === 'cards');
         return (
           <section key={group.id} aria-label={group.label} className="flex flex-col gap-1.5">
             <header className="group/header flex h-8 items-center gap-2 pl-1">
@@ -297,7 +323,7 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }
                 {group.label}
                 <span className="num font-normal text-faint">{group.tasks.length}</span>
                 {points !== null && (
-                  <span className="num font-normal text-faint" title="Sizes as points, with the sub-tasks">
+                  <span className="num font-normal text-faint" title={pointsTitle(mode === 'cards')}>
                     {formatPoints(points)}
                   </span>
                 )}
@@ -341,9 +367,12 @@ export function TaskList({ project, actions, tasks, groupBy, onOpen, onNewTask }
                 )}
                 {order(group.tasks).map((task) => (
                   <Rows
-                    key={task.id}
+                    // A row opens its sub-tasks as the mode says when it comes: another mode, another row.
+                    key={`${task.id}:${mode}`}
                     columns={columns}
                     order={order}
+                    subsOf={subsOf}
+                    opened={mode === 'nested'}
                     project={project}
                     actions={actions}
                     task={task}
@@ -544,6 +573,8 @@ export function BulkBar({
 function Rows({
   columns,
   order,
+  subsOf,
+  opened,
   project,
   actions,
   task,
@@ -554,6 +585,9 @@ function Rows({
 }: {
   columns: ColumnId[];
   order: (tasks: Task[]) => Task[];
+  subsOf: (id: string) => Task[];
+  /** Its sub-tasks show from the start. */
+  opened: boolean;
   project: Project;
   actions: ProjectActions;
   task: Task;
@@ -566,9 +600,13 @@ function Rows({
   const readOnly = useReadOnly();
   const claim = useClaim(task.id);
   const agents = useCardDisplay().agentsOf(task.id);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(opened);
   const { openMenu, menuKey } = useOverlay();
-  const subs = order(subTasks(project.tasks, task.id));
+  const subs = order(subsOf(task.id));
+  // A top row that is a sub-task names its parent (a list of sub-tasks as rows, or focused on several parents).
+  const focus = useContext(FocusContext)?.focus ?? [];
+  const parent =
+    depth === 0 && showsParent(task, focus) ? project.tasks.find((t) => t.id === task.parentId) : undefined;
   const people = useTaskAssignees(project, task);
   const size = sizeOf(project.tasks, task);
   const due = dueLabel(task, project);
@@ -746,6 +784,20 @@ function Rows({
           >
             {task.title}
           </span>
+          {parent && (
+            <button
+              type="button"
+              title={`Sub-task of ${parent.title}: open it`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpen(parent.id);
+              }}
+              className="flex max-w-[45%] min-w-0 shrink-[4] items-center gap-1 rounded px-1 text-xs text-muted hover:bg-active hover:text-foreground"
+            >
+              <TreeStructureIcon className="size-3.5 shrink-0" />
+              <span className="truncate">{taskName(project, parent, 40)}</span>
+            </button>
+          )}
           {claim && (
             // The title keeps its room first: the claim shrinks to its holder's face in a narrow column.
             <span className="ml-auto flex max-w-[45%] min-w-4 pl-2">
@@ -763,6 +815,8 @@ function Rows({
             key={sub.id}
             columns={columns}
             order={order}
+            subsOf={subsOf}
+            opened={opened}
             project={project}
             actions={actions}
             task={sub}
