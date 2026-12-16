@@ -20,6 +20,44 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.20 (2026-12-16)
+
+### New
+
+- **A folder of many repositories opens as one project**: "Open an existing folder…" on a folder that holds several
+  clones makes one project with a service for each, found up to 4 folders down, on any host or with no remote at all. A
+  `.code-workspace` in the folder is read too. Each service remembers its place in the folder, so a missing clone is
+  cloned back right where it was.
+- **The Team page is an org chart**: you, the Orchestrator, your bots and your people are nodes on a canvas you arrange.
+  Frame them in coloured departments, drag a line from a manager to its reports, and click a node for its model, current
+  task, session and every setting. Agents see their own reports first, and a delegation outside their line comes with a
+  note.
+- **Your own board columns**: each project can name, colour, hide and limit its columns, and give each a kind (backlog,
+  todo, started, review, done), in Settings → Project → Board columns or from a column's menu. Deleting a column asks
+  where its tasks go. Agents and shared boards follow; a teammate on an older AVA sees those tasks in the matching default
+  column. A project that keeps the default columns sees no change.
+- **An Inbox for each project**: a project's Inbox view shows only its items from Home's inbox, grouped by kind, with the
+  same Decide, Defer and Redirect actions and keys.
+- **GitLab, like GitHub**: connect GitLab accounts (gitlab.com or your company's instance) through the GitLab CLI in
+  Settings → Connected accounts, add projects with "From GitLab", follow a GitLab group, and see a GitLab repository's
+  README, languages, releases, contributors and activity in the overview. Private GitLab repositories clone with your
+  glab login. A self-hosted GitHub Enterprise is recognised as GitHub.
+- **One session over several repositories**: New session can pick several repositories; each gets its worktree on the
+  same branch, in one folder where the agent, terminals and chats start. The sidebar shows one tile with each
+  repository's changes, pull request and CI under it, Source control switches between them, and you can add or drop a
+  repository later. A task can hold one pull request per repository.
+
+### Improved
+
+- **Tidier sidebar grids**: projects and sessions sit five to a row, and views can show four to a row as icons with
+  their counts. Views have a header like the sessions' (list or grid, a ⋯ menu, a +), can be dragged into order, and
+  hidden ones wait in a folded "Hidden" section.
+
+### Fixed
+
+- **No token in AVA's data**: a clone whose remote carries a user and token (`https://user:token@host/…`) is stored
+  without them.
+
 ## 0.7.0-exp.19 (2026-12-16)
 
 ### Improved
