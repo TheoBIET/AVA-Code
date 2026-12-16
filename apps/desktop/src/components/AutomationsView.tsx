@@ -11,7 +11,7 @@ import {
 } from '@getnothing/icons';
 import { type ReactNode, useState } from 'react';
 
-import { AGENT_NAMES, type Automation, api, type Project, type Run } from '@/lib/api';
+import { AGENT_NAMES, type Automation, api, type Bot, type Project, type Run } from '@/lib/api';
 import {
   agentLabel,
   describeActions,
@@ -27,9 +27,11 @@ import {
 import { formatAgo, formatCost, formatCount } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
 import { useAutomations } from '@/lib/useAutomations';
+import { useBots } from '@/lib/workforce';
 
 import { AgentMark } from './AgentMark';
 import { AutomationDialog } from './AutomationDialog';
+import { assigneeName } from './BoardActionsField';
 import { useOverlay } from './Overlay';
 import { RunDialog } from './RunDialog';
 import { Toggle } from './SettingsParts';
@@ -48,6 +50,7 @@ export function AutomationsView({ project, projects: all }: { project: Project |
   const projects = all ?? (project ? [project] : []);
   const { automations, runs, reload } = useAutomations(project?.id ?? null);
   const { openMenu, confirm } = useOverlay();
+  const { bots } = useBots();
   const [editing, setEditing] = useState<Automation | 'new' | null>(null);
   const [shown, setShown] = useState<string | null>(null);
   const projectName = (id: string | null) => (id ? (projects.find((p) => p.id === id)?.name ?? null) : null);
@@ -143,6 +146,7 @@ export function AutomationsView({ project, projects: all }: { project: Project |
                   automation={automation}
                   where={home ? (projectName(automation.projectId) ?? 'Home') : null}
                   project={projects.find((p) => p.id === automation.projectId) ?? null}
+                  bots={bots ?? []}
                   onEdit={() => setEditing(automation)}
                   onToggle={(on) => toggle(automation, on)}
                   onMenu={(e) => openMenu(e, menu(automation))}
@@ -174,7 +178,8 @@ export function AutomationsView({ project, projects: all }: { project: Project |
       {editing && (
         <AutomationDialog
           automation={editing === 'new' ? null : editing}
-          project={project}
+          // On Home, a project's automation is edited with its project's columns and people.
+          project={project ?? (editing === 'new' ? null : (projects.find((p) => p.id === editing.projectId) ?? null))}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -197,6 +202,7 @@ function AutomationRow({
   automation,
   where,
   project,
+  bots,
   onEdit,
   onToggle,
   onMenu,
@@ -207,6 +213,8 @@ function AutomationRow({
   where: string | null;
   /** Its project, whose columns its trigger names. */
   project: Project | null;
+  /** The bots, to name its assignees. */
+  bots: Bot[];
   onEdit: () => void;
   onToggle: (on: boolean) => void;
   onMenu: (event: React.MouseEvent) => void;
@@ -237,7 +245,7 @@ function AutomationRow({
           {[
             where,
             describeTrigger(automation.trigger, project),
-            describeActions(automation.boardActions, project),
+            describeActions(automation.boardActions, project, assigneeName(project, bots)),
             rule ? null : describePrecheck(automation.precheck),
             rule ? null : agentLabel(automation.action),
           ]

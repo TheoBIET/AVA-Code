@@ -1,6 +1,6 @@
 import { ArrowRightIcon, ChatCircleTextIcon, TagIcon, TagSimpleIcon, UserPlusIcon, XIcon } from '@getnothing/icons';
 
-import type { BoardAction, Project } from '@/lib/api';
+import type { BoardAction, Bot, Project } from '@/lib/api';
 import type { IconComponent } from '@/lib/icons';
 import { shownColumns } from '@/lib/tasks';
 import { memberName, useBots } from '@/lib/workforce';
@@ -22,15 +22,25 @@ const KINDS: { kind: Kind; label: string; icon: IconComponent }[] = [
 ];
 
 /** Who a rule can assign: you, the team's members, the people added to the project. */
-export function useAssignees(project: Project | null): { id: string; name: string }[] {
-  const { bots } = useBots();
+export function assigneesOf(project: Project | null, bots: Bot[]): { id: string; name: string }[] {
   if (!project) return [{ id: 'you', name: 'You' }];
   return [
     { id: 'you', name: 'You' },
-    ...(project.team?.members ?? []).map((m) => ({ id: m.id, name: memberName(project, bots ?? [], m.id) })),
+    ...(project.team?.members ?? []).map((m) => ({ id: m.id, name: memberName(project, bots, m.id) })),
     ...(project.team?.people ?? []).map((p) => ({ id: p.id, name: p.name })),
   ];
 }
+
+export function useAssignees(project: Project | null): { id: string; name: string }[] {
+  const { bots } = useBots();
+  return assigneesOf(project, bots ?? []);
+}
+
+/** How a rule's description names an assignee (`describeActions`): you, or their name. */
+export const assigneeName =
+  (project: Project | null, bots: Bot[]) =>
+  (id: string): string =>
+    id === 'you' ? 'you' : (assigneesOf(project, bots).find((p) => p.id === id)?.name ?? 'someone');
 
 /** A new action of a kind, filled with what the board has. */
 function fresh(kind: Kind, project: Project | null): BoardAction {

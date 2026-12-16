@@ -49,9 +49,10 @@ import { optimistic } from '@/lib/optimistic';
 import { ownColumn, reviewColumn, shownColumns } from '@/lib/tasks';
 import { useAgents } from '@/lib/useAgents';
 import { type RuleTemplate, ruleTemplates } from '@/lib/workflowRules';
+import { useBots } from '@/lib/workforce';
 
 import { AgentMark } from './AgentMark';
-import { actionReady, BoardActionsField } from './BoardActionsField';
+import { actionReady, assigneeName, BoardActionsField } from './BoardActionsField';
 import { MarkdownEditor } from './MarkdownEditor';
 import { Toggle } from './SettingsParts';
 import { SkeletonList } from './Skeleton';
@@ -172,6 +173,8 @@ export function AutomationDialog({
   const [ruleName, setRuleName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { overview } = useAgents();
+  const { bots } = useBots();
+  const who = assigneeName(project, bots ?? []);
   const accounts = overview?.agents.find((a) => a.kind === spec.agent)?.accounts ?? [];
   const set = (patch: Partial<RunSpec>) => setSpec((s) => ({ ...s, ...patch }));
 
@@ -521,7 +524,7 @@ export function AutomationDialog({
                 <BoardActionsField project={project} actions={boardActions} onChange={setBoardActions} />
                 <p className="text-xs text-faint">
                   {actions.length > 0
-                    ? `It ${describeActions(actions, project)}: on the task, in this order, as “Automation” in its activity.`
+                    ? `It ${describeActions(actions, project, who)}: on the task, in this order, as “Automation” in its activity.`
                     : 'Nothing changes on the board.'}
                 </p>
               </fieldset>
