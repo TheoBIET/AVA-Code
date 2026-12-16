@@ -548,8 +548,8 @@ experimental channel since 0.5.0.
 
 ### Improved
 
-- **Settings, wider**: every page uses the larger dialog, sections side by side when there is room; Appearance,
-  Usage, Gitmoji, Services, Updates and GitHub were laid out again.
+- **Settings, wider**: pages use the larger dialog, sections side by side when there is room; Appearance was laid
+  out again.
 - **Your data is safer**: a daily backup (a week of them), a damaged file comes back from the latest backup, and two
   AVAs open at once no longer overwrite each other's changes.
 - **A part that breaks stays in its corner**: an error in one view shows "Try again" there instead of a blank window;
