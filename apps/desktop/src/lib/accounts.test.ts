@@ -37,6 +37,9 @@ describe('the primary account', () => {
   it('is the one settings.json names', () => {
     expect(primaryAccount(all, 'gitlab:gitlab.halden.dev')?.login).toBe('jmoreau');
     expect(primaryAccount(all, 'GitLab:GitLab.com')?.key).toBe('gitlab:gitlab.com');
+    // A host glab knows in capitals is still the one named.
+    const upper = forgeAccounts(null, [lab('gitlab.com'), lab('GitLab.Acme.dev', 'jo')]);
+    expect(primaryAccount(upper, 'gitlab:gitlab.acme.dev')?.login).toBe('jo');
   });
 
   it('falls back to the first one when the named account is gone or nothing is named', () => {

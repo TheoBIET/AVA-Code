@@ -21,7 +21,8 @@ export type ForgeAccount = {
 /** settings.json: the account shown as the user, `github` or `gitlab:<host>`. */
 export const PRIMARY_ACCOUNT_KEY = 'accounts.primary';
 
-export const accountKey = (forge: Forge, host: string): string => (forge === 'github' ? 'github' : `gitlab:${host}`);
+export const accountKey = (forge: Forge, host: string): string =>
+  forge === 'github' ? 'github' : `gitlab:${host.toLowerCase()}`;
 
 /** The connected accounts, GitHub's first, then gitlab.com, then self-hosted GitLabs by host. */
 export function forgeAccounts(
