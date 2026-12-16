@@ -1,4 +1,6 @@
 //! Ava desktop backend: Tauri commands the React frontend calls.
+// The starter settings are one long `json!` (user_settings.rs).
+#![recursion_limit = "256"]
 
 mod agents;
 mod ai;
@@ -26,7 +28,9 @@ mod cursor;
 mod cursor_usage;
 mod dap;
 mod dap_adapters;
+mod dap_attach;
 mod dap_config;
+mod dap_task;
 mod delegations;
 mod design;
 mod discord;
@@ -38,6 +42,10 @@ mod files;
 mod folders;
 mod format;
 mod github;
+mod gitlab;
+mod gitlab_mr;
+mod gitlab_overview;
+mod gitlab_profile;
 mod goals;
 mod home_chat;
 mod ide;
@@ -47,8 +55,11 @@ mod inline_edit;
 mod integrations;
 mod isolation;
 mod launch;
+mod limit_reset;
+mod limit_resume;
 mod limits;
 mod lint;
+mod lint_project;
 mod logging;
 mod lsp;
 mod lsp_edits;
@@ -60,6 +71,7 @@ mod mcp_share;
 mod memory;
 mod memory_graph;
 mod memory_import;
+mod org_chart;
 mod popout;
 mod prechecks;
 mod pricing;
@@ -78,9 +90,12 @@ mod scm;
 mod scm_history;
 mod scm_hunks;
 mod scripts;
+mod session_groups;
+mod session_links;
 mod sessions;
 mod simulator;
 mod skills;
+mod snippets;
 mod sprints;
 mod status;
 mod store;
@@ -89,6 +104,7 @@ mod subagents;
 mod sync;
 mod tasks;
 mod terminal;
+mod test_debug;
 mod testing;
 mod themes;
 mod updates;
@@ -245,8 +261,10 @@ pub(crate) fn canvas_color(app: &tauri::AppHandle) -> Option<tauri::window::Colo
 }
 
 pub fn run() {
-    // Windows: the default WSL distro's home and shell, before any thread starts.
-    wsl::setup();
+    let context = tauri::generate_context!();
+    // Windows: the WSL distro's home and shell (settings.json's `wsl.distro`, else WSL's default), before any thread
+    // starts.
+    wsl::setup(&context.config().identifier);
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.menu(menu);
@@ -341,6 +359,7 @@ pub fn run() {
             runs::recover(&app.state::<store::Store>());
             delegations::recover(&app.state::<store::Store>());
             automations::start(app.handle().clone());
+            limit_resume::start(app.handle().clone());
             // The checks of the pull requests agents work on.
             ci::start(app.handle().clone());
             // Finding Claude Code reads the login shell's PATH: off the main thread.
@@ -358,6 +377,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             logging::log_ui_error,
             wsl::wsl_status,
+            wsl::wsl_distros,
             bots::list_bots,
             bots::can_draw_bot_avatar,
             bots::draw_bot_avatar,
@@ -368,6 +388,7 @@ pub fn run() {
             bots::add_member,
             bots::save_member,
             bots::delete_member,
+            org_chart::save_team_chart,
             bots::project_messages,
             bots::send_message,
             bots::read_messages,
@@ -404,6 +425,10 @@ pub fn run() {
             ci::ci_fix_sent,
             ci::ci_fix_run,
             lint::lint_file,
+            lint_project::lint_project,
+            snippets::snippets,
+            snippets::open_snippets,
+            snippets::import_snippets,
             file_ops::create_entry,
             file_ops::rename_entry,
             file_ops::duplicate_entry,
@@ -413,6 +438,7 @@ pub fn run() {
             file_ops::import_file,
             file_ops::import_folder,
             scripts::project_scripts,
+            test_debug::test_debug_config,
             testing::test_discover,
             testing::test_run,
             testing::test_stop,
@@ -449,6 +475,7 @@ pub fn run() {
             projects::set_service_icon,
             projects::set_project_logo,
             projects::set_project_tabs,
+            projects::set_project_addons,
             projects::remove_service,
             tasks::create_task,
             tasks::update_task,
@@ -527,6 +554,8 @@ pub fn run() {
             sessions::import_sessions,
             sessions::move_worktrees_into_ava,
             sessions::rename_session,
+            session_groups::add_session_repo,
+            session_groups::remove_session_repo,
             isolation::session_isolation,
             goals::set_session_goal,
             goals::clear_session_goal,
@@ -539,6 +568,7 @@ pub fn run() {
             terminal::terminal_attach,
             popout::popout_open,
             popout::popout_spec,
+            popout::popout_update,
             popout::popout_close,
             popout::popout_focus,
             subagents::session_subagents,
@@ -655,6 +685,7 @@ pub fn run() {
             sync::shared_state,
             sync::sharing_server,
             sync::sync_sign_in,
+            sync::sync_sign_in_providers,
             sync::sync_sign_in_poll,
             sync::sync_session,
             sync::sync_sign_out,
@@ -688,6 +719,10 @@ pub fn run() {
             memory_import::import_claude_memories,
             limits::limit_fallbacks,
             limits::limit_handover,
+            limit_resume::limit_stops,
+            limit_resume::limit_resume,
+            limit_resume::limit_resume_cancel,
+            limit_resume::limit_take_reopens,
             memory::read_note,
             memory::write_note,
             memory::vault_notes,
@@ -716,6 +751,14 @@ pub fn run() {
             github::github_connect,
             github::github_disconnect,
             github::github_repos,
+            gitlab::gitlab_accounts,
+            gitlab::gitlab_cli_status,
+            gitlab::gitlab_connect,
+            gitlab::gitlab_disconnect,
+            gitlab::gitlab_repos,
+            gitlab::gitlab_groups,
+            gitlab::gitlab_group_repos,
+            gitlab_profile::gitlab_profile,
             profile::profile,
             profile::save_profile,
             profile::home_layout,
@@ -723,12 +766,15 @@ pub fn run() {
             set_unsaved,
             watch::watch_folder,
             design::design_capture_done,
+            design::sharpness::design_sharpness,
             design::design_canvas_open,
             design::design_canvas_apply,
             design::design_canvas_undo,
             design::design_canvas_redo,
             design::design_canvas_refresh,
             design::design_canvas_history,
+            design::source::design_source_find,
+            design::source::design_source_write,
             design::design_frame_add,
             design::design_media_save,
             design::design_media_url,
@@ -750,6 +796,10 @@ pub fn run() {
             dap::dap_request,
             dap::dap_stop,
             dap::debug_set_breakpoints,
+            dap::debug_source,
+            dap::debug_set_exception_filters,
+            dap_attach::debug_processes,
+            dap_config::debug_exception_filters,
             dap_config::debug_breakpoints,
             dap_config::dap_configurations,
             dap_adapters::dap_adapters,
@@ -785,7 +835,7 @@ pub fn run() {
             profile::geocode,
             website::link_icon,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Ava")
         .run(|app, event| {
             // ⌘Q or Quit from the Dock with unsaved files (an exit AVA asks for itself has a code and goes through).

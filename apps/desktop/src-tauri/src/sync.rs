@@ -728,6 +728,7 @@ fn send_usage(app: &AppHandle) {
                     .cloned()
                     .chain(p.services.iter().filter_map(|s| s.path.clone()))
                     .chain(p.sessions.iter().map(|s| s.path.clone()))
+                    .chain(p.session_groups.iter().map(|g| g.path.clone()))
                     .collect();
                 Some((p.id.clone(), link, folders))
             })
@@ -2034,14 +2035,43 @@ fn project_branches(app: &impl Host, project_id: &str, agents: &[(std::path::Pat
             .find(|p| p.id == project_id)
             .and_then(|p| p.path.clone())
     });
-    let Some(repository) = folder.as_deref().and_then(repository_of) else {
-        return Vec::new();
+    // Agents at a multi-repo session's folder (no repository there) hold its branch.
+    let groups: Vec<(String, String)> = app.store().read(|d| {
+        d.projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .map(|p| {
+                p.session_groups
+                    .iter()
+                    .map(|g| (g.path.clone(), g.branch.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    let mut branches: Vec<String> = if groups.is_empty() {
+        Vec::new()
+    } else {
+        crate::status::agent_folders()
+            .iter()
+            .filter_map(|cwd| {
+                groups
+                    .iter()
+                    .find(|(path, _)| std::path::Path::new(cwd).starts_with(path))
+                    .map(|(_, branch)| branch.clone())
+            })
+            .collect()
     };
-    let mut branches: Vec<String> = agents
-        .iter()
-        .filter(|(repo, _)| *repo == repository)
-        .map(|(_, branch)| branch.clone())
-        .collect();
+    let Some(repository) = folder.as_deref().and_then(repository_of) else {
+        branches.sort();
+        branches.dedup();
+        return branches;
+    };
+    branches.extend(
+        agents
+            .iter()
+            .filter(|(repo, _)| *repo == repository)
+            .map(|(_, branch)| branch.clone()),
+    );
     branches.sort();
     branches.dedup();
     branches
@@ -2246,6 +2276,8 @@ fn add_joined(app: &impl Host, link: &SharedLink, snapshot: &Value) -> Result<(P
                 inspected_at: None,
                 icon: None,
                 folder: None,
+                place: None,
+                remote: None,
             });
         }
         Ok(p.clone())
@@ -2304,7 +2336,8 @@ fn host_of(server: &str) -> String {
     rest.split('/').next().unwrap_or(rest).to_owned()
 }
 
-/// A sign-in to a sync server under way: the code to enter on GitHub, where, and the server's handle to follow it.
+/// A sign-in to a sync server under way: the code to enter on GitHub (or GitLab), where, and the server's handle to
+/// follow it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncDevice {
@@ -2313,6 +2346,35 @@ pub struct SyncDevice {
     pub verification_uri: String,
     /// Seconds between two polls.
     pub interval: u64,
+    /// `github` or `gitlab`; an older server says nothing: GitHub.
+    #[serde(default = "github_provider")]
+    pub provider: String,
+}
+
+fn github_provider() -> String {
+    "github".to_owned()
+}
+
+/// What a sync server signs people in with: GitHub, and a GitLab instance (its host) when it has an application there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncProviders {
+    pub github: bool,
+    pub gitlab: Option<String>,
+}
+
+/// The server's sign-ins; an older server, which cannot say, signs in with GitHub only.
+fn providers_of(server: &str) -> SyncProviders {
+    let answer = client(Some(Duration::from_secs(10)))
+        .get(format!("{}/auth/providers", server_key(server)))
+        .send()
+        .ok()
+        .filter(|r| r.status().is_success())
+        .and_then(|r| r.json::<SyncProviders>().ok());
+    answer.unwrap_or(SyncProviders {
+        github: true,
+        gitlab: None,
+    })
 }
 
 /// A call to a server's sign-in routes, which take no session.
@@ -2330,9 +2392,13 @@ fn auth_call(server: &str, path: &str, body: Value) -> Result<Value> {
     Err(HttpError { status, body }.message())
 }
 
-/// Starts signing in to `server`: GitHub's device flow, through the server.
-pub(crate) fn begin_sign_in(server: &str) -> Result<SyncDevice> {
-    let answer = auth_call(server, "/auth/device", json!({}))?;
+/// Starts signing in to `server`: GitHub's device flow (or GitLab's, `provider` "gitlab"), through the server.
+pub(crate) fn begin_sign_in(server: &str, provider: Option<&str>) -> Result<SyncDevice> {
+    let body = match provider {
+        Some("gitlab") => json!({ "provider": "gitlab" }),
+        _ => json!({}),
+    };
+    let answer = auth_call(server, "/auth/device", body)?;
     serde_json::from_value(answer).map_err(|_| {
         "This sync server cannot sign you in: it may be older than this AVA, ask whoever runs it to update it."
             .to_owned()
@@ -2359,8 +2425,16 @@ pub(crate) fn poll_sign_in(server: &str, handle: &str) -> Result<Option<String>>
 }
 
 #[tauri::command]
-pub async fn sync_sign_in(server: String) -> Result<SyncDevice> {
-    tauri::async_runtime::spawn_blocking(move || begin_sign_in(&server))
+pub async fn sync_sign_in(server: String, provider: Option<String>) -> Result<SyncDevice> {
+    tauri::async_runtime::spawn_blocking(move || begin_sign_in(&server, provider.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// What `server` signs people in with: GitHub, and GitLab when it has an application there.
+#[tauri::command]
+pub async fn sync_sign_in_providers(server: String) -> Result<SyncProviders> {
+    tauri::async_runtime::spawn_blocking(move || Ok(providers_of(&server)))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -3872,6 +3946,8 @@ mod shared_tests {
                     manifest: None,
                     workspace: None,
                     inspected_at: None,
+                    place: None,
+                    remote: None,
                     icon: None,
                     folder: None,
                 });
@@ -4111,7 +4187,7 @@ mod shared_tests {
 
     /// Signs in to the server as the stand-in GitHub's carol: the session's token.
     fn sign_in(server: &str) -> String {
-        let device = begin_sign_in(server).unwrap();
+        let device = begin_sign_in(server, None).unwrap();
         assert_eq!(device.user_code, "WDJB-MJHT");
         assert_eq!(poll_sign_in(server, &device.handle).unwrap().as_deref(), Some("carol"));
         let session = session_of(server).unwrap();

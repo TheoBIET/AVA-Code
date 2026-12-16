@@ -167,10 +167,22 @@ fn git_or_empty(dir: &Path, args: &[&str]) -> String {
 /// Gathers what the session knows. Blocking: git and files.
 fn gather(app: &AppHandle, project_id: &str, path: &str) -> Result<(Context, AgentKind)> {
     let store = app.state::<Store>();
-    let (session, task, earlier) = store
+    let (session, git_dir, task, earlier) = store
         .read(|d| {
             let project = d.projects.iter().find(|p| p.id == project_id)?;
-            let session = project.sessions.iter().find(|s| s.path == path)?.clone();
+            // A multi-repo session: its task and goal, and git in its member in focus.
+            let (session, git_dir) = match project.session_groups.iter().find(|g| g.path == path) {
+                Some(group) => {
+                    let member = crate::session_groups::focus_member(project, group)?;
+                    let mut session = group.as_session();
+                    session.base.clone_from(&member.base);
+                    (session, PathBuf::from(&member.path))
+                }
+                None => {
+                    let session = project.sessions.iter().find(|s| s.path == path)?.clone();
+                    (session, PathBuf::from(path))
+                }
+            };
             let task = session
                 .task_id
                 .as_ref()
@@ -184,11 +196,11 @@ fn gather(app: &AppHandle, project_id: &str, path: &str) -> Result<(Context, Age
                 .collect();
             let skip = earlier.len().saturating_sub(EARLIER);
             earlier.drain(..skip);
-            Some((session, task, earlier))
+            Some((session, git_dir, task, earlier))
         })
         .ok_or("This session is not one AVA keeps.")?;
-    let dir = Path::new(path);
-    if !dir.is_dir() {
+    let dir = git_dir.as_path();
+    if !Path::new(path).is_dir() || !dir.is_dir() {
         return Err("This session's folder is gone.".into());
     }
     let range = format!("{}...HEAD", session.base);
@@ -280,6 +292,7 @@ pub async fn session_aside(
                 max_turns: Some(12),
                 max_budget_usd: None,
                 fallback: false,
+                resume_on_reset: false,
             },
             folder: Some(PathBuf::from(&path)),
             branch: Some(context.branch.clone()),

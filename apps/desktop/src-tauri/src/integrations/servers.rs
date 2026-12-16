@@ -93,12 +93,13 @@ fn tracked(dir: &Path) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-/// The project's session worktrees that exist on disk.
+/// The project's session worktrees that exist on disk, and its multi-repo sessions' folders (where their agents start).
 fn worktrees(project: &Project) -> Vec<PathBuf> {
     project
         .sessions
         .iter()
         .map(|s| PathBuf::from(&s.path))
+        .chain(project.session_groups.iter().map(|g| PathBuf::from(&g.path)))
         .filter(|p| p.is_dir())
         .collect()
 }

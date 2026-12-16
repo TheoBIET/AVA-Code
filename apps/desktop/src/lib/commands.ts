@@ -93,9 +93,12 @@ export type CommandId =
   | 'fileTimeline'
   | 'gitGraph'
   | 'toggleWordWrap'
+  | 'toggleMinimap'
+  | 'toggleStickyScroll'
   | 'reopenClosedEditor'
   | 'navigateBack'
   | 'openKeybindings'
+  | 'openSnippets'
   | 'sendToClaude'
   | 'addToChat'
   | 'gitFetch'
@@ -124,10 +127,14 @@ export type CommandId =
   | 'dictate'
   | 'splitRight'
   | 'splitDown'
+  | 'showProblems'
+  | 'toggleDiffSideBySide'
+  | 'compareFileWith'
   | 'showTests'
   | 'testRunAll'
   | 'testRerunFailed'
   | 'testRunFile'
+  | 'testDebugAtCursor'
   | 'testRunAtCursor'
   | 'showDebug'
   | 'debug.start'
@@ -224,6 +231,8 @@ export type EditorCommandId =
   | 'editor.goToTypeDefinition'
   | 'editor.goToImplementation'
   | 'editor.findReferences'
+  | 'editor.peekDefinition'
+  | 'editor.peekReferences'
   | 'editor.rename'
   | 'editor.signatureHelp'
   | 'editor.nextProblem'
@@ -485,11 +494,13 @@ const EDITOR_COMMANDS: Command[] = [
   editing('editor.goToTypeDefinition', 'Go to type definition', []),
   editing('editor.goToImplementation', 'Go to implementations', ['mod+f12']),
   editing('editor.findReferences', 'Find all references', ['shift+f12']),
+  editing('editor.peekDefinition', 'Peek definition', ['alt+f12']),
+  editing('editor.peekReferences', 'Peek references', []),
   editing('editor.rename', 'Rename symbol', ['f2']),
   editing('editor.signatureHelp', 'Trigger parameter hints', ['mod+shift+space']),
   editing('editor.nextProblem', 'Go to next problem', ['f8']),
   editing('editor.previousProblem', 'Go to previous problem', ['shift+f8']),
-  editing('editor.showProblems', 'Show problems', ['mod+shift+m']),
+  editing('editor.showProblems', "List the file's problems", []),
   editing('editor.inlineEdit', 'Edit with AI (inline)', ['ctrl+k']),
   editing('editor.cursorWordLeft', 'Move cursor one word left', [isMac ? 'alt+left' : 'ctrl+left'], true),
   editing('editor.cursorWordRight', 'Move cursor one word right', [isMac ? 'alt+right' : 'ctrl+right'], true),
@@ -542,6 +553,7 @@ export const COMMANDS: Command[] = [
   // ⌘L is Cursor's, but here it expands the line selection, as in VS Code: keybindings.json can swap them.
   { id: 'addToChat', label: 'Add the selection to the chat', group: 'Editor', keys: ['mod+alt+l'] },
   { id: 'openKeybindings', label: 'Edit keyboard shortcuts (keybindings.json)', group: 'General', keys: [] },
+  { id: 'openSnippets', label: 'Edit snippets', group: 'General', keys: [] },
   { id: 'profile', label: 'Go to your profile', group: 'General', keys: ['mod+shift+u'] },
   { id: 'newProject', label: 'New project', group: 'Projects', keys: ['mod+n'] },
   { id: 'joinShared', label: 'Join a shared project…', group: 'Projects', keys: [] },
@@ -613,9 +625,13 @@ export const COMMANDS: Command[] = [
   { id: 'fileTimeline', label: "Git: the file's timeline", group: 'Files', keys: [] },
   { id: 'gitGraph', label: 'Git: the commit graph', group: 'Files', keys: [] },
   { id: 'toggleWordWrap', label: 'Turn word wrap on or off', group: 'Editor', keys: ['alt+z'] },
+  { id: 'toggleMinimap', label: 'Show or hide the minimap', group: 'Editor', keys: [] },
+  { id: 'toggleStickyScroll', label: 'Turn sticky scroll on or off', group: 'Editor', keys: [] },
   { id: 'reopenClosedEditor', label: 'Reopen closed tab', group: 'Editor', keys: ['mod+shift+t'] },
   { id: 'navigateBack', label: 'Go back', group: 'Editor', keys: ['ctrl+-'] },
   { id: 'openChanges', label: "Show the file's changes", group: 'Editor', keys: [] },
+  { id: 'toggleDiffSideBySide', label: 'Diffs: inline or side by side', group: 'Editor', keys: [] },
+  { id: 'compareFileWith', label: 'Compare the open file with…', group: 'Editor', keys: [] },
   { id: 'navigateForward', label: 'Go forward', group: 'Editor', keys: ['ctrl+shift+-'] },
   { id: 'goToSymbol', label: 'Go to a symbol in the file…', group: 'Editor', keys: ['mod+shift+o'] },
   { id: 'goToWorkspaceSymbol', label: 'Go to a symbol in the workspace…', group: 'Editor', keys: ['mod+t'] },
@@ -633,11 +649,13 @@ export const COMMANDS: Command[] = [
   { id: 'zoomOut', label: 'Zoom out', group: 'Appearance', keys: ['mod+-'] },
   { id: 'zoomReset', label: 'Reset zoom', group: 'Appearance', keys: ['mod+0'] },
   { id: 'dictate', label: 'Start or stop dictation', group: 'General', keys: ['mod+shift+d'] },
+  { id: 'showProblems', label: "Show the project's problems", group: 'Files', keys: ['mod+shift+m'] },
   { id: 'showTests', label: 'Show tests', group: 'Testing', keys: [] },
   { id: 'testRunAll', label: 'Run all tests', group: 'Testing', keys: ['mod+; a'] },
   { id: 'testRerunFailed', label: 'Re-run failed tests', group: 'Testing', keys: ['mod+; e'] },
   { id: 'testRunFile', label: 'Run the tests in this file', group: 'Testing', keys: ['mod+; f'] },
   { id: 'testRunAtCursor', label: 'Run the test at the cursor', group: 'Testing', keys: ['mod+; c'] },
+  { id: 'testDebugAtCursor', label: 'Debug the test at the cursor', group: 'Testing', keys: ['mod+; mod+c'] },
   // F5 starts debugging, or goes on once paused: `inDebugMode` and `debugState` are the debugger's context keys.
   { id: 'showDebug', label: 'Show Run and Debug', group: 'Debug', keys: [] },
   { id: 'debug.start', label: 'Start debugging', group: 'Debug', keys: ['f5'], when: '!inDebugMode' },

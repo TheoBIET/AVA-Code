@@ -1,8 +1,9 @@
 //! What a service's repository says about it: its manifest (name, version, description, stack) and, for a monorepo,
 //! the packages it holds, which can become sub-services.
 //!
-//! Read through the GitHub API with the GitHub CLI's token (the repository's file list, then only the manifests), from
-//! the project's folder on this Mac for other hosts, or through GitLab's API for a public GitLab repository.
+//! Read through the GitHub API with the GitHub CLI's token (the repository's file list, then only the manifests; a GitHub
+//! Enterprise's API with its host's token), from the service's clone on this Mac for other hosts, or through GitLab's
+//! API with the GitLab CLI's token for the host (public repositories without one).
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -62,20 +63,38 @@ pub async fn inspect_service(store: State<'_, Store>, project_id: String, servic
         .read(|d| {
             let project = d.projects.iter().find(|p| p.id == project_id)?;
             let service = project.services.iter().find(|s| s.id == service_id)?;
-            Some((service.repo.clone(), service.path.clone(), project.path.clone()))
+            // A sub-service's clone is its parent's.
+            let parent = service
+                .parent_id
+                .as_ref()
+                .and_then(|id| project.services.iter().find(|s| &s.id == id));
+            let folders: Vec<String> = [
+                service.folder.clone(),
+                parent.and_then(|p| p.folder.clone()),
+                project.path.clone(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            Some((service.repo.clone(), service.path.clone(), folders))
         })
         .ok_or_else(not_found)?;
-    let (Some(repo), path, folder) = repo else {
+    let (Some(repo), path, folders) = repo else {
         return Err("This service has no repository to read.".to_owned());
     };
     let root = path.as_deref().unwrap_or("");
-    // GitLab and other hosts: the project's folder when it holds this repository, else GitLab's API.
-    let local = folder.map(std::path::PathBuf::from).filter(|dir| {
+    // The service's clone (else the project's folder) when it holds this repository: GitLab and other hosts are read
+    // there first, GitHub when its API fails.
+    let local = folders.into_iter().map(std::path::PathBuf::from).find(|dir| {
         crate::folders::folder_repo(dir).is_some_and(|r| r.host == repo.host && r.path.eq_ignore_ascii_case(&repo.path))
     });
     let (manifest, workspace) = match local {
         Some(dir) if repo.provider != Provider::Github => read_folder(&dir, root).await?,
-        _ => read_repo(&repo, root).await?,
+        Some(dir) => match read_repo(&repo, root).await {
+            Ok(found) => found,
+            Err(_) => read_folder(&dir, root).await?,
+        },
+        None => read_repo(&repo, root).await?,
     };
     store.write(|d| {
         let project = find(d, &project_id)?;
@@ -139,6 +158,8 @@ pub(crate) fn split(project: &mut Project, service_id: &str, paths: &[String]) -
             inspected_at: parent.inspected_at,
             icon: None,
             folder: None,
+            place: None,
+            remote: None,
         })
         .collect();
     // Sub-services go right after their parent and its existing sub-services.
@@ -197,6 +218,7 @@ enum Source {
     },
     Gitlab {
         client: reqwest::Client,
+        token: Option<String>,
         base: String,
         branch: String,
         prefix: String,
@@ -226,6 +248,7 @@ impl Source {
             }
             Source::Gitlab {
                 client,
+                token,
                 base,
                 branch,
                 prefix,
@@ -235,7 +258,11 @@ impl Source {
                     encode(&format!("{prefix}{path}")),
                     encode(&branch)
                 );
-                let response = client.get(url).send().await.ok()?;
+                let mut request = client.get(url);
+                if let Some(token) = &token {
+                    request = request.bearer_auth(token);
+                }
+                let response = request.send().await.ok()?;
                 if !response.status().is_success() {
                     return None;
                 }
@@ -279,10 +306,17 @@ pub(crate) async fn read_repo(repo: &Repo, root: &str) -> Result<(Option<Manifes
             .collect()
     };
     match repo.provider {
-        Provider::Github => {
-            let token = github::blocking(github::gh_token).await?;
+        Provider::Github | Provider::GithubEnterprise => {
+            let host = repo.host.clone();
+            let token = github::blocking(move || github::gh_token_for(&host)).await?;
             let client = github::client()?;
-            let base = format!("/repos/{}", repo.path);
+            // github.com's API by path; a GitHub Enterprise's by its full URL.
+            let api = if repo.provider == Provider::Github {
+                String::new()
+            } else {
+                github::api_base(&repo.host)
+            };
+            let base = format!("{api}/repos/{}", repo.path);
             let info: ApiRepo = github::get(&client, &token, &base).await?;
             let tree: ApiTree = github::get(
                 &client,
@@ -310,8 +344,10 @@ pub(crate) async fn read_repo(repo: &Repo, root: &str) -> Result<(Option<Manifes
         }
         Provider::Gitlab => {
             let client = github::client()?;
+            // The GitLab CLI's token for the host reads private repositories; without one, public ones only.
+            let token = crate::gitlab::maybe_token(&repo.host).await;
             let base = format!("https://{}/api/v4/projects/{}", repo.host, encode(&repo.path));
-            let info: ApiRepo = gitlab_get(&client, &base).await?;
+            let info: ApiRepo = gitlab_get(&client, token.as_deref(), &base).await?;
             let mut paths = vec![];
             // A hundred entries a page; a very large repository is read in part.
             for page in 1..=30 {
@@ -319,7 +355,7 @@ pub(crate) async fn read_repo(repo: &Repo, root: &str) -> Result<(Option<Manifes
                     "{base}/repository/tree?recursive=true&per_page=100&page={page}&ref={}",
                     encode(&info.default_branch)
                 );
-                let entries: Vec<ApiEntry> = gitlab_get(&client, &url).await?;
+                let entries: Vec<ApiEntry> = gitlab_get(&client, token.as_deref(), &url).await?;
                 let done = entries.len() < 100;
                 paths.extend(entries.into_iter().filter(|e| e.kind == "blob").map(|e| e.path));
                 if done {
@@ -328,6 +364,7 @@ pub(crate) async fn read_repo(repo: &Repo, root: &str) -> Result<(Option<Manifes
             }
             let source = Source::Gitlab {
                 client,
+                token,
                 base,
                 branch: info.default_branch,
                 prefix: prefix.clone(),
@@ -337,12 +374,25 @@ pub(crate) async fn read_repo(repo: &Repo, root: &str) -> Result<(Option<Manifes
     }
 }
 
-async fn gitlab_get<T: serde::de::DeserializeOwned>(client: &reqwest::Client, url: &str) -> Result<T> {
-    let response = client.get(url).send().await.map_err(|e| e.to_string())?;
+async fn gitlab_get<T: serde::de::DeserializeOwned>(
+    client: &reqwest::Client,
+    token: Option<&str>,
+    url: &str,
+) -> Result<T> {
+    let mut request = client.get(url);
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    let response = request.send().await.map_err(|e| e.to_string())?;
     match response.status().as_u16() {
         200..=299 => response.json().await.map_err(|e| e.to_string()),
+        401 | 403 | 404 if token.is_some() => {
+            Err("GitLab did not show this repository: your GitLab account may not reach it.".into())
+        }
         401 | 403 | 404 => Err(
-            "GitLab did not show this repository: only public ones can be read without its folder on this Mac.".into(),
+            "GitLab did not show this repository: connect your GitLab account for its host in Settings, or clone it \
+             on this Mac."
+                .into(),
         ),
         code => Err(format!("GitLab answered {code}.")),
     }
@@ -576,7 +626,7 @@ fn workspace_patterns(root: &BTreeMap<String, String>) -> Option<(String, Vec<St
 }
 
 /// The items of a top-level YAML list: `packages:` then `  - 'apps/*'` lines.
-fn yaml_list(yaml: &str, key: &str) -> Vec<String> {
+pub(crate) fn yaml_list(yaml: &str, key: &str) -> Vec<String> {
     let mut items = Vec::new();
     let mut inside = false;
     for line in yaml.lines() {
@@ -600,7 +650,7 @@ fn strings(list: &[Value]) -> Vec<String> {
 }
 
 /// `*` is one folder, `**` any number of them.
-fn glob(pattern: &str, path: &str) -> bool {
+pub(crate) fn glob(pattern: &str, path: &str) -> bool {
     fn matches(pattern: &[&str], path: &[&str]) -> bool {
         match (pattern.first(), path.first()) {
             (None, None) => true,

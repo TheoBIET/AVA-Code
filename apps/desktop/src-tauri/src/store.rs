@@ -68,10 +68,17 @@ pub struct Data {
     /// The Code tab's breakpoints, by project id (`dap_config.rs`): this Mac's, not the shared boards'.
     #[serde(default)]
     pub breakpoints: std::collections::BTreeMap<String, Vec<crate::dap_config::Breakpoint>>,
+    /// The exceptions the debugger stops on: the filters turned on, by project id then adapter (`node`, `python`); none
+    /// for an adapter whose defaults were never changed.
+    #[serde(default)]
+    pub exception_breakpoints: std::collections::BTreeMap<String, crate::dap_config::ExceptionFilters>,
     /// The asks agents put to the user (`asks/`), open and settled: this Mac's, not the shared boards'. Read leniently:
     /// an ask a newer AVA wrote in a shape this one cannot read is left out, never a reason not to load.
     #[serde(default, deserialize_with = "crate::asks::model::lenient")]
     pub asks: Vec<crate::asks::model::Ask>,
+    /// The agents stopped by a usage limit, and the ones that resume when it resets (`limit_resume.rs`): this Mac's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limit_stops: Vec<crate::limit_resume::LimitStop>,
     /// Fields this build does not know, written by a newer AVA or another branch's: kept as they are, so saving
     /// never drops them.
     #[serde(flatten)]
@@ -83,6 +90,9 @@ pub struct Data {
 pub struct Settings {
     #[serde(default)]
     pub github: Option<github::Account>,
+    /// GitLab accounts linked through the GitLab CLI, one per host (gitlab.com, self-hosted instances).
+    #[serde(default)]
+    pub gitlab: Vec<crate::gitlab::Account>,
     /// Coding agent accounts added in Ava; the default ones are not stored.
     #[serde(default)]
     pub agent_accounts: Vec<AgentAccount>,
@@ -146,6 +156,10 @@ pub struct Project {
     /// Its sessions: git worktrees where agents work on a branch of their own.
     #[serde(default)]
     pub sessions: Vec<crate::sessions::Session>,
+    /// Its multi-repo sessions: a worktree per repository, on one branch, in one folder (session_groups.rs). Their
+    /// worktrees are in `sessions`, with the group's id.
+    #[serde(default)]
+    pub session_groups: Vec<crate::session_groups::SessionGroup>,
     /// The worktree the explorer, the Code tab and the terminals work in: the project's folder when `None`.
     #[serde(default)]
     pub workspace: Option<String>,
@@ -202,6 +216,10 @@ pub struct Project {
     /// project has (Railway and Cloudflare show once it has one).
     #[serde(default)]
     pub tab_layout: Option<TabLayout>,
+    /// The add-ons it has: views beyond its core ones (Railway, Design, Memory…), added from the views' gallery and
+    /// removed there, their data kept. `None` is a project from before add-ons, which keeps the views it showed.
+    #[serde(default)]
+    pub addons: Option<Vec<String>>,
     /// How the Design view starts the project's dev server; `None` guesses it from the project's scripts.
     #[serde(default)]
     pub design_server: Option<crate::design::server::DesignServerConfig>,
@@ -223,12 +241,17 @@ pub struct TabLayout {
     pub hidden: Vec<String>,
 }
 
-/// A GitHub organization or user account a project follows. Nothing comes in on its own: its repositories are offered.
+/// A GitHub organization or user account, or a GitLab group, a project follows. Nothing comes in on its own: its
+/// repositories are offered.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrgLink {
-    /// `github`, the only one for now.
+    /// `github` or `gitlab`.
     pub provider: String,
+    /// The GitLab instance (`gitlab.com` or a self-hosted one); `None` for GitHub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// The GitHub account's login, or the GitLab group's full path (`acme/platform`).
     pub login: String,
     /// When it was followed, in milliseconds since the Unix epoch: repositories created after are suggested.
     #[serde(default)]
@@ -267,6 +290,14 @@ pub struct Service {
     /// Its repository's clone on this Mac, found under the project's folder or cloned there.
     #[serde(default)]
     pub folder: Option<String>,
+    /// Where its clone sits below the project's folder when that folder is the parent of its repositories,
+    /// `products/shop/web` say: the grouping folders are kept, and a missing clone is cloned back there.
+    #[serde(default)]
+    pub place: Option<String>,
+    /// The URL its clone fetches from, as git has it: any host, or a path on this Mac. What a missing clone is cloned
+    /// from, also when the repository is on no host AVA reads (`repo` is `None` then).
+    #[serde(default)]
+    pub remote: Option<String>,
     /// Its values of the project's properties (`properties.rs`), which its tasks read as their rollup.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub properties: crate::properties::Values,
@@ -559,6 +590,16 @@ mod tests {
     }
 
     #[test]
+    fn a_project_from_before_add_ons_loads_without_a_choice() {
+        let old = r#"{"id":"p","name":"Alpha","createdAt":1}"#;
+        let project: Project = serde_json::from_str(old).unwrap();
+        assert_eq!(project.addons, None);
+        let new = r#"{"id":"p","name":"A","createdAt":1,"addons":["railway"]}"#;
+        let project: Project = serde_json::from_str(new).unwrap();
+        assert_eq!(project.addons, Some(vec!["railway".to_string()]));
+    }
+
+    #[test]
     fn saves_and_reloads() {
         let dir = std::env::temp_dir().join(format!("ava-test-{}", uuid::Uuid::new_v4()));
         let path = dir.join("ava.json");
@@ -582,6 +623,7 @@ mod tests {
                     path: None,
                     banner: None,
                     sessions: vec![],
+                    session_groups: Vec::new(),
                     workspace: None,
                     time: Default::default(),
                     time_detail: Default::default(),
@@ -600,6 +642,7 @@ mod tests {
                     parent_folder: false,
                     cloudflare_zone_id: None,
                     tab_layout: None,
+                    addons: None,
                     design_server: None,
                 });
                 Ok(())

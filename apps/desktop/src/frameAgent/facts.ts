@@ -15,6 +15,9 @@ export type FiberLike = {
   type?: unknown;
   elementType?: unknown;
   return?: FiberLike | null;
+  child?: FiberLike | null;
+  sibling?: FiberLike | null;
+  alternate?: FiberLike | null;
   _debugSource?: { fileName: string; lineNumber: number };
   _debugStack?: { stack?: string };
 };
@@ -135,7 +138,8 @@ function cleanPath(path: string): string {
     .replace(/^\.\//, '');
 }
 
-function componentName(type: unknown): string | null {
+/** A component's own name; null for an element, a wrapper of React's or Next's, or one a build shortened. */
+export function componentName(type: unknown): string | null {
   if (!type || typeof type === 'string') return null;
   const t = type as {
     displayName?: string;
@@ -196,6 +200,30 @@ export function componentChain(
     else if (owners.length < max && owners[owners.length - 1] !== name) owners.push(name);
   }
   return { component, owners, source };
+}
+
+/**
+ * How many of `componentChain`'s names, the nearest first, the element is the outermost element of: what is said on a
+ * use of those components (`<Button className>`) reaches it. None when another element stands between them.
+ */
+export function rootOf(fiber: FiberLike | null): number {
+  let count = 0;
+  let last: string | null = null;
+  const seen = new Set<FiberLike>();
+  for (
+    let f = fiber?.return ?? null, depth = 0;
+    f && depth < FIBER_DEPTH && !seen.has(f);
+    f = f.return ?? null, depth++
+  ) {
+    seen.add(f);
+    if (typeof f.type === 'string') break;
+    const name = componentName(f.type || f.elementType);
+    if (name && name !== last) {
+      count++;
+      last = name;
+    }
+  }
+  return count;
 }
 
 /** For a page without React: the nearest `data-component`. */

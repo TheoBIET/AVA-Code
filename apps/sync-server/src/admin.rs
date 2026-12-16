@@ -59,10 +59,45 @@ pub(crate) enum Purpose {
     Member,
 }
 
-/// A GitHub sign-in under way: the code shown to the person, and GitHub's own for asking how it went.
+/// Who a sign-in goes through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Provider {
+    GitHub,
+    /// The GitLab instance set on the server (`gitlab.rs`).
+    GitLab,
+}
+
+impl Provider {
+    /// `gitlab`, else GitHub.
+    pub(crate) fn named(name: Option<&str>) -> Self {
+        if name.is_some_and(|n| n.eq_ignore_ascii_case("gitlab")) {
+            Self::GitLab
+        } else {
+            Self::GitHub
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::GitHub => "GitHub",
+            Self::GitLab => "GitLab",
+        }
+    }
+
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::GitHub => "github",
+            Self::GitLab => "gitlab",
+        }
+    }
+}
+
+/// A GitHub (or GitLab) sign-in under way: the code shown to the person, and the provider's own for asking how it
+/// went.
 #[derive(Clone)]
 pub struct Device {
     purpose: Purpose,
+    pub(crate) provider: Provider,
     device_code: String,
     pub(crate) user_code: String,
     pub(crate) verification_uri: String,
@@ -219,9 +254,25 @@ pub(crate) fn utc(ms: u64) -> String {
     format!("{year}-{month:02}-{day:02} {:02}:{:02}", rest / 3600, rest % 3600 / 60)
 }
 
-/// An allowlist entry as typed: a GitHub login or `org:<name>`, lowercase; `None` when it is neither.
+/// An allowlist entry as typed: a GitHub login or `org:<name>`, a GitLab account `username@host` or
+/// `group:<path>`, lowercase; `None` when it is none of them.
 pub(crate) fn parse_entry(text: &str) -> Option<String> {
     let text = text.trim().trim_start_matches('@').to_lowercase();
+    let gitlab_name = |n: &str| {
+        !n.is_empty()
+            && n.len() <= 255
+            && n.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+            && !n.starts_with(['.', '-'])
+    };
+    if let Some(group) = text.strip_prefix("group:") {
+        let group = group.trim_matches('/');
+        return (!group.is_empty() && group.split('/').all(gitlab_name)).then(|| format!("group:{group}"));
+    }
+    if let Some((user, host)) = text.split_once('@') {
+        let host_ok = (host.contains('.') || host.contains(':'))
+            && host.chars().all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c));
+        return (gitlab_name(user) && host_ok).then_some(text.clone());
+    }
     let name = text.strip_prefix("org:").unwrap_or(&text);
     let valid = !name.is_empty()
         && name.len() <= 39
@@ -230,9 +281,9 @@ pub(crate) fn parse_entry(text: &str) -> Option<String> {
     valid.then_some(text)
 }
 
-/// A GitHub login as typed, lowercase.
+/// A login as typed, lowercase: GitHub's, or a GitLab account's `username@host`.
 pub(crate) fn parse_login(text: &str) -> Option<String> {
-    parse_entry(text).filter(|entry| !entry.starts_with("org:"))
+    parse_entry(text).filter(|entry| !entry.starts_with("org:") && !entry.starts_with("group:"))
 }
 
 /// What the server is, for anyone who opens it; on a server without an owner, the setup.
@@ -249,7 +300,7 @@ pub async fn root(State(s): Shared, headers: HeaderMap) -> Response {
         );
     }
     if s.setup_code().is_some() {
-        return setup_page(StatusCode::OK, None);
+        return setup_page(&s, StatusCode::OK, None);
     }
     narrow(
         StatusCode::OK,
@@ -263,7 +314,8 @@ pub async fn root(State(s): Shared, headers: HeaderMap) -> Response {
     )
 }
 
-fn setup_page(status: StatusCode, error: Option<&str>) -> Response {
+fn setup_page(s: &AppState, status: StatusCode, error: Option<&str>) -> Response {
+    let gitlab = gitlab_button(s);
     let error = error
         .map(|e| format!("<p class=\"error\">{}</p>", escape(e)))
         .unwrap_or_default();
@@ -276,7 +328,7 @@ fn setup_page(status: StatusCode, error: Option<&str>) -> Response {
              <ol><li>Find the setup code in the server's logs (on Railway: the service, then <b>Deploy Logs</b>). \
              It looks like <code>K7QM-3XWP-9DTR</code>.</li><li>Enter it here.</li><li>Sign in with GitHub.</li>\
              </ol>{error}<form method=\"post\" action=\"/admin/setup\"><input name=\"code\" autocomplete=\"off\" \
-             placeholder=\"Setup code\" required autofocus> <button class=\"primary\">Continue</button></form>"
+             placeholder=\"Setup code\" required autofocus> <button class=\"primary\">Continue</button>{gitlab}</form>"
         ),
     )
 }
@@ -291,15 +343,28 @@ async fn home(State(s): Shared, headers: HeaderMap) -> Response {
     narrow(
         StatusCode::OK,
         "Admin",
-        "<h1>AVA sync server</h1><p class=\"muted\">For this server's admins: who may use it, and what happened.\
-         </p><form method=\"post\" action=\"/admin/login\"><button class=\"primary\">Sign in with GitHub</button>\
-         </form>",
+        &format!(
+            "<h1>AVA sync server</h1><p class=\"muted\">For this server's admins: who may use it, and what happened.\
+             </p><form method=\"post\" action=\"/admin/login\"><button class=\"primary\">Sign in with GitHub</button>\
+             {}</form>",
+            gitlab_button(&s)
+        ),
     )
+}
+
+/// A second button, "Sign in with GitLab", when the server has a GitLab application.
+fn gitlab_button(s: &AppState) -> String {
+    if s.access.gitlab_client_id.is_empty() {
+        return String::new();
+    }
+    " <button name=\"provider\" value=\"gitlab\">Sign in with GitLab</button>".to_owned()
 }
 
 #[derive(Deserialize)]
 struct SetupForm {
     code: String,
+    #[serde(default)]
+    provider: Option<String>,
 }
 
 /// Whether `code` is the setup code, while the server has one (`None` once it has an owner). Wrong codes are logged
@@ -326,18 +391,24 @@ async fn setup(State(s): Shared, headers: HeaderMap, Form(form): Form<SetupForm>
     match check_setup_code(&s, &form.code) {
         None => redirect("/admin"),
         Some(false) => setup_page(
+            &s,
             StatusCode::FORBIDDEN,
             Some("This is not the setup code. Copy it from the server's latest logs."),
         ),
-        Some(true) => start_device(&s, &headers, Purpose::Setup).await,
+        Some(true) => start_device(&s, &headers, Purpose::Setup, Provider::named(form.provider.as_deref())).await,
     }
 }
 
-async fn login(State(s): Shared, headers: HeaderMap) -> Response {
+async fn login(State(s): Shared, headers: HeaderMap, body: axum::body::Bytes) -> Response {
     if s.access.open || s.setup_code().is_some() {
         return redirect("/");
     }
-    start_device(&s, &headers, Purpose::SignIn).await
+    // The form's `provider` field, when its GitLab button sent it.
+    let gitlab = String::from_utf8_lossy(&body)
+        .split('&')
+        .any(|field| field == "provider=gitlab");
+    let provider = if gitlab { Provider::GitLab } else { Provider::GitHub };
+    start_device(&s, &headers, Purpose::SignIn, provider).await
 }
 
 /// How starting a GitHub sign-in went.
@@ -350,9 +421,14 @@ pub(crate) enum Start {
     GitHubDown,
 }
 
-/// Asks GitHub for a device code, and keeps it under the hash of a new random token, for the device cookie.
-pub(crate) async fn begin_device(s: &AppState, purpose: Purpose) -> Start {
-    if s.access.client_id.is_empty() {
+/// Asks GitHub (or the server's GitLab instance) for a device code, and keeps it under the hash of a new random token,
+/// for the device cookie.
+pub(crate) async fn begin_device_on(s: &AppState, purpose: Purpose, provider: Provider) -> Start {
+    let configured = match provider {
+        Provider::GitHub => !s.access.client_id.is_empty(),
+        Provider::GitLab => !s.access.gitlab_client_id.is_empty(),
+    };
+    if !configured {
         return Start::Unavailable;
     }
     {
@@ -361,6 +437,22 @@ pub(crate) async fn begin_device(s: &AppState, purpose: Purpose) -> Start {
         if devices.len() >= DEVICES {
             return Start::Busy;
         }
+    }
+    if provider == Provider::GitLab {
+        let Some(started) = crate::gitlab::start(s).await else {
+            return Start::GitHubDown;
+        };
+        let device = Device {
+            purpose,
+            provider,
+            device_code: started.device_code,
+            user_code: started.user_code,
+            verification_uri: started.verification_uri,
+            interval: started.interval,
+            next_poll: Instant::now() + started.interval,
+            expires: Instant::now() + started.expires_in,
+        };
+        return keep_device(s, device);
     }
     let answer = s
         .http
@@ -386,6 +478,7 @@ pub(crate) async fn begin_device(s: &AppState, purpose: Purpose) -> Start {
     let interval = Duration::from_secs(number("interval").unwrap_or(5));
     let device = Device {
         purpose,
+        provider,
         device_code,
         user_code,
         verification_uri,
@@ -393,6 +486,11 @@ pub(crate) async fn begin_device(s: &AppState, purpose: Purpose) -> Start {
         next_poll: Instant::now() + interval,
         expires: Instant::now() + Duration::from_secs(number("expires_in").unwrap_or(900)),
     };
+    keep_device(s, device)
+}
+
+/// Keeps a sign-in under the hash of a new random token: the device cookie's, or the member's handle.
+fn keep_device(s: &AppState, device: Device) -> Start {
     let token = random_token();
     {
         let mut devices = s.devices.lock().unwrap_or_else(|e| e.into_inner());
@@ -402,11 +500,17 @@ pub(crate) async fn begin_device(s: &AppState, purpose: Purpose) -> Start {
     Start::Started(token)
 }
 
-/// Asks GitHub for a device code, and sends the browser to the page that shows it.
-async fn start_device(s: &AppState, headers: &HeaderMap, purpose: Purpose) -> Response {
-    match begin_device(s, purpose).await {
+/// Asks GitHub (or GitLab) for a device code, and sends the browser to the page that shows it.
+async fn start_device(s: &AppState, headers: &HeaderMap, purpose: Purpose, provider: Provider) -> Response {
+    match begin_device_on(s, purpose, provider).await {
         Start::Started(token) => response_to_device(headers, &token),
         Start::Busy => busy(),
+        Start::Unavailable if provider == Provider::GitLab => narrow(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Sign in",
+            "<h1>GitLab sign-in is missing</h1><p>This server has no GitLab application. Set \
+             <code>AVA_SYNC_GITLAB_CLIENT_ID</code> (and <code>AVA_SYNC_GITLAB_URL</code> for a self-hosted GitLab).</p>",
+        ),
         Start::Unavailable => narrow(
             StatusCode::SERVICE_UNAVAILABLE,
             "Sign in",
@@ -416,7 +520,10 @@ async fn start_device(s: &AppState, headers: &HeaderMap, purpose: Purpose) -> Re
         Start::GitHubDown => narrow(
             StatusCode::BAD_GATEWAY,
             "Sign in",
-            "<h1>GitHub did not answer</h1><p>Try again in a moment. <a href=\"/admin\">Back</a></p>",
+            &format!(
+                "<h1>{} did not answer</h1><p>Try again in a moment. <a href=\"/admin\">Back</a></p>",
+                provider.name()
+            ),
         ),
     }
 }
@@ -447,6 +554,21 @@ enum Poll {
 }
 
 async fn poll(s: &AppState, device: &Device) -> Poll {
+    if device.provider == Provider::GitLab {
+        let Some(answer) = crate::gitlab::poll(s, &device.device_code).await else {
+            return Poll::Waiting;
+        };
+        if let Some(grant) = crate::gitlab::grant_of(&answer, s.wall()) {
+            return Poll::Token(grant.encode());
+        }
+        return match answer["error"].as_str() {
+            Some("authorization_pending") => Poll::Waiting,
+            Some("slow_down") => Poll::SlowDown,
+            Some("access_denied") => Poll::Failed("You declined on GitLab."),
+            Some("expired_token") => Poll::Failed("The code expired."),
+            _ => Poll::Failed("GitLab refused this sign-in."),
+        };
+    }
     let answer = s
         .http
         .post(format!("{}/login/oauth/access_token", s.access.github_web))
@@ -556,11 +678,12 @@ async fn device(State(s): Shared, headers: HeaderMap) -> Response {
         .as_secs()
         .max(1);
     let body = format!(
-        "<main class=\"narrow\"><h1>Sign in with GitHub</h1><p>Open GitHub and enter this code:</p>\
+        "<main class=\"narrow\"><h1>Sign in with {site}</h1><p>Open {site} and enter this code:</p>\
          <div class=\"code\">{code}</div><p><a class=\"button primary\" href=\"{uri}\" target=\"_blank\" \
-         rel=\"noopener\">Open GitHub</a></p><p class=\"muted\">This page carries on by itself once you approve. Only \
+         rel=\"noopener\">Open {site}</a></p><p class=\"muted\">This page carries on by itself once you approve. Only \
          enter a code you asked for yourself, on this page: someone who sends you one is asking for your account.</p>\
          </main>",
+        site = device.provider.name(),
         code = escape(&device.user_code),
         uri = escape(&device.verification_uri),
     );
@@ -714,7 +837,7 @@ fn dashboard(s: &AppState, session: &AdminSession) -> Response {
          <div><b>{tasks}</b><span class=\"muted\">tasks</span></div></div>\
          <h2>Who may use this server</h2><p class=\"muted\">A GitHub login, or <code>org:name</code> for everyone in \
          an organisation. Anyone else gets “This sync server is private”.</p>\
-         <form method=\"post\" action=\"/admin/allowed\">{hidden}<input name=\"entry\" placeholder=\"login or org:name\" \
+         <form method=\"post\" action=\"/admin/allowed\">{hidden}<input name=\"entry\" placeholder=\"login, org:name, user@gitlab.host or group:path\" \
          required> <button class=\"primary\">Allow</button></form>\
          <table><tbody>{rows}</tbody></table>\
          <h2>Admins</h2><p class=\"muted\">They use the server and keep this page. The owner chooses them.</p>\
@@ -878,6 +1001,19 @@ mod tests {
         assert_eq!(parse_entry("-x"), None);
         assert_eq!(parse_entry(&"x".repeat(40)), None);
         assert_eq!(parse_login("org:halden"), None);
+        assert_eq!(
+            parse_entry(" Dana.M@GitLab.Halden.dev ").as_deref(),
+            Some("dana.m@gitlab.halden.dev")
+        );
+        assert_eq!(parse_entry("dana@localhost"), None);
+        assert_eq!(
+            parse_entry("group:Halden/Platform/").as_deref(),
+            Some("group:halden/platform")
+        );
+        assert_eq!(parse_entry("group:"), None);
+        assert_eq!(parse_entry("group:a//b"), None);
+        assert_eq!(parse_login("group:halden"), None);
+        assert_eq!(parse_login("dana@gitlab.com").as_deref(), Some("dana@gitlab.com"));
     }
 
     #[test]

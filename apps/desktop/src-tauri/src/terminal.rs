@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,8 @@ struct Terminal {
     cwd: String,
     /// Where its output goes, shared with the thread that reads it.
     output: Arc<Mutex<Output>>,
+    /// Set when AVA prompts the agent after a usage limit: its reader then takes the same limit message as a new one.
+    prompted: Arc<AtomicBool>,
 }
 
 /// How much of a terminal's output is kept to replay to a page that attaches to it.
@@ -97,6 +99,22 @@ impl Terminals {
         })?;
         self.note_input(id, bytes, crate::projects::now());
         Ok(())
+    }
+
+    /// Sends `text` to the agent in the terminal, as if typed, then Enter: a paste first, the Enter once the agent's
+    /// prompt has taken it in. `escape` closes a menu the agent may show over its prompt.
+    pub(crate) fn prompt(&self, id: u32, text: &str, escape: bool) -> Result<()> {
+        self.with(id, |t| {
+            t.prompted.store(true, Ordering::Relaxed);
+            Ok(())
+        })?;
+        if escape {
+            self.write(id, b"\x1b")?;
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        self.write(id, &crate::asks::deliver::paste_bytes(text))?;
+        std::thread::sleep(Duration::from_millis(150));
+        self.write(id, b"\r")
     }
 
     /// Keeps `at` as the terminal's last input when `bytes` is one (`is_input`).
@@ -186,6 +204,14 @@ fn tag_of(id: u32) -> String {
 struct Exit {
     id: u32,
     code: Option<u32>,
+}
+
+/// The conversation an agent's arguments name: Claude Code's `--session-id` or `--resume`, Codex's `resume`.
+fn conversation_of(args: &[String]) -> Option<String> {
+    let at = args
+        .iter()
+        .position(|a| matches!(a.as_str(), "--session-id" | "--resume" | "resume"))?;
+    args.get(at + 1).filter(|id| uuid::Uuid::parse_str(id).is_ok()).cloned()
 }
 
 /// Quotes an argument for a POSIX shell.
@@ -576,6 +602,7 @@ pub fn terminal_open(
         )?),
     };
     let agent = agent_cmd.as_ref().map(|c| c.kind);
+    let conversation = command.as_deref().and_then(conversation_of);
     let launch = agent_cmd.as_ref().and_then(|c| c.launch.as_ref());
     let command = match &agent_cmd {
         Some(c) => Some(c.line()),
@@ -600,7 +627,10 @@ pub fn terminal_open(
         ("TERM_PROGRAM".into(), Some("AVA".into())),
     ];
     // The boards know the branch an agent started on: claims on a shared board are by branch.
-    let branch = agent.and_then(|_| crate::sync::branch_of(&cwd.to_string_lossy()));
+    // A multi-repo session's folder is no repository: its branch is the group's.
+    let branch = agent.and_then(|_| {
+        crate::sync::branch_of(&cwd.to_string_lossy()).or_else(|| crate::session_groups::branch_at(&store, &cwd))
+    });
     if let Some(branch) = &branch {
         changes.push((crate::board::BRANCH_VARIABLE.to_owned(), Some(branch.clone())));
     }
@@ -644,8 +674,15 @@ pub fn terminal_open(
     let watch = agent.map(|kind| {
         let project = (!project_id.is_empty()).then(|| project_id.clone());
         let account = crate::agents::account_id_for(&store, kind, account.as_deref(), project.as_deref());
-        (kind, project, account, launch.map(|l| l.member.clone()))
+        let seat = crate::limit_resume::Seat::Terminal {
+            tag: tag_of(id),
+            conversation: conversation.clone(),
+            started: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+            member: member.clone().filter(|m| !m.is_empty()),
+        };
+        (kind, project, account, launch.map(|l| l.member.clone()), seat)
     });
+    let prompted = Arc::new(AtomicBool::new(false));
     // An agent's start and end are events (events.rs).
     let started = agent.map(|kind| crate::events::NewEvent {
         project_id: Some(project_id.clone()),
@@ -672,6 +709,7 @@ pub fn terminal_open(
             child,
             cwd: cwd.to_string_lossy().into_owned(),
             output: output.clone(),
+            prompted: prompted.clone(),
         },
     );
 
@@ -687,22 +725,37 @@ pub fn terminal_open(
         // The page is gone (closed, reloaded) and no other took the output: nobody reads this terminal any more.
         let mut abandoned = false;
         let mut scanner = crate::limits::Scanner::default();
+        // Windows: ConPTY holds every output back until the terminal answers the cursor position query it starts with;
+        // AVA answers it, so a terminal no page shows yet (an agent started in the background) still runs.
+        #[cfg(windows)]
+        let mut first = true;
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    if let Some((kind, project, account, member)) = &watch
+                    #[cfg(windows)]
+                    let n = if std::mem::take(&mut first) {
+                        answer_cursor_query(&mut buf, n, |reply| {
+                            let _ = tauri::Manager::state::<Terminals>(&app).write(id, reply);
+                        })
+                    } else {
+                        n
+                    };
+                    if prompted.swap(false, Ordering::Relaxed) {
+                        scanner.forget();
+                    }
+                    if let Some((kind, project, account, member, seat)) = &watch
                         && let Some(message) = scanner.feed(&buf[..n])
                     {
-                        crate::limits::record(
-                            &app,
-                            project.clone(),
-                            folder.clone(),
-                            *kind,
-                            member.clone(),
-                            Some(account.clone()),
+                        let hit = crate::limits::Hit {
+                            project_id: project.clone(),
+                            cwd: folder.clone(),
+                            runtime: *kind,
+                            member: member.clone(),
+                            account: Some(account.clone()),
                             message,
-                        );
+                        };
+                        crate::limits::record_stop(&app, hit, seat.clone(), false);
                     }
                     if design_server {
                         crate::design::server::output(&app, std::path::Path::new(&folder), id, &buf[..n]);
@@ -766,6 +819,19 @@ pub fn terminal_attach(terminals: State<'_, Terminals>, id: u32, output: Channel
     out.channel = output;
     out.lost = None;
     Ok(())
+}
+
+/// ConPTY's cursor position query (`ESC[6n`) taken out of the first output, `answer` sent the reply (row 1, column
+/// 1) instead of the page: the bytes left.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn answer_cursor_query(buf: &mut [u8], n: usize, answer: impl FnOnce(&[u8])) -> usize {
+    const QUERY: &[u8] = b"\x1b[6n";
+    let Some(at) = memchr::memmem::find(&buf[..n], QUERY) else {
+        return n;
+    };
+    buf.copy_within(at + QUERY.len()..n, at);
+    answer(b"\x1b[1;1R");
+    n - QUERY.len()
 }
 
 #[tauri::command]
@@ -1034,6 +1100,17 @@ mod tests {
         chain_own_notify(&mut member, own.as_deref());
         assert_eq!(member, ["-c".to_owned(), chained, "--model".into(), "m".into()]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_cursor_query_is_answered_and_taken_out() {
+        let mut buf = *b"\x1b[6n\x1b[?25lhello";
+        let mut replies = Vec::new();
+        let n = super::answer_cursor_query(&mut buf, 15, |r| replies.extend_from_slice(r));
+        assert_eq!(&buf[..n], b"\x1b[?25lhello");
+        assert_eq!(replies, b"\x1b[1;1R");
+        let mut plain = *b"hello";
+        assert_eq!(super::answer_cursor_query(&mut plain, 5, |_| panic!("no query")), 5);
     }
 
     #[test]

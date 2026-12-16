@@ -54,6 +54,20 @@ export function editorMenu(view: EditorView): MenuItem[] {
       shortcut: commandShortcut('editor.goToDefinition'),
       onSelect: run('editor.goToDefinition'),
     },
+    ...(readOnly
+      ? []
+      : [
+          {
+            label: 'Peek definition',
+            shortcut: commandShortcut('editor.peekDefinition'),
+            onSelect: run('editor.peekDefinition'),
+          },
+          {
+            label: 'Peek references',
+            shortcut: commandShortcut('editor.peekReferences'),
+            onSelect: run('editor.peekReferences'),
+          },
+        ]),
     {
       label: 'Find all references',
       shortcut: commandShortcut('editor.findReferences'),

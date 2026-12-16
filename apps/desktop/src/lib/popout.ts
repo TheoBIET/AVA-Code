@@ -1,4 +1,4 @@
-import { listen } from '@tauri-apps/api/event';
+import { emit, listen } from '@tauri-apps/api/event';
 import { useSyncExternalStore } from 'react';
 
 import { api } from './api';
@@ -9,28 +9,22 @@ import { notify } from './notify';
  * Pop-out windows: a session (its agents' terminals and chats) or one chat in a window of its own (popout.rs). The
  * window loads this page with `?window=popout&id=<label>` and draws only those panes, attached to the same processes
  * (`terminalAttach`, `chatAttach`); the main window shows "Opened in another window" in their place, and takes them
- * back when the window closes. In a plain browser (`pnpm dev:web`) the window is a browser tab.
+ * back when the window closes. The main window keeps each window's tabs up to date while it is open
+ * (`components/usePopouts.ts`). In a plain browser (`pnpm dev:web`) the window is a browser tab.
  */
 
-/** A terminal or chat tab shown in a pop-out window, with the process it attaches to. */
-export type PopoutTab = {
-  /** The tab's key in the main window (`terminal:…`, `chat:…`). */
-  path: string;
-  kind: 'terminal' | 'chat';
-  title: string;
-  agent: string | null;
-  /** The folder the agent works in: the session's, or the project's. */
-  workspace: string | null;
-  /** The terminal's PTY or the chat's process; null when it has none (it waits for its turn, or ended). */
-  process: number | null;
-  conversation: string | null;
-  member: string | null;
-};
+export { type PopoutTab, tabsToShow } from './popoutTabs';
+import type { PopoutTab } from './popoutTabs';
+
+/** A terminal or chat tab of the main window as a pop-out window would show it; no process: not started, or ended. */
+export type ShownTab = PopoutTab;
 
 export type PopoutSpec = {
   label: string;
   title: string;
   projectId: string;
+  /** The folder whose terminals and chats the window follows; null for the window of one tab. */
+  folder: string | null;
   /** The session's folder; null for the project's own folder or a chat alone. */
   session: string | null;
   branch: string | null;
@@ -50,7 +44,7 @@ export function requestPopout(request: PopoutRequest): boolean {
   if (!event.defaultPrevented) {
     notify.info(
       'Nothing to open in a window',
-      'Open an agent in this session first: its terminal or chat can then have a window of its own.',
+      'Open an agent or a terminal in this session first: it can then have a window of its own.',
     );
   }
   return event.defaultPrevented;
@@ -78,6 +72,8 @@ export function popoutLabel(kind: 'session' | 'tab', key: string): string {
 // What is popped out, by tab: the window it shows in. --------------------------------------------------------------
 
 const popped = new Map<string, string>();
+/** The windows open, by label, with what each shows. */
+const specs = new Map<string, PopoutSpec>();
 const listeners = new Set<() => void>();
 let version = 0;
 
@@ -97,13 +93,28 @@ export function usePoppedOut(tab: string | null | undefined): string | null {
   return tab ? (popped.get(tab) ?? null) : null;
 }
 
+/** Changes each time a window opens or closes, a tab changes window, or a terminal or chat starts its process. */
+export function usePopoutChanges(): number {
+  return useSyncExternalStore(subscribe, () => version);
+}
+
+/** A terminal's or chat's process started: a window that follows its session can show it now. */
+export function processStarted() {
+  if (specs.size) changed();
+}
+
+/** What the project's open windows show. */
+export function openPopouts(projectId: string): PopoutSpec[] {
+  return [...specs.values()].filter((s) => s.projectId === projectId);
+}
+
 /** The labels of the windows open, for the session rows and menus. */
 export function poppedLabel(tab: string): string | null {
   return popped.get(tab) ?? null;
 }
 
 function forget(label: string) {
-  let any = false;
+  let any = specs.delete(label);
   for (const [tab, at] of popped) {
     if (at === label) {
       popped.delete(tab);
@@ -117,6 +128,7 @@ function forget(label: string) {
 export async function openPopout(spec: PopoutSpec): Promise<void> {
   // A tab popped out in another window before goes to this one.
   for (const tab of spec.tabs) popped.set(tab.path, spec.label);
+  specs.set(spec.label, spec);
   changed();
   try {
     await api.popoutOpen(spec.label, spec.title, spec);
@@ -124,6 +136,33 @@ export async function openPopout(spec: PopoutSpec): Promise<void> {
     forget(spec.label);
     notify.error('Couldn’t open the window', e);
   }
+}
+
+/**
+ * What the open window `label` shows now: told to it when it changed. Null for a window whose only tab closed: it
+ * closes. A session's window stays open when its last tab closes, for the next one.
+ */
+export function syncPopout(label: string, spec: PopoutSpec | null) {
+  const before = specs.get(label);
+  if (!before) return;
+  if (!spec) {
+    bringBack(label);
+    return;
+  }
+  if (JSON.stringify(before) === JSON.stringify(spec)) return;
+  specs.set(label, spec);
+  const now = new Set(spec.tabs.map((t) => t.path));
+  let moved = false;
+  for (const tab of before.tabs) {
+    if (!now.has(tab.path) && popped.get(tab.path) === label) moved = popped.delete(tab.path);
+  }
+  for (const path of now) {
+    if (popped.get(path) === label) continue;
+    popped.set(path, label);
+    moved = true;
+  }
+  if (moved) changed();
+  api.popoutUpdate(label, spec.title, spec).catch(() => {});
 }
 
 /** Closes the window: its tabs come back here. */
@@ -153,22 +192,57 @@ const isPopoutPage =
   typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('window') === 'popout';
 if (typeof window !== 'undefined' && !isPopoutPage) listenForClosed();
 
+const TITLE_EVENT = 'popout-title';
+type TitleMessage = { path: string; title: string };
+
+/** In the pop-out page: a program renamed its terminal, whose tab the main window keeps. */
+export function tellTitle(path: string, title: string) {
+  const message: TitleMessage = { path, title };
+  if (native) void emit(TITLE_EVENT, message);
+  else pageChannel?.postMessage({ type: 'title', ...message });
+}
+
+/** In the main window: the titles given in the pop-out windows. */
+export function onPopoutTitle(told: (path: string, title: string) => void): () => void {
+  if (native) {
+    const unlisten = listen<TitleMessage>(TITLE_EVENT, (e) => told(e.payload.path, e.payload.title));
+    return () => void unlisten.then((stop) => stop());
+  }
+  if (typeof BroadcastChannel === 'undefined') return () => {};
+  const channel = new BroadcastChannel('ava-popout');
+  channel.onmessage = (e: MessageEvent<{ type: string } & TitleMessage>) => {
+    if (e.data.type === 'title') told(e.data.path, e.data.title);
+  };
+  return () => channel.close();
+}
+
 /** In the pop-out page: its label, from the address. */
 export function popoutPageLabel(): string | null {
   if (!isPopoutPage) return null;
   return new URLSearchParams(window.location.search).get('id');
 }
 
-/** In the pop-out page (a browser tab in the preview): tells the main page it closed, and closes when asked. */
-export function bindPopoutPage(label: string): () => void {
-  if (native || typeof BroadcastChannel === 'undefined') return () => {};
+let pageChannel: BroadcastChannel | null = null;
+
+/**
+ * In the pop-out page: `onSpec` runs when what it shows changed (the main window's tabs did, or it was opened again).
+ * In the preview (a browser tab), it also tells the main page it closed, and closes when asked.
+ */
+export function bindPopoutPage(label: string, onSpec: () => void): () => void {
+  if (native) {
+    const unlisten = listen('popout-spec', onSpec);
+    return () => void unlisten.then((stop) => stop());
+  }
+  if (typeof BroadcastChannel === 'undefined') return () => {};
   const channel = new BroadcastChannel('ava-popout');
+  pageChannel = channel;
   const closed = () => channel.postMessage({ type: 'closed', label });
   channel.onmessage = (e: MessageEvent<{ type: string; label: string }>) => {
     if (e.data.type === 'close' && e.data.label === label) {
       closed();
       window.close();
     }
+    if (e.data.type === 'spec' && e.data.label === label) onSpec();
   };
   window.addEventListener('pagehide', closed);
   return () => {

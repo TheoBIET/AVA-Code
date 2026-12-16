@@ -34,7 +34,7 @@ import { keep, peek } from '@/lib/cache';
 import { mergeReady, pullOfTask, usePulls } from '@/lib/ci';
 import { formatAgo } from '@/lib/format';
 import { optimistic } from '@/lib/optimistic';
-import { openPull, parsePullUrl } from '@/lib/pulls';
+import { openPull, parsePullUrl, pullLabel } from '@/lib/pulls';
 import { refreshShared, useClaim, useReadOnly, useSharedContext } from '@/lib/shared';
 import { openSprints, sprintOf, sprintsOn } from '@/lib/sprints';
 import {
@@ -57,6 +57,7 @@ import {
   taskFields,
   typeOf,
   versionsOf,
+  pullsOfTask,
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import { useBots } from '@/lib/workforce';
@@ -110,6 +111,7 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
   const versions = [...new Set([...versionsOf(project.tasks), ...published])];
   const pull = pullOfTask(usePulls(), task);
   const reviewable = task.pullRequest ? parsePullUrl(task.pullRequest) : null;
+  const pulls = pullsOfTask(task);
 
   const save = (changes: Partial<TaskFields>, target: Task = task) =>
     actions.updateTask(project.id, target.id, { ...taskFields(target), ...changes });
@@ -438,14 +440,14 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
             <Property label="Pull request">
               <GitPullRequestIcon className="size-3.5 shrink-0 text-muted" />
               <LinkField
-                label="Pull request"
+                label="Pull request or merge request"
                 value={task.pullRequest}
                 readOnly={readOnly}
                 onSave={(pullRequest) => save({ pullRequest })}
               />
               {reviewable && (
                 <IconButton
-                  label={`Review #${reviewable.number} in AVA: approve, request changes, merge`}
+                  label={`Review ${pullLabel(reviewable)} in AVA: approve, request changes, merge`}
                   size="sm"
                   onClick={() => openPull(reviewable.url, project.id)}
                 >
@@ -453,6 +455,25 @@ export function TaskModal({ project, task, actions, onOpen, onClose }: Props) {
                 </IconButton>
               )}
             </Property>
+            {/* A multi-repo session's task: one pull request per repository, the first above. */}
+            {pulls.slice(1).map((url, i) => (
+              <Property key={url} label={`Pull request ${i + 2}`}>
+                <GitPullRequestIcon className="size-3.5 shrink-0 text-muted" />
+                <LinkField
+                  label={`Pull request ${i + 2}`}
+                  value={url}
+                  readOnly={readOnly}
+                  onSave={(next) =>
+                    save({
+                      pullRequests: pulls.flatMap((u, at) => {
+                        if (at !== i + 1) return [u];
+                        return next ? [next] : [];
+                      }),
+                    })
+                  }
+                />
+              </Property>
+            ))}
             {pull && <CiChecks pull={pull} ready={mergeReady(task, pull, project)} />}
             <Property label="Issue">
               <RecordIcon className="size-3.5 shrink-0 text-muted" />
@@ -748,6 +769,10 @@ function TaskSessions({ project, taskId }: { project: Project; taskId: string })
             <GitBranchIcon className="size-3.5 shrink-0 text-faint" />
             <span className="truncate">{s.name}</span>
             <span className="truncate font-mono text-xs text-muted">{s.branch}</span>
+            {/* A multi-repo session: its repositories. */}
+            {s.members && s.members.length > 0 && (
+              <span className="truncate text-xs text-faint">{s.members.map((m) => m.name).join(', ')}</span>
+            )}
             {s.changes > 0 && <span className="ml-auto text-xs text-warning">{s.changes} changes</span>}
           </li>
         ))}

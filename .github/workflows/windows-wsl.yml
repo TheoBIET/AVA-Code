@@ -1,0 +1,62 @@
+name: Windows WSL
+
+# AVA on Windows runs its tools in WSL (`wsl.rs`). The tests in `wsl/windows_tests.rs` run against a real distro here:
+# Ubuntu 24.04, made the default one, since AVA uses whichever distro is the default.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - apps/desktop/src-tauri/**
+      - .github/workflows/windows-wsl.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-wsl-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wsl:
+    name: Tests against WSL
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      # The tests check that this is the distro AVA found.
+      AVA_WSL_DISTRO: Ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Vampire/setup-wsl@v7
+        with:
+          distribution: Ubuntu-24.04
+          set-as-default: true
+          additional-packages: git
+      - name: Make it the default distro
+        run: |
+          wsl --set-default $env:AVA_WSL_DISTRO
+          wsl --list --verbose
+          wsl --exec printenv WSL_DISTRO_NAME HOME
+          wsl --exec git --version
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # tauri::generate_context! reads the built UI's folder.
+      - run: New-Item -ItemType Directory -Force apps/desktop/dist
+      # tauri-build gives the Common Controls v6 manifest to the app's binary only: without it, the test binary
+      # dies at load (STATUS_ENTRYPOINT_NOT_FOUND). The library's tests get it here, through the linker; `--target`
+      # keeps the flags off build scripts, `--lib` off the app's binary, which has the manifest already.
+      - name: Test against the distro
+        working-directory: apps/desktop/src-tauri
+        run: |
+          $manifest = Join-Path $env:RUNNER_TEMP tests.manifest
+          @'
+          <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+            <dependency>
+              <dependentAssembly>
+                <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+                  processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*" />
+              </dependentAssembly>
+            </dependency>
+          </assembly>
+          '@ | Set-Content -Encoding utf8 $manifest
+          $env:RUSTFLAGS = "-Clink-arg=/MANIFEST:EMBED -Clink-arg=/MANIFESTINPUT:$manifest"
+          cargo test -p ava --lib --target x86_64-pc-windows-msvc 'wsl::' -- --ignored --test-threads=1

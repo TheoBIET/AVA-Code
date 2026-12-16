@@ -1,7 +1,8 @@
 //! A task's assignees: people and bots alike. The user is `you`; the team's bots are its members; everyone else is one
 //! of the project's people (`Team::people`): a teammate added by name, someone met on GitHub, or a bot of theirs. When a
-//! task's pull request shows who worked on it (its author, then whoever wrote its commits), AVA assigns them once: a
-//! person removed since is not added back. GitHub is read in one GraphQL query for a whole board, kept ten minutes.
+//! task's pull request shows who worked on it (its author, then whoever wrote its commits; a GitLab merge request's
+//! author, then its assignees), AVA assigns them once: a person removed since is not added back. GitHub is read in one
+//! GraphQL query for a whole board, GitLab one merge request at a time, both kept ten minutes.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -101,7 +102,7 @@ pub async fn sync_task_people(app: AppHandle, store: State<'_, Store>, project_i
             .flat_map(|p| &p.tasks)
             .filter(|t| !t.archived)
             .filter_map(|t| t.pull_request.clone())
-            .filter(|url| parse(url).is_some())
+            .filter(|url| parse(url).is_some() || crate::gitlab_mr::parse(url).is_some())
             .collect();
         urls.sort();
         urls.dedup();
@@ -121,13 +122,23 @@ pub async fn sync_task_people(app: AppHandle, store: State<'_, Store>, project_i
         return Ok(());
     }
     let project = store.write(|d| {
-        let me = d.settings.github.as_ref().map(|a| a.login.clone());
+        let github_me = d.settings.github.as_ref().map(|a| a.login.clone());
+        let gitlab_me = d.settings.gitlab.clone();
         let project = find(d, &project_id)?;
         for i in 0..project.tasks.len() {
             let people: Vec<GitHubPerson> = new_people(&project.tasks[i], &found).into_iter().cloned().collect();
             if people.is_empty() {
                 continue;
             }
+            // The user's own account where the pull request is: GitHub's, or GitLab's on the merge request's host.
+            let me = match project.tasks[i]
+                .pull_request
+                .as_deref()
+                .and_then(crate::gitlab_mr::parse)
+            {
+                Some(mr) => gitlab_me.iter().find(|a| a.host == mr.host).map(|a| a.login.clone()),
+                None => github_me.clone(),
+            };
             let mut added = Vec::new();
             for p in &people {
                 let id = if me.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(&p.login)) {
@@ -157,7 +168,15 @@ pub async fn sync_task_people(app: AppHandle, store: State<'_, Store>, project_i
             if after != before {
                 tasks::log(
                     task,
-                    "GitHub",
+                    if task
+                        .pull_request
+                        .as_deref()
+                        .is_some_and(|u| crate::gitlab_mr::parse(u).is_some())
+                    {
+                        "GitLab"
+                    } else {
+                        "GitHub"
+                    },
                     "assignees",
                     Some(before).filter(|b| !b.is_empty()),
                     Some(after),
@@ -378,21 +397,43 @@ pub(crate) fn resolve(data: &mut Data, index: usize, key: &str) -> Result<String
     )
 }
 
-/// The people of each GitHub pull request among `urls`, author first then by commits; other links are left out.
+/// The people of each GitHub pull request among `urls`, author first then by commits, and of each GitLab merge
+/// request, author then assignees; other links are left out.
 async fn pull_request_people(urls: Vec<String>) -> Result<HashMap<String, Vec<GitHubPerson>>> {
     let mut found = HashMap::new();
     let mut missing = Vec::new();
+    let mut merge_requests = Vec::new();
     {
         let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         for url in urls {
-            let Some(pr) = parse(&url) else { continue };
-            match cache.as_ref().and_then(|c| c.get(&url)) {
-                Some((at, people)) if at.elapsed() < KEEP => {
-                    found.insert(url, people.clone());
-                }
-                _ => missing.push((url, pr)),
+            let fresh = cache
+                .as_ref()
+                .and_then(|c| c.get(&url))
+                .filter(|(at, _)| at.elapsed() < KEEP)
+                .map(|(_, people)| people.clone());
+            if let Some(people) = fresh {
+                found.insert(url, people);
+            } else if let Some(pr) = parse(&url) {
+                missing.push((url, pr));
+            } else if crate::gitlab_mr::parse(&url).is_some() {
+                merge_requests.push(url);
             }
         }
+    }
+    for url in merge_requests {
+        // One merge request GitLab cannot show (private, signed out) leaves the others be.
+        let Ok(people) = crate::gitlab_mr::people(&url)
+            .await
+            .map_err(|e| eprintln!("assignees: could not read {url}: {e}"))
+        else {
+            continue;
+        };
+        CACHE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .insert(url.clone(), (Instant::now(), people.clone()));
+        found.insert(url, people);
     }
     if missing.is_empty() {
         return Ok(found);

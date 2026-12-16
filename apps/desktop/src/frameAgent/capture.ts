@@ -28,5 +28,25 @@ export function cannotCapture(box: {
  * loses its rounded corners: the shapes stay out, and the radii come through as `border-radius`.
  */
 export function copiedStyles(names: Iterable<string>): string[] {
-  return Array.from(names).filter((name) => !/^corner-.*-shape$/.test(name));
+  return Array.from(names).filter((name) => !/^corner-.*-shape$/.test(name) && !REPEATED.test(name));
+}
+
+/**
+ * Computed properties that only say again what others do: the logical sides and sizes (the physical ones are there) and
+ * custom properties (every value is already resolved).
+ */
+const REPEATED =
+  /^(--|(block|inline)-size$|(border|inset|margin|padding|max|min)-(block|inline)|border-(start|end)-(start|end)-radius$|overflow-(block|inline)$)/;
+
+type Styles = Pick<CSSStyleDeclaration, 'getPropertyValue'>;
+
+/**
+ * The properties of `names` worth copying: those at least one element sets to something else than a bare element of its
+ * kind has (`pairs`: an element's computed style, then the bare one's). WebKit computes some 850 for each element, and
+ * copying them all makes a long page's capture too large for it to draw.
+ */
+export function usedStyles(names: string[], pairs: [Styles, Styles][]): string[] {
+  return names.filter((name) =>
+    pairs.some(([own, bare]) => own.getPropertyValue(name) !== bare.getPropertyValue(name)),
+  );
 }

@@ -24,6 +24,7 @@ import {
   stackOnto,
   unstack,
   withoutBlock,
+  accountProfile,
 } from '@/lib/profile';
 
 import { useOverlay } from '../Overlay';
@@ -90,13 +91,13 @@ export function HomeDashboard({
   const blocks = homeBlocksOf(layout);
   const wantsGitHub = blocks.some((b) => GITHUB_KINDS.has(b.kind) || b.items.some((i) => GITHUB_KINDS.has(i.kind)));
   const loadGitHub = () =>
-    void api.gitHubProfile().then(
+    void accountProfile().then(
       (p) => setGh(keep('profile.github', p)),
       () => {},
     );
   useEffect(() => {
     if (!wantsGitHub || gh) return;
-    void api.gitHubProfile().then(
+    void accountProfile().then(
       (p) => setGh(keep('profile.github', p)),
       () => {},
     );

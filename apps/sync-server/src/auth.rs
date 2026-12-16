@@ -6,18 +6,21 @@
 //! `POST /auth/poll` until GitHub says how it went; once approved, the server learns the login with GitHub's token,
 //! keeps that token (it only reads organisation memberships, for the allowlist), and answers a session token of its
 //! own: random, stored hashed, good for 90 days from its last use. `POST /auth/signout` ends it.
+//!
+//! The same with GitLab when the server has a GitLab application (`gitlab.rs`): `POST /auth/device` with
+//! `{"provider": "gitlab"}`, a login `username@host`. `GET /auth/providers` says which ones the server offers.
 
 use std::sync::Arc;
 use std::time::Instant;
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::admin::{self, Purpose, Start, Step};
+use crate::admin::{self, Provider, Purpose, Start, Step};
 use crate::{ApiError, AppState};
 
 /// How a session token starts, so the server tells it from a GitHub token (`gho_`, `ghp_`…) at a glance.
@@ -31,6 +34,7 @@ type Shared = State<Arc<AppState>>;
 
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
+        .route("/auth/providers", get(providers))
         .route("/auth/device", post(device))
         .route("/auth/poll", post(poll))
         .route("/auth/signout", post(sign_out))
@@ -55,14 +59,25 @@ pub(crate) fn renew(s: &AppState, session: &str, expires: u64) {
     }
 }
 
-/// Starts a member's sign-in: the code to enter on GitHub, where, and the handle to ask how it went with.
-async fn device(State(s): Shared) -> Result<Json<Value>, ApiError> {
-    let handle = match admin::begin_device(&s, Purpose::Member).await {
+/// What members can sign in with: GitHub, and the GitLab instance when the server has an application on it.
+async fn providers(State(s): Shared) -> Json<Value> {
+    let gitlab = (!s.access.gitlab_client_id.is_empty()).then(|| crate::gitlab::host_of(&s.access.gitlab_web));
+    Json(json!({ "github": !s.access.client_id.is_empty(), "gitlab": gitlab }))
+}
+
+/// Starts a member's sign-in: the code to enter on GitHub (or GitLab), where, and the handle to ask how it went with.
+async fn device(State(s): Shared, body: Option<Json<Value>>) -> Result<Json<Value>, ApiError> {
+    // `{"provider": "gitlab"}`; any other body (none, `{}`, `null`) signs in with GitHub.
+    let provider = Provider::named(body.as_ref().and_then(|Json(b)| b["provider"].as_str()));
+    let handle = match admin::begin_device_on(&s, Purpose::Member, provider).await {
         Start::Started(handle) => handle,
         Start::Unavailable => {
             return Err(ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "This sync server has no GitHub OAuth App to sign in with.",
+                match provider {
+                    Provider::GitHub => "This sync server has no GitHub OAuth App to sign in with.",
+                    Provider::GitLab => "This sync server has no GitLab application to sign in with.",
+                },
             ));
         }
         Start::Busy => {
@@ -74,7 +89,7 @@ async fn device(State(s): Shared) -> Result<Json<Value>, ApiError> {
         Start::GitHubDown => {
             return Err(ApiError::new(
                 StatusCode::BAD_GATEWAY,
-                "GitHub did not answer: try again in a moment.",
+                &format!("{} did not answer: try again in a moment.", provider.name()),
             ));
         }
     };
@@ -90,6 +105,7 @@ async fn device(State(s): Shared) -> Result<Json<Value>, ApiError> {
         "userCode": device.user_code,
         "verificationUri": device.verification_uri,
         "interval": device.interval.as_secs().max(1),
+        "provider": device.provider.key(),
         "expiresIn": device.expires.saturating_duration_since(Instant::now()).as_secs(),
     })))
 }
@@ -120,10 +136,12 @@ async fn poll(State(s): Shared, Json(body): Json<PollBody>) -> Result<Json<Value
         }
         Step::Token(_, github) => github,
     };
-    let login = s
-        .who(&github)
-        .await
-        .ok_or_else(|| ApiError::new(StatusCode::BAD_GATEWAY, "GitHub did not say who you are: try again."))?;
+    let login = s.who(&github).await.ok_or_else(|| {
+        ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "GitHub or GitLab did not say who you are: try again.",
+        )
+    })?;
     let token = session_token();
     s.db.open_member_session(&admin::hash(&token), &login, &github, s.wall() + SESSION_MS)
         .map_err(ApiError::internal)?;

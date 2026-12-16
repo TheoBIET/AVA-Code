@@ -19,6 +19,7 @@ pub mod admin;
 pub mod auth;
 pub mod console;
 pub mod db;
+pub mod gitlab;
 pub mod usage;
 pub mod web;
 
@@ -68,6 +69,11 @@ pub struct Access {
     /// Take a person's own GitHub token as a bearer, as AVA 0.5 sends: the transition to sessions. Fixed development
     /// tokens are taken either way.
     pub accept_github_tokens: bool,
+    /// The GitLab instance people may sign in with too (`AVA_SYNC_GITLAB_URL`): `https://gitlab.com` by default.
+    pub gitlab_web: String,
+    /// The instance's OAuth application (`AVA_SYNC_GITLAB_CLIENT_ID`, non-confidential, the device grant on); empty,
+    /// nobody signs in with GitLab.
+    pub gitlab_client_id: String,
 }
 
 impl Default for Access {
@@ -79,6 +85,8 @@ impl Default for Access {
             dev_orgs: HashMap::new(),
             console: false,
             accept_github_tokens: true,
+            gitlab_web: "https://gitlab.com".into(),
+            gitlab_client_id: String::new(),
         }
     }
 }
@@ -89,6 +97,9 @@ struct Setup {
     code: Option<String>,
     logged: Option<Instant>,
 }
+
+/// A GitLab account's groups, and when they were read.
+type GroupsSeen = (Vec<String>, Instant);
 
 /// A token's hash and an organisation's name: one membership check.
 type OrgKey = ([u8; 32], String);
@@ -116,6 +127,10 @@ pub struct AppState {
     devices: Mutex<HashMap<String, admin::Device>>,
     /// What changed, for the admin console's live views: `{kind, project}`, never the content.
     console: broadcast::Sender<String>,
+    /// GitLab grants refreshed one at a time: GitLab takes each refresh token once.
+    gitlab_refresh: tokio::sync::Mutex<()>,
+    /// A GitLab account's groups, by the hash of the grant they were read with, and when.
+    gitlab_groups: Mutex<HashMap<[u8; 32], GroupsSeen>>,
 }
 
 const TOKEN_CACHE: Duration = Duration::from_secs(600);
@@ -153,6 +168,8 @@ impl AppState {
             setup: Mutex::new(setup),
             devices: Mutex::new(HashMap::new()),
             console: broadcast::channel(256).0,
+            gitlab_refresh: tokio::sync::Mutex::new(()),
+            gitlab_groups: Mutex::new(HashMap::new()),
         })
     }
 
@@ -216,8 +233,9 @@ impl AppState {
     }
 
     /// Lets an account use the server: anyone on an open one; else its admins, allowed logins and members of allowed
-    /// organisations, once it has an owner.
-    async fn check_allowed(&self, login: &str, token: &str) -> Result<(), ApiError> {
+    /// organisations (GitHub) or groups (GitLab), once it has an owner.
+    async fn check_allowed(&self, login: &str, proof: &Proof) -> Result<(), ApiError> {
+        let token = proof.github.as_str();
         if self.access.open || self.is_admin(login) {
             return Ok(());
         }
@@ -231,7 +249,7 @@ impl AppState {
         let refused = || {
             ApiError::coded(
                 StatusCode::FORBIDDEN,
-                "This sync server is private: ask its admin to let your GitHub account in.",
+                "This sync server is private: ask its admin to let your account in.",
                 "not-allowed",
             )
         };
@@ -242,6 +260,13 @@ impl AppState {
             if self.in_org(login, token, &org).await {
                 return Ok(());
             }
+        }
+        let groups = self.db.allowed_groups().map_err(ApiError::internal)?;
+        if !groups.is_empty()
+            && let Some(theirs) = self.groups_of(login, proof).await
+            && groups.iter().any(|g| gitlab::in_group(&theirs, g))
+        {
+            return Ok(());
         }
         let log = {
             let mut refused = self.refused.lock().unwrap_or_else(|e| e.into_inner());
@@ -272,8 +297,15 @@ impl AppState {
         Ok(())
     }
 
-    /// The GitHub login a token belongs to, asked afresh.
+    /// The login a token belongs to, asked afresh: GitHub's, or `username@host` for a GitLab grant.
     async fn who(&self, token: &str) -> Option<String> {
+        if let Some(grant) = gitlab::Grant::decode(token) {
+            let person = gitlab::person(self, &grant.access).await?;
+            return Some(gitlab::login_of(
+                &person.username,
+                &gitlab::host_of(&self.access.gitlab_web),
+            ));
+        }
         match &self.verifier {
             Verifier::Fixed(tokens) => tokens.get(token).cloned(),
             Verifier::GitHub(client) => github_login(client, token).await,
@@ -281,8 +313,57 @@ impl AppState {
         .map(|login| login.to_lowercase())
     }
 
+    /// The groups of the GitLab account a session signed in with, cached ten minutes; its grant refreshed (and kept)
+    /// when it expired. `None` for a GitHub account, or when GitLab did not answer. With fixed tokens, the development
+    /// organisations stand for groups.
+    async fn groups_of(&self, login: &str, proof: &Proof) -> Option<Vec<String>> {
+        if let Verifier::Fixed(_) = self.verifier
+            && !gitlab::is_grant(&proof.github)
+        {
+            return self.access.dev_orgs.get(login).cloned();
+        }
+        let mut grant = gitlab::Grant::decode(&proof.github)?;
+        let key: [u8; 32] = Sha256::digest(proof.github.as_bytes()).into();
+        if let Some((groups, at)) = self.gitlab_groups.lock().unwrap_or_else(|e| e.into_inner()).get(&key)
+            && at.elapsed() < TOKEN_CACHE
+        {
+            return Some(groups.clone());
+        }
+        if grant.expired(self.wall()) {
+            grant = self.refreshed(proof, grant).await?;
+        }
+        // GitLab's failures are not answers: they are not kept.
+        let person = gitlab::person(self, &grant.access).await?;
+        let mut cache = self.gitlab_groups.lock().unwrap_or_else(|e| e.into_inner());
+        cache.retain(|_, (_, at)| at.elapsed() < TOKEN_CACHE);
+        cache.insert(key, (person.groups.clone(), Instant::now()));
+        Some(person.groups)
+    }
+
+    /// A fresh grant for a session whose GitLab grant expired, kept with the session; one refresh at a time, and none
+    /// when another request refreshed it meanwhile.
+    async fn refreshed(&self, proof: &Proof, grant: gitlab::Grant) -> Option<gitlab::Grant> {
+        let _one = self.gitlab_refresh.lock().await;
+        let session = proof.session.as_deref()?;
+        let stored = self.db.member_session(session, self.wall()).ok().flatten()?;
+        if let Some(kept) = gitlab::Grant::decode(&stored.github)
+            && kept != grant
+            && !kept.expired(self.wall())
+        {
+            return Some(kept);
+        }
+        let fresh = gitlab::refresh(self, &grant, self.wall()).await?;
+        if let Err(e) = self.db.set_member_grant(session, &fresh.encode()) {
+            eprintln!("ava-sync: {e}");
+        }
+        Some(fresh)
+    }
+
     /// Whether the account is a member of the GitHub organisation, cached with the token.
     async fn in_org(&self, login: &str, token: &str, org: &str) -> bool {
+        if gitlab::is_grant(token) {
+            return false;
+        }
         let client = match &self.verifier {
             Verifier::Fixed(_) => {
                 return self
@@ -341,8 +422,12 @@ impl AppState {
                 github: found.github,
                 session: Some(session),
             };
-            self.check_allowed(&found.login, &proof.github).await?;
+            self.check_allowed(&found.login, &proof).await?;
             return Ok((found.login, proof));
+        }
+        if gitlab::is_grant(&token) {
+            // Only the server writes grants, into its sessions: one sent as a bearer is not taken.
+            return Err(sign_in("Sign in to this sync server to share projects."));
         }
         if matches!(self.verifier, Verifier::GitHub(_)) && !self.access.accept_github_tokens {
             return Err(sign_in(
@@ -363,7 +448,7 @@ impl AppState {
             .map(|(login, _)| login.clone());
         if let Some(login) = cached {
             // Checked each time: an entry taken off the allowlist counts at once.
-            self.check_allowed(&login, &proof.github).await?;
+            self.check_allowed(&login, &proof).await?;
             return Ok((login, proof));
         }
         let login = self
@@ -375,7 +460,7 @@ impl AppState {
             seen.retain(|_, (_, at)| at.elapsed() < TOKEN_CACHE);
             seen.insert(hash, (login.clone(), Instant::now()));
         }
-        self.check_allowed(&login, &proof.github).await?;
+        self.check_allowed(&login, &proof).await?;
         Ok((login, proof))
     }
 
@@ -386,11 +471,14 @@ impl AppState {
         {
             return false;
         }
-        self.check_allowed(login, &proof.github).await.is_ok()
+        self.check_allowed(login, proof).await.is_ok()
     }
 
     /// Whether the account can push to `owner/name`, which owners see on an access request.
     async fn can_push(&self, token: &str, repo: Option<&str>) -> bool {
+        if gitlab::is_grant(token) {
+            return false;
+        }
         match (&self.verifier, repo) {
             (Verifier::Fixed(_), _) => true,
             (Verifier::GitHub(client), Some(repo)) => github_repo(client, token, repo)
@@ -402,6 +490,9 @@ impl AppState {
 
     /// Whether the account can read `owner/name` on GitHub. Fixed tokens read everything.
     async fn can_read(&self, token: &str, repo: &str) -> bool {
+        if gitlab::is_grant(token) && !matches!(self.verifier, Verifier::Fixed(_)) {
+            return false;
+        }
         match &self.verifier {
             Verifier::Fixed(_) => true,
             Verifier::GitHub(client) => github_repo(client, token, repo).await.is_some(),
@@ -1818,8 +1909,54 @@ mod tests {
             dev_orgs: HashMap::from([("carol".to_owned(), vec!["Halden".to_owned()])]),
             console: false,
             accept_github_tokens: true,
+            ..Access::default()
         };
         AppState::with_access(Db::open(":memory:").unwrap(), Verifier::Fixed(tokens), access)
+    }
+
+    /// A stand-in for a GitLab instance's device flow and `userinfo`: Dana, in `halden/platform`. The device grant
+    /// gives `a1`, a refresh `a2`; any other token is refused.
+    async fn fake_gitlab() -> String {
+        let app = Router::new()
+            .route(
+                "/oauth/authorize_device",
+                post(|body: String| async move {
+                    assert!(body.contains("client_id=gl-app") && body.contains("scope=openid%20read_user"));
+                    Json(json!({
+                        "device_code": "gdc", "user_code": "GLAB-1234", "verification_uri": "https://gitlab.test/oauth/device",
+                        "verification_uri_complete": "https://gitlab.test/oauth/device?user_code=GLAB-1234",
+                        "expires_in": 300, "interval": 0
+                    }))
+                }),
+            )
+            .route(
+                "/oauth/token",
+                post(|body: String| async move {
+                    if body.contains("grant_type=refresh_token") {
+                        assert!(body.contains("refresh_token=r1"), "{body}");
+                        return Json(json!({ "access_token": "a2", "refresh_token": "r2", "expires_in": 7200 }));
+                    }
+                    assert!(body.contains("device_code=gdc"), "{body}");
+                    Json(json!({ "access_token": "a1", "refresh_token": "r1", "expires_in": 7200 }))
+                }),
+            )
+            .route(
+                "/oauth/userinfo",
+                axum::routing::get(|headers: HeaderMap| async move {
+                    let bearer = headers.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("");
+                    if bearer == "Bearer a1" || bearer == "Bearer a2" {
+                        Json(json!({ "sub": "7", "nickname": "dana", "preferred_username": "Dana",
+                                     "groups": ["halden/platform", "oss"] }))
+                        .into_response()
+                    } else {
+                        StatusCode::UNAUTHORIZED.into_response()
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
     }
 
     /// A stand-in for github.com's device flow: every sign-in comes back as the token in `token`.
@@ -2316,6 +2453,77 @@ mod tests {
         let (status, found) = call(&app, "GET", "/projects?repo=-", &session, Value::Null).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(found["login"], "bob");
+    }
+
+    #[tokio::test]
+    async fn members_sign_in_with_gitlab_and_groups_let_them_in() {
+        let gitlab = fake_gitlab().await;
+        let host = gitlab::host_of(&gitlab);
+        let access = Access {
+            open: false,
+            gitlab_web: gitlab.clone(),
+            gitlab_client_id: "gl-app".into(),
+            ..Access::default()
+        };
+        let state = AppState::with_access(Db::open(":memory:").unwrap(), Verifier::Fixed(fixed_tokens()), access);
+        state.db.claim_server("alice", 1).unwrap();
+        state.setup.lock().unwrap().code = None;
+        let app = router(state.clone());
+
+        let (_, offered) = call(&app, "GET", "/auth/providers", "", Value::Null).await;
+        assert_eq!(offered["gitlab"], json!(host));
+        let (status, started) = call(&app, "POST", "/auth/device", "", json!({ "provider": "gitlab" })).await;
+        assert_eq!(status, StatusCode::OK, "{started}");
+        assert_eq!(started["provider"], "gitlab");
+        assert_eq!(started["userCode"], "GLAB-1234");
+        assert_eq!(
+            started["verificationUri"],
+            "https://gitlab.test/oauth/device?user_code=GLAB-1234"
+        );
+        let handle = started["handle"].as_str().unwrap();
+        let (_, done) = call(&app, "POST", "/auth/poll", "", json!({ "handle": handle })).await;
+        let login = format!("dana@{host}");
+        assert_eq!(done["login"], json!(login));
+        let session = done["token"].as_str().unwrap().to_owned();
+        let hash = admin::hash(&session);
+        let kept = state.db.member_session(&hash, state.wall()).unwrap().unwrap().github;
+        assert!(gitlab::is_grant(&kept), "GitLab's grant stays on the server");
+
+        let (status, refused) = call(&app, "GET", "/projects?repo=-", &session, Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "not on the allowlist yet");
+        assert_eq!(refused["code"], "not-allowed");
+        state.db.allow("group:halden", "alice", 1).unwrap();
+        let (status, found) = call(&app, "GET", "/projects?repo=-", &session, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "in a subgroup of halden");
+        assert_eq!(found["login"], json!(login));
+
+        // Two hours on, the grant is refreshed and kept.
+        let mut old = gitlab::Grant::decode(&kept).unwrap();
+        old.expires = 0;
+        state.db.set_member_grant(&hash, &old.encode()).unwrap();
+        state.gitlab_groups.lock().unwrap().clear();
+        let (status, _) = call(&app, "GET", "/projects?repo=-", &session, Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        let fresh = state.db.member_session(&hash, state.wall()).unwrap().unwrap().github;
+        assert_eq!(gitlab::Grant::decode(&fresh).unwrap().access, "a2");
+
+        // A grant is the server's own: one sent as a bearer is not taken.
+        let (status, _) = call(&app, "GET", "/projects?repo=-", &fresh, Value::Null).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        // Taken off the allowlist, the group lets no one in.
+        state.disallow("group:halden", "alice").unwrap();
+        let (status, _) = call(&app, "GET", "/projects?repo=-", &session, Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn gitlab_sign_in_waits_for_its_application() {
+        let (app, _) = owned_with_github("ta").await;
+        let (_, offered) = call(&app, "GET", "/auth/providers", "", Value::Null).await;
+        assert_eq!(offered, json!({ "github": true, "gitlab": null }));
+        let (status, refused) = call(&app, "POST", "/auth/device", "", json!({ "provider": "gitlab" })).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(refused["error"].as_str().unwrap().contains("GitLab"));
     }
 
     #[tokio::test]

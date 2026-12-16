@@ -65,6 +65,7 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             path,
             banner: None,
             sessions: vec![],
+            session_groups: Vec::new(),
             workspace: None,
             time: Default::default(),
             time_detail: Default::default(),
@@ -82,6 +83,8 @@ pub(crate) fn new_project(store: &Store, name: String, path: Option<String>) -> 
             parent_folder: false,
             cloudflare_zone_id: None,
             tab_layout: None,
+            // A new project starts with its core views; the rest it adds from the gallery.
+            addons: Some(Vec::new()),
             design_server: None,
         };
         let id = project.id.clone();
@@ -193,14 +196,14 @@ pub fn delete_project(app: tauri::AppHandle, store: State<'_, Store>, id: String
 }
 
 #[tauri::command]
-pub fn add_service(
+pub async fn add_service(
     store: State<'_, Store>,
     project_id: String,
     name: String,
     repo_url: Option<String>,
 ) -> Result<Project> {
     let name = required(name, "service name")?;
-    let repo = parse_repo(repo_url)?;
+    let repo = resolve_repo(parse_repo(repo_url)?).await;
     store.write(|d| {
         let project = find(d, &project_id)?;
         record(project, "serviceAdded", None, Some(name.clone()));
@@ -218,6 +221,8 @@ pub fn add_service(
             inspected_at: None,
             icon: None,
             folder: None,
+            place: None,
+            remote: None,
         });
         crate::repos::locate(project);
         Ok(project.clone())
@@ -234,8 +239,8 @@ pub struct NewService {
 
 /// Adds several services at once, saved together: all of them or none.
 #[tauri::command]
-pub fn add_services(store: State<'_, Store>, project_id: String, services: Vec<NewService>) -> Result<Project> {
-    let services = services
+pub async fn add_services(store: State<'_, Store>, project_id: String, services: Vec<NewService>) -> Result<Project> {
+    let mut services = services
         .into_iter()
         .map(|s| {
             Ok(Service {
@@ -250,11 +255,30 @@ pub fn add_services(store: State<'_, Store>, project_id: String, services: Vec<N
                 manifest: None,
                 workspace: None,
                 inspected_at: None,
+                place: None,
+                remote: None,
                 icon: None,
                 folder: None,
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    // One answer per host: a GitHub Enterprise's (or an unreachable host's) repositories are not asked about one by
+    // one.
+    let mut hosts: std::collections::HashMap<String, repo::Provider> = std::collections::HashMap::new();
+    for service in &mut services {
+        let Some(found) = service.repo.take() else {
+            continue;
+        };
+        let resolved = match hosts.get(&found.host) {
+            Some(&provider) => repo::parse_as(&found.url, Some(provider)).unwrap_or(found),
+            None => {
+                let resolved = repo::resolve(found).await;
+                hosts.insert(resolved.host.clone(), resolved.provider);
+                resolved
+            }
+        };
+        service.repo = Some(resolved);
+    }
     store.write(|d| {
         let project = find(d, &project_id)?;
         for service in &services {
@@ -334,6 +358,27 @@ pub fn set_project_logo(
     })
 }
 
+/// Saves the project's add-ons: the views beyond its core ones that it shows, in no particular order (the layout
+/// orders them). Removing one keeps its data.
+#[tauri::command]
+pub fn set_project_addons(store: State<'_, Store>, project_id: String, addons: Vec<String>) -> Result<Project> {
+    save_addons(&store, &project_id, addons)
+}
+
+fn save_addons(store: &Store, project_id: &str, addons: Vec<String>) -> Result<Project> {
+    store.write(|d| {
+        let project = find(d, project_id)?;
+        let mut unique = Vec::new();
+        for id in addons {
+            if !unique.contains(&id) {
+                unique.push(id);
+            }
+        }
+        project.addons = Some(unique);
+        Ok(project.clone())
+    })
+}
+
 /// Saves how the project's views are arranged; `None` goes back to the default.
 #[tauri::command]
 pub fn set_project_tabs(
@@ -349,7 +394,7 @@ pub fn set_project_tabs(
 }
 
 #[tauri::command]
-pub fn update_service(
+pub async fn update_service(
     store: State<'_, Store>,
     project_id: String,
     service_id: String,
@@ -357,7 +402,7 @@ pub fn update_service(
     repo_url: Option<String>,
 ) -> Result<Project> {
     let name = required(name, "service name")?;
-    let repo = parse_repo(repo_url)?;
+    let repo = resolve_repo(parse_repo(repo_url)?).await;
     store.write(|d| {
         let project = find(d, &project_id)?;
         let before = project
@@ -450,6 +495,14 @@ fn parse_repo(url: Option<String>) -> Result<Option<repo::Repo>> {
     match url.as_deref().map(str::trim) {
         None | Some("") => Ok(None),
         Some(url) => repo::parse(url).map(Some),
+    }
+}
+
+/// A self-hosted host that answers as GitHub is a GitHub Enterprise, not a GitLab.
+async fn resolve_repo(repo: Option<repo::Repo>) -> Option<repo::Repo> {
+    match repo {
+        Some(repo) => Some(repo::resolve(repo).await),
+        None => None,
     }
 }
 
@@ -608,6 +661,18 @@ pub(crate) fn now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_project_has_no_add_ons_and_saves_each_once() {
+        let dir = std::env::temp_dir().join(format!("ava-addons-{}", uuid::Uuid::new_v4()));
+        let store = Store::open(dir.join("ava.json")).unwrap();
+        let project = new_project(&store, "P".into(), None).unwrap();
+        assert_eq!(project.addons, Some(Vec::new()));
+        let addons = vec!["railway".to_string(), "memory".to_string(), "railway".to_string()];
+        let saved = save_addons(&store, &project.id, addons).unwrap();
+        assert_eq!(saved.addons, Some(vec!["railway".to_string(), "memory".to_string()]));
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     #[test]
     fn checks_icons() {

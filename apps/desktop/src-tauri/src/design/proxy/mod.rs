@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use super::server::Upstream;
 use rewrite::{
-    AGENT_PATH, AGENT_TAG, ChunkedDecoder, HEALTH_PATH, Head, Injector, LAST_CHUNK, chunk, downstream_response,
-    is_upgrade, method, parse_head, should_inject, status, target, upstream_request,
+    AGENT_PATH, AGENT_TAG, ChunkedDecoder, HEALTH_PATH, Head, Injector, LAST_CHUNK, RESOURCE_PATH, chunk,
+    downstream_response, is_upgrade, method, parse_head, should_inject, status, target, upstream_request,
 };
 
 /// The script every proxied page loads (`AGENT_PATH`).
@@ -34,6 +34,9 @@ const UPSTREAM_IDLE: Duration = Duration::from_secs(300);
 /// How long a write may block on a peer that does not read.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 const BUF: usize = 16 * 1024;
+/// How long another site has to hand over an image or a font (`RESOURCE_PATH`), and how large it may be.
+const RESOURCE_TIMEOUT: Duration = Duration::from_secs(8);
+const MAX_RESOURCE: u64 = 25 * 1024 * 1024;
 
 /// The proxy's address, as frames load it.
 pub fn origin(port: u16) -> String {
@@ -430,7 +433,79 @@ fn handle(client: &mut TcpStream, buf: &mut Vec<u8>, head: &Head, shared: &Share
         };
         return keep(sent, own_close);
     }
+    if path == RESOURCE_PATH {
+        let own_close = close || framing != Framing::Empty;
+        // Only the proxy's own pages ask (a browser says where a request comes from).
+        let foreign = head
+            .get("sec-fetch-site")
+            .is_some_and(|site| !site.trim().eq_ignore_ascii_case("same-origin"));
+        let answer = if foreign || !matches!(method(head), "GET" | "HEAD") {
+            Err(("403 Forbidden", "Not for this page.".to_owned()))
+        } else {
+            resource(target(head), head.get("accept")).map_err(|e| ("502 Bad Gateway", e))
+        };
+        let sent = match answer {
+            Ok((kind, bytes)) => {
+                let headers = [
+                    ("Content-Type", kind.as_str()),
+                    ("Cache-Control", "no-store"),
+                    ("X-Content-Type-Options", "nosniff"),
+                    // An SVG opened on its own runs nothing at this origin.
+                    ("Content-Security-Policy", "default-src 'none'; sandbox"),
+                ];
+                reply(client, "200 OK", &headers, &bytes, head_only, own_close)
+            }
+            Err((status, why)) => {
+                let headers = [("Content-Type", "text/plain"), ("Cache-Control", "no-store")];
+                reply(client, status, &headers, why.as_bytes(), head_only, own_close)
+            }
+        };
+        return keep(sent, own_close);
+    }
     forward(client, buf, head, framing, shared, id, &format!("http://{host}"), close)
+}
+
+/// The image or font at the `url` of `target`'s query, which a capture cannot read itself without the CORS leave of its
+/// site: its type and its bytes. Anything else is refused, so the pages learn nothing more than they can show.
+fn resource(target: &str, accept: Option<&str>) -> Result<(String, Vec<u8>), String> {
+    let asked = reqwest::Url::parse(&format!("http://proxy{target}")).map_err(|e| e.to_string())?;
+    let url = asked.query_pairs().find(|(name, _)| name == "url").map(|(_, url)| url);
+    let url = url
+        .and_then(|url| reqwest::Url::parse(&url).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .ok_or("Not an address of an image.")?;
+    let response = reqwest::blocking::Client::builder()
+        .user_agent("AVA Code")
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(RESOURCE_TIMEOUT)
+        .build()
+        .and_then(|client| {
+            client
+                .get(url)
+                .header(reqwest::header::ACCEPT, accept.unwrap_or("image/*"))
+                .send()
+        })
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .map_err(|e| e.without_url().to_string())?;
+    let kind = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|kind| kind.to_str().ok())
+        .filter(|kind| {
+            let kind = kind.trim().to_ascii_lowercase();
+            kind.starts_with("image/") || kind.starts_with("font/")
+        })
+        .ok_or("Neither an image nor a font.")?
+        .to_owned();
+    let mut bytes = Vec::new();
+    response
+        .take(MAX_RESOURCE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_RESOURCE {
+        return Err("The image is too large.".into());
+    }
+    Ok((kind, bytes))
 }
 
 fn connect(upstream: &Upstream, timeout: Duration) -> Option<TcpStream> {
@@ -686,7 +761,9 @@ fn copy(mut from: &TcpStream, mut to: &TcpStream) {
 
 #[cfg(test)]
 mod tests {
-    use super::rewrite::{AGENT_PATH, AGENT_TAG, ChunkedDecoder, HEALTH_PATH, Head, LAST_CHUNK, chunk, parse_head};
+    use super::rewrite::{
+        AGENT_PATH, AGENT_TAG, ChunkedDecoder, HEALTH_PATH, Head, LAST_CHUNK, RESOURCE_PATH, chunk, parse_head,
+    };
     use super::*;
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
@@ -823,6 +900,45 @@ mod tests {
             read_request(&mut s);
             s.write_all(response).unwrap();
         })
+    }
+
+    #[test]
+    fn a_capture_reads_the_images_of_other_sites_and_nothing_else() {
+        let serving = |kind: &str| {
+            let response =
+                format!("HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: 3\r\nConnection: close\r\n\r\npng");
+            let site = answering(Box::leak(response.into_boxed_str()).as_bytes());
+            format!("http://127.0.0.1:{}/a.png?w=1", site.port)
+        };
+        let proxy = proxy_for(answering(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\napp"));
+        let ask = |url: &str, extra: &str| {
+            let url = url
+                .replace(':', "%3A")
+                .replace('/', "%2F")
+                .replace('?', "%3F")
+                .replace('=', "%3D");
+            let extra = format!("Connection: close\r\n{extra}");
+            exchange(
+                &proxy,
+                &request(&format!("{RESOURCE_PATH}?url={url}"), proxy.port, &extra),
+            )
+        };
+
+        let image = ask(&serving("image/webp"), "Sec-Fetch-Site: same-origin\r\n");
+        assert_eq!((image.status(), image.text().as_str()), (200, "png"));
+        assert_eq!(image.head.get("content-type"), Some("image/webp"));
+        assert_eq!(image.head.get("x-content-type-options"), Some("nosniff"));
+
+        let page = ask(&serving("text/html"), "");
+        assert_eq!(
+            (page.status(), page.text().as_str()),
+            (502, "Neither an image nor a font.")
+        );
+        assert_eq!(ask("file:///etc/hosts", "").status(), 502);
+        assert_eq!(
+            ask(&serving("image/png"), "Sec-Fetch-Site: cross-site\r\n").status(),
+            403
+        );
     }
 
     const PAGE: &str = "<!doctype html><html><head><title>x</title></head><body>hi</body></html>";

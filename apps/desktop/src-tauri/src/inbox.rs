@@ -72,6 +72,9 @@ pub struct Who {
     pub bot_id: Option<String>,
     #[serde(default)]
     pub runtime: Option<AgentKind>,
+    /// Its manager line on the team's org chart, nearest first: who the ask goes up to before the user.
+    #[serde(default)]
+    pub managers: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -220,17 +223,14 @@ pub(crate) fn inside_of(path: &str, folder: &str) -> bool {
     path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// The project and session an agent's folder belongs to: the session whose worktree holds it, else the project whose
-/// folder does. `project_id` (the agent's own word) wins when given.
-fn place<'a>(
-    data: &'a Data,
-    project_id: Option<&str>,
-    cwd: Option<&str>,
-) -> Option<(&'a Project, Option<&'a Session>)> {
-    let session_of = |p: &'a Project| -> Option<&'a Session> {
+/// The project and session an agent's folder belongs to: the session whose worktree holds it (a multi-repo session's
+/// folder, for an agent there or in one of its repositories), else the project whose folder does. `project_id` (the
+/// agent's own word) wins when given.
+fn place<'a>(data: &'a Data, project_id: Option<&str>, cwd: Option<&str>) -> Option<(&'a Project, Option<Session>)> {
+    let session_of = |p: &'a Project| -> Option<Session> {
         let cwd = cwd?;
-        p.sessions
-            .iter()
+        crate::session_groups::places(p)
+            .into_iter()
             .filter(|s| inside_of(cwd, &s.path))
             .max_by_key(|s| s.path.len())
     };
@@ -261,6 +261,7 @@ fn who(data: &Data, project: &Project, member: Option<&str>, runtime: Option<Age
         Some(ORCHESTRATOR) => Some(Who {
             name: "Orchestrator".into(),
             runtime,
+            managers: crate::org_chart::manager_line(data, project, ORCHESTRATOR),
             ..Default::default()
         }),
         Some(id) if id != YOU => {
@@ -271,6 +272,7 @@ fn who(data: &Data, project: &Project, member: Option<&str>, runtime: Option<Age
                 member_id: Some(id.to_owned()),
                 bot_id: member.map(|m| m.bot_id.clone()),
                 runtime: member.map(|m| crate::bots::runtime(m, bot)).or(runtime),
+                managers: crate::org_chart::manager_line(data, project, id),
             })
         }
         _ => runtime.map(|kind| Who {
@@ -364,7 +366,7 @@ fn questions(ctx: &Context) -> Vec<Item> {
         .filter_map(|e| {
             let (project, session) = place(ctx.data, e.project_id.as_deref(), e.cwd.as_deref())?;
             let member = e.member_id.as_deref();
-            let task = task_of(project, session, e.task_id.as_deref(), member);
+            let task = task_of(project, session.as_ref(), e.task_id.as_deref(), member);
             let mut who = who(ctx.data, project, member, e.runtime);
             // A delegation's child asks through its lead: the user sees who asked it.
             if let Some(child) = e
@@ -413,7 +415,7 @@ fn stopped(ctx: &Context) -> Vec<Item> {
                 .filter(|x| x.cwd == e.cwd && x.at <= e.at)
                 .take_while(|x| x.kind != "started")
                 .find_map(|x| x.task_id.as_deref());
-            let task = task_of(project, session, claimed.or(e.task_id.as_deref()), member)?;
+            let task = task_of(project, session.as_ref(), claimed.or(e.task_id.as_deref()), member)?;
             if !workflow::is_start(project, &task.status) {
                 return None;
             }
@@ -460,7 +462,7 @@ fn limits(ctx: &Context) -> Vec<Item> {
         .filter_map(|e| {
             let (project, session) = place(ctx.data, e.project_id.as_deref(), e.cwd.as_deref())?;
             let member = e.member_id.as_deref();
-            let task = task_of(project, session, e.task_id.as_deref(), member);
+            let task = task_of(project, session.as_ref(), e.task_id.as_deref(), member);
             let who = who(ctx.data, project, member, e.runtime);
             let summary = e
                 .detail
@@ -484,13 +486,22 @@ fn limits(ctx: &Context) -> Vec<Item> {
         .collect()
 }
 
-/// `#12` from a pull request's URL.
-fn pull_number(url: &str) -> Option<&str> {
-    let (_, rest) = url
-        .split_once("/pull/")
-        .or_else(|| url.split_once("/merge_requests/"))?;
+/// `pull request #12` from a pull request's URL, `merge request !12` from a GitLab merge request's.
+fn pull_number(url: &str) -> Option<String> {
+    let (noun, rest) = match url.split_once("/pull/") {
+        Some((_, rest)) => ("pull request #", rest),
+        None => ("merge request !", url.split_once("/merge_requests/")?.1),
+    };
     let number = rest.split(['/', '?', '#']).next()?;
-    (!number.is_empty() && number.chars().all(|c| c.is_ascii_digit())).then_some(number)
+    (!number.is_empty() && number.chars().all(|c| c.is_ascii_digit())).then(|| format!("{noun}{number}"))
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 /// The agent an activity's actor names (`agent/claude`), as an item shows it.
@@ -518,8 +529,11 @@ fn reviews(ctx: &Context) -> Vec<Item> {
                     .find(|a| a.action == "status" && a.to.as_deref() == Some(task.status.as_str()));
                 let at = entry.map_or(task.created_at, |a| a.at);
                 let runtime = entry.and_then(|a| actor_runtime(&a.actor));
+                let pulls = task.pulls().len();
                 let summary = match pr.and_then(pull_number) {
-                    Some(n) => format!("Pull request #{n} is ready for review"),
+                    // A multi-repo session's task: one per repository.
+                    Some(_) if pulls > 1 => format!("{pulls} pull requests are ready for review"),
+                    Some(n) => format!("{} is ready for review", capitalized(&n)),
                     None if pr.is_some() => "Its pull request is ready for review".to_owned(),
                     None => "Ready for review".to_owned(),
                 };
@@ -548,7 +562,7 @@ fn reviews(ctx: &Context) -> Vec<Item> {
                 continue;
             }
             let summary = match pr.and_then(pull_number) {
-                Some(n) => format!("Opened pull request #{n}"),
+                Some(n) => format!("Opened {n}"),
                 None => "Opened a pull request".to_owned(),
             };
             let mut found = item(
@@ -671,7 +685,14 @@ fn ci_failures(ctx: &Context) -> Vec<Item> {
                 .task_id
                 .as_deref()
                 .and_then(|id| project.tasks.iter().find(|t| t.id == id && !t.archived));
-            let session = project.sessions.iter().find(|s| s.branch == pull.branch);
+            // Its session: in a multi-repo session, the group (its folder, agent and member), by the PR's repository.
+            let repo = crate::ci::pull_parts(&pull.url).map(|(owner, name, _)| format!("{owner}/{name}"));
+            let session = crate::session_groups::on_branch(project, &pull.branch, repo.as_deref()).and_then(|found| {
+                crate::session_groups::places(project)
+                    .into_iter()
+                    .find(|s| s.path == found.folder)
+            });
+            let session = session.as_ref();
             let failing: Vec<&str> = pull
                 .checks
                 .iter()
@@ -691,7 +712,7 @@ fn ci_failures(ctx: &Context) -> Vec<Item> {
                 project,
                 task,
                 at,
-                format!("CI failed on #{}{names}", pull.number),
+                format!("CI failed on {}{names}", crate::ci::reference(&pull.url, pull.number)),
             );
             out.who = who(
                 ctx.data,
@@ -755,11 +776,11 @@ fn asks(ctx: &Context) -> Vec<Item> {
         .filter(|a| a.status == AskStatus::Open)
         .filter_map(|a| {
             let project = ctx.data.projects.iter().find(|p| p.id == a.project_id)?;
-            let session = project
-                .sessions
-                .iter()
+            let session = crate::session_groups::places(project)
+                .into_iter()
                 .filter(|s| inside_of(&a.folder, &s.path))
                 .max_by_key(|s| s.path.len());
+            let session = session.as_ref();
             let member = a.member_id.as_deref();
             // The task the agent named wins over its session's.
             let task =
@@ -1188,6 +1209,37 @@ mod tests {
         let mut orphan = data_with_an_ask();
         orphan.projects.clear();
         assert!(derived(&orphan, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_members_ask_shows_its_manager_line() {
+        let mut data = data();
+        data.projects[0].team.chart = serde_json::from_value(serde_json::json!({
+            "links": [
+                { "report": "mem-dev", "manager": "orchestrator" },
+                { "report": "orchestrator", "manager": "you" }
+            ]
+        }))
+        .unwrap();
+        data.asks = vec![
+            serde_json::from_value(serde_json::json!({
+                "id": "ask-1", "projectId": "p", "folder": "/s/refunds", "memberId": "mem-dev",
+                "at": NOW - HOUR, "title": "Refund rules",
+                "body": { "kind": "questionnaire", "questions": [
+                    { "id": "q1", "text": "Partial?", "options": [{ "label": "Yes" }, { "label": "No" }] }
+                ] },
+                "status": "open"
+            }))
+            .unwrap(),
+        ];
+        let items = derived(&data, &[]);
+        let who = items
+            .iter()
+            .find(|i| i.kind == Kind::Ask)
+            .and_then(|i| i.who.as_ref())
+            .unwrap();
+        assert_eq!(who.name, "Developer");
+        assert_eq!(who.managers, vec!["Orchestrator", "You"]);
     }
 
     #[test]

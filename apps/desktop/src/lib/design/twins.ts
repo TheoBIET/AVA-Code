@@ -81,18 +81,30 @@ export function cloneItems(
 const TWIN_GAP = 80;
 const SECTION_PAD = 64;
 
+type Box = { x: number; y: number; width: number; height: number };
+
+const overlaps = (a: Box, b: Box) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
 /**
  * A new twin of the main frame `mainId` at `preset`'s size: right of its group, in its section (which grows to hold it)
- * with its variant, above everything on the page. None for a frame that is itself a twin.
+ * with its variant, above everything on the page; `installed`, it shows the page as an app. None for a frame that is
+ * itself a twin.
  */
-export function addTwinChanges(page: Page, mainId: string, preset: PresetId, newId: () => string): Change[] {
+export function addTwinChanges(
+  page: Page,
+  mainId: string,
+  preset: PresetId,
+  newId: () => string,
+  installed = false,
+): Change[] {
   const main = page.frames.find((f) => f.id === mainId);
   if (!main || main.twinOf) return [];
   const group = groupOf(page, main.id).flatMap((id) => page.frames.filter((f) => f.id === id));
   const size = PRESETS[preset];
   const frame: Frame = {
     id: newId(),
-    name: `${main.name} · ${size.name}`,
+    name: `${main.name} · ${installed ? 'App' : size.name}`,
     url: main.url,
     x: Math.max(...group.map((f) => f.x + f.width)) + TWIN_GAP,
     y: main.y,
@@ -101,17 +113,41 @@ export function addTwinChanges(page: Page, mainId: string, preset: PresetId, new
     z: Math.max(0, ...page.frames.map((f) => f.z), ...page.images.map((i) => i.z)) + 1,
     twinOf: main.id,
   };
+  if (installed) frame.installed = true;
   if (main.section !== undefined) frame.section = main.section;
   if (main.variant !== undefined) frame.variant = main.variant;
   const changes: Change[] = [{ op: 'addFrame', page: page.id, frame }];
   const section = page.sections.find((s) => s.id === main.section);
+  // What the twin would cover, and all that is right of it there, moves right to leave it its place.
+  const right = frame.x - TWIN_GAP;
+  const by = frame.width + TWIN_GAP;
+  const around = [...page.frames, ...page.images].filter(
+    (i) => i.section === main.section && !group.some((g) => g === i),
+  );
+  const moved = around.some((i) => overlaps(i, frame)) ? around.filter((i) => i.x >= right) : [];
+  const move = (item: Frame | ImageRef, dx: number) =>
+    changes.push({
+      op: page.images.some((i) => i === item) ? 'updateImage' : 'updateFrame',
+      id: item.id,
+      set: { x: item.x + dx },
+    });
+  for (const item of moved) move(item, by);
   if (section) {
-    const width = Math.max(section.width, frame.x + frame.width + SECTION_PAD - section.x);
+    const end = Math.max(frame.x + frame.width, ...moved.map((i) => i.x + i.width + by));
+    const width = Math.max(section.width, end + SECTION_PAD - section.x);
     const height = Math.max(section.height, frame.y + frame.height + SECTION_PAD - section.y);
     const set: { width?: number; height?: number } = {};
     if (width !== section.width) set.width = width;
     if (height !== section.height) set.height = height;
     if (set.width !== undefined || set.height !== undefined) changes.push({ op: 'updateSection', id: section.id, set });
+    const grown = width - section.width;
+    const others = page.sections.filter((s) => s !== section);
+    if (grown > 0 && others.some((s) => overlaps(s, { ...section, width }) && !overlaps(s, section))) {
+      for (const s of others.filter((o) => o.x >= section.x + section.width)) {
+        changes.push({ op: 'updateSection', id: s.id, set: { x: s.x + grown } });
+        for (const i of [...page.frames, ...page.images]) if (i.section === s.id) move(i, grown);
+      }
+    }
   }
   return changes;
 }

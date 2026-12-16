@@ -40,8 +40,10 @@ import {
   AGENT_NAMES,
   type AppRelease,
   type BranchBuild,
+  type GitHubProfile,
   type KeepAwakeStatus,
   type MacosPermission,
+  type WslDistros,
   type WslStatus,
   type MacosPermissionId,
   type MacosPermissionStatus,
@@ -74,6 +76,7 @@ import { connecting, refreshShared, useShared } from '@/lib/shared';
 import { BRANCH_KEY, CHANNEL_KEY, ON_LAUNCH_KEY, updateChannel } from '@/lib/updates';
 import type { Agents } from '@/lib/useAgents';
 import type { GitHub } from '@/lib/useGitHub';
+import { useGitLab } from '@/lib/useGitLab';
 
 import { AgentSettings, SESSION_AGENTS, SessionSettings } from './AgentSettings';
 import { AiSettings } from './AiSettings';
@@ -89,6 +92,7 @@ import { DiscordSettings } from './DiscordSettings';
 import { EditorSettings } from './EditorSettings';
 import { ErrorBoundary } from './ErrorBoundary';
 import { GitHubMark } from './GitHubMark';
+import { GitLabMark } from './GitLabMark';
 import { IntegrationsSettings } from './IntegrationsSettings';
 import { KeyboardSettings } from './KeyboardSettings';
 import { LoginAvatar } from './LoginAvatar';
@@ -270,6 +274,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
           'Most agents at once|concurrent limit max',
           'Memory threshold|ram watchdog',
           'CPU threshold|watchdog',
+          'Resume automatically when a limit resets|usage limit quota reset continue',
           'After a crash or restart|resume restart',
           'Resume message|prompt',
         ],
@@ -818,7 +823,12 @@ export function SettingsModal({
                 {section === 'browser' && <BrowserSettings />}
                 {section === 'simulator' && <SimulatorSettings />}
                 {section === 'dictation' && <DictationSettings />}
-                {section === 'accounts' && <GitHubSettings github={github} />}
+                {section === 'accounts' && (
+                  <>
+                    <GitHubSettings github={github} />
+                    <GitLabSettings />
+                  </>
+                )}
                 {section === 'railway' && <RailwaySettings project={project} projects={projects} />}
                 {section === 'discord' && <DiscordSettings />}
                 {section === 'updates' && <UpdateSettings />}
@@ -850,10 +860,16 @@ function mirroredLabel(status: WslStatus | null): string {
   return status?.mirrored ? 'On' : 'Off';
 }
 
+/** settings.json's distro AVA runs its tools in; empty or missing: WSL's default one. Read at launch. */
+const WSL_DISTRO_KEY = 'wsl.distro';
+
 /** Windows: AVA runs projects, terminals, git and agents in WSL; this says in which distro, and what is missing. */
 function WslSettings() {
   const [status, setStatus] = useState<WslStatus | null>(null);
+  const [distros, setDistros] = useState<WslDistros | null>(null);
   const [loading, setLoading] = useState(true);
+  const value = useUserSettingValue(WSL_DISTRO_KEY);
+  const chosen = typeof value === 'string' ? value.trim() : '';
   const refresh = () => {
     setLoading(true);
     void api.wslStatus().then(
@@ -863,7 +879,12 @@ function WslSettings() {
       },
       () => setLoading(false),
     );
+    void api.wslDistros().then(setDistros, () => setDistros(null));
   };
+  // The distro this launch runs in differs from the one chosen since: it switches at the next launch (to WSL's default
+  // when the chosen one is not installed).
+  const wanted = (chosen && distros?.names.includes(chosen) ? chosen : null) ?? distros?.default;
+  const pending = Boolean(status?.distro && wanted && wanted !== status.distro);
   useEffect(refresh, []);
   return (
     <Section
@@ -890,6 +911,31 @@ function WslSettings() {
           </span>
         </Row>
         <Row
+          label="Run in"
+          detail={
+            pending
+              ? `Restart AVA to switch to ${wanted}.`
+              : 'The distro for terminals and agents; a project runs in the distro it lives in. Takes effect when AVA restarts.'
+          }
+        >
+          <FieldSelect
+            aria-label="WSL distro"
+            value={chosen}
+            disabled={!distros?.names.length}
+            onChange={(e) => save(WSL_DISTRO_KEY, e.target.value || null)}
+          >
+            <option value="">{distros?.default ? `WSL's default (${distros.default})` : "WSL's default"}</option>
+            {distros?.names.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+            {chosen && distros && !distros.names.includes(chosen) && (
+              <option value={chosen}>{chosen} (not installed)</option>
+            )}
+          </FieldSelect>
+        </Row>
+        <Row
           label="Mirrored networking"
           detail="Agents in WSL reach AVA's boards and editor on 127.0.0.1 only with it. Add networkingMode=mirrored under [wsl2] in %UserProfile%\.wslconfig, then run wsl --shutdown."
         >
@@ -904,13 +950,167 @@ function WslSettings() {
 
 function GitHubSettings({ github }: { github: GitHub }) {
   return (
+    <>
+      <Section
+        title="GitHub account"
+        detail="AVA uses the GitHub CLI's login and stores no token. Repositories, READMEs, releases and activity come from this account."
+      >
+        <div className="rounded-lg border border-border">
+          <GitHubAccountRow github={github} />
+        </div>
+      </Section>
+      {github.account && <GitHubAccountDetails />}
+    </>
+  );
+}
+
+/** What the connected account has on GitHub: its numbers and organizations, beside the account itself. */
+function GitHubAccountDetails() {
+  const [profile, setProfile] = useState<GitHubProfile | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    void api.gitHubProfile().then(setProfile, () => setFailed(true));
+  }, []);
+  if (failed) return null;
+  if (!profile) {
+    return (
+      <Section title="On GitHub">
+        <Skeleton className="h-40" />
+      </Section>
+    );
+  }
+  const figures: [string, string][] = [
+    ['Repositories', String(profile.repositories)],
+    ['Stars received', String(profile.stars)],
+    ['Followers', String(profile.followers)],
+    ['Contributions, last year', String(profile.contributions.total)],
+    ['Member since', new Date(profile.createdAt).toLocaleDateString(undefined, { year: 'numeric', month: 'long' })],
+  ];
+  return (
+    <>
+      <Section title="On GitHub" detail="What the account has, as GitHub reports it.">
+        <Card>
+          {figures.map(([label, value]) => (
+            <Row key={label} label={label}>
+              <span className="tabular-nums">{value}</span>
+            </Row>
+          ))}
+        </Card>
+      </Section>
+      {profile.orgs.length > 0 && (
+        <Section title="Organizations" detail="The ones this account belongs to.">
+          <Card>
+            {profile.orgs.map((org) => (
+              <div
+                key={org.login}
+                className="flex min-h-row-setting items-center gap-3 border-b border-border py-2.5 last:border-b-0"
+              >
+                <img src={org.avatarUrl} alt="" className="size-6 squircle" />
+                <span className="min-w-0 flex-1 truncate font-medium">{org.name ?? org.login}</span>
+                <span className="text-muted">@{org.login}</span>
+                <IconButton label={`Open ${org.login} on GitHub`} onClick={() => void openUrl(org.url)}>
+                  <ArrowSquareOutIcon className="size-3.5" />
+                </IconButton>
+              </div>
+            ))}
+          </Card>
+        </Section>
+      )}
+    </>
+  );
+}
+
+/** GitLab accounts, one per host (gitlab.com and self-hosted instances), through the GitLab CLI's logins. */
+function GitLabSettings() {
+  const gitlab = useGitLab();
+  const [other, setOther] = useState('');
+  const linked = gitlab.accounts ?? [];
+  const waiting = (gitlab.cli?.hosts ?? []).filter((h) => !linked.some((a) => a.host === h.host));
+  return (
     <Section
-      title="GitHub account"
-      detail="AVA uses the GitHub CLI's login and stores no token. Repositories, READMEs, releases and activity come from this account."
+      title="GitLab accounts"
+      detail="AVA uses the GitLab CLI's login (glab) for each host, gitlab.com or your company's own, and stores no token. Repositories, READMEs, releases and groups come from these accounts."
     >
-      <div className="rounded-lg border border-border">
-        <GitHubAccountRow github={github} />
+      <div className="rounded-lg border border-border [&>*+*]:border-t [&>*+*]:border-border">
+        {linked.map((account) => (
+          <div key={account.host} className="flex h-16 items-center gap-3 px-4">
+            {account.avatarUrl ? (
+              <img src={account.avatarUrl} alt="" className="size-8 squircle" />
+            ) : (
+              <GitLabMark className="size-8 p-1.5" />
+            )}
+            <div className="flex min-w-0 flex-col">
+              <span className="truncate font-medium">{account.name ?? account.login}</span>
+              <span className="truncate text-muted">
+                @{account.login} · {account.host}
+              </span>
+            </div>
+            <Button className="ml-auto" disabled={gitlab.busy} onClick={() => void gitlab.disconnect(account.host)}>
+              Disconnect
+            </Button>
+          </div>
+        ))}
+        {gitlab.cli === null && (
+          <div className="px-4 py-3">
+            <Skeleton className="h-3 w-48" />
+          </div>
+        )}
+        {gitlab.cli && !gitlab.cli.installed && waiting.every((h) => !h.signedIn) && (
+          <div className="flex items-center gap-3 px-4 py-3">
+            <GitLabMark className="size-5 shrink-0" />
+            <span className="min-w-0 flex-1 text-muted">
+              The GitLab CLI (<code className="font-mono text-xs">glab</code>) is not installed. Install it, sign in
+              with <code className="font-mono text-xs">glab auth login</code>, then check again.
+            </span>
+            <Button onClick={() => void openUrl('https://gitlab.com/gitlab-org/cli#installation')}>Install</Button>
+          </div>
+        )}
+        {gitlab.cli &&
+          (gitlab.cli.installed || waiting.some((h) => h.signedIn)) &&
+          waiting.map((h) => (
+            <div key={h.host} className="flex items-center gap-3 px-4 py-3">
+              <GitLabMark className="size-5 shrink-0" />
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span className="font-medium">{h.host}</span>
+                {h.signedIn ? (
+                  <span className="text-muted">The GitLab CLI is signed in. Connect to use its account in AVA.</span>
+                ) : (
+                  <span className="text-muted">
+                    Signed out. Run <code className="font-mono text-xs">glab auth login --hostname {h.host}</code> in a
+                    terminal, then check again.
+                  </span>
+                )}
+              </div>
+              {h.signedIn && (
+                <Button variant="primary" disabled={gitlab.busy} onClick={() => void gitlab.connect(h.host)}>
+                  Connect
+                </Button>
+              )}
+            </div>
+          ))}
+        <form
+          className="flex items-center gap-2 px-4 py-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (other.trim()) void gitlab.connect(other.trim()).then((ok) => ok && setOther(''));
+          }}
+        >
+          <Input
+            aria-label="Another GitLab instance"
+            placeholder="gitlab.company.com"
+            value={other}
+            onChange={(e) => setOther(e.target.value)}
+            className="max-w-64"
+          />
+          <Button type="submit" disabled={gitlab.busy || !other.trim()}>
+            Connect
+          </Button>
+          <Button variant="ghost" className="ml-auto" disabled={gitlab.busy} onClick={() => void gitlab.checkCli()}>
+            {gitlab.busy ? 'Checking…' : 'Check again'}
+          </Button>
+        </form>
       </div>
+      {gitlab.error && <p className="text-danger">{gitlab.error}</p>}
     </Section>
   );
 }
@@ -1253,39 +1453,48 @@ function PatchNotes() {
             {kind === 'stable' ? 'No stable release yet.' : 'No experimental release yet.'}
           </p>
         )}
-        {shown?.map((release) => {
-          const version = release.tag.replace(/^v/, '');
-          const html = DOMPurify.sanitize(
-            marked.parse(release.body || 'Bug fixes and improvements.', { async: false }),
-          );
-          return (
-            <article key={release.tag} className="rounded-lg border border-border">
-              <header className="flex items-center gap-2 border-b border-border px-4 py-2.5">
-                <span className="font-medium">{version}</span>
-                {release.tag === latest && (
-                  <span className="rounded bg-success/15 px-1.5 text-[11px] font-medium text-success">Latest</span>
-                )}
-                {release.prerelease && (
-                  <span className="rounded bg-accent/15 px-1.5 text-[11px] font-medium text-accent">Experimental</span>
-                )}
-                {installed === version && (
-                  <span className="rounded border border-border px-1.5 text-[11px] text-muted">Installed</span>
-                )}
-                <span className="ml-auto text-xs text-muted">
-                  {release.publishedAt
-                    ? new Date(release.publishedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })
-                    : ''}
-                </span>
-                <IconButton label="Open on GitHub" onClick={() => void openUrl(release.url)}>
-                  <ArrowSquareOutIcon className="size-3.5" />
-                </IconButton>
-              </header>
-              <div className="readme px-4 py-3 text-[13px]" dangerouslySetInnerHTML={{ __html: html }} />
-            </article>
-          );
-        })}
+        {shown?.map((release) => (
+          <ReleaseNote key={release.tag} release={release} latest={release.tag === latest} installed={installed} />
+        ))}
       </div>
     </Section>
+  );
+}
+
+/** One release's notes from GitHub, with its badges and a link to it. */
+function ReleaseNote({
+  release,
+  latest,
+  installed,
+}: {
+  release: AppRelease;
+  latest: boolean;
+  installed: string | null;
+}) {
+  const version = release.tag.replace(/^v/, '');
+  const html = DOMPurify.sanitize(marked.parse(release.body || 'Bug fixes and improvements.', { async: false }));
+  return (
+    <article className="rounded-lg border border-border">
+      <header className="flex items-center gap-2 border-b border-border px-4 py-2.5">
+        <span className="font-medium">{version}</span>
+        {latest && <span className="rounded bg-success/15 px-1.5 text-[11px] font-medium text-success">Latest</span>}
+        {release.prerelease && (
+          <span className="rounded bg-accent/15 px-1.5 text-[11px] font-medium text-accent">Experimental</span>
+        )}
+        {installed === version && (
+          <span className="rounded border border-border px-1.5 text-[11px] text-muted">Installed</span>
+        )}
+        <span className="ml-auto text-xs text-muted">
+          {release.publishedAt
+            ? new Date(release.publishedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })
+            : ''}
+        </span>
+        <IconButton label="Open on GitHub" onClick={() => void openUrl(release.url)}>
+          <ArrowSquareOutIcon className="size-3.5" />
+        </IconButton>
+      </header>
+      <div className="readme px-4 py-3 text-[13px]" dangerouslySetInnerHTML={{ __html: html }} />
+    </article>
   );
 }
 
@@ -1464,6 +1673,48 @@ function UpdateSettings() {
           </Row>
           {channel === 'develop' && <BranchPicker />}
         </Card>
+      </Section>
+      <LatestRelease channel={channel} />
+    </>
+  );
+}
+
+/** The newest version on the chosen channel and what it changed, beside the settings that pick the channel. */
+function LatestRelease({ channel }: { channel: ReturnType<typeof updateChannel> }) {
+  const [releases, setReleases] = useState<AppRelease[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [installed, setInstalled] = useState<string | null>(null);
+  useEffect(() => {
+    void api.appReleases().then(setReleases, () => setFailed(true));
+    void getVersion().then(setInstalled, () => setInstalled(null));
+  }, []);
+  if (failed) return null;
+  const stable = channel === 'stable' || channel === 'rc';
+  const release = releases?.find((r) => r.prerelease !== stable);
+  const newest = release?.tag.replace(/^v/, '');
+  return (
+    <>
+      <Section title="Your version">
+        <Card>
+          <Row label="Installed">
+            <span className="tabular-nums">{installed ?? 'Development build'}</span>
+          </Row>
+          <Row label={`Newest ${stable ? 'stable' : 'experimental'}`}>
+            {releases ? (
+              <>
+                <span className="tabular-nums">{newest ?? 'None yet'}</span>
+                {newest && newest === installed && <span className="text-success">Up to date</span>}
+              </>
+            ) : (
+              <Skeleton className="h-3 w-16" />
+            )}
+          </Row>
+        </Card>
+      </Section>
+      <Section title="Latest version" detail="What the newest version on this channel changed.">
+        {!releases && <Skeleton className="h-40" />}
+        {releases && !release && <p className="text-[13px] text-muted">No release on this channel yet.</p>}
+        {release && <ReleaseNote release={release} latest={stable} installed={installed} />}
       </Section>
     </>
   );
@@ -1793,7 +2044,7 @@ function RepositorySettings({
   return (
     <Section
       title="Repositories"
-      detail="A project holds any number of repositories, from anywhere; it can follow a GitHub organization to offer its new ones."
+      detail="A project holds any number of repositories, from anywhere; it can follow a GitHub organization or a GitLab group to offer its new ones."
     >
       <Card>
         <Row
@@ -1807,10 +2058,10 @@ function RepositorySettings({
           <Button onClick={() => onRepos(project.id, 'addRepos')}>Add repositories…</Button>
         </Row>
         <Row
-          label="GitHub organization"
+          label="Organization"
           detail={
             project.org
-              ? `Follows ${project.org.login}: the repositories it makes are suggested on the overview.`
+              ? `Follows ${project.org.provider === 'gitlab' ? `${project.org.host ?? 'gitlab.com'}/` : ''}${project.org.login}: the repositories it makes are suggested on the overview.`
               : 'Follow one to add its repositories in one go.'
           }
         >

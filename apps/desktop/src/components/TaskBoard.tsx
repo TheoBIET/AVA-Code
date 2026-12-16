@@ -103,6 +103,7 @@ import {
   versionsOf,
   wipLimit,
   workProgress,
+  pullsOfTask,
 } from '@/lib/tasks';
 import type { ProjectActions } from '@/lib/useProjects';
 import { OPEN_PROJECT_SETTINGS, added, saveWorkflow, shifted, withColumn } from '@/lib/workflow';
@@ -1591,9 +1592,7 @@ function Column({
       }
       className={`flex shrink-0 flex-col gap-2 ${
         // A scrolling column clips what overflows it: 4px on each side keep a focused card's outline whole.
-        ownScroll
-          ? '-mx-1 min-h-0 w-[228px] [scrollbar-width:thin] overflow-y-auto overscroll-contain px-1 pb-6'
-          : 'w-[220px]'
+        ownScroll ? '-mx-1 min-h-0 w-[228px] overflow-y-auto overscroll-contain px-1 pb-6' : 'w-[220px]'
       }`}
     >
       <h2
@@ -1730,8 +1729,9 @@ type CardProps = {
 
 /** `#214` for a GitHub or GitLab pull request or issue URL, else null. */
 function numberOf(url: string | null | undefined): string | null {
-  const match = url ? /\/(?:pull|issues|merge_requests)\/(\d+)/.exec(url) : null;
-  return match ? `#${match[1]}` : null;
+  const match = url ? /\/(pull|issues|merge_requests)\/(\d+)/.exec(url) : null;
+  // GitLab names a merge request `!12`.
+  return match ? `${match[1] === 'merge_requests' ? '!' : '#'}${match[2]}` : null;
 }
 
 /**
@@ -1813,6 +1813,9 @@ function Card({
       <span key="pr" className={`${CHIP} ${prTone}`} title={pull ? pullTitle(pull) : 'Linked pull request'}>
         <GitPullRequestIcon />
         {numberOf(task.pullRequest) ?? 'Pull request'}
+        {pullsOfTask(task).length > 1 && (
+          <span title={pullsOfTask(task).join('\n')}>+{pullsOfTask(task).length - 1}</span>
+        )}
         {pull && <CiDot pull={pull} />}
         {failing && <span>CI failing</span>}
         {ready && <span>Ready to merge</span>}

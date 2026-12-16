@@ -249,6 +249,8 @@ export function limitHitOf(item: InboxItem): LimitHit | null {
     resets: resetsOf(item.summary),
     at: item.at,
     taskId: item.taskId,
+    resumable: false,
+    resumesAt: null,
   };
 }
 

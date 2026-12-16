@@ -174,7 +174,7 @@ impl Seen {
     fn of(task: &Task) -> Self {
         Self {
             status: task.status.clone(),
-            pull_request: task.pull_request.as_deref().is_some_and(|p| !p.trim().is_empty()),
+            pull_request: task.pulls().iter().any(|p| !p.trim().is_empty()),
         }
     }
 }
@@ -599,6 +599,7 @@ pub(crate) fn consolidation(agent: AgentKind, created_at: u64) -> Automation {
             max_turns: None,
             max_budget_usd: None,
             fallback: false,
+            resume_on_reset: false,
         },
         created_at,
         last_fired: None,
@@ -716,6 +717,7 @@ impl AutomationInput {
                 max_turns: None,
                 max_budget_usd: None,
                 fallback: false,
+                resume_on_reset: false,
             },
             precheck: template.precheck.clone(),
         }

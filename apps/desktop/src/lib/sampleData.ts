@@ -33,6 +33,8 @@ const day = 24 * hour;
 
 export const HOME = '/Users/jules';
 export const SESSIONS = `${HOME}/ava/sessions`;
+/** Tidewater's multi-repo session. */
+const TIDEWATER_GROUP = 'tidewater-offline-bookings';
 
 /** A logo as the website's favicon would give it: a rounded square, a colour and a mark. */
 function logo(color: string, mark: string): string {
@@ -82,6 +84,39 @@ function service(id: string, name: string, url: string, folder: string | null = 
   };
 }
 
+/**
+ * The folder "Open an existing folder…" picks in `pnpm dev:web`: Halden's repositories cloned in groups, as a company
+ * keeps them, two on its own GitLab (one not cloned yet, to clone back at its place) and one without a remote. Opening it
+ * makes a project of all of them.
+ */
+export function sampleFolderOfRepos(): { path: string; services: Service[] } {
+  const base = `${HOME}/dev/halden`;
+  const clone = (place: string, name: string, remote: string | null, missing = false): Service => {
+    const hosted = remote ? /^git@([^:]+):(.+)\.git$/.exec(remote) : null;
+    const url = hosted?.[1] && hosted[2] ? `https://${hosted[1]}/${hosted[2]}` : null;
+    return {
+      ...service(`folder-${place.replaceAll('/', '-')}`, name, url ?? '', missing ? null : `${base}/${place}`),
+      createdAt: Date.now(),
+      place,
+      remote,
+    };
+  };
+  return {
+    path: base,
+    services: [
+      clone('products/store/web', 'store-web', 'git@github.com:halden/store-web.git'),
+      clone('products/store/payments-api', 'payments-api', 'git@github.com:halden/payments-api.git'),
+      clone('products/tidewater/app', 'tidewater-app', 'git@github.com:tidewater-surf/tidewater-app.git'),
+      clone('products/tidewater/bookings-api', 'bookings-api', 'git@github.com:tidewater-surf/bookings-api.git'),
+      clone('libs/ui', 'ui', 'git@github.com:halden/ui.git'),
+      clone('libs/auth-sdk', 'auth-sdk', 'git@github.com:halden/auth-sdk.git'),
+      clone('platform/infra/terraform', 'terraform', 'git@git.halden.dev:platform/terraform.git'),
+      clone('platform/infra/k8s/charts', 'charts', 'git@git.halden.dev:platform/charts.git', true),
+      clone('docs/handbook', 'handbook', null),
+    ],
+  };
+}
+
 type Extra = Partial<
   Pick<
     Task,
@@ -89,6 +124,7 @@ type Extra = Partial<
     | 'version'
     | 'due'
     | 'pullRequest'
+    | 'pullRequests'
     | 'issue'
     | 'description'
     | 'parentId'
@@ -478,7 +514,7 @@ function rawProjects(): Project[] {
             { at: Date.now() - 50 * 60_000, actor: 'marc/claude', action: 'status', from: 'todo', to: 'inProgress' },
           ],
         }),
-        task('t4', 'Receipt email in the shopper’s language', 'todo', {
+        task('t4', 'Receipt email in the shopper’s language', 'inReview', {
           type: 'bug',
           size: 'S',
           assignees: ['p-kai'],
@@ -486,6 +522,8 @@ function rawProjects(): Project[] {
           version: '2.5.0',
           services: ['s3'],
           due: inDays(6),
+          // The email worker is on GitLab: a merge request, its pipeline watched like GitHub's checks.
+          pullRequest: 'https://gitlab.com/halden/store/email-worker/-/merge_requests/17',
         }),
         task('t5', 'Coupon codes at checkout', 'waitingForMerge', {
           size: 'S',
@@ -587,6 +625,8 @@ function rawProjects(): Project[] {
       ],
       website: 'https://store.halden.dev/',
       railwayProjectId: 'rw-halden-store',
+      // The views it added from the gallery, beyond the core ones.
+      addons: ['releases', 'memory', 'automations', 'skills', 'design', 'railway', 'docker'],
       icon: ICONS.store,
       path: `${HOME}/dev/halden-store`,
       banner: pattern('rings', 'teal'),
@@ -596,6 +636,7 @@ function rawProjects(): Project[] {
     {
       id: 'sample-tidewater',
       name: 'Tidewater',
+      addons: ['releases', 'memory', 'skills'],
       description:
         'The surf school booking app: lessons, board rentals and the tide charts, on iOS and Android. **1.0 in the App Store on January 15.**',
       createdAt: Date.now() - 50 * day,
@@ -651,7 +692,17 @@ function rawProjects(): Project[] {
           version: '1.0.0',
           services: ['m1', 'm2'],
         }),
-        task('m-t5', 'Sign in with Apple', 'done', { size: 'M', version: '1.0.0', services: ['m1', 'm2'] }),
+        // Done in a multi-repo session: a pull request in each repository.
+        task('m-t5', 'Sign in with Apple', 'done', {
+          size: 'M',
+          version: '1.0.0',
+          services: ['m1', 'm2'],
+          pullRequest: 'https://github.com/tidewater-surf/tidewater-app/pull/58',
+          pullRequests: [
+            'https://github.com/tidewater-surf/tidewater-app/pull/58',
+            'https://github.com/tidewater-surf/bookings-api/pull/31',
+          ],
+        }),
         task('m-t6', 'Board rental with a deposit', 'backlog', { size: 'L', version: '1.1.0', services: ['m1', 'm2'] }),
         task('m-t7', 'Wetsuit sizes in the booking form', 'backlog', { size: 'XS', services: ['m1'] }),
       ],
@@ -670,6 +721,23 @@ function rawProjects(): Project[] {
       path: `${HOME}/dev/tidewater`,
       banner: pattern('waves', 'blue'),
       workspace: null,
+      // Offline bookings touch the app and the API: one multi-repo session, a worktree of each on one branch.
+      sessionGroups: [
+        {
+          id: TIDEWATER_GROUP,
+          name: 'Offline bookings',
+          path: `${SESSIONS}/tidewater/offline-bookings`,
+          branch: 'offline-bookings',
+          createdAt: Date.now() - 3 * hour,
+          taskId: 'm-t1',
+          agent: 'claude',
+          focus: 'm1',
+        },
+      ],
+      sessions: [
+        { path: `${SESSIONS}/tidewater/offline-bookings/tidewater-app`, serviceId: 'm1', groupId: TIDEWATER_GROUP },
+        { path: `${SESSIONS}/tidewater/offline-bookings/bookings-api`, serviceId: 'm2', groupId: TIDEWATER_GROUP },
+      ],
     },
     {
       id: 'sample-atlas',
@@ -908,6 +976,32 @@ function session(
   };
 }
 
+/**
+ * A multi-repo session as the sidebar reads it: one entry, its repositories inside, with the numbers added up (changes
+ * and ahead summed, behind the largest, the newest commit), as `session_groups::aggregate` does.
+ */
+function multiRepo(
+  folder: string,
+  name: string,
+  agent: 'claude' | 'codex' | null,
+  id: string,
+  fields: Partial<Session> & { members: Session[] },
+): Session {
+  const members = fields.members;
+  const newest = [...members].sort((a, b) => (b.lastCommit?.time ?? 0) - (a.lastCommit?.time ?? 0))[0];
+  const own = session(folder, name, agent, { subject: '', ago: 0 });
+  return {
+    ...own,
+    id,
+    base: null,
+    changes: members.reduce((n, m) => n + m.changes, 0),
+    ahead: members.reduce((n, m) => n + m.ahead, 0),
+    behind: Math.max(0, ...members.map((m) => m.behind)),
+    lastCommit: newest?.lastCommit ?? null,
+    ...fields,
+  };
+}
+
 /** The sessions (git worktrees) of each project, by the name of its folder. */
 export const sampleSessions: Record<string, Session[]> = {
   // AVA Code's own sessions, in the dogfood demo: its agents at work on its board's tasks.
@@ -1023,23 +1117,40 @@ export const sampleSessions: Record<string, Session[]> = {
       ago: 23 * 24 * hour,
     }),
   ],
-  // Tidewater's sessions are worktrees of its two clones, each in the sessions folder of its repository.
+  // Tidewater's offline bookings touch its two clones: one multi-repo session, a worktree of each in one folder.
   tidewater: [
-    session('tidewater-app', 'Offline bookings', 'claude', {
+    multiRepo('tidewater', 'Offline bookings', 'claude', TIDEWATER_GROUP, {
       taskId: 'm-t1',
-      serviceId: 'm1',
-      changes: 7,
-      ahead: 2,
-      subject: 'Queue bookings made offline',
-      ago: 40 * 60_000,
-    }),
-    session('bookings-api', 'Sync endpoint', 'codex', {
-      taskId: 'm-t1',
-      serviceId: 'm2',
-      changes: 2,
-      ahead: 3,
-      subject: 'Accept a batch of offline bookings',
-      ago: 2 * hour,
+      focus: 'm1',
+      members: [
+        session('tidewater/offline-bookings', 'tidewater-app', null, {
+          serviceId: 'm1',
+          changes: 7,
+          ahead: 2,
+          subject: 'Queue bookings made offline',
+          ago: 40 * 60_000,
+        }),
+        session('tidewater/offline-bookings', 'bookings-api', null, {
+          serviceId: 'm2',
+          changes: 2,
+          ahead: 3,
+          subject: 'Accept a batch of offline bookings',
+          ago: 2 * hour,
+        }),
+      ],
+      // The API publishes the app's bookings client: the app runs against the session's branch of it.
+      links: [
+        {
+          library: 'bookings-api',
+          consumer: 'tidewater-app',
+          package: '@tidewater/bookings-client',
+          kind: 'node',
+          manager: 'pnpm',
+          state: 'linked',
+          reason: null,
+          byHand: `rm -rf ${SESSIONS}/tidewater/offline-bookings/tidewater-app/node_modules/@tidewater/bookings-client && ln -s ${SESSIONS}/tidewater/offline-bookings/bookings-api ${SESSIONS}/tidewater/offline-bookings/tidewater-app/node_modules/@tidewater/bookings-client`,
+        },
+      ],
     }),
   ],
   atlas: [
@@ -1059,7 +1170,7 @@ export const sampleAgents: { kind: 'claude' | 'codex'; cwd: string; elapsed: num
   { kind: 'claude', cwd: `${SESSIONS}/halden-store/stripe-elements`, elapsed: 3_811, cpu: 12.3, memory: 1.24e9 },
   { kind: 'claude', cwd: `${SESSIONS}/halden-store/apple-pay`, elapsed: 1_250, cpu: 8.4, memory: 930e6 },
   { kind: 'codex', cwd: `${SESSIONS}/halden-store/partial-refunds`, elapsed: 11_400, cpu: 0.4, memory: 412e6 },
-  { kind: 'claude', cwd: `${SESSIONS}/tidewater-app/offline-bookings`, elapsed: 1_460, cpu: 6.1, memory: 860e6 },
+  { kind: 'claude', cwd: `${SESSIONS}/tidewater/offline-bookings`, elapsed: 1_460, cpu: 6.1, memory: 860e6 },
   { kind: 'claude', cwd: `${SESSIONS}/atlas/search-v2`, elapsed: 430, cpu: 2.2, memory: 540e6 },
 ];
 
@@ -2000,7 +2111,7 @@ export function sampleInbox(): InboxItem[] {
       'Failed before finishing (exit code 1)',
       {
         who: agent('codex'),
-        folder: `${SESSIONS}/bookings-api/sync-endpoint`,
+        folder: `${SESSIONS}/tidewater/offline-bookings`,
       },
     ),
     item('review:t2', 'review', 'sample-checkout', 't2', 2 * 60 * minute, 'Pull request #88 is ready for review', {
@@ -2075,7 +2186,8 @@ Error: Process completed with exit code 1.`;
 
 /**
  * The pull requests the CI loop watches in the demo: Stripe Elements' checks still running, idempotency keys' passing
- * in review (ready to merge), partial refunds' failing on a test.
+ * in review (ready to merge), partial refunds' failing on a test, and the email worker's GitLab merge request, its
+ * pipeline green but for a manual deploy.
  */
 export function samplePulls(): PullCi[] {
   const minute = 60_000;
@@ -2158,6 +2270,22 @@ export function samplePulls(): PullCi[] {
       changedAt: Date.now() - 18 * minute,
       failedAt: Date.now() - 18 * minute,
     }),
+    pull({
+      url: 'https://gitlab.com/halden/store/email-worker/-/merge_requests/17',
+      number: 17,
+      taskId: 't4',
+      title: 'Receipts in the shopper’s language',
+      branch: 'receipt-locale',
+      headSha: 'e04b7a19c3d2',
+      state: 'passing',
+      checks: [
+        check('build', 'passing', 'https://gitlab.com/halden/store/email-worker/-/jobs/40211', 'build', 50 * minute),
+        check('go test', 'passing', 'https://gitlab.com/halden/store/email-worker/-/jobs/40212', 'test', 46 * minute),
+        check('mjml lint', 'passing', 'https://gitlab.com/halden/store/email-worker/-/jobs/40213', 'test', 46 * minute),
+        check('deploy:staging', 'skipped', 'https://gitlab.com/halden/store/email-worker/-/jobs/40214', 'deploy'),
+      ],
+      changedAt: Date.now() - 40 * minute,
+    }),
   ];
 }
 
@@ -2166,6 +2294,8 @@ export function samplePulls(): PullCi[] {
  * the signed-in account's own, so its review buttons say why they wait.
  */
 export function samplePullView(url: string): PullView | null {
+  const mr = sampleMergeRequestView(url);
+  if (mr) return mr;
   const found = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/.exec(url);
   if (!found) return null;
   const [, owner = '', repo = '', number = '0'] = found;
@@ -2210,6 +2340,7 @@ export function samplePullView(url: string): PullView | null {
   };
   const fields = known[canonical];
   return {
+    provider: 'github',
     url: canonical,
     owner,
     repo,
@@ -2228,11 +2359,61 @@ export function samplePullView(url: string): PullView | null {
     mergeState: 'BLOCKED',
     inMergeQueue: false,
     mergeQueue: repo === 'store-web',
+    mergeTrain: false,
     mergeMethods: ['squash', 'merge'],
     viewer: 'jules-moreau',
     reviews: [],
     requested: [],
     ...(fields ?? { title: `Pull request #${number}`, author: 'mara-lindqvist', head: `feature-${number}` }),
     mine: fields?.author === 'jules-moreau',
+  };
+}
+
+/**
+ * A GitLab merge request of the demo (gitlab_mr.rs): the email worker's, approved once of the two its project asks
+ * for; any other one on GitLab reads as a plain open merge request.
+ */
+function sampleMergeRequestView(url: string): PullView | null {
+  const found = /^https:\/\/([\w.-]+)\/((?:[\w.-]+\/)+[\w.-]+)\/-\/merge_requests\/(\d+)/.exec(url);
+  if (!found) return null;
+  const [, host = '', path = '', number = '0'] = found;
+  const canonical = `https://${host}/${path}/-/merge_requests/${number}`;
+  const parts = path.split('/');
+  const repo = parts.pop() ?? '';
+  const hour = 3_600_000;
+  const known = canonical === 'https://gitlab.com/halden/store/email-worker/-/merge_requests/17';
+  return {
+    provider: 'gitlab',
+    url: canonical,
+    owner: parts.join('/'),
+    repo,
+    number: Number(number),
+    title: known ? 'Receipts in the shopper’s language' : `Merge request !${number}`,
+    body: known
+      ? 'Receipt emails follow the **order’s locale**, not the store’s default.\n\n- MJML templates per locale (en, de, fr, sv)\n- Falls back to English when a string is missing\n- Snapshot tests for each locale'
+      : '',
+    state: 'open',
+    draft: false,
+    author: known ? 'kai-oduya' : 'mara-lindqvist',
+    authorAvatar: null,
+    createdAt: new Date(Date.now() - 20 * hour).toISOString(),
+    head: known ? 'receipt-locale' : `feature-${number}`,
+    base: 'main',
+    additions: known ? 184 : 12,
+    deletions: known ? 37 : 3,
+    changedFiles: known ? 11 : 2,
+    reviewDecision: 'REVIEW_REQUIRED',
+    mergeable: 'MERGEABLE',
+    mergeState: 'BLOCKED',
+    inMergeQueue: false,
+    mergeQueue: false,
+    mergeTrain: false,
+    mergeMethods: ['squash', 'merge'],
+    viewer: 'jules-moreau',
+    mine: false,
+    reviews: known
+      ? [{ author: 'tomasz-k', state: 'APPROVED', submittedAt: new Date(Date.now() - 2 * hour).toISOString() }]
+      : [],
+    requested: known ? ['jules-moreau'] : [],
   };
 }

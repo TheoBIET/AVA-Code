@@ -1,4 +1,4 @@
-import type { Backend, Breakpoint, DapMessage, DebugAdapterStatus, DebugConfigurations } from './api';
+import type { Backend, Breakpoint, DapMessage, DebugAdapterStatus, DebugConfigurations, DebugProcess } from './api';
 
 /**
  * The browser preview's debugger: Halden's checkout, its payment replayed by a script under js-debug, stops at the
@@ -15,6 +15,11 @@ type DebugBackend = Pick<
   | 'dapStop'
   | 'debugBreakpoints'
   | 'debugSetBreakpoints'
+  | 'debugSource'
+  | 'debugExceptionFilters'
+  | 'debugSetExceptionFilters'
+  | 'debugProcesses'
+  | 'testDebugConfig'
 >;
 
 const ROOT = '/Users/jules/dev/halden-store';
@@ -40,18 +45,28 @@ const adapters: DebugAdapterStatus[] = [
     name: 'js-debug',
     installed: true,
     plan: { how: 'GitHub release of microsoft/vscode-js-debug', blocked: null },
+    exceptionFilters: [
+      { filter: 'all', label: 'Caught Exceptions', default: false },
+      { filter: 'uncaught', label: 'Uncaught Exceptions', default: false },
+    ],
   },
   {
     id: 'lldb',
     name: 'CodeLLDB',
     installed: false,
     plan: { how: 'GitHub release of vadimcn/codelldb', blocked: null },
+    exceptionFilters: [{ filter: 'rust_panic', label: 'Rust: on panic', default: true }],
   },
   {
     id: 'python',
     name: 'debugpy',
     installed: false,
     plan: { how: 'pip: debugpy, in a venv of its own', blocked: null },
+    exceptionFilters: [
+      { filter: 'raised', label: 'Raised Exceptions', default: false },
+      { filter: 'uncaught', label: 'Uncaught Exceptions', default: true },
+      { filter: 'userUnhandled', label: 'User Uncaught Exceptions', default: false },
+    ],
   },
 ];
 
@@ -109,11 +124,80 @@ const configurations: DebugConfigurations = {
       source: 'launch.json',
       config: { name: 'Storefront in Chrome', type: 'chrome', request: 'launch', url: 'http://localhost:3000' },
     },
+    {
+      name: 'Attach to Node process',
+      type: 'pwa-node',
+      request: 'attach',
+      adapter: 'node',
+      source: 'generated',
+      config: {
+        name: 'Attach to Node process',
+        type: 'pwa-node',
+        request: 'attach',
+        processId: '${command:pickNodeProcess}',
+      },
+    },
   ],
   notes: [
     '“Storefront in Chrome” is a chrome configuration: AVA debugs Node, Rust/C/C++ (CodeLLDB) and Python so far.',
   ],
 };
+
+const processes: DebugProcess[] = [
+  ['node', 'node scripts/replay-payment.ts pi_3QhXk2LtH8', 41_213, 42, true],
+  ['node', 'next-server (v15.1.0)', 40_871, 1920, true],
+  ['node', 'node /Users/jules/dev/halden-store/node_modules/.bin/next dev --turbopack', 40_866, 1922, true],
+  ['uvicorn', 'python -m uvicorn recommender.app:app --port 8100 --reload', 40_702, 5400, false],
+  ['postgres', 'postgres: halden halden_dev 127.0.0.1(53122) idle', 39_912, 91_000, false],
+  [
+    'node',
+    'node /Users/jules/dev/halden-store/node_modules/.bin/tsc --watch --preserveWatchOutput',
+    38_220,
+    98_000,
+    true,
+  ],
+].map(([name, command, pid, elapsed, node]) => ({
+  name: String(name),
+  command: String(command),
+  pid: Number(pid),
+  elapsed: Number(elapsed),
+  node: Boolean(node),
+}));
+
+/** Node's own source, as the adapter gives it. */
+const TASK_QUEUES = `'use strict';
+
+const { runNextTicks, setTickCallback } = internalBinding('task_queue');
+
+${'// …\n'.repeat(84)}
+function processTicksAndRejections() {
+  let tock;
+  do {
+    while ((tock = queue.shift()) !== null) {
+      const asyncId = tock[async_id_symbol];
+      emitBefore(asyncId, tock[trigger_async_id_symbol], tock);
+      try {
+        const callback = tock.callback;
+        if (tock.args === undefined) {
+          callback();
+        } else {
+          callback(...tock.args);
+        }
+      } finally {
+        if (destroyHooksExist()) emitDestroy(asyncId);
+      }
+      emitAfter(asyncId);
+    }
+    runMicrotasks();
+  } while (!queue.isEmpty() || processPromiseRejections());
+  setHasTickScheduled(false);
+}
+`;
+
+let exceptionFilters: Record<string, string[]> = {};
+/** The exception the payment ends on, when the project stops on them: once per run. */
+let thrown = false;
+const EXCEPTION = 'SyntaxError: Unexpected end of JSON input';
 
 type Var = { name: string; value: string; type?: string; variablesReference: number; evaluateName?: string };
 const v = (name: string, value: string, ref = 0, type?: string): Var => ({
@@ -275,7 +359,9 @@ export const sampleDebug: DebugBackend = {
     if (adapter) adapter.installed = true;
   },
   dapStart: async (projectId, config, _file, onMessage) => {
-    if (config.type !== 'node' || config.name !== 'Checkout: replay a payment') {
+    const attached = config.request === 'attach';
+    const played = attached || /^(Checkout: replay|Debug test:)/.test(String(config.name));
+    if (!played || config.type === 'debugpy') {
       await new Promise((r) => setTimeout(r, 600));
       throw new Error(
         config.type === 'debugpy'
@@ -285,6 +371,7 @@ export const sampleDebug: DebugBackend = {
     }
     emit = onMessage;
     at = 0;
+    thrown = false;
     coupon.value = '"SPRING15"';
     running = true;
     const caps = {
@@ -294,6 +381,8 @@ export const sampleDebug: DebugBackend = {
       supportsConditionalBreakpoints: true,
       supportsHitConditionalBreakpoints: true,
       supportsLogPoints: true,
+      supportsExceptionInfoRequest: true,
+      exceptionBreakpointFilters: adapters[0]?.exceptionFilters,
     };
     onMessage({
       kind: 'session',
@@ -302,6 +391,7 @@ export const sampleDebug: DebugBackend = {
       name: String(config.name),
       root: ROOT,
       adapter: 'node',
+      attached,
     });
     onMessage({ kind: 'capabilities', session: PARENT, capabilities: caps });
     await new Promise((r) => setTimeout(r, 350));
@@ -312,6 +402,7 @@ export const sampleDebug: DebugBackend = {
       name: 'replay-payment.ts [41213]',
       root: ROOT,
       adapter: 'node',
+      attached,
     });
     onMessage({ kind: 'capabilities', session: CHILD, capabilities: caps });
     say(CHILD, 'Debugger attached.\n', 'console');
@@ -363,8 +454,14 @@ export const sampleDebug: DebugBackend = {
       case 'stepOut':
       case 'continue':
         running = true;
-        later(400, finish);
+        if (exceptionFilters.node?.length && !thrown) {
+          thrown = true;
+          at = 2;
+          later(400, () => stop('exception'));
+        } else later(400, finish);
         return {};
+      case 'exceptionInfo':
+        return { exceptionId: 'SyntaxError', description: EXCEPTION, breakMode: 'always' };
       case 'pause':
         if (running) later(100, () => stop('pause'));
         return {};
@@ -375,6 +472,24 @@ export const sampleDebug: DebugBackend = {
   dapStop: async () => {
     later(150, end);
   },
+  debugSource: async () => {
+    await new Promise((r) => setTimeout(r, 120));
+    return TASK_QUEUES;
+  },
+  debugExceptionFilters: async () => exceptionFilters,
+  debugSetExceptionFilters: async (_projectId, adapter, filters) => {
+    exceptionFilters = { ...exceptionFilters, [adapter]: filters };
+    return exceptionFilters;
+  },
+  debugProcesses: async () => {
+    await new Promise((r) => setTimeout(r, 200));
+    return processes;
+  },
+  testDebugConfig: async (_projectId, runnerId, target) => ({
+    name: `Debug test: ${target.name ?? target.file ?? 'tests'}`,
+    type: runnerId.startsWith('pytest') ? 'debugpy' : 'pwa-node',
+    request: 'launch',
+  }),
   debugBreakpoints: async (projectId) => breakpoints.get(projectId) ?? [],
   debugSetBreakpoints: async (projectId, path, list) => {
     const others = (breakpoints.get(projectId) ?? []).filter((b) => b.path !== path);

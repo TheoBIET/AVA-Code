@@ -83,7 +83,14 @@ import {
 
 import type { IconComponent } from '@/lib/icons';
 
-import type { GitHubProfile, HomeLayout, Profile, ProfileBlock, ProfileBlockKind } from './api';
+import {
+  api,
+  type GitHubProfile,
+  type HomeLayout,
+  type Profile,
+  type ProfileBlock,
+  type ProfileBlockKind,
+} from './api';
 import { MACHINE } from './platform';
 
 export type BlockGroup = 'Home' | 'Widgets' | 'Social' | 'GitHub' | 'Content' | 'AVA';
@@ -1157,3 +1164,23 @@ export function coordsOf(url: string | null): { lat: number; lon: number } | nul
     return null;
   }
 }
+
+/**
+ * The account the page's GitHub blocks read: GitHub's when it is linked, else the first linked GitLab account's
+ * (`gitlab_profile.rs`), in the same shape. Fails as GitHub does when neither is linked.
+ */
+export async function accountProfile(gitlabHost?: string | null): Promise<GitHubProfile> {
+  if (gitlabHost) return api.gitLabProfile(gitlabHost);
+  try {
+    return await api.gitHubProfile();
+  } catch (e) {
+    if (!String(e).includes('Connect your GitHub account')) throw e;
+    const accounts = await api.gitLabAccounts().catch(() => []);
+    if (accounts.length === 0) throw e;
+    return api.gitLabProfile(accounts[0]?.host);
+  }
+}
+
+/** Where the page's data comes from, for its words: "GitHub" or "GitLab". */
+export const siteOf = (gh: Pick<GitHubProfile, 'provider'> | null | undefined): 'GitHub' | 'GitLab' =>
+  gh?.provider === 'gitlab' ? 'GitLab' : 'GitHub';

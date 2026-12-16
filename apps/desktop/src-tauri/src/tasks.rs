@@ -168,9 +168,14 @@ pub struct Task {
     pub created_at: u64,
     #[serde(default)]
     pub priority: Option<Priority>,
-    /// The pull request that delivers the task, a URL.
+    /// The pull request that delivers the task, a URL: the first of `pull_requests`, kept for files and versions of AVA
+    /// from before tasks had several.
     #[serde(default)]
     pub pull_request: Option<String>,
+    /// Every pull request that delivers it, one per repository of a multi-repo session; empty in older files, where
+    /// `pull_request` alone holds it.
+    #[serde(default)]
+    pub pull_requests: Vec<String>,
     /// The issue the task comes from, a URL.
     #[serde(default)]
     pub issue: Option<String>,
@@ -369,6 +374,9 @@ pub struct TaskFields {
     pub(crate) priority: Option<Priority>,
     #[serde(default)]
     pub(crate) pull_request: Option<String>,
+    /// Every pull request; when left out, the task's, with `pull_request` as the first.
+    #[serde(default)]
+    pub(crate) pull_requests: Option<Vec<String>>,
     #[serde(default)]
     pub(crate) issue: Option<String>,
     #[serde(default)]
@@ -419,6 +427,7 @@ impl TaskFields {
             service_ids: Some(task.service_ids.clone()),
             priority: task.priority,
             pull_request: task.pull_request.clone(),
+            pull_requests: None,
             issue: task.issue.clone(),
             version: task.version.clone(),
             due: task.due.clone(),
@@ -591,6 +600,7 @@ pub(crate) fn create(project: &mut Project, task: NewTask, created_at: u64, acto
         created_at,
         priority: task.priority,
         pull_request: None,
+        pull_requests: Vec::new(),
         issue: None,
         version: task.version.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()),
         due: None,
@@ -638,6 +648,20 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     }
     let archived = fields.archived;
     let pull_request = link(fields.pull_request)?;
+    let given = match fields.pull_requests {
+        Some(list) => Some(
+            list.into_iter()
+                .map(|u| link(Some(u)))
+                .collect::<Result<Vec<_>>>()?
+                .into_iter()
+                .flatten()
+                .collect(),
+        ),
+        None => None,
+    };
+    let before = project.tasks.iter().find(|t| t.id == id).ok_or_else(not_found)?.pulls();
+    let pull_requests = pull_list(given.unwrap_or(before), pull_request.as_deref());
+    let pull_request = pull_requests.first().cloned();
     let issue = link(fields.issue)?;
     let current = project.tasks.iter().find(|t| t.id == id).map(|t| t.status.clone());
     let status = workflow::checked(project, fields.status, current.as_ref())?;
@@ -789,6 +813,7 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     task.service_ids = service_ids;
     task.priority = fields.priority;
     task.pull_request = pull_request;
+    task.pull_requests = pull_requests;
     task.issue = issue;
     task.version = version;
     task.due = due;
@@ -836,6 +861,32 @@ fn known_assignees(project: &Project, list: Vec<String>) -> Vec<String> {
             || project.team.people.iter().any(|p| p.id == id);
         if known && !out.contains(&id) {
             out.push(id);
+        }
+    }
+    out
+}
+
+/// The list of pull requests with `first` as its first: the first one changed to it (it is what the one-link field
+/// edits), added when there was none, taken off when `None`. Each link once.
+pub(crate) fn pull_list(mut list: Vec<String>, first: Option<&str>) -> Vec<String> {
+    match first {
+        Some(url) if list.first().map(String::as_str) != Some(url) => {
+            if list.is_empty() {
+                list.push(url.to_owned());
+            } else {
+                list[0] = url.to_owned();
+            }
+        }
+        Some(_) => {}
+        None if !list.is_empty() => {
+            list.remove(0);
+        }
+        None => {}
+    }
+    let mut out: Vec<String> = Vec::new();
+    for url in list {
+        if !out.contains(&url) {
+            out.push(url);
         }
     }
     out
@@ -1035,6 +1086,12 @@ pub(crate) fn total_points(project: &Project, id: &str) -> Option<u32> {
 }
 
 impl Task {
+    /// Every pull request of the task: its list, or the one link of an older file. The one link wins as the first,
+    /// as it does when edited: a version of AVA from before the list (a teammate's, on a shared board) changes only it.
+    pub(crate) fn pulls(&self) -> Vec<String> {
+        pull_list(self.pull_requests.clone(), self.pull_request.as_deref())
+    }
+
     /// The size of a task from before sizes: its time estimate, or its story points (an hour each), once. Whatever
     /// it had is dropped.
     pub(crate) fn settle_size(&mut self) {
@@ -1265,6 +1322,35 @@ fn check_service(project: &Project, id: Option<String>) -> Result<Option<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_every_pull_request_with_the_first_in_the_old_field() {
+        let (a, b, c) = (
+            "https://github.com/h/core/pull/1",
+            "https://github.com/h/api/pull/2",
+            "https://x/3",
+        );
+        let list = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(pull_list(Vec::new(), Some(a)), list(&[a]));
+        assert_eq!(pull_list(list(&[a, b]), Some(a)), list(&[a, b]));
+        // The one-link field edits the first.
+        assert_eq!(pull_list(list(&[a, b]), Some(c)), list(&[c, b]));
+        assert_eq!(pull_list(list(&[a, b]), None), list(&[b]));
+        assert_eq!(pull_list(list(&[a, b, a]), Some(a)), list(&[a, b]));
+        // An older file: the one link is the list.
+        let mut task: Task = serde_json::from_str(&format!(
+            r#"{{"id":"t","title":"T","status":"todo","createdAt":1,"pullRequest":"{a}"}}"#
+        ))
+        .unwrap();
+        assert_eq!(task.pulls(), list(&[a]));
+        task.pull_requests = list(&[a, b]);
+        assert_eq!(task.pulls(), list(&[a, b]));
+        // An older version changed the one link only: it is the first.
+        task.pull_request = Some(c.to_owned());
+        assert_eq!(task.pulls(), list(&[c, b]));
+        task.pull_request = None;
+        assert_eq!(task.pulls(), list(&[b]));
+    }
 
     #[test]
     fn done_tasks_take_the_stable_version() {

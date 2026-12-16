@@ -60,15 +60,18 @@ pub fn tools() -> Vec<Value> {
         tool(
             "whoami",
             "Who you are in AVA: your project, your team member and bot (identity, runtime), your memory folders in \
-             the vault, your open tasks and unread messages. The lead and agents outside a team get what applies.",
+             the vault, your open tasks and unread messages, and your place on the team's org chart: who you report \
+             to (`reportsTo`) and your reports (`reports`), the first ones to hand work to. The lead and agents \
+             outside a team get what applies.",
             json!({}),
             &[],
         ),
         tool(
             "list_team",
             "A project's team: each member with its bot, runtime, state now (working, waiting, blocked, idle, \
-             offline, from what its agents report), what it last did, its open tasks and sessions. Without a \
-             project, and outside one, every project's team.",
+             offline, from what its agents report), what it last did, its open tasks and sessions, and its place on \
+             the team's org chart (reportsTo, reports, department). Your own reports come first (`yourReport`): \
+             hand work to them before the others. Without a project, and outside one, every project's team.",
             json!({ "project": project }),
             &[],
         ),
@@ -208,13 +211,13 @@ pub fn call(name: &str, args: &Value, app: &AppHandle, caller: &Caller) -> Optio
         "list_team" => store.read(|d| {
             let states = live_states(app);
             match optional_project(d, caller, text("project"))? {
-                Some(p) => Ok(json!(team_json(d, p, &states)).to_string()),
+                Some(p) => Ok(json!(team_json(d, p, &states, caller)).to_string()),
                 None => {
                     let all: Vec<Value> = d
                         .projects
                         .iter()
                         .filter(|p| !p.team.members.is_empty())
-                        .map(|p| json!({ "project": { "id": p.id, "name": p.name }, "team": team_json(d, p, &states) }))
+                        .map(|p| json!({ "project": { "id": p.id, "name": p.name }, "team": team_json(d, p, &states, caller) }))
                         .collect();
                     Ok(json!(all).to_string())
                 }
@@ -435,6 +438,14 @@ fn whoami(app: &AppHandle, store: &Store, caller: &Caller) -> Result<String> {
         } else if member.is_some() {
             out["warning"] = json!("Your member id is not in this project's team anymore.");
         }
+        if let Some(p) = project {
+            // The team's chart: who the caller reports to, and its reports, the first ones to delegate to.
+            let me = crate::org_chart::caller_node(caller);
+            let chart = &p.team.chart;
+            let node = |id: &str| json!({ "id": id, "name": crate::org_chart::node_name(d, p, id) });
+            out["reportsTo"] = json!(chart.manager_of(&me).map(node));
+            out["reports"] = json!(chart.reports_of(&me).into_iter().map(node).collect::<Vec<_>>());
+        }
         if let Some(memory) = &memory {
             out["memory"] = json!(memory);
         }
@@ -461,10 +472,23 @@ fn bot_json(d: &Data, bot: &bots::Bot, scope: &str, full: bool) -> Value {
     out
 }
 
-fn team_json(d: &Data, p: &Project, states: &std::collections::HashMap<String, events::MemberState>) -> Vec<Value> {
-    p.team
-        .members
-        .iter()
+/// A project's team as list_team gives it: the caller's reports on the team's chart first (the ones to delegate to),
+/// each member with its place on the chart.
+fn team_json(
+    d: &Data,
+    p: &Project,
+    states: &std::collections::HashMap<String, events::MemberState>,
+    caller: &Caller,
+) -> Vec<Value> {
+    let chart = &p.team.chart;
+    let me = crate::org_chart::caller_node(caller);
+    let mine = chart.reports_of(&me);
+    let mut members: Vec<&bots::Member> = p.team.members.iter().collect();
+    // Stable: the caller's reports in the chart's order, then the rest as they were.
+    members.sort_by_key(|m| mine.iter().position(|r| *r == m.id).unwrap_or(usize::MAX));
+    let node = |id: &str| json!({ "id": id, "name": crate::org_chart::node_name(d, p, id) });
+    members
+        .into_iter()
         .map(|m| {
             let bot = bots::bot(d, p, &m.bot_id);
             let state = states.get(&m.id);
@@ -474,8 +498,8 @@ fn team_json(d: &Data, p: &Project, states: &std::collections::HashMap<String, e
                 .filter(|t| t.assignees.contains(&m.id) && !workflow::is_done(p, &t.status) && !t.archived)
                 .map(|t| json!({ "id": t.id, "title": t.title, "status": t.status }))
                 .collect();
-            let sessions: Vec<Value> = p
-                .sessions
+            // A multi-repo session counts once, at its folder.
+            let sessions: Vec<Value> = crate::session_groups::places(p)
                 .iter()
                 .filter(|s| s.member_id.as_deref() == Some(m.id.as_str()))
                 .map(|s| json!({ "name": s.name, "branch": s.branch, "path": s.path }))
@@ -491,6 +515,10 @@ fn team_json(d: &Data, p: &Project, states: &std::collections::HashMap<String, e
                 "running": state.map_or(0, |s| s.running),
                 "tasks": tasks,
                 "sessions": sessions,
+                "reportsTo": chart.manager_of(&m.id).map(node),
+                "reports": chart.reports_of(&m.id).into_iter().map(node).collect::<Vec<_>>(),
+                "department": chart.department_of(&m.id).map(|x| x.name.clone()),
+                "yourReport": mine.contains(&m.id.as_str()),
             })
         })
         .collect()
@@ -1334,6 +1362,32 @@ mod tests {
             branch: None,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn list_team_offers_the_caller_s_reports_first() {
+        let (mut d, m1, m2, ..) = data();
+        d.projects[0].team.chart.links = vec![
+            crate::org_chart::ReportLine {
+                report: m2.clone(),
+                manager: ORCHESTRATOR.into(),
+            },
+            crate::org_chart::ReportLine {
+                report: m1.clone(),
+                manager: m2.clone(),
+            },
+        ];
+        let states = std::collections::HashMap::new();
+        let p = &d.projects[0];
+        let team = team_json(&d, p, &states, &member("a", ORCHESTRATOR));
+        assert_eq!(team[0]["id"], m2.as_str());
+        assert_eq!(team[0]["yourReport"], true);
+        assert_eq!(team[0]["reportsTo"]["name"], "Orchestrator");
+        assert_eq!(team[0]["reports"][0]["name"], "Developer");
+        assert_eq!(team[1]["yourReport"], false);
+        // For the Reviewer, its own report, the Developer, comes first.
+        let mine = team_json(&d, p, &states, &member("a", &m2));
+        assert_eq!(mine[0]["id"], m1.as_str());
     }
 
     #[test]

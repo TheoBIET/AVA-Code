@@ -17,6 +17,7 @@ import { type CSSProperties, type ReactNode, useCallback, useEffect, useState } 
 
 import {
   type GitHubProfile,
+  type GitLabAccount,
   type Profile,
   type ProfileBlock,
   type ProfileBlockKind,
@@ -42,11 +43,14 @@ import {
   toUrl,
   unstack,
   withoutBlock,
+  accountProfile,
+  siteOf,
 } from '@/lib/profile';
 import type { GitHub } from '@/lib/useGitHub';
 
 import { CoverPicker } from '../CoverPicker';
 import { GitHubMark } from '../GitHubMark';
+import { GitLabMark } from '../GitLabMark';
 import { useOverlay } from '../Overlay';
 import { COLORS, PatternArt } from '../ProjectBanner';
 import { SideLayout } from '../SideLayout';
@@ -111,6 +115,9 @@ function accentStyle(accent: string | null, seed: string): CSSProperties | undef
  */
 export function ProfileView({ github, projects, onOpenProject, onOpenSettings }: Props) {
   const account = github.account;
+  // Without GitHub, the first linked GitLab account fills the page (undefined until known).
+  const [gitlab, setGitlab] = useState<GitLabAccount | null | undefined>(undefined);
+  const gitlabHost = account ? null : (gitlab?.host ?? null);
   const [gh, setGh] = useState<GitHubProfile | null>(() => peek('profile.github'));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -145,32 +152,51 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
     );
   }, [latest, load]);
 
-  const loadGitHub = useCallback((force: boolean) => {
-    if (!force && Date.now() - fetchedAt < STALE_MS) return;
-    setLoading(true);
-    api
-      .gitHubProfile()
-      .then(
-        (p) => {
-          fetchedAt = Date.now();
-          setError(null);
-          setGh(keep('profile.github', p));
-        },
-        (e) => setError(errorMessage(e)),
-      )
-      .finally(() => setLoading(false));
-  }, []);
-
   useEffect(() => {
-    if (account) loadGitHub(gh === null);
-  }, [account, gh, loadGitHub]);
+    if (account !== null) return;
+    let alive = true;
+    void api.gitLabAccounts().then(
+      (list) => alive && setGitlab(list[0] ?? null),
+      () => alive && setGitlab(null),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [account]);
+
+  const loadGitHub = useCallback(
+    (force: boolean) => {
+      if (!force && Date.now() - fetchedAt < STALE_MS) return;
+      setLoading(true);
+      (gitlabHost ? accountProfile(gitlabHost) : api.gitHubProfile())
+        .then(
+          (p) => {
+            fetchedAt = Date.now();
+            setError(null);
+            setGh(keep('profile.github', p));
+          },
+          (e) => setError(errorMessage(e)),
+        )
+        .finally(() => setLoading(false));
+    },
+    [gitlabHost],
+  );
+
+  // A page cached from the other site is read again.
+  const matches = (p: GitHubProfile | null) => Boolean(p) && (p?.provider === 'gitlab') === Boolean(gitlabHost);
+  useEffect(() => {
+    if (account || gitlabHost) loadGitHub(!matches(gh));
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `matches` reads gitlabHost, already a dependency.
+  }, [account, gitlabHost, gh, loadGitHub]);
 
   if (!profile) return <ProfileSkeleton />;
 
   const blocks = blocksOf(profile);
-  const shown = gh && account ? gh : null;
-  const login = account?.login ?? shown?.login ?? 'you';
-  const linked = Boolean(account);
+  const shown = gh && (account || gitlabHost) && matches(gh) ? gh : null;
+  const login = account?.login ?? gitlab?.login ?? shown?.login ?? 'you';
+  const linked = Boolean(account || gitlabHost);
+  const site = gitlabHost ? 'GitLab' : 'GitHub';
+  const SiteMark = gitlabHost ? GitLabMark : GitHubMark;
   const setBlocks = (next: ProfileBlock[]) => change((p) => ({ ...p, blocks: next }));
   const updateBlock = (id: string, patch: Partial<ProfileBlock>) =>
     change((p) => ({ ...p, blocks: patchBlock(blocksOf(p), id, patch) }));
@@ -206,7 +232,8 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
     );
   }
 
-  const githubUrl = shown?.url ?? (account ? `https://github.com/${account.login}` : null);
+  const ownUrl = account ? `https://github.com/${account.login}` : null;
+  const githubUrl = shown?.url ?? ownUrl ?? (gitlabHost && gitlab ? gitlab.webUrl : null);
   const settingsBlock = typeof sheet === 'object' && sheet ? findBlock(blocks, sheet.block) : null;
 
   return (
@@ -215,14 +242,14 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
         <span className="ml-2 font-medium">Profile</span>
         <div className="ml-auto flex items-center gap-0.5">
           {linked && (
-            <IconButton label="Read GitHub again" onClick={() => loadGitHub(true)} disabled={loading}>
+            <IconButton label={`Read ${site} again`} onClick={() => loadGitHub(true)} disabled={loading}>
               <ArrowsClockwiseIcon className={`size-4 ${loading ? 'animate-spin' : ''}`} />
             </IconButton>
           )}
           {githubUrl && (
             <>
               <IconButton
-                label={copied ? 'Copied' : 'Copy the link to your GitHub page'}
+                label={copied ? 'Copied' : `Copy the link to your ${site} page`}
                 onClick={() => {
                   void navigator.clipboard.writeText(githubUrl);
                   setCopied(true);
@@ -231,8 +258,8 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
               >
                 {copied ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
               </IconButton>
-              <IconButton label="Open on GitHub" onClick={() => void openUrl(githubUrl)}>
-                <GitHubMark className="size-4" />
+              <IconButton label={`Open on ${site}`} onClick={() => void openUrl(githubUrl)}>
+                <SiteMark className="size-4" />
               </IconButton>
             </>
           )}
@@ -272,7 +299,7 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
               {error}
             </p>
           )}
-          {!linked && account !== undefined && (
+          {!linked && account !== undefined && gitlab !== undefined && (
             <div className="mx-auto mt-4 flex max-w-[1200px] items-center gap-3 px-8">
               <div className="flex flex-1 items-center gap-3 rounded-lg border border-border px-4 py-3">
                 <GitHubMark className="size-5 shrink-0" />
@@ -294,8 +321,8 @@ export function ProfileView({ github, projects, onOpenProject, onOpenSettings }:
               <Header
                 profile={profile}
                 gh={shown}
-                avatar={account?.avatarUrl ?? null}
-                login={account?.login ?? null}
+                avatar={account?.avatarUrl ?? (gitlabHost ? (gitlab?.avatarUrl ?? null) : null)}
+                login={account?.login ?? (gitlabHost ? (gitlab?.login ?? null) : null)}
                 centered={profile.layout === 'centered'}
                 editing={editing}
                 onEdit={() => {
@@ -632,7 +659,8 @@ function Header({
         )}
         {gh && (
           <Meta icon={<CalendarDotsIcon />}>
-            Joined GitHub in {new Date(gh.createdAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+            Joined {siteOf(gh)} in{' '}
+            {new Date(gh.createdAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
           </Meta>
         )}
       </ul>

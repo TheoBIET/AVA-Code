@@ -3,7 +3,8 @@
 //! own description of the tabs and their processes) is kept here until it closes. Terminals and chats stay the same
 //! processes: the pop-out attaches to them (`terminal_attach`, `chat_attach`), and when it closes the main window is
 //! told (`popout-closed`) and takes them back. The window plugin remembers each window's size and place by its label,
-//! which the page derives from the session or the chat, so a session's window opens where it was last.
+//! which the page derives from the session or the chat, so a session's window opens where it was last. The main window
+//! updates what an open one shows as the session's tabs change (`popout_update`).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -87,6 +88,31 @@ pub fn popout_open(
     Ok(())
 }
 
+/// Changes what the pop-out window `label` shows (the main window's tabs changed) and its title, without bringing it to
+/// the front. Nothing once it has closed.
+#[tauri::command]
+pub fn popout_update(
+    app: AppHandle,
+    popouts: State<'_, Popouts>,
+    label: String,
+    title: String,
+    spec: serde_json::Value,
+) {
+    if !replace(&popouts, &label, spec) {
+        return;
+    }
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.set_title(&title_of(&title));
+        let _ = window.emit_to(&label, "popout-spec", ());
+    }
+}
+
+/// Puts `spec` in place of what the open window `label` shows; false when it is not open.
+fn replace(popouts: &Popouts, label: &str, spec: serde_json::Value) -> bool {
+    let mut open = popouts.0.lock().unwrap_or_else(|e| e.into_inner());
+    open.get_mut(label).map(|shown| *shown = spec).is_some()
+}
+
 /// What the pop-out window `label` shows; `None` once it has closed.
 #[tauri::command]
 pub fn popout_spec(popouts: State<'_, Popouts>, label: String) -> Option<serde_json::Value> {
@@ -155,6 +181,16 @@ mod tests {
         assert!(!is_popout("companion"));
         assert!(!is_popout("popout-a/b"));
         assert!(!is_popout(&format!("popout-{}", "a".repeat(81))));
+    }
+
+    #[test]
+    fn only_an_open_window_is_updated() {
+        let popouts = Popouts::default();
+        let label = "popout-session-1a2b3c";
+        assert!(!replace(&popouts, label, serde_json::json!({ "tabs": [] })));
+        popouts.0.lock().unwrap().insert(label.into(), serde_json::json!({}));
+        assert!(replace(&popouts, label, serde_json::json!({ "tabs": [1] })));
+        assert_eq!(popouts.0.lock().unwrap()[label]["tabs"][0], 1);
     }
 
     #[test]

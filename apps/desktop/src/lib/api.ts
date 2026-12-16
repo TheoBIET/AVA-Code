@@ -11,12 +11,23 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 
 import { browserBackend } from './browserBackend';
 import type { CloudflareBackend } from './cloudflare';
-import type { CanvasState, Change, DesignServerConfig, HistoryItem, NewFrame, ServerStatus } from './design/types';
+import type {
+  CanvasState,
+  Change,
+  DesignServerConfig,
+  HistoryItem,
+  NewFrame,
+  Picked,
+  ServerStatus,
+  SourcePlace,
+  SourceWrite,
+} from './design/types';
 import type { LintResult } from './diagnostics';
 import type { EditorConfig } from './editorOptions';
 import type { CatalogIntegration } from './integrations';
 import type { LspSession } from './lsp';
 import type { FileOperation } from './lspProtocol';
+import type { ProjectProblems } from './projectProblems';
 
 // The agents, presences and task fields the shared components (`@ava/ui`) read, re-exported for the rest of the app.
 export { AGENT_NAMES } from '@ava/ui/types.ts';
@@ -151,11 +162,28 @@ export type DebugAdapterStatus = {
   name: string;
   installed: boolean;
   plan: { how: string; blocked: string | null };
+  /** What it can stop on, as the version AVA installs announces it: shown before a session of it runs. */
+  exceptionFilters: ExceptionFilter[];
 };
+
+/** A kind of exception an adapter can stop on (caught, uncaught…). */
+export type ExceptionFilter = { filter: string; label: string; description?: string; default?: boolean };
+
+/** A process of the user's, to attach to; `command` may be a title it gave itself. */
+export type DebugProcess = { pid: number; name: string; command: string; elapsed: number; node: boolean };
 
 /** What a debug session says: it started (`session`), the adapter's capabilities, a DAP event, breakpoints taken, it ended. */
 export type DapMessage =
-  | { kind: 'session'; session: string; parent: string | null; name: string; root: string; adapter: DebugAdapterId }
+  | {
+      kind: 'session';
+      session: string;
+      parent: string | null;
+      name: string;
+      root: string;
+      adapter: DebugAdapterId;
+      /** AVA joined a program already running: stopping leaves it alive. */
+      attached: boolean;
+    }
   | { kind: 'capabilities'; session: string; capabilities: Record<string, unknown> }
   | { kind: 'event'; session: string; event: string; body: Record<string, unknown> | null }
   | {
@@ -182,8 +210,11 @@ export type Companion = {
   time: Record<string, Record<string, number>>;
 };
 
+/** Where a repository lives: github.com, a GitLab (gitlab.com or self-hosted), or a GitHub Enterprise on its own host. */
+export type RepoProvider = 'github' | 'gitlab' | 'githubEnterprise';
+
 export type Repo = {
-  provider: 'github' | 'gitlab';
+  provider: RepoProvider;
   /** The repository's web page. */
   url: string;
   host: string;
@@ -200,6 +231,19 @@ export type GitHubAccount = {
 
 /** Whether the GitHub CLI (`gh`) can link an account. */
 export type GitHubCliStatus = 'notInstalled' | 'signedOut' | 'ready';
+
+/** A linked GitLab account, one per host. Its token stays with the GitLab CLI; the backend asks `glab` for it. */
+export type GitLabAccount = {
+  /** `gitlab.com` or a self-hosted instance's host. */
+  host: string;
+  login: string;
+  name: string | null;
+  avatarUrl: string;
+  webUrl: string;
+};
+
+/** The GitLab CLI: installed or not, and the hosts it knows, signed in or not. */
+export type GitLabCliState = { installed: boolean; hosts: { host: string; signedIn: boolean }[] };
 
 /** Whether the Railway CLI is installed and signed in: AVA uses its login and stores no token. */
 export type RailwayCliStatus = 'notInstalled' | 'signedOut' | 'ready';
@@ -317,11 +361,14 @@ export type GitHubRepo = {
 };
 
 /** An account repositories can be listed from: the user's own, or one of their organizations. */
-export type GitHubOwner = { login: string; name: string | null; avatarUrl: string; kind: 'user' | 'org' };
+export type GitHubOwner = { login: string; name: string | null; avatarUrl: string; kind: 'user' | 'org' | 'group' };
 
-/** The GitHub organization (or account) a project follows: its repositories can be brought in as services. */
+/** The GitHub organization (or account), or the GitLab group, a project follows: its repositories can be brought in. */
 export type OrgLink = {
-  provider: 'github';
+  provider: 'github' | 'gitlab';
+  /** The GitLab instance; absent for GitHub. */
+  host?: string | null;
+  /** A GitHub login, or a GitLab group's full path (`acme/platform`). */
   login: string;
   /** When it was followed (ms): repositories created after are suggested. */
   linkedAt: number;
@@ -374,6 +421,10 @@ export type Service = {
   icon: ServiceIcon | null;
   /** Its repository's clone on this Mac, found under the project's folder or cloned there. */
   folder?: string | null;
+  /** Where its clone sits below the project's folder when that folder holds the clones (`products/shop/web`). */
+  place?: string | null;
+  /** The URL its clone fetches from, any host or a path on this Mac; what a missing clone is cloned from. */
+  remote?: string | null;
   /** Its values of the project's properties, which its tasks read as their rollup; absent for none. */
   properties?: PropertyValues;
 };
@@ -594,8 +645,10 @@ export type Task = {
   parentId: string | null;
   createdAt: number;
   priority: TaskPriority | null;
-  /** The pull request that delivers the task. */
+  /** The pull request that delivers the task: the first of `pullRequests`. */
   pullRequest: string | null;
+  /** Every pull request that delivers it, one per repository of a multi-repo session. */
+  pullRequests?: string[];
   /** The issue the task comes from. */
   issue: string | null;
   /** The version that ships the task: `0.2.0`, `v1.4`… */
@@ -774,6 +827,7 @@ export type TaskFields = Pick<
   | 'serviceIds'
   | 'priority'
   | 'pullRequest'
+  | 'pullRequests'
   | 'issue'
   | 'version'
   | 'due'
@@ -855,6 +909,29 @@ export type Project = {
   cloudflareZoneId?: string | null;
   /** How its views are arranged in the sidebar; absent or null is the default. */
   tabLayout?: ViewLayout | null;
+  /** Its multi-repo sessions: a worktree per repository, on one branch, in one folder. */
+  sessionGroups?: SessionGroup[];
+  /** Its sessions as stored (a multi-repo session's members carry its id); the sidebar reads them with git. */
+  sessions?: { path: string; serviceId?: string | null; groupId?: string | null }[];
+  /**
+   * Its add-ons: views beyond the core ones (Railway, Design, Memory…), added from the views' gallery. Absent or null
+   * for a project from before add-ons, which keeps the views it listed.
+   */
+  addons?: string[] | null;
+};
+
+/** A multi-repo session as stored: its members are worktrees on its branch, in its folder (session_groups.rs). */
+export type SessionGroup = {
+  id: string;
+  name: string;
+  path: string;
+  branch: string;
+  createdAt: number;
+  taskId?: string | null;
+  agent?: AgentKind | null;
+  memberId?: string | null;
+  /** The service of the member Source control and the one-repository views follow; null is the first. */
+  focus?: string | null;
 };
 
 /** The views of a project or of Home as their user arranged them: every id in order, and the ones left out. */
@@ -966,7 +1043,17 @@ export type RefusedChange = {
 export type PendingJoin = { server: string; id: string; at: number };
 
 /** A sign-in to a sync server under way: GitHub's code to enter, where, and the server's handle to follow it. */
-export type SyncDevice = { handle: string; userCode: string; verificationUri: string; interval: number };
+export type SyncDevice = {
+  handle: string;
+  userCode: string;
+  verificationUri: string;
+  interval: number;
+  /** Where the code is entered: GitHub, or the server's GitLab instance. */
+  provider: 'github' | 'gitlab';
+};
+
+/** What a sync server signs people in with: GitHub, and a GitLab instance (its host) when it has an application. */
+export type SyncProviders = { github: boolean; gitlab: string | null };
 
 export type JoinResult = {
   access: 'joined' | 'requested';
@@ -988,7 +1075,29 @@ export type SharedMatch = {
 
 export type MemberFields = Pick<Member, 'id' | 'runtime' | 'model' | 'instructions' | 'autonomy' | 'enabled'>;
 
-export type Team = { bots: Bot[]; members: Member[]; people?: Person[] };
+export type Team = { bots: Bot[]; members: Member[]; people?: Person[]; chart?: OrgChart };
+
+/**
+ * A team's org chart (org_chart.rs): where its nodes sit, its departments and who reports to whom. A node is `you`,
+ * `orchestrator`, a member's id or a person's id; one without a place is laid out until it is moved.
+ */
+export type OrgChart = {
+  nodes: { id: string; x: number; y: number }[];
+  departments: Department[];
+  /** `report` reports to `manager`: one manager each. */
+  links: { report: string; manager: string }[];
+};
+
+/** A named, coloured frame on the chart: the nodes whose centre is inside it are in it. */
+export type Department = {
+  id: string;
+  name: string;
+  color: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
 
 export type MessageKind = 'message' | 'review' | 'handoff' | 'blocker' | 'delegation' | 'result';
 
@@ -1041,6 +1150,8 @@ export type InboxWho = {
   memberId: string | null;
   botId: string | null;
   runtime: AgentKind | null;
+  /** Its manager line on the team's org chart, nearest first. */
+  managers?: string[];
 };
 
 /** One option of an ask's question. */
@@ -1189,8 +1300,9 @@ export type PullCi = {
   fixes: { sha: string; at: number; auto: boolean }[];
 };
 
-/** A pull request in AVA (`pulls.rs`): its header, its reviews, and what merging it does. */
+/** A pull request in AVA (`pulls.rs`), or a GitLab merge request (`gitlab_mr.rs`): its header, its reviews, and what merging it does. */
 export type PullView = {
+  provider: 'github' | 'gitlab';
   url: string;
   owner: string;
   repo: string;
@@ -1211,11 +1323,16 @@ export type PullView = {
   mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN' | string;
   mergeState: string;
   inMergeQueue: boolean;
-  /** Its base merges through a merge queue: merging adds it to the queue. */
+  /**
+   * Its base merges through a merge queue: merging adds it to the queue. On GitLab: a merge train, or a pipeline still
+   * running (merging then sets it to merge once the pipeline passes).
+   */
   mergeQueue: boolean;
+  /** GitLab: the queue is the project's merge train. */
+  mergeTrain: boolean;
   mergeMethods: ('squash' | 'merge' | 'rebase')[];
   viewer: string;
-  /** The signed-in account opened it: GitHub refuses its author's review. */
+  /** The signed-in account opened it: GitHub refuses its author's review (GitLab leaves it to the project). */
   mine: boolean;
   reviews: { author: string; state: string; submittedAt: string | null }[];
   requested: string[];
@@ -1355,6 +1472,8 @@ export type HomeLayout = {
 
 /** What GitHub knows about the linked account. */
 export type GitHubProfile = {
+  /** `gitlab` for a GitLab account's page (no GitHub linked): the same blocks, GitLab's data. */
+  provider: 'github' | 'gitlab';
   login: string;
   name: string | null;
   avatarUrl: string;
@@ -1404,8 +1523,9 @@ export type GitStatus = {
   ignored: string[];
 };
 
-/** What GitHub knows about a repository, for the overview. */
+/** What GitHub (or GitLab) knows about a repository, for the overview. */
 export type RepoOverview = {
+  provider: RepoProvider;
   path: string;
   url: string;
   description: string | null;
@@ -1450,6 +1570,7 @@ export type ProfileReadme = {
 
 /** A repository in a few numbers, for the overview of all of a project's repositories at once. */
 export type RepoSummary = {
+  provider: RepoProvider;
   path: string;
   url: string;
   private: boolean;
@@ -1590,6 +1711,35 @@ export type Session = {
   serviceId?: string | null;
   /** What its agent works toward (goals.rs). */
   goal?: SessionGoal | null;
+  /**
+   * A multi-repo session's repositories, each a worktree on its branch with its own numbers; absent for a session of
+   * one repository.
+   */
+  members?: Session[];
+  /** A multi-repo session: the service of the member Source control follows. */
+  focus?: string | null;
+  /** A multi-repo session: its libraries linked into the members that use them (session_links.rs). */
+  links?: SessionLink[];
+};
+
+/**
+ * A library of a multi-repo session and a member that uses it: linked through what no commit carries (a link in
+ * `node_modules`, an editable install in `.venv`), or why not.
+ */
+export type SessionLink = {
+  /** The library's folder in the session (`libs/core`). */
+  library: string;
+  /** The consumer's folder in the session, with a workspace package's own folder (`web/apps/site`). */
+  consumer: string;
+  package: string;
+  kind: 'node' | 'python';
+  /** `pnpm`, `npm`, `yarn`, `bun`, `uv`, `pip`, `Yarn Plug'n'Play`… */
+  manager: string;
+  /** `pending`: the consumer's dependencies are not installed yet; AVA links it once they are. */
+  state: 'linked' | 'pending' | 'linking' | 'notLinked';
+  reason: string | null;
+  /** A command that links it by hand. */
+  byHand: string | null;
 };
 
 /** A session's goal: Claude Code's own `/goal` (`native`), or AVA's loop that re-prompts at each turn's end. */
@@ -1682,6 +1832,10 @@ export type NewSession = {
   memberId?: string | null;
   /** The service whose repository it starts in; by default the task's, else the first. */
   serviceId?: string | null;
+  /** Several repositories: a multi-repo session over them. */
+  serviceIds?: string[];
+  /** The branch each repository of a multi-repo session starts from, by service; its default branch when left out. */
+  bases?: Record<string, string>;
 };
 
 /** A file of the project's folder, for the Code tab: `text` is null for a binary or too large one. */
@@ -1705,6 +1859,18 @@ export type FileContent = {
   tooLarge: boolean;
   encoding: Encoding | null;
   eol: Eol | null;
+  /** Says whether the file moved since (`rereadFile`). */
+  stamp: string;
+};
+
+/** A snippet of the user's or the project's (`snippets.rs`), in VS Code's syntax. */
+export type Snippet = {
+  name: string;
+  prefixes: string[];
+  body: string;
+  description: string | null;
+  /** VS Code's language ids; empty for every language. */
+  languages: string[];
 };
 
 export type SearchOptions = {
@@ -1937,6 +2103,8 @@ export type MacosPermissionStatus = 'granted' | 'notGranted' | 'unknown';
 export type MacosPermission = { id: MacosPermissionId; status: MacosPermissionStatus };
 /** Windows: the WSL distro AVA runs its tools in, and whether agents there reach AVA on 127.0.0.1. */
 export type WslStatus = { active: boolean; distro: string | null; home: string | null; mirrored: boolean };
+/** Windows: the distros installed in WSL, and WSL's default one. */
+export type WslDistros = { names: string[]; default: string | null };
 export type CliUpdate = { kind: AgentKind; name: string; current: string; latest: string };
 /** `cpu` in percent of one core, `memory` in bytes. */
 export type Load = { cpu: number; memory: number };
@@ -2028,6 +2196,8 @@ export type RunSpec = {
   maxBudgetUsd: number | null;
   /** On a usage limit, go on at once with another account or agent instead of failing. */
   fallback?: boolean;
+  /** On a usage limit nothing takes over from, start again in the same folder when it resets. */
+  resumeOnReset?: boolean;
 };
 
 export type Run = {
@@ -2185,6 +2355,35 @@ export type LimitFallback = {
   label: string;
   /** Its quota's fullest window, when known. */
   usedPercent: number | null;
+};
+
+/** An agent stopped by a usage limit that AVA can resume when it resets (`limit_resume.rs`). */
+export type LimitStop = {
+  id: string;
+  projectId: string | null;
+  folder: string;
+  agent: AgentKind;
+  account: string | null;
+  message: string;
+  at: number;
+  /** When the limit resets, when known. */
+  resetsAt: number | null;
+  /** It resumes then. */
+  waiting: boolean;
+};
+
+/** A conversation due after its limit reset, whose terminal or chat is gone: the page opens it with `prompt`. */
+export type LimitReopen = {
+  projectId: string;
+  folder: string;
+  agent: AgentKind;
+  account: string | null;
+  member: string | null;
+  conversation: string | null;
+  started: string | null;
+  /** It was a chat: its transcript. */
+  chat: string | null;
+  prompt: string;
 };
 
 /** A memory Claude Code kept for one of a project's folders (`memory_import.rs`). */
@@ -2370,6 +2569,8 @@ export type Backend = CloudflareBackend & {
   /** `null` goes back to the website's favicon, or the first letter. */
   setProjectLogo: (projectId: string, logo: PickedIcon | null) => Promise<Project>;
   setProjectTabs: (projectId: string, layout: ViewLayout | null) => Promise<Project>;
+  /** Its add-ons, the whole list; removing one keeps its data. */
+  setProjectAddons: (projectId: string, addons: string[]) => Promise<Project>;
   searchCovers: (query: string) => Promise<Cover[]>;
   repoOverview: (path: string) => Promise<RepoOverview>;
   /** The profile README of a GitHub organization or user; null when it has none. */
@@ -2446,7 +2647,9 @@ export type Backend = CloudflareBackend & {
   sharedState: (projectId: string) => Promise<SharedState | null>;
   sharingServer: () => Promise<string>;
   /** Starts signing in to a sync server, through GitHub's device flow: the server never sees the GitHub token. */
-  syncSignIn: (server: string) => Promise<SyncDevice>;
+  syncSignIn: (server: string, provider?: 'github' | 'gitlab') => Promise<SyncDevice>;
+  /** What the server signs people in with (an older one: GitHub only). */
+  syncSignInProviders: (server: string) => Promise<SyncProviders>;
   /** One poll of the sign-in: the GitHub login once approved (the session is kept), null while GitHub waits. */
   syncSignInPoll: (server: string, handle: string) => Promise<string | null>;
   /** The GitHub account AVA is signed in to the sync server as, if any. */
@@ -2526,6 +2729,13 @@ export type Backend = CloudflareBackend & {
   limitFallbacks: (projectId: string | null, agent: AgentKind, account: string | null) => Promise<LimitFallback[]>;
   /** The prompt for the agent that takes over in `folder`: the task, the changes so far, the last message. */
   limitHandover: (projectId: string, folder: string, taskId: string | null, from: AgentKind) => Promise<string>;
+  /** The agents stopped by a usage limit that AVA can resume when it resets. */
+  limitStops: () => Promise<LimitStop[]>;
+  /** Resumes the agents stopped in `folder` when their limit resets, or no longer. Answers the stops as they are now. */
+  limitResume: (folder: string) => Promise<LimitStop[]>;
+  limitResumeCancel: (folder: string) => Promise<LimitStop[]>;
+  /** The conversations due whose terminal or chat is gone, each given once. */
+  limitTakeReopens: () => Promise<LimitReopen[]>;
   /** The subagents the newest conversation in `folder` launched (Claude Code's or Codex's). */
   sessionSubagents: (folder: string) => Promise<SessionSubagents>;
   /** How many subagents each folder's conversation launched, and how many run: for the sidebar. */
@@ -2537,6 +2747,8 @@ export type Backend = CloudflareBackend & {
   unwatchSubagents: (folder: string) => Promise<void>;
   /** Opens (or brings to the front) the pop-out window `label`, showing `spec` (lib/popout.ts). */
   popoutOpen: (label: string, title: string, spec: unknown) => Promise<void>;
+  /** Changes what the open pop-out window `label` shows, leaving it where it is; nothing once it closed. */
+  popoutUpdate: (label: string, title: string, spec: unknown) => Promise<void>;
   /** What the pop-out window `label` shows; null once it closed. */
   popoutSpec: (label: string) => Promise<unknown>;
   popoutClose: (label: string) => Promise<void>;
@@ -2569,6 +2781,8 @@ export type Backend = CloudflareBackend & {
   addMcp: (projectId: string, key: string, config: unknown) => Promise<void>;
   removeMcp: (projectId: string, key: string) => Promise<void>;
   readFile: (projectId: string, path: string) => Promise<FileContent>;
+  /** The file again; null when it is still the one with the stamp `known`. */
+  rereadFile: (projectId: string, path: string, known: string | null) => Promise<FileContent | null>;
   /** An image of the project's folder, as a `data:` URL. */
   readImage: (projectId: string, path: string) => Promise<string>;
   /** The text formatted by the project's own formatter (oxfmt, Biome, Prettier, rustfmt, Ruff, gofmt). */
@@ -2622,7 +2836,8 @@ export type Backend = CloudflareBackend & {
   scmBranches: (projectId: string) => Promise<ScmBranch[]>;
   scmCheckout: (projectId: string, name: string, create: boolean) => Promise<void>;
   /** Saves with the file's own encoding and line endings, or the ones given. */
-  writeFile: (projectId: string, path: string, text: string, encoding?: Encoding, eol?: Eol) => Promise<void>;
+  /** Saves a file; its new stamp. */
+  writeFile: (projectId: string, path: string, text: string, encoding?: Encoding, eol?: Eol) => Promise<string>;
   /** Every file git would show, relative to the folder: quick open. */
   listFiles: (projectId: string) => Promise<string[]>;
   /** The processes of a chat's agent (`id` from `chatOpen`), parents before children. */
@@ -2659,6 +2874,8 @@ export type Backend = CloudflareBackend & {
   importFolder: (projectId: string, dir: string, name: string) => Promise<string>;
   /** Problems in a file from the project's linters; `types` adds the TypeScript compiler (slower). */
   lintFile: (projectId: string, path: string, types: boolean) => Promise<LintResult>;
+  /** The problems of the whole open folder, from its own linters. */
+  lintProject: (projectId: string) => Promise<ProjectProblems>;
   settingsFile: () => Promise<SettingsFile>;
   /** `null` takes the setting out of the file, back to its default. */
   setSetting: (key: string, value: unknown) => Promise<SettingsFile>;
@@ -2674,6 +2891,11 @@ export type Backend = CloudflareBackend & {
   saveKeybindings: (entries: unknown[]) => Promise<KeybindingsFile>;
   /** VS Code's, Cursor's and Windsurf's keybindings.json, those found. */
   editorKeybindings: () => Promise<EditorKeybindings[]>;
+  /** The user's snippets and the project's; `errors` are the files that could not be read, and why. */
+  snippets: (projectId: string | null) => Promise<{ snippets: Snippet[]; errors: string[] }>;
+  openSnippets: () => Promise<void>;
+  /** Copies the snippet files of VS Code, Cursor and Windsurf that AVA has not; how many. */
+  importSnippets: () => Promise<number>;
   customThemes: () => Promise<VsCodeTheme[]>;
   installedThemes: () => Promise<InstalledTheme[]>;
   importTheme: (file: string, label: string | null, uiTheme: string | null) => Promise<VsCodeTheme>;
@@ -2707,6 +2929,19 @@ export type Backend = CloudflareBackend & {
   dapRequest: (session: string, command: string, args: Record<string, unknown>) => Promise<unknown>;
   /** Stops the session and the ones around it, the program with them. */
   dapStop: (session: string) => Promise<void>;
+  /** The text of a frame's source outside the project, from the adapter or the disk. */
+  debugSource: (session: string, source: Record<string, unknown>) => Promise<string>;
+  /** The exceptions a project stops on, by adapter; an adapter not there keeps its defaults. */
+  debugExceptionFilters: (projectId: string) => Promise<Record<string, string[]>>;
+  debugSetExceptionFilters: (
+    projectId: string,
+    adapter: DebugAdapterId,
+    filters: string[],
+  ) => Promise<Record<string, string[]>>;
+  /** The user's processes, the newest first, for `${command:pickProcess}`. */
+  debugProcesses: () => Promise<DebugProcess[]>;
+  /** The launch configuration that debugs a test alone. */
+  testDebugConfig: (projectId: string, runnerId: string, target: TestTarget) => Promise<Record<string, unknown>>;
   debugBreakpoints: (projectId: string) => Promise<Breakpoint[]>;
   /** Saves a file's breakpoints (sent to the sessions running); the project's breakpoints back. */
   debugSetBreakpoints: (projectId: string, path: string, breakpoints: Breakpoint[]) => Promise<Breakpoint[]>;
@@ -2735,6 +2970,8 @@ export type Backend = CloudflareBackend & {
   deleteProjectBot: (projectId: string, botId: string) => Promise<Project>;
   addMember: (projectId: string, botId: string, runtime: AgentKind | null) => Promise<Project>;
   saveMember: (projectId: string, member: MemberFields) => Promise<Project>;
+  /** Saves the team's org chart: places, departments, reporting lines. */
+  saveTeamChart: (projectId: string, chart: OrgChart) => Promise<Project>;
   /** Takes a member out of the team; a global bot's is turned off instead. */
   deleteMember: (projectId: string, memberId: string) => Promise<Project>;
   /** A project's messages, oldest first. */
@@ -2765,7 +3002,7 @@ export type Backend = CloudflareBackend & {
   ciRefresh: (url: string | null) => Promise<void>;
   /** Fix it: the prompt with the failing step's log, and the session on the branch. */
   ciFixPlan: (url: string) => Promise<CiFixPlan>;
-  /** A GitHub pull request, read now. */
+  /** A GitHub pull request or a GitLab merge request, read now. */
   pullView: (url: string) => Promise<PullView>;
   /** Approves it or requests changes (a comment needed then); the pull request read again. */
   pullReview: (url: string, verdict: 'approve' | 'requestChanges', body: string) => Promise<PullView>;
@@ -2785,6 +3022,10 @@ export type Backend = CloudflareBackend & {
   openSession: (projectId: string, path: string, app: 'editor' | 'terminal') => Promise<void>;
   /** Removes the worktree and its uncommitted changes; the branch too when `deleteBranch`. */
   removeSession: (projectId: string, path: string, deleteBranch: boolean) => Promise<void>;
+  /** Adds a repository to a running multi-repo session: a worktree on its branch. */
+  addSessionRepo: (projectId: string, path: string, serviceId: string, base: string | null) => Promise<void>;
+  /** Drops a repository from a multi-repo session: its worktree, and its branch when asked. */
+  removeSessionRepo: (projectId: string, path: string, member: string, deleteBranch: boolean) => Promise<void>;
   /** Takes worktrees made outside AVA into its sessions. */
   importSessions: (projectId: string, paths: string[]) => Promise<void>;
   /** Moves the worktrees outside `~/ava/sessions/<folder>` into it, keeping the sessions. */
@@ -2867,6 +3108,8 @@ export type Backend = CloudflareBackend & {
   macosPermissions: () => Promise<MacosPermission[]>;
   /** Windows: the WSL distro AVA runs its tools in. */
   wslStatus: () => Promise<WslStatus>;
+  /** Windows: the installed WSL distros, for settings.json's `wsl.distro`; none elsewhere. */
+  wslDistros: () => Promise<WslDistros>;
   /** Opens the System Settings privacy pane for this permission. */
   openMacosPermission: (id: MacosPermissionId) => Promise<void>;
   cliUpdates: () => Promise<CliUpdate[]>;
@@ -2911,6 +3154,16 @@ export type Backend = CloudflareBackend & {
   /** Reads the canvas file again, when it changed on disk. */
   designCanvasRefresh: (projectId: string) => Promise<CanvasState>;
   designCanvasHistory: (projectId: string) => Promise<HistoryItem[]>;
+  /** Where an element of a page is written, the best first; several when nothing tells them apart. */
+  designSourceFind: (projectId: string, root: string, picked: Picked) => Promise<SourcePlace[]>;
+  /** Writes an element's classes or text there, as a step of the canvas's history. */
+  designSourceWrite: (
+    projectId: string,
+    root: string,
+    at: { file: string; hash: string; start: number },
+    label: string,
+    write: SourceWrite,
+  ) => Promise<{ state: CanvasState; hash: string; classes: string[] }>;
   /** Adds a frame and, by default, its twin (the Desktop and Phone pair). */
   designFrameAdd: (projectId: string, root: string, spec: NewFrame) => Promise<CanvasState>;
   /** Keeps a capture, a frame's thumbnail or an image asset; answers its path below the root. */
@@ -2935,6 +3188,8 @@ export type Backend = CloudflareBackend & {
   designServerStart: (projectId: string) => Promise<ServerStatus>;
   designServerStop: (projectId: string) => Promise<ServerStatus>;
   designServerStatus: (projectId: string) => Promise<ServerStatus>;
+  /** Draws this window's pages `times` denser (1: as the screen is), for a canvas zoomed in; macOS only. */
+  designSharpness: (times: number) => Promise<void>;
   /** Answers a screenshot the backend asked for (`ava://design-capture`); `width` and `height` are the node's CSS size. */
   designCaptureDone: (
     requestId: string,
@@ -3007,8 +3262,23 @@ export type Backend = CloudflareBackend & {
   /** The user's own account, then their organizations. */
   gitHubOwners: () => Promise<GitHubOwner[]>;
   gitHubOwnerRepos: (login: string) => Promise<GitHubRepo[]>;
-  /** Follows a GitHub organization or account; null stops (the services stay). */
-  linkProjectOrg: (projectId: string, login: string | null) => Promise<Project>;
+  /** GitLab accounts linked in AVA, one per host. */
+  gitLabAccounts: () => Promise<GitLabAccount[]>;
+  gitLabCliStatus: () => Promise<GitLabCliState>;
+  connectGitLab: (host: string) => Promise<GitLabAccount>;
+  disconnectGitLab: (host: string) => Promise<null>;
+  /** Every project the account on `host` is a member of. */
+  gitLabRepos: (host: string) => Promise<GitHubRepo[]>;
+  /** The user's own namespace, then their groups (`kind` `group`, `login` the group's full path). */
+  gitLabGroups: (host: string) => Promise<GitHubOwner[]>;
+  gitLabGroupRepos: (host: string, group: string) => Promise<GitHubRepo[]>;
+  /** Follows a GitHub organization or account, or a GitLab group (`provider` `gitlab` on `host`); null stops. */
+  linkProjectOrg: (
+    projectId: string,
+    login: string | null,
+    provider?: 'github' | 'gitlab',
+    host?: string | null,
+  ) => Promise<Project>;
   dismissOrgRepos: (projectId: string, names: string[]) => Promise<Project>;
   setRepoFocus: (projectId: string, serviceId: string | null) => Promise<Project>;
   locateServiceFolders: (projectId: string) => Promise<Project>;
@@ -3018,6 +3288,8 @@ export type Backend = CloudflareBackend & {
   /** The system's folder picker; null when cancelled. */
   pickFolder: (start: string | null) => Promise<string | null>;
   gitHubProfile: () => Promise<GitHubProfile>;
+  /** The page's data from a GitLab account (the first linked one without a host), for someone without GitHub. */
+  gitLabProfile: (host?: string) => Promise<GitHubProfile>;
   profile: () => Promise<Profile>;
   saveProfile: (profile: Profile) => Promise<Profile>;
   homeLayout: () => Promise<HomeLayout>;
@@ -3045,6 +3317,7 @@ const tauriBackend: Backend = {
   setProjectBanner: (projectId, banner) => invoke('set_project_banner', { projectId, banner }),
   setProjectLogo: (projectId, logo) => invoke('set_project_logo', { projectId, logo }),
   setProjectTabs: (projectId, layout) => invoke('set_project_tabs', { projectId, layout }),
+  setProjectAddons: (projectId, addons) => invoke('set_project_addons', { projectId, addons }),
   searchCovers: (query) => invoke('search_covers', { query }),
   repoOverview: (path) => invoke('repo_overview', { path }),
   profileReadme: (login) => invoke('profile_readme', { login }),
@@ -3091,7 +3364,8 @@ const tauriBackend: Backend = {
   sharedState: (projectId) => invoke('shared_state', { projectId }),
   sharingServer: () => invoke('sharing_server'),
   shareProject: (projectId, server) => invoke('share_project', { projectId, server }),
-  syncSignIn: (server) => invoke('sync_sign_in', { server }),
+  syncSignIn: (server, provider) => invoke('sync_sign_in', { server, provider: provider ?? null }),
+  syncSignInProviders: (server) => invoke('sync_sign_in_providers', { server }),
   syncSignInPoll: (server, handle) => invoke('sync_sign_in_poll', { server, handle }),
   syncSession: (server) => invoke('sync_session', { server }),
   syncSignOut: (server) => invoke('sync_sign_out', { server }),
@@ -3146,12 +3420,17 @@ const tauriBackend: Backend = {
   importClaudeMemories: (projectId, paths, remove) => invoke('import_claude_memories', { projectId, paths, remove }),
   limitFallbacks: (projectId, agent, account) => invoke('limit_fallbacks', { projectId, agent, account }),
   limitHandover: (projectId, folder, taskId, from) => invoke('limit_handover', { projectId, folder, taskId, from }),
+  limitStops: () => invoke('limit_stops'),
+  limitResume: (folder) => invoke('limit_resume', { folder }),
+  limitResumeCancel: (folder) => invoke('limit_resume_cancel', { folder }),
+  limitTakeReopens: () => invoke('limit_take_reopens'),
   sessionSubagents: (folder) => invoke('session_subagents', { folder }),
   subagentCounts: (folders) => invoke('subagent_counts', { folders }),
   subagentTranscript: (folder, id) => invoke('subagent_transcript', { folder, id }),
   watchSubagents: (folder) => invoke('watch_subagents', { folder }),
   unwatchSubagents: (folder) => invoke('unwatch_subagents', { folder }),
   popoutOpen: (label, title, spec) => invoke('popout_open', { label, title, spec }),
+  popoutUpdate: (label, title, spec) => invoke('popout_update', { label, title, spec }),
   popoutSpec: (label) => invoke('popout_spec', { label }),
   popoutClose: (label) => invoke('popout_close', { label }),
   popoutFocus: (label) => invoke('popout_focus', { label }),
@@ -3178,6 +3457,7 @@ const tauriBackend: Backend = {
   addMcp: (projectId, key, config) => invoke('add_mcp', { projectId, key, config }),
   removeMcp: (projectId, key) => invoke('remove_mcp', { projectId, key }),
   readFile: (projectId, path) => invoke('read_file', { projectId, path }),
+  rereadFile: (projectId, path, known) => invoke('read_file', { projectId, path, known }),
   readImage: (projectId, path) => invoke('read_image', { projectId, path }),
   formatFile: (projectId, path, text) => invoke('format_file', { projectId, path, text }),
   lspStart: (projectId, path) => invoke('lsp_start', { projectId, path }),
@@ -3231,6 +3511,7 @@ const tauriBackend: Backend = {
       },
     }),
   lintFile: (projectId, path, types) => invoke('lint_file', { projectId, path, types }),
+  lintProject: (projectId) => invoke('lint_project', { projectId }),
   settingsFile: () => invoke('settings_file'),
   setSetting: (key, value) => invoke('set_setting', { key, value }),
   setAppIcon: (png) => invoke('set_app_icon', { png }),
@@ -3242,6 +3523,9 @@ const tauriBackend: Backend = {
   openKeybindingsFile: () => invoke('open_keybindings_file'),
   saveKeybindings: (entries) => invoke('save_keybindings', { entries }),
   editorKeybindings: () => invoke('editor_keybindings'),
+  snippets: (projectId) => invoke('snippets', { projectId }),
+  openSnippets: () => invoke('open_snippets'),
+  importSnippets: () => invoke('import_snippets'),
   customThemes: () => invoke('custom_themes'),
   installedThemes: () => invoke('installed_themes'),
   importTheme: (file, label, uiTheme) => invoke('import_theme', { file, label, uiTheme }),
@@ -3268,6 +3552,12 @@ const tauriBackend: Backend = {
   },
   dapRequest: (session, command, args) => invoke('dap_request', { session, command, arguments: args }),
   dapStop: (session) => invoke('dap_stop', { session }),
+  debugSource: (session, source) => invoke('debug_source', { session, source }),
+  debugExceptionFilters: (projectId) => invoke('debug_exception_filters', { projectId }),
+  debugSetExceptionFilters: (projectId, adapter, filters) =>
+    invoke('debug_set_exception_filters', { projectId, adapter, filters }),
+  debugProcesses: () => invoke('debug_processes'),
+  testDebugConfig: (projectId, runnerId, target) => invoke('test_debug_config', { projectId, runnerId, target }),
   debugBreakpoints: (projectId) => invoke('debug_breakpoints', { projectId }),
   debugSetBreakpoints: (projectId, path, breakpoints) =>
     invoke('debug_set_breakpoints', { projectId, path, breakpoints }),
@@ -3286,6 +3576,7 @@ const tauriBackend: Backend = {
   deleteProjectBot: (projectId, botId) => invoke('delete_project_bot', { projectId, botId }),
   addMember: (projectId, botId, runtime) => invoke('add_member', { projectId, botId, runtime }),
   saveMember: (projectId, member) => invoke('save_member', { projectId, member }),
+  saveTeamChart: (projectId, chart) => invoke('save_team_chart', { projectId, chart }),
   deleteMember: (projectId, memberId) => invoke('delete_member', { projectId, memberId }),
   projectMessages: (projectId) => invoke('project_messages', { projectId }),
   sendMessage: (projectId, to, body, taskId) => invoke('send_message', { projectId, to, body, taskId }),
@@ -3314,6 +3605,10 @@ const tauriBackend: Backend = {
   codexConversation: (cwd, since) => invoke('codex_conversation', { cwd, since }),
   openSession: (projectId, path, app) => invoke('open_session', { projectId, path, app }),
   removeSession: (projectId, path, deleteBranch) => invoke('remove_session', { projectId, path, deleteBranch }),
+  addSessionRepo: (projectId, path, serviceId, base) =>
+    invoke('add_session_repo', { projectId, path, serviceId, base }),
+  removeSessionRepo: (projectId, path, member, deleteBranch) =>
+    invoke('remove_session_repo', { projectId, path, member, deleteBranch }),
   importSessions: (projectId, paths) => invoke('import_sessions', { projectId, paths }),
   moveWorktreesIntoAva: (projectId) => invoke('move_worktrees_into_ava', { projectId }),
   renameSession: (projectId, path, name) => invoke('rename_session', { projectId, path, name }),
@@ -3366,6 +3661,7 @@ const tauriBackend: Backend = {
   setKeepAwake: (mode) => invoke('set_keep_awake', { mode }),
   macosPermissions: () => invoke('macos_permissions'),
   wslStatus: () => invoke('wsl_status'),
+  wslDistros: () => invoke('wsl_distros'),
   openMacosPermission: (id) => invoke('open_macos_permission', { id }),
   cliUpdates: () => invoke('cli_updates'),
   cliUpdate: (kind) => invoke('cli_update', { kind }),
@@ -3397,6 +3693,9 @@ const tauriBackend: Backend = {
   designCanvasRedo: (projectId, root) => invoke('design_canvas_redo', { projectId, root }),
   designCanvasRefresh: (projectId) => invoke('design_canvas_refresh', { projectId }),
   designCanvasHistory: (projectId) => invoke('design_canvas_history', { projectId }),
+  designSourceFind: (projectId, root, picked) => invoke('design_source_find', { projectId, root, picked }),
+  designSourceWrite: (projectId, root, { file, hash, start }, label, write) =>
+    invoke('design_source_write', { projectId, root, file, hash, start, label, write }),
   designFrameAdd: (projectId, root, spec) => invoke('design_frame_add', { projectId, root, spec }),
   // The bytes go as the raw body; what they are, in headers (`design_media_save`).
   designMediaSave: (projectId, kind, bytes, meta) =>
@@ -3418,6 +3717,7 @@ const tauriBackend: Backend = {
   designServerStart: (projectId) => invoke('design_server_start', { projectId }),
   designServerStop: (projectId) => invoke('design_server_stop', { projectId }),
   designServerStatus: (projectId) => invoke('design_server_status', { projectId }),
+  designSharpness: (times) => invoke('design_sharpness', { times }),
   designCaptureDone: (requestId, png, error, width, height) =>
     invoke('design_capture_done', { requestId, png, error, width, height }),
   gitHubAccount: () => invoke('github_account'),
@@ -3480,7 +3780,15 @@ const tauriBackend: Backend = {
   gitHubRepos: () => invoke('github_repos'),
   gitHubOwners: () => invoke('github_owners'),
   gitHubOwnerRepos: (login) => invoke('github_owner_repos', { login }),
-  linkProjectOrg: (projectId, login) => invoke('link_project_org', { projectId, login }),
+  gitLabAccounts: () => invoke('gitlab_accounts'),
+  gitLabCliStatus: () => invoke('gitlab_cli_status'),
+  connectGitLab: (host) => invoke('gitlab_connect', { host }),
+  disconnectGitLab: (host) => invoke('gitlab_disconnect', { host }),
+  gitLabRepos: (host) => invoke('gitlab_repos', { host }),
+  gitLabGroups: (host) => invoke('gitlab_groups', { host }),
+  gitLabGroupRepos: (host, group) => invoke('gitlab_group_repos', { host, group }),
+  linkProjectOrg: (projectId, login, provider, host) =>
+    invoke('link_project_org', { projectId, login, provider: provider ?? null, host: host ?? null }),
   dismissOrgRepos: (projectId, names) => invoke('dismiss_org_repos', { projectId, names }),
   setRepoFocus: (projectId, serviceId) => invoke('set_repo_focus', { projectId, serviceId }),
   locateServiceFolders: (projectId) => invoke('locate_service_folders', { projectId }),
@@ -3489,6 +3797,7 @@ const tauriBackend: Backend = {
   setProjectFolder: (projectId, path) => invoke('set_project_folder', { projectId, path }),
   pickFolder: (start) => invoke('pick_folder', { start }),
   gitHubProfile: () => invoke('github_profile'),
+  gitLabProfile: (host) => invoke('gitlab_profile', { host: host ?? null }),
   profile: () => invoke('profile'),
   saveProfile: (profile) => invoke('save_profile', { profile }),
   homeLayout: () => invoke('home_layout'),

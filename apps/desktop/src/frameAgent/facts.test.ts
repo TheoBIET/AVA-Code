@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, test } from 'vitest';
 
 import { parseFrameMessage } from '../lib/design/protocol';
 import {
   componentChain,
+  rootOf,
   fiberOf,
   cssPath,
   elementFacts,
@@ -35,6 +36,21 @@ function append(parent: NodeLike, child: NodeLike): NodeLike {
 }
 type MutableNode = NodeLike & { children: NodeLike[] };
 const fn = (name: string) => Object.defineProperty(() => null, 'name', { value: name });
+
+test('an element is the outermost of the components above it, up to another element', () => {
+  const page: FiberLike = { type: fn('Page') };
+  const card: FiberLike = { type: fn('Card'), return: { type: 'main', return: page } };
+  const section: FiberLike = { type: 'section', return: card };
+  const title: FiberLike = { type: 'h2', return: section };
+  expect(rootOf(section)).toBe(1);
+  expect(rootOf(title)).toBe(0);
+  const link: FiberLike = {
+    type: fn('Link'),
+    return: { type: fn('Slot'), return: { type: fn('SeeMore'), return: card } },
+  };
+  // Slot is one of the skipped library components, as in `componentChain`.
+  expect(rootOf({ type: 'a', return: link })).toBe(3);
+});
 
 describe('componentChain', () => {
   it("names the component and its owners, keeping the user's providers", () => {
@@ -307,6 +323,7 @@ describe('elementFacts', () => {
       type: 'selected',
       facts,
       additive: false,
+      trail: [],
     });
     expect(message).not.toBeNull();
   });

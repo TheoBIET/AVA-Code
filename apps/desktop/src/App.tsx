@@ -2,6 +2,7 @@ import { listen } from '@tauri-apps/api/event';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { useEffect, useState } from 'react';
 
+import { notify } from '@/lib/notify';
 import { FILE_MANAGER } from '@/lib/platform';
 
 import { CommandPalette, type PaletteMode } from './components/CommandPalette';
@@ -11,11 +12,11 @@ import { DictationIndicator } from './components/DictationIndicator';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HOME_TAB_KEY, HomeView } from './components/HomeView';
 import { LaunchUpdate } from './components/LaunchUpdate';
-import { NewProjectDialog, type NewProjectKind } from './components/NewProjectDialog';
+import { NewProjectDialog, type NewProjectKind, type OwnerRef } from './components/NewProjectDialog';
 import { type MenuItem, useOverlay } from './components/Overlay';
 import { ProfileView } from './components/profile/ProfileView';
 import { projectColor } from './components/ProjectBanner';
-import { toProjectTab } from './components/projectTabs';
+import { landingTab, toProjectTab } from './components/projectTabs';
 import { type ProjectTab, ProjectView } from './components/ProjectView';
 import { PullRequestDialog } from './components/PullRequestDialog';
 import { ResumeAgents } from './components/ResumeAgents';
@@ -37,6 +38,7 @@ import { toggleDictation } from './lib/dictation';
 import { useInboxAlerts } from './lib/inbox';
 import { OPEN_PROJECT_INTEGRATIONS } from './lib/integrations';
 import { dismissLaunch, useRememberLaunch } from './lib/launch';
+import { followReopens } from './lib/limitResume';
 import { MEMBER_RUN_EVENT, type MemberRun, queueRun } from './lib/memberRuns';
 import { reportActivity, usePresence } from './lib/presence';
 import { requestProject } from './lib/projectRequest';
@@ -224,7 +226,7 @@ export function App() {
             onSelect: () => void actions.linkOrg(project.id, null),
           }
         : {
-            label: 'Follow a GitHub organization…',
+            label: 'Follow an organization…',
             onSelect: () => {
               openProject(project.id, 'overview');
               requestProject(project.id, 'followOrg');
@@ -266,7 +268,9 @@ export function App() {
     setHome(false);
     setProfile(false);
     setSettings(null);
-    if (tab) setProjectTab(tab);
+    // Another project may not have the add-on open here: its Overview then.
+    const target = projects?.find((p) => p.id === id);
+    setProjectTab(tab ?? landingTab(target, projectTab));
   }
 
   // Falls back to the first project when none is chosen or the chosen one was deleted.
@@ -284,6 +288,8 @@ export function App() {
     });
     return () => void stop.then((unlisten) => unlisten());
   }, []);
+  // An agent whose usage limit reset and whose terminal or chat is gone: its project's view opens it again.
+  useEffect(() => followReopens((id) => setOpened((list) => (list.includes(id) ? list : [...list, id]))), []);
   // The design server's terminal (`design-server-run`): its project's view opens it, mounted if it was not open yet.
   useEffect(
     () =>
@@ -327,6 +333,7 @@ export function App() {
       'inbox',
       'settings',
       'openKeybindings',
+      'openSnippets',
       'profile',
       'newProject',
       'joinShared',
@@ -351,7 +358,9 @@ export function App() {
         setSettings(null);
       } else if (id === 'settings') setSettings((s) => (s ? null : 'general'));
       else if (id === 'openKeybindings') void api.openKeybindingsFile();
-      else if (id === 'newProject') setCreating(true);
+      else if (id === 'openSnippets') {
+        void api.openSnippets().catch((e: unknown) => notify.error('Couldn’t open your snippets', e));
+      } else if (id === 'newProject') setCreating(true);
       else if (id === 'joinShared') setJoining('');
       else if (id === 'zoomIn') zoom(1);
       else if (id === 'zoomOut') zoom(-1);
@@ -375,10 +384,10 @@ export function App() {
   const [joining, setJoining] = useState<string | null>(null);
 
   /** One repository opens the new project; several, or an organization's, opens it on the repository picker. */
-  async function createProject(name: string, kind: NewProjectKind, owner: string | null) {
+  async function createProject(name: string, kind: NewProjectKind, owner: OwnerRef | null) {
     const project = await actions.createProject(name, '', kind !== 'repo');
     if (!project) return false;
-    if (owner) await actions.linkOrg(project.id, owner);
+    if (owner) await actions.linkOrg(project.id, owner.login, owner.provider, owner.host);
     openProject(project.id, 'overview');
     if (kind !== 'repo') requestProject(project.id, 'addRepos');
     return true;
@@ -388,7 +397,7 @@ export function App() {
   async function addRepoFor(pull: PullRef) {
     const project = await actions.createProject(pull.repo, '', true);
     if (!project) return;
-    await actions.addService(project.id, pull.repo, `https://github.com/${pull.owner}/${pull.repo}`);
+    await actions.addService(project.id, pull.repo, `https://${pull.host}/${pull.owner}/${pull.repo}`);
     openProject(project.id, 'overview');
     openPull(pull.url, project.id);
   }
@@ -430,6 +439,7 @@ export function App() {
           tab={projectTab}
           onTab={(tab) => shownProject && openProject(shownProject.id, tab)}
           onViews={(layout) => shownProject && void actions.setProjectTabs(shownProject.id, layout)}
+          onAddons={(addons) => shownProject && void actions.setProjectAddons(shownProject.id, addons)}
           agents={agents}
           onNewSession={() => {
             if (!selected) {

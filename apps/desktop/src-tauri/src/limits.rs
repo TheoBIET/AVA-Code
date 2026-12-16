@@ -61,6 +61,28 @@ pub fn detect(text: &str) -> Option<String> {
     })
 }
 
+/// Whether a limit message gives the time it resets at.
+fn says_when(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    ["resets ", "reset at ", "try again at ", "try again in "]
+        .iter()
+        .any(|cue| lower.contains(cue))
+}
+
+/// The message with the rest of its sentence, when a narrow terminal wrapped it before the time: at most the next two
+/// lines, and only when they bring one.
+fn unwrapped(said: String, next: &[String]) -> String {
+    let mut whole = said.clone();
+    for line in next.iter().take(2) {
+        if says_when(&whole) {
+            break;
+        }
+        whole.push(' ');
+        whole.push_str(line.trim_matches(|c: char| c.is_whitespace() || "│┃".contains(c)));
+    }
+    if says_when(&whole) { whole } else { said }
+}
+
 /// Reads a terminal's bytes as they come and says when a limit message shows. Colour codes are dropped; every other
 /// escape (a cursor move, a title) ends a line, as the screen would show it.
 #[derive(Default)]
@@ -71,6 +93,11 @@ pub struct Scanner {
 }
 
 impl Scanner {
+    /// A prompt was just sent after a limit: the same message again is news (the limit is still there).
+    pub fn forget(&mut self) {
+        self.fired = None;
+    }
+
     /// The limit message, once per `QUIET` window.
     pub fn feed(&mut self, bytes: &[u8]) -> Option<String> {
         self.pending.extend_from_slice(bytes);
@@ -82,12 +109,12 @@ impl Scanner {
         };
         let chunk: Vec<u8> = self.pending.drain(..valid).collect();
         let text = String::from_utf8_lossy(&chunk);
-        let mut found = None;
-        for line in plain_lines(&text, &mut self.line) {
-            if found.is_none() {
-                found = detect(&line);
-            }
-        }
+        let lines = plain_lines(&text, &mut self.line);
+        let found = lines
+            .iter()
+            .enumerate()
+            .find_map(|(i, line)| Some((i, detect(line)?)))
+            .map(|(i, said)| unwrapped(said, &lines[i + 1..]));
         if self.line.len() > TAIL {
             let cut = self.line.len() - TAIL;
             let cut = (cut..self.line.len())
@@ -150,29 +177,41 @@ fn plain_lines(text: &str, open: &mut String) -> Vec<String> {
     lines
 }
 
+/// A limit that stopped an agent.
+pub struct Hit {
+    pub project_id: Option<String>,
+    pub cwd: String,
+    pub runtime: AgentKind,
+    pub member: Option<String>,
+    /// The account id it ran on.
+    pub account: Option<String>,
+    /// As the agent said it.
+    pub message: String,
+}
+
 /// Records a limit hit in a folder.
-pub fn record(
-    app: &AppHandle,
-    project_id: Option<String>,
-    cwd: String,
-    runtime: AgentKind,
-    member: Option<String>,
-    account: Option<String>,
-    message: String,
-) {
+pub fn record(app: &AppHandle, hit: Hit) {
     crate::events::record(
         app,
         crate::events::NewEvent {
-            project_id,
-            member_id: member,
-            cwd: Some(cwd),
-            runtime: Some(runtime),
+            project_id: hit.project_id,
+            member_id: hit.member,
+            cwd: Some(hit.cwd),
+            runtime: Some(hit.runtime),
             kind: EVENT_KIND.into(),
-            detail: Some(message),
-            account,
+            detail: Some(hit.message),
+            account: hit.account,
             ..Default::default()
         },
     );
+}
+
+/// Records a limit hit by an agent AVA can resume when it resets (limit_resume.rs), from where it was stopped. An old
+/// message drawn again is left out.
+pub fn record_stop(app: &AppHandle, hit: Hit, seat: crate::limit_resume::Seat, wait: bool) {
+    if crate::limit_resume::stopped(app, &hit, seat, wait) {
+        record(app, hit);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -404,19 +443,21 @@ fn git_out(dir: &Path, args: &[&str]) -> String {
 #[tauri::command]
 pub async fn limit_handover(
     store: State<'_, Store>,
+    app: AppHandle,
     project_id: String,
     folder: String,
     task_id: Option<String>,
     from: AgentKind,
 ) -> Result<String> {
+    // Another agent takes the work: the one that was stopped does not come back to it.
+    crate::limit_resume::cancel(&app, &folder)?;
     let (task, key) = store
         .read(|d| {
             let project = d.projects.iter().find(|p| p.id == project_id)?;
-            let session_task = project
-                .sessions
-                .iter()
+            let session_task = crate::session_groups::places(project)
+                .into_iter()
                 .find(|s| s.path == folder)
-                .and_then(|s| s.task_id.clone());
+                .and_then(|s| s.task_id);
             let id = task_id.clone().or(session_task)?;
             let task = project.tasks.iter().find(|t| t.id == id)?;
             let key = if task.number > 0 {
@@ -502,10 +543,31 @@ mod tests {
             scanner.feed(b"\x1b[3A\x1b[2KYou've hit your limit \xc2\xb7 resets 3pm\r\n"),
             None
         );
+        // Prompted again by AVA: still there is news.
+        scanner.forget();
+        assert!(scanner.feed(b"You've hit your limit \xc2\xb7 resets 3pm\r\n").is_some());
         // A character cut between two reads is still read whole.
         let mut scanner = Scanner::default();
         assert_eq!(scanner.feed(b"You\xe2\x80"), None);
         assert!(scanner.feed(b"\x99ve hit your weekly limit\n").is_some());
+    }
+
+    #[test]
+    fn a_wrapped_message_keeps_its_time() {
+        let mut scanner = Scanner::default();
+        let hit = scanner.feed(
+            b"\xe2\x96\xa0 You've hit your usage limit. Upgrade to Pro\r\n  (https://chatgpt.com/explore/pro) or try\r\n  again at 3:45 PM.\r\n\r\n> Next",
+        );
+        assert_eq!(
+            hit.as_deref(),
+            Some(
+                "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro) or try again at 3:45 PM."
+            )
+        );
+        // What follows a message without a time is not part of it.
+        let mut scanner = Scanner::default();
+        let hit = scanner.feed(b"You've hit your weekly limit\r\n  ? for shortcuts\r\n");
+        assert_eq!(hit.as_deref(), Some("You've hit your weekly limit"));
     }
 
     fn candidate(agent: AgentKind, id: &str, used: Option<f64>, signed_in: bool) -> Candidate {

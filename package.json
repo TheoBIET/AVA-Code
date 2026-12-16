@@ -1,6 +1,6 @@
 {
   "name": "ava",
-  "version": "0.7.0-exp.13",
+  "version": "0.7.0-exp.24",
   "private": true,
   "description": "Project hub for project managers: projects, their services and the repositories behind them",
   "license": "FSL-1.1-ALv2",
@@ -16,7 +16,8 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "prepare": "husky",
-    "bump": "node scripts/bump-version.mjs"
+    "bump": "node scripts/bump-version.mjs",
+    "sample:workspace": "node scripts/sample-workspace.mjs"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@^7.0.2",

@@ -51,6 +51,7 @@ import { notify } from '@/lib/notify';
 import { reportActivity } from '@/lib/presence';
 import { useProjectRequest } from '@/lib/projectRequest';
 import {
+  type CutOff,
   cutOff,
   DEFAULT_RESUME_PROMPT,
   onQueued,
@@ -65,6 +66,7 @@ import { seen, setSound, SOUND_KEY } from '@/lib/sessionActivity';
 import { AGENT_KEY, agentArgs, CLAUDE_PERMISSIONS_KEY, CODEX_APPROVAL_KEY, sessionAgent } from '@/lib/sessionAgent';
 import { sprintsOn } from '@/lib/sprints';
 import { taskFields } from '@/lib/tasks';
+import { debugTestAtCursor } from '@/lib/testDebug';
 import { runTests, runTestsInEditor, setTestsRoot } from '@/lib/testing';
 import { useTimeTracking } from '@/lib/timeTracking';
 import { reportUnsaved } from '@/lib/unsaved';
@@ -79,8 +81,10 @@ import { CloudflareView } from './cloudflare/CloudflareView';
 import { CodeView } from './CodeView';
 import { defaultConfiguration } from './DebugPanel';
 import { DesignView } from './design/DesignView';
+import { DockerDashboard } from './DockerMonitor';
 import { ErrorBoundary } from './ErrorBoundary';
 import { type ExplorerRequest, type ExplorerView, FileExplorer } from './FileExplorer';
+import { InboxView } from './InboxView';
 import { McpView } from './McpView';
 import { MemoryView } from './MemoryView';
 import { useOverlay } from './Overlay';
@@ -148,6 +152,8 @@ export function ProjectView({
   const [teamPart, setTeamPart] = usePart('team');
   const [teamFocus, setTeamFocus] = useState<string | null>(null);
   const room = tab === 'team' && teamPart === 'room';
+  // The project's Inbox: Home's, for this project alone.
+  const onlyProject = useMemo(() => [project], [project]);
   // Skills & MCP: the agents' skills and the project's MCP servers, the same way.
   const [skillsPart, setSkillsPart] = usePart('skills');
   const editorState = useEditor(project.id, project.workspace, project.path !== null, project.path);
@@ -178,7 +184,7 @@ export function ProjectView({
   useEffect(() => {
     if (autoSave !== 'afterDelay' || unsaved().length === 0) return;
     const delay = typeof autoSaveDelay === 'number' && autoSaveDelay >= 100 ? autoSaveDelay : 1000;
-    const timer = window.setTimeout(() => void saveAll(), delay);
+    const timer = window.setTimeout(() => void saveAll(true), delay);
     return () => window.clearTimeout(timer);
   }, [autoSave, autoSaveDelay, editorBuffers, unsaved, saveAll]);
   useEffect(() => {
@@ -260,6 +266,8 @@ export function ProjectView({
 
   // The branch in the status bar, for the project on screen: read again when git's state moves.
   const [gitRead, setGitRead] = useState(0);
+  // In a multi-repo session, the repository in focus.
+  const groupFocus = project.sessionGroups?.find((g) => g.path === project.workspace)?.focus ?? null;
   useEffect(() => {
     if (!active || !project.path) return undefined;
     let live = true;
@@ -274,7 +282,7 @@ export function ProjectView({
     return () => {
       live = false;
     };
-  }, [active, project.id, project.path, project.workspace, project.repoFocus, gitRead]);
+  }, [active, project.id, project.path, project.workspace, project.repoFocus, groupFocus, gitRead]);
   useEffect(() => {
     if (!active || !project.path) return undefined;
     const again = () => setGitRead((n) => n + 1);
@@ -573,15 +581,49 @@ export function ProjectView({
 
   // Agents cut off by AVA's last stop, resumed here when asked.
   const resumeTemplate = useSettingValue(RESUME_PROMPT_KEY);
+  const tabsRef = useRef(editorState.tabs);
+  tabsRef.current = editorState.tabs;
   useEffect(() => {
+    /**
+     * Its usage limit reset and its terminal or chat is gone: the conversation goes on in a new tab of its
+     * session, without leaving the view on screen. With no conversation to resume, a new one is told what was done, as a handover is.
+     */
+    const resumeLimited = async (a: CutOff, limit: NonNullable<CutOff['limit']>, conversation: string | null) => {
+      const prompt = conversation ? limit.prompt : await api.limitHandover(project.id, a.cwd, null, a.agent);
+      if (a.ui === 'chat') {
+        // A tab still there keeps its ended agent: the conversation goes on in another.
+        const shown = tabsRef.current.some((t) => t.path === `chat:${a.chatId}`);
+        editorState.openChat(a.title, a.agent, a.workspace, conversation, {
+          chatId: shown ? undefined : a.chatId,
+          resume: conversation !== null,
+          prompt,
+        });
+        return;
+      }
+      const launch = resumeArgs(a.agent, a.agent === 'claude' ? claudeMode : codexMode, prompt, conversation);
+      editorState.openTerminal(
+        launch.args,
+        a.title,
+        a.dir,
+        a.agent,
+        a.workspace,
+        launch.conversation,
+        limit.member,
+        limit.account,
+      );
+    };
     const resumeQueued = () => {
       const { crashed, stopped, updated } = cutOff();
       for (const a of takeQueued(project.id)) {
         const template =
           typeof resumeTemplate === 'string' && resumeTemplate.trim() ? resumeTemplate : DEFAULT_RESUME_PROMPT;
-        const prompt = resumePrompt(template, a, project.name, null, crashed, stopped, updated);
+        const prompt = a.limit?.prompt ?? resumePrompt(template, a, project.name, null, crashed, stopped, updated);
         const mode = a.agent === 'claude' ? claudeMode : codexMode;
         const open = (conversation: string | null) => {
+          if (a.limit) {
+            void resumeLimited(a, a.limit, conversation).catch(logFailure('Couldn’t resume after the usage limit'));
+            return;
+          }
           if (a.ui === 'chat') {
             // The chat comes back with its transcript, and the agent is told what happened as a first message.
             editorState.openChat(a.title, a.agent, a.workspace, conversation, {
@@ -642,14 +684,25 @@ export function ProjectView({
   // Where the program stopped (or the frame picked) opens in the editor.
   const openRef = useRef(openFile);
   openRef.current = openFile;
+  // A library's or Node's own source, outside the project: read only.
+  const openOutsideRef = useRef((_file: string) => {});
+  openOutsideRef.current = (file) => {
+    editorState.openOutside(file, null);
+    onTab('code');
+  };
   useEffect(() => {
     let last = debugState().location;
+    let lastOutside = debugState().outside;
     return subscribeDebug(() => {
       const s = debugState();
+      const mine = s.projectId === project.id;
+      if (s.outside !== lastOutside) {
+        lastOutside = s.outside;
+        if (s.outside && mine) openOutsideRef.current(s.outside.file);
+      }
       if (s.location === last) return;
       last = s.location;
-      if (s.location && s.projectId === project.id)
-        openRef.current(s.location.path, { pin: true, line: s.location.line });
+      if (s.location && mine) openRef.current(s.location.path, { pin: true, line: s.location.line });
     });
   }, [project.id]);
   function showExplorer(view: ExplorerView, focus: boolean) {
@@ -696,11 +749,13 @@ export function ProjectView({
       'toggleSessions',
       'togglePanel',
       'newPanelTerminal',
+      'showProblems',
       'showTests',
       'testRunAll',
       'testRerunFailed',
       'testRunFile',
       'testRunAtCursor',
+      'testDebugAtCursor',
       'showDebug',
       'debug.start',
       'debug.continue',
@@ -719,6 +774,10 @@ export function ProjectView({
         runDebugCommand(id);
         return;
       }
+      if (id === 'showProblems') {
+        showExplorer('problems', false);
+        return;
+      }
       if (id === 'showTests') {
         showExplorer('tests', false);
         return;
@@ -729,6 +788,10 @@ export function ProjectView({
       }
       if (id === 'testRunFile' || id === 'testRunAtCursor') {
         void runTestsInEditor(project.id, id === 'testRunFile' ? 'file' : 'cursor');
+        return;
+      }
+      if (id === 'testDebugAtCursor') {
+        void debugTestAtCursor(project.id);
         return;
       }
       if (id === 'toggleSessions') {
@@ -851,7 +914,7 @@ export function ProjectView({
   // the title bar's place.
   const viewTools = (
     <>
-      {tab !== 'design' && (
+      {tab !== 'design' && tab !== 'inbox' && (
         <IconButton
           label={`${explorer ? 'Hide' : 'Show'} ${tab === 'memory' ? 'notes' : 'files'}`}
           aria-pressed={explorer}
@@ -981,6 +1044,23 @@ export function ProjectView({
                 <CloudflareView project={project} />
               </ErrorBoundary>
             )}
+            {tab === 'docker' && (
+              <ErrorBoundary label="Docker">
+                <DockerDashboard
+                  projectId={project.id}
+                  opener={{
+                    onTerminal: (command, title) => {
+                      editorState.openTerminal(command, title);
+                      onTab('code');
+                    },
+                    onBrowser: (url) => {
+                      editorState.openBrowser(url);
+                      onTab('code');
+                    },
+                  }}
+                />
+              </ErrorBoundary>
+            )}
             {tab === 'team' && !room && (
               <ErrorBoundary label="The team">
                 <TeamView project={project} actions={actions} onStart={startMember} focus={teamFocus} />
@@ -1048,6 +1128,12 @@ export function ProjectView({
                 />
               </ErrorBoundary>
             )}
+            {/* Only on screen: the inbox answers its keys (j/k, d/f/r) on the whole window. */}
+            {active && tab === 'inbox' && (
+              <ErrorBoundary label="The inbox">
+                <InboxView projects={onlyProject} actions={actions} onOpen={(_, next) => onTab(next)} scoped />
+              </ErrorBoundary>
+            )}
             {tab === 'memory' && (
               <ErrorBoundary label="The memory">
                 <MemoryView project={project} showNotes={explorer} />
@@ -1113,6 +1199,10 @@ export function ProjectView({
                     editorState.openMerge(path);
                     onTab('code');
                   }}
+                  onCompare={(left, right) => {
+                    editorState.openCompare(left, right);
+                    onTab('code');
+                  }}
                 />
               </ErrorBoundary>
             </div>
@@ -1147,11 +1237,11 @@ function ExplorerIcon({ side, open }: { side: 'left' | 'right'; open: boolean })
 }
 
 /**
- * Where the explorer stands: hidden behind the Memory tab's notes and the Design tab's own panels, else first (left) or
+ * Where the explorer stands: hidden behind the Memory tab's notes, the Design tab's own panels and the Inbox, else first (left) or
  * last (right).
  */
 function explorerPlace(tab: ProjectTab, side: 'left' | 'right'): string {
-  if (tab === 'memory' || tab === 'design') return 'hidden';
+  if (tab === 'memory' || tab === 'design' || tab === 'inbox') return 'hidden';
   return side === 'left' ? 'order-first flex shrink-0' : 'contents';
 }
 

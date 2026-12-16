@@ -59,15 +59,10 @@ textarea {
     outline-offset: 2px;
   }
 
-  /* Scrollbars: a thin rounded thumb on no track, quiet until hovered. WebKit (the app's webview) draws its own bar
-     from the -webkit- pseudo-elements; engines with the standard properties use those. */
-  @supports (scrollbar-color: auto) {
-    * {
-      scrollbar-width: thin;
-      scrollbar-color: color-mix(in oklab, var(--color-foreground) 16%, transparent) transparent;
-    }
-  }
-
+  /* Scrollbars: a thin rounded thumb on no track, shown while the pane is hovered, as macOS's own overlay bars. Only
+     the -webkit- pseudo-elements: WebKit (macOS, Linux) and WebView2 (Windows) both draw them, and both ignore them
+     on an element that sets the standard scrollbar-color or scrollbar-width, which then gets the engine's native bar,
+     recoloured and always there. So neither is set here, and components only use scrollbar-width: none. */
   ::-webkit-scrollbar {
     width: 10px;
     height: 10px;
@@ -82,11 +77,23 @@ textarea {
   ::-webkit-scrollbar-thumb {
     border: 3px solid transparent;
     border-radius: 999px;
-    background: color-mix(in oklab, var(--color-foreground) 14%, transparent) padding-box;
+    background: transparent padding-box;
   }
 
-  ::-webkit-scrollbar-thumb:hover {
-    background: color-mix(in oklab, var(--color-foreground) 26%, transparent) padding-box;
+  :hover::-webkit-scrollbar-thumb {
+    background: color-mix(in oklab, var(--color-foreground) 16%, transparent) padding-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover,
+  ::-webkit-scrollbar-thumb:active {
+    background: color-mix(in oklab, var(--color-foreground) 30%, transparent) padding-box;
+  }
+
+  /* xterm's own scrollbar (a square slider, as VS Code's): the same rounded thumb, inset from the edge. */
+  .xterm .xterm-scrollable-element > .scrollbar > .slider {
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
   }
 
   input::placeholder {

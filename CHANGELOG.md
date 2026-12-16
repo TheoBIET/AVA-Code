@@ -20,6 +20,150 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.24 (2026-12-16)
+
+### New
+
+- **Design: resize an element by dragging it**: select an element in a page and drag its right edge, bottom or corner. It takes that size at once, and AVA writes it in its code like any change of the panel.
+- **Design: margins**: the panel changes an element's margins too, each side or both sides at once, below zero as well.
+- **Design: change one button or all of them**: when an element comes from a shared component (a `Button`, a card), AVA asks whether to change the component, for every use, or only this one. A component whose classes are built elsewhere (`cva`) can now be changed on this use.
+
+### Improved
+
+- **Design: changes on a desktop frame keep the phone's version**: in an app written mobile first (`md:` for the larger sizes), a change made on a desktop frame is written from `md` up, so phones stay as they were.
+
+## 0.7.0-exp.23 (2026-12-16)
+
+### New
+
+- **Snippets and Emmet in the Code tab**: your VS Code snippets (your own `snippets/` folder and the project's
+  `.vscode/*.code-snippets`) show among the completions, with tab stops, choices and variables. Import them from VS Code,
+  Cursor or Windsurf in Settings → Editor → Snippets. Emmet abbreviations expand in HTML, CSS and JSX (`emmet.enabled`).
+- **Side-by-side diffs**: Git's diffs show side by side as in VS Code, inline when the pane is narrow
+  (`diffEditor.renderSideBySide`). Stage or revert each change from the middle, and edit the right side and save it.
+- **Compare two files**: "Select for compare" then "Compare with…" in the explorer, or "Compare the open file with…" in
+  the palette.
+- **Problems** (⇧⌘M): every problem the project's linters and type checker find across the folder, by file, with
+  filters, refreshed after saves.
+- **Sticky scroll, minimap, breadcrumbs and peek**: the Code tab pins the enclosing function or class while you scroll,
+  can show a minimap (Settings → Editor), shows symbol breadcrumbs with menus, and peeks definitions (⌥F12) and
+  references inline.
+- **Debugger**: break on exceptions, attach to a running process, debug a single test (Vitest, Jest, pytest, cargo),
+  Python through debugpy, step into code outside the project (read-only), compound configurations and background
+  `preLaunchTask`s.
+- **Resume when a usage limit resets**: on a limit's banner, the session's menu, the inbox or a card, pick "Resume when
+  it resets" and AVA sends the agent a line to carry on two minutes after the reset, in the same terminal or chat.
+  Cancel it any time; `limits.resumeAutomatically` does it for every limit.
+
+### Improved
+
+- **Large files**: files up to 50 MB open; over 4 MB they open as plain text so typing stays quick.
+- **Pop-out windows follow their session**: a session's pop-out shows the same tabs as in the main window.
+
+## 0.7.0-exp.22 (2026-12-16)
+
+### New
+
+- **Design: a page's elements in the layers**: open a frame with its arrow to see what is in its page, by component name, then by text or tag. Point at a row to outline the element in the page, click to select it. Select something in the page and its row shows too.
+- **Design: see your page as an installed app**: pick "Installed app (PWA)" under "Shown as" and the frame shows the page as it opens from a phone's home screen, with the status bar, the home indicator and what your app only shows once installed. "App (PWA)" under Twins adds it beside the browser's versions, so you compare both at once. Agents can do it too.
+- **Design: change an element by hand**: select an element in a page and the right panel changes its text, size, layout, padding, colours and corners. It shows in the page at once and AVA writes it in your component's own code, in Tailwind classes, without touching the rest of the file. On a phone's frame only phones change. ⌘Z takes it back. AVA tells you when the component is used in several places, and when it can't find the code it leaves the change to an agent.
+
+### Improved
+
+- **Design: a new twin gets its own place**: the frames it would have covered move right.
+- **Design: no more white pages while they load**: a frame shows its last capture, or the outline of a page the first time, in your canvas's colour, and your page fades in once it has something to show. If it takes long, the frame says why. When the dev server isn't running, the frame says so, with Start.
+
+### Fixed
+
+- **Design: pages stay sharp when you zoom in**: fixed bars, scrolling areas and everything in them were stretched past 100 % instead of being drawn again (macOS).
+- **Design: no more white frames on a large canvas**: pages load at any zoom (below 10 % none did, so a tall canvas opened all white), and frames that are not live show a capture of their page instead of a blank card.
+- **Design: captures show the page as you see it**: a page that reads its data once open is captured after it shows it, not on its loading skeleton. Images from other sites (a CDN, avatars) are in the capture, each Next.js image is its own, and transparent logos stay transparent.
+- **Design: long pages are captured whole**: a full home page no longer fails with "The page could not be drawn".
+
+## 0.7.0-exp.21 (2026-12-16)
+
+### Improved
+
+- **The last Settings pages use the wide dialog**: Usage and costs shows its figures as tiles and its charts side by
+  side; Gitmoji is a grid of cards; Services (and a project's Integrations) show connected services and the catalog as
+  cards; Updates shows the newest version's notes beside your version; GitHub shows your repositories, stars and
+  organizations beside the account.
+- **The website and README show the 3D AVA**: it breathes, blinks, hops with a happy face on hover and cheers when a
+  demo agent finishes, in the hero, the board, the stack and the download section; a new FAQ answers "What are the
+  AVAs?".
+
+## 0.7.0-exp.20 (2026-12-16)
+
+### New
+
+- **A folder of many repositories opens as one project**: "Open an existing folder…" on a folder that holds several
+  clones makes one project with a service for each, found up to 4 folders down, on any host or with no remote at all. A
+  `.code-workspace` in the folder is read too. Each service remembers its place in the folder, so a missing clone is
+  cloned back right where it was.
+- **The Team page is an org chart**: you, the Orchestrator, your bots and your people are nodes on a canvas you arrange.
+  Frame them in coloured departments, drag a line from a manager to its reports, and click a node for its model, current
+  task, session and every setting. Agents see their own reports first, and a delegation outside their line comes with a
+  note.
+- **Your own board columns**: each project can name, colour, hide and limit its columns, and give each a kind (backlog,
+  todo, started, review, done), in Settings → Project → Board columns or from a column's menu. Deleting a column asks
+  where its tasks go. Agents and shared boards follow; a teammate on an older AVA sees those tasks in the matching default
+  column. A project that keeps the default columns sees no change.
+- **An Inbox for each project**: a project's Inbox view shows only its items from Home's inbox, grouped by kind, with the
+  same Decide, Defer and Redirect actions and keys.
+- **GitLab, like GitHub**: connect GitLab accounts (gitlab.com or your company's instance) through the GitLab CLI in
+  Settings → Connected accounts, add projects with "From GitLab", follow a GitLab group, and see a GitLab repository's
+  README, languages, releases, contributors and activity in the overview. Private GitLab repositories clone with your
+  glab login. A self-hosted GitHub Enterprise is recognised as GitHub.
+- **One session over several repositories**: New session can pick several repositories; each gets its worktree on the
+  same branch, in one folder where the agent, terminals and chats start. The sidebar shows one tile with each
+  repository's changes, pull request and CI under it, Source control switches between them, and you can add or drop a
+  repository later. A task can hold one pull request per repository.
+
+- **Design: change an element by hand**: select an element in a page and the right panel changes its text, size, layout, padding, colours and corners. It shows in the page at once and AVA writes it in your component's own code, in Tailwind classes, without touching the rest of the file. On a phone's frame only phones change. ⌘Z takes it back. AVA tells you when the component is used in several places, and when it can't find the code it leaves the change to an agent.
+
+### Improved
+
+- **Tidier sidebar grids**: projects and sessions sit five to a row, and views can show four to a row as icons with
+  their counts. Views have a header like the sessions' (list or grid, a ⋯ menu, a +), can be dragged into order, and
+  hidden ones wait in a folded "Hidden" section.
+
+### Fixed
+
+- **No token in AVA's data**: a clone whose remote carries a user and token (`https://user:token@host/…`) is stored
+  without them.
+
+## 0.7.0-exp.19 (2026-12-16)
+
+### Improved
+
+- **Every usage limit at a glance**: the quota ring at the foot of the sidebar now shows each limit window of the
+  agent's account as its own ring, the shortest on the outside: Claude's 5-hour and weekly limits, Codex's, and
+  Cursor's three. Each ring turns amber from 80% and coral from 90%. Hover for every window's use and reset; the limits
+  panel lists them shortest first. The folded sidebar shows the same rings.
+- **Home's sidebar**: no more New project button on Home; the + next to Projects adds one.
+
+## 0.7.0-exp.16 (2026-12-15)
+
+### Fixed
+
+- **Scrollbars are thin again**: a quiet rounded bar that shows while the pointer is over the pane, instead of the thick grey bar always there. The terminal's bar matches.
+
+## 0.7.0-exp.14 (2026-12-15)
+
+### New
+
+- **Windows: choose your WSL distro**: Settings → General → WSL lists the installed distros and lets you pick the one
+  AVA runs terminals and agents in (WSL's default otherwise). A project keeps running in the distro it lives in.
+
+### Improved
+
+- **Windows: no need for mirrored networking anymore**: in WSL's default networking, agents in WSL now reach AVA's
+  boards, its editor and the shared MCP servers. Windows Firewall may ask once to let AVA Code listen on WSL's network.
+
+### Fixed
+
+- **Windows: terminals opened in the background start right away**, instead of waiting for you to look at them.
+
 ## 0.7.0-exp.13 (2026-12-15)
 
 ### New

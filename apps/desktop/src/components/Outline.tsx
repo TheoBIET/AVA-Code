@@ -30,6 +30,9 @@ const MARKS: Record<string, string> = {
   variable: 'v',
 };
 
+/** A kind's mark; own keys only, so a `constructor` is not Object's. */
+export const markOf = (kind: string) => (Object.hasOwn(MARKS, kind) ? MARKS[kind] : undefined) ?? '·';
+
 /** How often the symbols are read again while the file changes. */
 const REFRESH_MS = 1500;
 
@@ -79,7 +82,7 @@ export function Outline({ file }: { file: string | null }) {
             className="flex h-row-tree w-full items-center gap-2 pr-2 text-left text-[13px] hover:bg-hover/70"
           >
             <span aria-hidden className="w-3 shrink-0 text-center font-mono text-[11px] text-faint">
-              {MARKS[symbol.kind] ?? '·'}
+              {markOf(symbol.kind)}
             </span>
             <span className="min-w-0 truncate">{symbol.name}</span>
             {symbol.detail && <span className="min-w-0 flex-1 truncate text-xs text-faint">{symbol.detail}</span>}

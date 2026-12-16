@@ -617,6 +617,19 @@ export function AutomationDialog({
                 onChange={(fallback) => set({ fallback })}
               />
             </label>
+            <label className="flex items-center justify-between gap-3 text-[13px]">
+              <span className="flex flex-col gap-0.5">
+                <span>Resume when the limit resets</span>
+                <span className="text-xs text-muted">
+                  On a usage limit no other account takes over from, start again in the same folder once it resets.
+                </span>
+              </span>
+              <Toggle
+                label="Resume when the limit resets"
+                on={spec.resumeOnReset ?? false}
+                onChange={(resumeOnReset) => set({ resumeOnReset })}
+              />
+            </label>
           </div>
         )}
         <footer className="flex items-center gap-2 border-t border-border px-5 py-3">

@@ -35,7 +35,7 @@ import {
   terminalWrite,
 } from '@/lib/native';
 import { isMac, keyLabel } from '@/lib/platform';
-import { usePoppedOut } from '@/lib/popout';
+import { processStarted, usePoppedOut } from '@/lib/popout';
 import { agentEnded, agentOutput, seen } from '@/lib/sessionActivity';
 import { gateLaunch, type LaunchGate, type LaunchWait, launchLabel } from '@/lib/watchdog';
 
@@ -154,6 +154,10 @@ function theme() {
     cursorAccent: cssVar('--ava-panel'),
     // #rrggbb and an alpha.
     selectionBackground: `${cssVar('--ava-accent')}59`,
+    // The scrollbar as the app's own (styles.css): the foreground, faint, stronger under the pointer.
+    scrollbarSliderBackground: `${fg}29`,
+    scrollbarSliderHoverBackground: `${fg}4d`,
+    scrollbarSliderActiveBackground: `${fg}66`,
     black: cssVar('--ava-active'),
     red: cssVar('--ava-danger'),
     green: cssVar('--ava-success'),
@@ -471,7 +475,10 @@ export function TerminalPane({
           if (run.closed) void terminalClose(opened);
           else {
             id.current = opened;
-            if (tab) processes.set(tab, opened);
+            if (tab) {
+              processes.set(tab, opened);
+              processStarted();
+            }
           }
         },
         (e: unknown) => setError(String(e)),

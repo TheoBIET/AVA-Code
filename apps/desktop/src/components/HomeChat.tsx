@@ -155,6 +155,8 @@ export function HomeChat() {
           title="Conversations"
           label="Conversations with your agent"
           layoutKey="ava.home.chat.layout"
+          // Every conversation wears the same agent mark: the grid's marks alone would not tell them apart.
+          defaultLayout="list"
           count={chats?.length ?? 0}
           loading={chats === null}
           onNew={startNew}

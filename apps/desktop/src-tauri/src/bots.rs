@@ -132,6 +132,9 @@ pub struct Team {
     pub members: Vec<Member>,
     #[serde(default)]
     pub people: Vec<crate::assignees::Person>,
+    /// Its org chart on the Team page: places, departments, who reports to whom.
+    #[serde(default)]
+    pub chart: crate::org_chart::OrgChart,
 }
 
 /// AVA's own part of the workforce: the global bots and every project's messages.
@@ -620,12 +623,18 @@ pub(crate) fn remove_member(data: &mut Data, project_id: &str, member_id: &str) 
 
 fn take_out(project: &mut Project, member_id: &str) {
     project.team.members.retain(|m| m.id != member_id);
+    project.team.chart.forget(member_id);
     for task in &mut project.tasks {
         task.assignees.retain(|a| a != member_id);
     }
     for session in &mut project.sessions {
         if session.member_id.as_deref() == Some(member_id) {
             session.member_id = None;
+        }
+    }
+    for group in &mut project.session_groups {
+        if group.member_id.as_deref() == Some(member_id) {
+            group.member_id = None;
         }
     }
 }

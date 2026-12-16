@@ -63,7 +63,7 @@ import {
 } from './Assignees';
 import { AvaRig } from './ava/AvaRig';
 import { CiDot } from './CiStatus';
-import { GitHubMark } from './GitHubMark';
+import { ProviderMark } from './GitLabMark';
 import { useOverlay } from './Overlay';
 import { PriorityIcon } from './PriorityIcon';
 import { ColumnIcon } from './StatusIcon';
@@ -640,8 +640,8 @@ function Rows({
       <span key="service" role="cell" className="flex min-w-0 items-center gap-1.5 text-muted">
         {service ? (
           <>
-            {service.repo?.provider === 'github' ? (
-              <GitHubMark className="size-3.5 shrink-0" />
+            {service.repo ? (
+              <ProviderMark provider={service.repo.provider} className="size-3.5 shrink-0" />
             ) : (
               <GitBranchIcon className="size-3.5 shrink-0" />
             )}

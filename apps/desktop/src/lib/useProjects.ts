@@ -320,6 +320,13 @@ export function useProjects() {
         (p) => ({ ...p, tabLayout: layout }),
         () => api.setProjectTabs(projectId, layout),
       ),
+    setProjectAddons: (projectId: string, addons: string[]) =>
+      mutate(
+        projectId,
+        'Couldn’t save the add-ons',
+        (p) => ({ ...p, addons }),
+        () => api.setProjectAddons(projectId, addons),
+      ),
     setProjectLogo: (projectId: string, logo: ServiceIcon | null) =>
       mutate(
         projectId,
@@ -336,13 +343,29 @@ export function useProjects() {
         () => api.setWorkspace(projectId, path),
       ),
     pickProjectPath: (projectId: string) => run('Couldn’t choose the folder', () => api.pickProjectPath(projectId)),
-    /** Follows a GitHub organization or account; null stops following it, the services stay. */
-    linkOrg: (projectId: string, login: string | null) =>
+    /** Follows a GitHub organization, or a GitLab group (`provider` `gitlab` on `host`); null stops. */
+    linkOrg: (
+      projectId: string,
+      login: string | null,
+      provider: 'github' | 'gitlab' = 'github',
+      host?: string | null,
+    ) =>
       mutate(
         projectId,
         login ? 'Couldn’t follow the organization' : 'Couldn’t stop following the organization',
-        (p) => ({ ...p, org: login ? { provider: 'github', login, linkedAt: Date.now(), dismissed: [] } : null }),
-        () => api.linkProjectOrg(projectId, login),
+        (p) => ({
+          ...p,
+          org: login
+            ? {
+                provider,
+                host: provider === 'gitlab' ? (host ?? 'gitlab.com') : null,
+                login,
+                linkedAt: Date.now(),
+                dismissed: [],
+              }
+            : null,
+        }),
+        () => api.linkProjectOrg(projectId, login, provider, host),
       ),
     dismissOrgRepos: (projectId: string, names: string[]) =>
       mutate(
@@ -356,7 +379,14 @@ export function useProjects() {
       mutate(
         projectId,
         'Couldn’t switch the repository',
-        (p) => ({ ...p, repoFocus: serviceId }),
+        // In a multi-repo session, the member the views follow.
+        (p) =>
+          p.sessionGroups?.some((g) => g.path === p.workspace)
+            ? {
+                ...p,
+                sessionGroups: p.sessionGroups.map((g) => (g.path === p.workspace ? { ...g, focus: serviceId } : g)),
+              }
+            : { ...p, repoFocus: serviceId },
         () => api.setRepoFocus(projectId, serviceId),
       ),
     cloneService: (projectId: string, serviceId: string) =>

@@ -10,28 +10,40 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
 
 - `apps/desktop/src/`: React UI. Components in `components/`, Tauri calls and types in `lib/`.
 - `apps/desktop/src-tauri/src/`: Rust backend, one module per concern (`store.rs`: JSON persistence,
-  `projects.rs`: project and service commands, `repo.rs`: GitHub/GitLab URL parsing, `github.rs`: GitHub account
-  through the GitHub CLI, and API, `pulls.rs`: a pull request in AVA (its header, Approve, Request changes, Merge or Add
-  to merge queue, through `gh`), `tasks.rs`: kanban tasks, `website.rs`: project website and favicon, `agents.rs`:
-  Claude Code and Codex detection, accounts and launching, `quota.rs`: usage-limit counter, `cursor_usage.rs`: Cursor's limits from its dashboard, `usage.rs` and
+  `projects.rs`: project and service commands, `repo.rs`: GitHub/GitLab URL parsing (credentials dropped), `repos.rs`: a
+  project's repositories on this Mac (clones found under its folder, `find_clones` up to 4 folders down and
+  `adopt_clones` when a folder of many repositories is opened, each service's `place` and `remote` kept in `ava.json`,
+  missing clones cloned back there; `scripts/sample-workspace.mjs`, `pnpm sample:workspace <path>`, makes a sample
+  folder of 12 repos), `github.rs`: GitHub account
+  through the GitHub CLI, and API, `gitlab.rs`: GitLab accounts through `glab`, one per host (no token stored),
+  `gitlab_overview.rs`: a GitLab project's overview, releases and versions (`repo_overview.rs`'s twin; `lib/useGitLab.ts`), `gitlab_mr.rs`: GitLab merge requests wherever pull requests are (dialog, CI loop on pipelines, assignees; tokens only to known hosts, `gitlab::may_send_token`), `gitlab_profile.rs`: the Profile page from a GitLab account, `pulls.rs`: a pull request in AVA (its header, Approve, Request changes, Merge or Add
+  to merge queue, through `gh`), `tasks.rs`: kanban tasks, `properties.rs`: a project's own properties (single and multi-selects on tasks and services, a task's rollup "via services"; `checked_over`, `list_properties` on the boards' server; `lib/properties.ts`), `workflow.rs`: a project's board columns (name, colour, kind, WIP limit, hidden; none
+  stored means the default eight; `lib/workflow.ts`, `lib/tasks.ts` `columnsOf`/`isDone`; the sync server's
+  `x-ava-columns` header, without which older AVAs see a custom column as the default one of its kind), `website.rs`: project website and favicon, `agents.rs`:
+  Claude Code and Codex detection, accounts and launching, `quota.rs`: usage-limit counter (its windows drawn as concentric rings by `lib/quotaWindows.ts`), `cursor_usage.rs`: Cursor's limits from its dashboard, `usage.rs` and
   `pricing.rs`: usage statistics and estimated API cost from the agents' logs, `status.rs`: the status bar (keep awake,
   CLI updates, agent processes, listening ports), `manifest.rs`: reading a service's repository manifests and monorepo
-  packages, `folders.rs`: a project's folder on this Mac (detected at launch or picked), `skills.rs`: the project's
+  packages, `projects.rs`'s `save_addons` (`set_project_addons`): a project's add-on views (`lib/viewLayout.ts` `landingView`), `folders.rs`: a project's folder on this Mac (detected at launch or picked), `skills.rs`: the project's
   agent skills (`skills-lock.json`, skills.sh search and audits), `cover.rs`: the project's cover (patterns, Openverse
   images), `files.rs`: the file explorer (listing, git status, opening in an editor or Terminal), `integrations/`: connections to services by API key, for every
   project or one (`mod.rs`: keys in the keychain, inherited and overridden, shown after Touch ID; `catalog.json`: the
   services and the MCP server each offers; `servers.rs`: adding them to a project's `.mcp.json` from its MCP tab, and
   Codex's `-c`), `mcp.rs`: the project's
   `.mcp.json` (checks, MCP Registry search, adding and removing servers), `sessions.rs`: sessions (git worktrees on a
-  branch of their own, where agents work), `isolation.rs`: a session's own ports and database (`.env.ava`, env vars in
+  branch of their own, where agents work), `session_groups.rs`: multi-repo sessions (a worktree per repository on one
+  branch in `~/ava/sessions/<project>/<session>/<repo>`, one tile, `add_session_repo`/`remove_session_repo`, the
+  folder's `.mcp.json` copied in; a task's `pullRequests`, `Task::pulls()` / `pullsOfTask`), `session_links.rs`: a multi-repo session's libraries linked into the repositories that use them (`node_modules` links, editable installs in `.venv`; `lib/sessionLinks.ts`), `isolation.rs`: a session's own ports and database (`.env.ava`, env vars in
   its terminals, chats and runs), `goals.rs`: a session's goal (Claude Code's `/goal`, else AVA re-prompts at each turn's
   end), `aside.rs`: `/btw`, side questions about a session answered by a read-only run, `mcp_share.rs`: stdio MCP
   servers run once and shared between sessions over Streamable HTTP (`127.0.0.1:<port>/mcp/<token>`),
   `repo_overview.rs`: a GitHub repository's overview (README, languages, releases, contributors, commits, activity),
   `code.rs`: the Code tab (reading, writing, listing and searching files), `file_ops.rs`: the explorer's changes (new,
   rename, duplicate, paste, Trash), `lint.rs`: problems from the project's own linters (oxlint or ESLint, tsc, Ruff),
+  `lint_project.rs`: the same linters over the whole open folder for the Problems view (each tool where a monorepo
+  installs it, every tsconfig, files from git, a few processes at once, a cap),
   `user_settings.rs`: `settings.json` and `keybindings.json` (VS Code's format; VS Code's, Cursor's and Windsurf's
-  read for import), the user's settings as files, and the Mac's fonts, `terminal.rs`: terminals
+  read for import), the user's settings as files, and the Mac's fonts, `snippets.rs`: the user's and the project's
+  snippets in VS Code's format (offered by `lib/snippets.ts`; Emmet is `lib/emmet.ts`, all UI), `terminal.rs`: terminals
   (a PTY per tab), `chat.rs`: chats with Claude Code and Codex (stream-json and app-server bridges, transcripts in `chats/`), `browser.rs`: the built-in browser (native webviews), `annotate.rs`: notes on a page's elements (picked by
   `lib/annotator.js` in the page) written as one message for an agent, `docker.rs`: Docker containers and stats,
   `discord.rs`: Discord rich presence, `commit.rs`: commit messages written by an agent (gitmoji skill) and commits,
@@ -45,15 +57,20 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   bearer token (`AVA_PROJECT_ID`, set in AVA's terminals) and writes to that board and the ones linked in Settings;
   the project's orchestrator session runs as `AVA_MEMBER_ID=orchestrator` and starts members (`start_member`, handled
   by the UI through the `member-run` event and `lib/memberRuns.ts`),
-  `bots.rs`: bots (identities) and project teams of members, `launch.rs`: how a member's agent starts (identity,
+  `bots.rs`: bots (identities) and project teams of members, `org_chart.rs`: a team's org chart (`Team.chart`: node
+  places, departments, reporting lines; `save_team_chart`; `OrgChart::under`; `whoami`/`list_team` reports first,
+  `delegate_task`'s note outside your line; UI `lib/orgChart.ts`, `components/team/OrgChart.tsx`), `launch.rs`: how a member's agent starts (identity,
   memory folders, hooks), `events.rs`: what agents report (Claude Code hooks, Codex notify, MCP calls) and the
   members' states, `workforce.rs`: the team tools of the boards' MCP server (claim, assign, messages, handoffs),
-  `design/{canvas,edit,layout,open,media,server,proxy,capture,mcp}.rs`: the Design view, a canvas of live frames of the
+  `design/{canvas,edit,layout,open,media,server,proxy,capture,sharpness,mcp}.rs`: the Design view, a canvas of live frames of the
   project's own app (`.ava/design/canvas.json`: model, batched changes, layout; opening a session's canvas; media;
   the dev server in a terminal tab; a local proxy that frames it and injects the frame agent; captures through the
   UI; the `design_*` MCP tools on `127.0.0.1:9130/mcp`), the frame agent that runs inside each framed page
   (`src/frameAgent`, built to `resources/frame-agent.js`), its UI in `lib/design/*` and `components/design/*`, and the
-  agent skill `skills/ava-design` (3 variants per surface as real pages, picks, comments, before/after proofs),
+  agent skill `skills/ava-design` (3 variants per surface as real pages, picks, comments, before/after proofs); a frame marked `installed` shows its
+  page as a PWA (`frameAgent/installed.ts`: display mode and safe areas; the phone's bars drawn by `AppScreen`); an element changed by hand: `StylePanel` and
+  `useElementEdit`, the classes chosen by `lib/design/styling.ts`, previewed by the frame agent (`looks.ts`), found and
+  written in the JSX by `design/{source,jsx}.rs` (oxc, one step of the canvas's history),
   `delegations.rs`: `delegate_task`, `list_delegations`, `cancel_delegation` on the boards' server: a child agent
   (any provider, or a member) in a session of its own with a brief (OWNS, MUST NOT TOUCH, DONE MEANS, RETURNS TO)
   that AVA checks with git and by running DONE MEANS, a review by the other model family, caps in `team.*`,
@@ -65,7 +82,9 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `memory.rs`: the agents' shared memory, an Obsidian vault (layout from `src-tauri/vault/`, migrated from the old
   `Projects/` one; a folder per project made when it is added; notes, GitHub sync, what Claude Code is told; its
   indexes written by the nightly consolidation, role `curator`),
-  `memory_import.rs`: moving Claude Code's auto-memory into the vault, `limits.rs`: usage limits (detection, the
+  `memory_import.rs`: moving Claude Code's auto-memory into the vault, `limit_reset.rs`: when a usage limit resets (the message's time, else the account's quota windows),
+  `limit_resume.rs`: resuming a stopped agent when its limit resets (stops in `ava.json`, a wall-clock thread, the
+  prompt into the same terminal, chat or run), `limits.rs`: usage limits (detection, the
   accounts to go on with, the handover prompt),
   `profile.rs`: the user's page opened from the avatar (its saved layout of blocks, Home's dashboard layout, and the GitHub account read in one
   GraphQL query: bio, status, contributions, pinned and active repositories, languages, organizations),
@@ -81,7 +100,10 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   child sessions through `startDebugging`; events to `lib/debug.ts` through a Channel), `dap_config.rs`: its
   configurations (`.vscode/launch.json` as JSONC, `${…}` variables, generated ones, CodeLLDB's `cargo`, a mappable
   `preLaunchTask`) and the breakpoints in `ava.json`, `dap_adapters.rs`: js-debug, CodeLLDB and debugpy installed on
-  demand into `servers/`, `editorconfig.rs`: `.editorconfig` for a file, `testing.rs`: the Tests view (Vitest, Jest, pytest and cargo test
+  demand into `servers/`, `dap_attach.rs`: attaching (the user's processes for `${command:pickProcess}`, a Node
+  process given by id opened with SIGUSR1), `dap_task.rs`: a `preLaunchTask` that runs on (tasks.json `isBackground`,
+  ready by its `endsPattern`), `test_debug.rs`: the launch configuration that debugs one test, `dap_real.rs`: tests
+  against the real adapters (ignored), `editorconfig.rs`: `.editorconfig` for a file, `testing.rs`: the Tests view (Vitest, Jest, pytest and cargo test
   found, listed, run and stopped), `themes.rs`: VS Code colour themes (installed ones listed, imported into `themes/`), `watch.rs`: the open folder's changes on disk, `wsl.rs`: Windows, where AVA runs its tools in WSL (the `Command`
   every module spawns with, path translation between `\\wsl.localhost\...` and Linux), `scripts.rs`: the Run view (package.json scripts, Cargo, Makefile, justfile, Deno, `.vscode/tasks.json`), `updates.rs`: AVA's own updates (stable or experimental
   channel) and its GitHub releases as patch notes), `companion.rs`: the companion (AVA: the app icon's or one of its own,

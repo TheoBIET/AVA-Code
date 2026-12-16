@@ -5,6 +5,8 @@ use super::super::server::Upstream;
 
 pub const AGENT_PATH: &str = "/__ava/frame-agent.js";
 pub const HEALTH_PATH: &str = "/__ava/health";
+/// Where a capture reads an image or a font of another site, `?url=` (`src/frameAgent/resources.ts`).
+pub const RESOURCE_PATH: &str = "/__ava/resource";
 /// The origins of AVA's own window, the only parents the frame agent answers: macOS and Linux (`tauri://localhost`) and
 /// Windows (`http(s)://tauri.localhost`).
 macro_rules! app_origins {

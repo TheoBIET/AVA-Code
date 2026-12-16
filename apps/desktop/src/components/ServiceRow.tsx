@@ -5,7 +5,7 @@ import { useState } from 'react';
 import type { Project, PropertyValues, Repo, Service, ServiceIcon } from '@/lib/api';
 import { propertiesOf } from '@/lib/properties';
 
-import { GitHubMark } from './GitHubMark';
+import { ProviderMark } from './GitLabMark';
 import { useOverlay } from './Overlay';
 import { ServicePropertyChips } from './PropertyFields';
 import { CloneButton } from './RepoTools';
@@ -50,7 +50,7 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
   }
 
   const { repo, manifest } = service;
-  // GitHub through its API; GitLab from the project's folder, or its API for a public repository.
+  // GitHub through its API; GitLab from the service's clone, else its API (with the GitLab account's token).
   const canRead = Boolean(repo);
   // What it is made with, as its manifest says, or what it does.
   let what: string[] = manifest?.stack ?? [];
@@ -154,9 +154,23 @@ export function ServiceRow({ service, inspecting, onUpdate, onRemove, onInspect,
   );
 }
 
-/** The service's repository, and its folder there for a package of a monorepo. */
+/**
+ * The service's repository, and its folder there for a package of a monorepo; for a clone on no host AVA reads, its
+ * place in the project's folder.
+ */
 function Location({ service }: { service: Service }) {
   const { repo, path } = service;
+  if (!repo && (service.place || service.folder)) {
+    return (
+      <span
+        title={service.remote ?? 'No remote'}
+        className="flex min-w-0 shrink items-center gap-1 font-mono text-[11.5px] text-muted"
+      >
+        <GitBranchIcon className="size-3 shrink-0" />
+        <span className="truncate">{service.place ?? service.folder}</span>
+      </span>
+    );
+  }
   if (!repo) return <span className="shrink-0 text-faint">No repository</span>;
   const url = path ? folderUrl(repo, path) : repo.url;
   return (
@@ -166,11 +180,7 @@ function Location({ service }: { service: Service }) {
       onClick={() => void openUrl(url)}
       className="flex min-w-0 shrink items-center gap-1 font-mono text-[11.5px] text-muted hover:text-foreground hover:underline hover:underline-offset-2"
     >
-      {repo.provider === 'github' ? (
-        <GitHubMark className="size-3 shrink-0" />
-      ) : (
-        <GitBranchIcon className="size-3 shrink-0" />
-      )}
+      <ProviderMark provider={repo.provider} className="size-3 shrink-0" />
       <span className="truncate">{path ?? repo.path}</span>
     </button>
   );
