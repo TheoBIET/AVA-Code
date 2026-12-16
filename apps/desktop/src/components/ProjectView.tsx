@@ -489,8 +489,9 @@ export function ProjectView({
     // The new tab goes with its session: that session comes on screen first.
     const workspace = h.folder === project.path ? null : h.folder;
     if ((project.workspace ?? null) !== workspace) await actions.setWorkspace(project.id, workspace);
-    const mode = h.agent === 'claude' ? claudeMode : codexMode;
-    const args = [...agentArgs(h.agent, mode), h.prompt];
+    // OpenCode and Kilo ask by their own config: neither permission setting is theirs.
+    const mode = modeFor(h.agent, claudeMode, codexMode);
+    const args = [...agentArgs(h.agent, mode), ...(h.model ? ['--model', h.model] : []), h.prompt];
     const launch = h.agent === 'claude' ? claudeLaunch(args) : { args, conversation: null };
     const name = h.folder.split('/').pop() ?? '';
     editorState.openTerminal(

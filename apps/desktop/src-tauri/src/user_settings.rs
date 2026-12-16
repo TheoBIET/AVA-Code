@@ -66,6 +66,7 @@ fn defaults() -> Value {
     });
     // Apart: one key more and json! reaches its recursion limit.
     defaults["emmet.enabled"] = json!(true);
+    defaults[crate::limits::FALLBACK_AGENTS_SETTING] = json!([]);
     defaults
 }
 

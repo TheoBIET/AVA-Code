@@ -227,6 +227,60 @@ pub struct Fallback {
     pub label: String,
     /// The fullest window of its quota, when known.
     pub used_percent: Option<f64>,
+    /// The model it goes on with (OpenCode's or Kilo's default model in AVA), when one is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// The setting that lists the runtimes without accounts of their own (`opencode`, `kilo`) a usage limit may also go
+/// on with: off unless the user says, since they run on whatever provider their config names.
+pub const FALLBACK_AGENTS_SETTING: &str = "limits.fallbackAgents";
+
+/// OpenCode and Kilo as fallbacks, those the setting lists and `installed` says are there: no quota known (last in
+/// the order), their single account.
+fn runtime_candidates(chosen: Option<&serde_json::Value>, installed: impl Fn(AgentKind) -> bool) -> Vec<Candidate> {
+    let chosen: Vec<&str> = chosen
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    [AgentKind::Opencode, AgentKind::Kilo]
+        .into_iter()
+        .filter(|kind| chosen.contains(&kind.slug()) && installed(*kind))
+        .map(|kind| Candidate {
+            agent: kind,
+            account_id: kind.default_account_id().to_owned(),
+            label: kind.name().to_owned(),
+            signed_in: true,
+            used_percent: None,
+        })
+        .collect()
+}
+
+/// Every candidate: the accounts of Claude Code and Codex, then OpenCode and Kilo when the user chose them.
+fn candidates(accounts: &[crate::agents::AgentAccount], data_dir: &Path, usage: &UsageState) -> Vec<Candidate> {
+    let mut list = crate::agents::fallback_candidates(accounts, data_dir, usage);
+    list.extend(runtime_candidates(
+        crate::runs::setting(FALLBACK_AGENTS_SETTING).as_ref(),
+        |kind| crate::agents::find_command(kind).is_some(),
+    ));
+    list
+}
+
+/// The model each OpenCode or Kilo fallback goes on with: the project's default for it, else the user's.
+fn with_models(store: &Store, project_id: Option<&str>, list: Vec<Fallback>) -> Vec<Fallback> {
+    let project = project_id.and_then(|id| store.read(|d| d.projects.iter().find(|p| p.id == id).cloned()));
+    list.into_iter()
+        .map(|f| Fallback {
+            model: f
+                .agent
+                .opencode_family()
+                .then(|| crate::bots::default_model(project.as_ref(), f.agent))
+                .flatten(),
+            ..f
+        })
+        .collect()
 }
 
 /// An account as `order` weighs it.
@@ -263,6 +317,7 @@ pub fn order(candidates: Vec<Candidate>, from: AgentKind, from_account: &str) ->
             account_id: c.account_id,
             label: c.label,
             used_percent: c.used_percent,
+            model: None,
         })
         .collect()
 }
@@ -278,11 +333,8 @@ pub fn fallbacks(
 ) -> Vec<Fallback> {
     let from_account = crate::agents::account_id_for(store, from, from_account, project_id);
     let accounts = store.read(|d| d.settings.agent_accounts.clone());
-    order(
-        crate::agents::fallback_candidates(&accounts, &store.dir(), usage),
-        from,
-        &from_account,
-    )
+    let list = order(candidates(&accounts, &store.dir(), usage), from, &from_account);
+    with_models(store, project_id, list)
 }
 
 #[tauri::command]
@@ -298,15 +350,12 @@ pub async fn limit_fallbacks(
     let accounts = store.read(|d| d.settings.agent_accounts.clone());
     let data_dir = store.dir();
     let usage = usage.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        order(
-            crate::agents::fallback_candidates(&accounts, &data_dir, &usage),
-            agent,
-            &from_account,
-        )
+    let list = tauri::async_runtime::spawn_blocking(move || {
+        order(candidates(&accounts, &data_dir, &usage), agent, &from_account)
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    Ok(with_models(&store, project_id.as_deref(), list))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -578,6 +627,28 @@ mod tests {
             signed_in,
             used_percent: used,
         }
+    }
+
+    #[test]
+    fn opencode_and_kilo_are_fallbacks_only_when_chosen_and_installed() {
+        let none = runtime_candidates(None, |_| true);
+        assert!(none.is_empty(), "off unless the user says");
+        let chosen = serde_json::json!(["kilo", "opencode", "cursor"]);
+        let list = runtime_candidates(Some(&chosen), |kind| kind == AgentKind::Opencode);
+        let agents: Vec<AgentKind> = list.iter().map(|c| c.agent).collect();
+        assert_eq!(agents, [AgentKind::Opencode]);
+        // Behind the accounts whose quota is known.
+        let ordered = order(
+            [
+                vec![candidate(AgentKind::Codex, "codex-default", Some(40.0), true)],
+                list,
+            ]
+            .concat(),
+            AgentKind::Claude,
+            "claude-default",
+        );
+        let ids: Vec<&str> = ordered.iter().map(|f| f.account_id.as_str()).collect();
+        assert_eq!(ids, ["codex-default", "opencode-default"]);
     }
 
     #[test]
