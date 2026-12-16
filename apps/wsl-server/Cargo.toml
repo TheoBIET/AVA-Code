@@ -1,0 +1,23 @@
+[package]
+name = "ava-wsl-server"
+version = "0.1.0"
+description = "AVA's server inside a WSL distro: runs the programs and terminals of AVA on Windows natively in Linux"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[lib]
+name = "ava_wsl_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ava-wsl-server"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+portable-pty = "0.9"
