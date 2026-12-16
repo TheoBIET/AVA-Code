@@ -2052,7 +2052,9 @@ mod tests {
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let mut child = command.spawn().unwrap();
         let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
         let helper: i32 = line.trim().parse().unwrap();
         end(&mut child);
         let _ = child.wait();
