@@ -1115,18 +1115,39 @@ const LOGIN_SHELL: &str = "/bin/bash -l";
 fn launch(data_dir: &Path, script: &str) -> Result<()> {
     let dir = data_dir.join("launch");
     let file = dir.join(format!("{}.command", Uuid::new_v4()));
+    // A script may carry secrets (AVA's local token, an integration's key in OpenCode's environment): it is the user's
+    // alone from the start, deletes itself as it runs, and one Terminal never ran is gone at the next launch.
+    sweep_launches(&dir, Duration::from_secs(10 * 60));
     let write = || -> std::io::Result<()> {
         fs::create_dir_all(&dir)?;
-        fs::write(&file, script)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&file, fs::Permissions::from_mode(0o700))?;
-        }
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o700);
+        std::io::Write::write_all(&mut options.open(&file)?, script.as_bytes())?;
         Ok(())
     };
     write().map_err(|e| format!("could not write {}: {e}", file.display()))?;
     open_script(&file)
+}
+
+/// Removes the launch scripts older than `age` that never ran (a running one deletes itself first).
+fn sweep_launches(dir: &Path, age: Duration) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|elapsed| elapsed > age);
+        if old && path.extension().is_some_and(|e| e == "command") {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1315,6 +1336,21 @@ pub fn run(command: &mut Command, timeout: Duration) -> Option<Output> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_scripts_never_run_are_swept() {
+        let dir = std::env::temp_dir().join(format!("ava-launches-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("old.command"), "export AVA_LOCAL_TOKEN=x").unwrap();
+        fs::write(dir.join("notes.txt"), "x").unwrap();
+        sweep_launches(&dir, Duration::from_secs(3600));
+        assert!(dir.join("old.command").exists(), "a fresh one is about to run");
+        std::thread::sleep(Duration::from_millis(20));
+        sweep_launches(&dir, Duration::from_millis(1));
+        assert!(!dir.join("old.command").exists());
+        assert!(dir.join("notes.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn an_external_launch_carries_its_environment() {
