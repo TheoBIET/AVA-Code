@@ -49,7 +49,12 @@
   that map each data source once and update their page, tighter page margins. Halden's demo has an Orders page on its
   PostgreSQL. Not done: MySQL and other SQL dialects directly (through a Grafana source only), ad hoc filters,
   `byRegexp`/`byType` overrides and transformations (noted at import), variables chained more than by re-reading, a
-  real Grafana tried from the app (the ignored `reads_a_real_postgres` test ran against Docker).
+  real Grafana tried from the app (the ignored `reads_a_real_postgres` test ran against Docker). Review: only a
+  statement that reads runs on PostgreSQL (`metrics_sql::check_reads`: a read-only transaction still let `COPY … TO
+  PROGRAM` run as a superuser; Test warns of a superuser sign-in), a single SQL value's quotes doubled as Grafana does,
+  a Viewer's Grafana token lists data sources from `/api/frontend/settings`; the ignored
+  `runs_the_users_panels_on_a_real_postgres` runs every panel of the user's dashboard on a database shaped as theirs.
+  Still not done: `$__from`/`$__to`, four equal Grafana stats share six columns as 2, 1, 2, 1.
 - Sub-tasks on the board (2026-12-16, 0.7.0-exp.27): Hidden / Own cards / Nested per view, a focus on one or several
   parents (card menu, Filter → Parent, saved in views, new tasks start as the parent's sub-task), the list's three modes
   too (`components/TaskBoard.tsx`, `TaskList.tsx`, `lib/boardTasks.ts`, `useTaskMenu({ focus })`). Not done: reordering
