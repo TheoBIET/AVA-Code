@@ -298,19 +298,35 @@ pub(crate) fn model_setting(kind: AgentKind) -> String {
     format!("agents.{}.model", kind.slug())
 }
 
-/// A preference of the project's (its override), else the user's.
-fn preference(project: &Project, key: &str) -> Option<serde_json::Value> {
+/// A preference of the project's (its override), else the user's: the first of the two `read` makes sense of (an empty
+/// or unknown value in the project falls through to the user's).
+fn preference<T>(project: &Project, key: &str, read: impl Fn(&serde_json::Value) -> Option<T>) -> Option<T> {
     project
         .settings
         .get(key)
-        .filter(|v| !v.is_null())
-        .cloned()
-        .or_else(|| crate::runs::setting(key))
+        .and_then(&read)
+        .or_else(|| crate::runs::setting(key).as_ref().and_then(&read))
+}
+
+/// A runtime a member may run on by default: one AVA can start headless (the UI's `MEMBER_RUNTIMES`).
+fn runtime_of(value: &serde_json::Value) -> Option<AgentKind> {
+    serde_json::from_value::<AgentKind>(value.clone())
+        .ok()
+        .filter(|k| k.headless())
+}
+
+/// A model, trimmed; none when empty.
+fn model_of(value: &serde_json::Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_owned)
 }
 
 /// The runtime the project (else the user) runs members on when they have none of their own.
 pub(crate) fn default_runtime(project: &Project) -> Option<AgentKind> {
-    preference(project, DEFAULT_RUNTIME_SETTING).and_then(|v| serde_json::from_value(v).ok())
+    preference(project, DEFAULT_RUNTIME_SETTING, runtime_of)
 }
 
 /// The agent a member runs on: its own, else the project's or the user's default, else its bot's first.
@@ -329,9 +345,7 @@ fn pick_runtime(member: &Member, bot: Option<&Bot>, default: Option<AgentKind>) 
 /// The model a member runs with on `runtime`: the member's, else the bot's, each only on the runtime it was chosen
 /// for (a Claude model means nothing to OpenCode); else the runtime's default model (`agents.<kind>.model`).
 pub(crate) fn model(project: &Project, member: &Member, bot: Option<&Bot>, runtime: AgentKind) -> Option<String> {
-    let default = preference(project, &model_setting(runtime))
-        .and_then(|v| v.as_str().map(str::trim).map(str::to_owned))
-        .filter(|m| !m.is_empty());
+    let default = preference(project, &model_setting(runtime), model_of);
     pick_model(member, bot, runtime, default)
 }
 
@@ -1397,6 +1411,18 @@ mod tests {
         assert_eq!(
             model(&p, &m, Some(&bot), AgentKind::Opencode).as_deref(),
             Some("internal/llm-2")
+        );
+        // An agent AVA cannot run headless is no default; an empty model is none.
+        let mut p = d.projects[0].clone();
+        p.settings
+            .insert(DEFAULT_RUNTIME_SETTING.into(), serde_json::json!("cursor"));
+        p.settings
+            .insert(model_setting(AgentKind::Kilo), serde_json::json!("  "));
+        assert_eq!(default_runtime(&p), None);
+        assert_eq!(model_of(&serde_json::json!("  ")), None);
+        assert_eq!(
+            model_of(&serde_json::json!(" internal/llm-1 ")).as_deref(),
+            Some("internal/llm-1")
         );
     }
 
