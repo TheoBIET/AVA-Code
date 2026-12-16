@@ -4,6 +4,30 @@
 
 ### Latest (December 2026)
 
+- AVA's MCP servers by concern (2026-12-16, 0.7.0-exp.26): `ava_mcp.rs` serves ava-board, ava-orchestrator, ava-ask,
+  ava-memory (`memory_mcp.rs`: vault tools), ava-design and ava-pages at `127.0.0.1:9130/mcp/<slug>`; `/mcp` still has
+  every tool. Each launch (terminal, chat, run, member, delegation, Home's lead) gets its project's servers on the
+  command line (Claude `--mcp-config`, Codex `-c`); user-scope ava-boards is emptied for them (`X-Ava-Servers`) or turned
+  off (Codex). Settings → Agents → "AVA's servers for agents". Not done: tool names changed so "always allow" is asked
+  again; memory tools not limited to a member's folders; the lead gets every server (Home's add-ons in localStorage).
+- Inbox tiers and CI that could not run (2026-12-16, 0.7.0-exp.26): Needs you / FYI tiers, filter chips by kind, levels
+  per kind in Settings › Sessions › Inbox (`lib/inboxItems.ts`); `ci.rs` diagnoses failures (GitHub annotations, GitLab
+  `failure_reason` read in `gitlab_mr::checks_of`) and `inbox.rs` makes one `ciInfra` item per project; such PRs get no
+  Fix it nor "When CI fails" run. Not done: re-run or billing actions on the item, Fix it on a GitLab MR without its log.
+- Pull request review in AVA (2026-12-16, 0.7.0-exp.26): the dialog's Files (diffs, threads, Send to agent), Commits,
+  Pipelines/Checks tabs and a merge panel (method, message, delete the PR's own branch) for GitHub and GitLab
+  (`pull_review.rs`, `pull_pipelines.rs`, `gitlab_review.rs`). Not done: several PRs of a multi-repo session side by side
+  (AVA-532), GitHub Enterprise, ranged or batched comments, thread pagination; not tried on a real host.
+- Sprints (2026-12-16, 0.7.0-exp.26): optional per project (Settings → Project → Sprints), the Sprint view (committed vs
+  completed, capacity, burndown, velocity), planning from cards, list, task modal and MCP (`sprints.rs`,
+  `lib/sprints.ts`); capacity stays on each Mac on shared boards. Not done: agents creating or closing sprints, group by
+  sprint, sprints in the sync console.
+- Overview pages (2026-12-16, 0.7.0-exp.26): tabs on a project's Overview, pages of blocks from templates, kept in
+  `.ava/pages/` (`pages.rs`, `components/pages/`); agents use `page_*` on ava-pages. Status options follow the project's
+  own columns. Not done: reordering tabs, watching `.ava/pages/`, moving ava.json pages when a folder appears.
+- Sidebar sessions (2026-12-16, 0.7.0-exp.26): active first, then recent, "Inactive (n)" folded; who started a session
+  (`SessionOrigin`), a robot mark and a Mine / Agents' / All filter (`lib/sessionList.ts`). Not done: the full Sessions
+  view does not sort, fold or filter.
 - Project properties (2026-12-16, 0.7.0-exp.25): a project's own single and multi-selects on tasks and services
   (`properties.rs`, `lib/properties.ts`), edited in Settings → Project → Properties; a task shows its own values and,
   read-only, "<Property> (via services)"; service chips on the Overview; board filters, group-by and saved views on both,
