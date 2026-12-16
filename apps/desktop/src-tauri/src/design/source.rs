@@ -51,6 +51,8 @@ pub struct Place {
     pub classes: Vec<String>,
     /// Its classes are written there, so they can change.
     pub editable: bool,
+    /// A use of this component, whose own classes are put together elsewhere: a change is written on this use only.
+    pub instance: Option<String>,
     pub text: Option<TextPlace>,
 }
 
@@ -119,6 +121,7 @@ fn place(file: &str, source: &str, site: &Site, uses: usize) -> Place {
         uses,
         classes: site.classes.always(),
         editable: site.classes != Classes::Elsewhere,
+        instance: None,
         text: site.text.as_ref().map(|t| TextPlace {
             file: file.to_owned(),
             hash: hash.clone(),
@@ -169,6 +172,19 @@ pub fn find(root: &Path, picked: &Picked) -> Vec<Place> {
             place(file, source, site, uses)
         })
         .collect();
+    // Its classes put together in its component (`cva`, a `Comp` chosen at run time): this use of it can still say
+    // its own.
+    // Written in a component used elsewhere too: this use of it is offered as well, to change it alone.
+    let shared = places.first().is_some_and(|p| p.editable && p.uses > 1);
+    if (shared || places.first().is_none_or(|p| !p.editable))
+        && let Some(uses) = instances(&sources, picked)
+    {
+        if shared {
+            places.extend(uses);
+        } else {
+            places = uses;
+        }
+    }
     if let Some(text) = &picked.text
         && let Some(first) = places.first_mut()
         && first.text.is_none()
@@ -177,6 +193,53 @@ pub fn find(root: &Path, picked: &Picked) -> Vec<Place> {
         first.text = user.and_then(|(f, source)| translation(root, &files, text, (f, source)));
     }
     places
+}
+
+/// The uses of the picked element's component written in the component that renders it (`<Button>` in `Hero`), the
+/// best first, for the nearest component that has some; several when nothing tells them apart.
+fn instances(sources: &[(&str, String)], picked: &Picked) -> Option<Vec<Place>> {
+    // Only the components it is the outermost element of: what a use of them says goes to that element.
+    for pair in picked.names.windows(2).take(picked.root) {
+        let [component, owner] = pair else { continue };
+        let tag = format!("<{component}");
+        let mut found: Vec<(f64, usize, Site)> = sources
+            .par_iter()
+            .enumerate()
+            .filter(|(_, (_, source))| source.contains(&tag))
+            .flat_map_iter(|(n, (file, source))| {
+                let sites = jsx::sites(source, Path::new(file));
+                let scored: Vec<(f64, usize, Site)> = (0..sites.len())
+                    .filter_map(|i| {
+                        Some((
+                            jsx::instance_score(&sites, i, picked, component, owner)?,
+                            n,
+                            sites[i].clone(),
+                        ))
+                    })
+                    .collect();
+                scored
+            })
+            .collect();
+        if found.is_empty() {
+            continue;
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        let best = found[0].0;
+        let places = found
+            .iter()
+            .take_while(|(score, ..)| best - score < 1.0)
+            .take(MAX_PLACES)
+            .map(|(_, n, site)| {
+                let (file, source) = &sources[*n];
+                Place {
+                    instance: Some(component.clone()),
+                    ..place(file, source, site, 1)
+                }
+            })
+            .collect();
+        return Some(places);
+    }
+    None
 }
 
 /// Whether a file is worth parsing: it has the element's tag or component, and one of its classes when it has some.
@@ -383,6 +446,8 @@ mod tests {
             trail: vec![seen("h2", &["text-lg"]), seen("section", &["flex", "p-4"])],
             names: vec!["Card".into(), "Page".into()],
             text: Some("Next matches".into()),
+            // Inside the Card, not its outermost element: a use of the Card cannot style it.
+            root: 0,
         }
     }
 
@@ -399,6 +464,31 @@ mod tests {
         assert_eq!(
             (text.file.as_str(), text.value.as_str()),
             ("messages/en.json", "Next matches")
+        );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn the_outermost_element_of_a_shared_component_is_offered_on_one_use_too() {
+        let root = project("instances");
+        let section = Picked {
+            trail: vec![seen("section", &["flex", "p-4"])],
+            names: vec!["Card".into(), "Page".into()],
+            text: None,
+            root: 1,
+        };
+        let places = find(&root, &section);
+        let found: Vec<(&str, usize, Option<&str>)> = places
+            .iter()
+            .map(|p| (p.file.as_str(), p.line, p.instance.as_deref()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("src/card.tsx", 4, None),
+                ("src/page.tsx", 1, Some("Card")),
+                ("src/page.tsx", 1, Some("Card")),
+            ]
         );
         fs::remove_dir_all(root).ok();
     }

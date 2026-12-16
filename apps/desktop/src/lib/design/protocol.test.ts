@@ -182,6 +182,8 @@ describe('parsers copy only what they know', () => {
       active: ['p-4'],
       trail: [{ tag: 'h1', classes: ['p-4'] }],
       text: null,
+      rootOf: 0,
+      mobileFirst: false,
       theme,
     };
     const inspected = (patch: object) =>

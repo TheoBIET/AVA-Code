@@ -28,6 +28,8 @@ import { keepCapture, type ShotFrame } from './shots';
 import { liveFrame } from './useFrameBridge';
 
 const NONE: { id: string; path: string }[] = [];
+/** The id the selected element is tracked by, beside the comments'. */
+const SELECTED = 'ava:selected';
 
 type Composer = {
   key: string;
@@ -311,15 +313,20 @@ export function useReview({
     [element, frameOf, projectId, root, shotOf],
   );
 
-  // The pins: what the live frames' agents track, else where the comments were made.
+  // The pins: what the live frames' agents track, else where the comments were made. The selected element is tracked
+  // too, for its handles.
+  const selectedPath = element?.facts.path;
+  const selectedFrame = element?.frameId;
   const anchors = useMemo(() => {
     const out = new Map<string, { id: string; path: string }[]>();
     for (const f of page?.frames ?? []) {
       const list = trackedAnchors(canvas.comments, f.id);
+      if (f.id === selectedFrame && selectedPath) list.push({ id: SELECTED, path: selectedPath });
       out.set(f.id, list.length ? list : NONE);
     }
     return out;
-  }, [page, canvas.comments]);
+  }, [page, canvas.comments, selectedFrame, selectedPath]);
+  const elementRect = element ? (tracked[element.frameId]?.[SELECTED] ?? element.facts.rect) : null;
   const pins: PinView[] = useMemo(
     () => (page ? commentPins(page, canvas.comments, tracked, scrolls) : []),
     [page, canvas.comments, tracked, scrolls],
@@ -340,6 +347,8 @@ export function useReview({
 
   return {
     element,
+    /** The selected element's box in its frame's viewport, as its page shows it now. */
+    elementRect,
     setElement,
     clearElement,
     pickElement,

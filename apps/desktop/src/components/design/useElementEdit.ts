@@ -52,7 +52,7 @@ export function useElementEdit(projectId: string, root: string, frame: Frame, fa
   const find = useCallback(
     async (seen: ElementLook) => {
       const turn = ++asked.current;
-      const picked = { trail: seen.trail, names: names ? names.split('\n') : [], text: seen.text };
+      const picked = { trail: seen.trail, names: names ? names.split('\n') : [], text: seen.text, root: seen.rootOf };
       const found = await api.designSourceFind(projectId, root, picked).catch(() => []);
       if (turn !== asked.current) return;
       // Found again after a change, the place chosen stays so.

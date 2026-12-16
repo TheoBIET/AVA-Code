@@ -34,11 +34,12 @@ const OLD_SCALE = new Set([
 
 const round = (n: number) => Math.round(n * 100) / 100;
 
-/** `p-4`, or `p-[17px]` when the scale has no such step. */
+/** `p-4`, or `p-[17px]` when the scale has no such step; `-mt-4` below zero. */
 export function spacingClass(prefix: string, px: number, theme: Theme): string {
-  const steps = round(px / (theme.spacing ?? 4));
+  const steps = round(Math.abs(px) / (theme.spacing ?? 4));
   const known = theme.spacing === null ? OLD_SCALE.has(steps) : Number.isInteger(steps * 2);
-  return known ? `${prefix}-${steps}` : `${prefix}-[${round(px)}px]`;
+  if (!known) return `${prefix}-[${round(px)}px]`;
+  return px < 0 && steps > 0 ? `-${prefix}-${steps}` : `${prefix}-${steps}`;
 }
 
 const named = (values: Record<string, number>, px: number) =>
@@ -93,6 +94,9 @@ function mergeFor(theme: Theme): Merge {
   });
 }
 
+/** An element's classes, those that apply at its frame's size, and how its page says its sizes apart. */
+export type Styled = { classes: string[]; active: string[]; mobileFirst?: boolean };
+
 const SIZES = ['sm', 'md', 'lg', 'xl', '2xl'];
 /** Below this, a frame shows the phone's version. */
 const PHONE = 768;
@@ -108,11 +112,12 @@ function rank(variants: string): number {
 /**
  * The change that makes the element say `utility` at the size of its frame, and the size it applies from. A class that
  * says it there already gives its place. One that says it everywhere is kept for the other sizes when the frame is a
- * phone or a tablet: only what it shows changes.
+ * phone or a tablet: only what it shows changes. In a page written mobile first, what is said everywhere is the
+ * phone's, so a desktop says its own from `md` up.
  */
 export function classEdit(
   utility: string,
-  element: { classes: string[]; active: string[] },
+  element: Styled,
   width: number,
   theme: Theme,
 ): ClassEdit & { scope: string } {
@@ -127,7 +132,8 @@ export function classEdit(
     null,
   );
   let scope = winner?.variants ?? '';
-  if (scope === '' && width < DESKTOP) {
+  if (scope === '' && width >= DESKTOP && element.mobileFirst === true) scope = 'md';
+  else if (scope === '' && width < DESKTOP) {
     // Larger sizes that say their own leave what is said everywhere to this one.
     const larger = about.some((c) => SIZES.indexOf(c.variants) >= (width < PHONE ? 0 : 2));
     if (width < PHONE) scope = winner && larger ? '' : 'max-md';
@@ -142,7 +148,7 @@ export function classEdit(
 /** Several changes as one: each made over what the ones before it left. */
 export function classEdits(
   utilities: string[],
-  element: { classes: string[]; active: string[] },
+  element: Styled,
   width: number,
   theme: Theme,
 ): ClassEdit & { scope: string } {
@@ -151,7 +157,7 @@ export function classEdits(
   const add = new Set<string>();
   let scope = '';
   for (const utility of utilities) {
-    const edit = classEdit(utility, { classes, active }, width, theme);
+    const edit = classEdit(utility, { classes, active, mobileFirst: element.mobileFirst }, width, theme);
     scope = edit.scope;
     for (const c of edit.remove) if (!add.delete(c)) remove.add(c);
     for (const c of edit.add) add.add(c);
@@ -166,6 +172,7 @@ export function scopeName(scope: string): string {
   if (scope === '') return 'every size';
   if (scope === 'max-md') return 'phones only';
   if (scope === 'md:max-lg') return 'tablets only';
+  if (scope === 'md') return 'tablets and desktops';
   if (SIZES.includes(scope)) return `${scope} and wider`;
   return `${scope} only`;
 }

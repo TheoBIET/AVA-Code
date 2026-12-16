@@ -2,6 +2,7 @@ import { TextAlignCenterIcon, TextAlignLeftIcon, TextAlignRightIcon } from '@get
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ElementFacts } from '@/lib/design/protocol';
+import { type ResizeTarget, setResizeTarget } from '@/lib/design/resizing';
 import {
   colorClass,
   hexOf,
@@ -11,7 +12,7 @@ import {
   type Theme,
   weightClass,
 } from '@/lib/design/styling';
-import type { Frame } from '@/lib/design/types';
+import type { Frame, SourcePlace } from '@/lib/design/types';
 
 import { IconButton, Input, Select } from '../ui';
 import { Block, CommitField, Field, PixelField } from './fields';
@@ -204,6 +205,7 @@ function Length({
   css,
   prefix,
   make,
+  min,
   edit,
   look,
 }: FieldsProps & {
@@ -213,6 +215,8 @@ function Length({
   css: string[];
   prefix?: string;
   make?: (n: number, theme: Theme) => string;
+  /** Below zero for a margin. */
+  min?: number;
 }) {
   const styles = (n: number) => Object.fromEntries(css.map((name) => [name, `${n}px`]));
   return (
@@ -220,6 +224,7 @@ function Length({
       label={label}
       mark={mark}
       value={px(value)}
+      min={min}
       onPreview={(n) => edit.preview(n === null ? null : styles(n))}
       onCommit={(n) =>
         edit.change({
@@ -384,26 +389,39 @@ function LayoutFields({ look, edit }: FieldsProps) {
   );
 }
 
-function PaddingFields({ look, edit }: FieldsProps) {
+/** Padding, or margin (`kind`): both sides of an axis together while they are even, else each side. */
+function SpaceFields({ look, edit, kind }: FieldsProps & { kind: 'padding' | 'margin' }) {
   const { style } = look;
-  const even = style['padding-left'] === style['padding-right'] && style['padding-top'] === style['padding-bottom'];
+  const at = (side: string) => style[`${kind}-${side}`];
+  const even = at('left') === at('right') && at('top') === at('bottom');
   const [sides, setSides] = useState(false);
-  const side = (label: string, mark: string, css: string[], prefix: string) => (
-    <Length label={label} mark={mark} value={style[css[0] ?? '']} css={css} prefix={prefix} look={look} edit={edit} />
+  const name = kind === 'padding' ? 'Padding' : 'Margin';
+  const letter = kind === 'padding' ? 'p' : 'm';
+  const side = (label: string, mark: string, edges: string[], prefix: string) => (
+    <Length
+      label={`${name} ${label}`}
+      mark={mark}
+      value={at(edges[0] ?? '')}
+      css={edges.map((e) => `${kind}-${e}`)}
+      prefix={`${letter}${prefix}`}
+      min={kind === 'margin' ? -9999 : 0}
+      look={look}
+      edit={edit}
+    />
   );
   return (
     <div className="flex flex-col gap-1.5">
       {even && !sides ? (
         <div className="flex gap-2">
-          {side('Padding left and right', '↔', ['padding-left', 'padding-right'], 'px')}
-          {side('Padding top and bottom', '↕', ['padding-top', 'padding-bottom'], 'py')}
+          {side('left and right', '↔', ['left', 'right'], 'x')}
+          {side('top and bottom', '↕', ['top', 'bottom'], 'y')}
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-x-2 gap-y-1.5">
-          {side('Padding left', 'L', ['padding-left'], 'pl')}
-          {side('Padding top', 'T', ['padding-top'], 'pt')}
-          {side('Padding right', 'R', ['padding-right'], 'pr')}
-          {side('Padding bottom', 'B', ['padding-bottom'], 'pb')}
+          {side('left', 'L', ['left'], 'l')}
+          {side('top', 'T', ['top'], 't')}
+          {side('right', 'R', ['right'], 'r')}
+          {side('bottom', 'B', ['bottom'], 'b')}
         </div>
       )}
       {even && (
@@ -482,6 +500,46 @@ function TextFields({ look, edit }: FieldsProps) {
   );
 }
 
+/** While its size can be written, the element can be resized on the canvas too (`ElementHandles`). */
+function useResizable(frameId: string, path: string, edit: ElementEdit | null, theme: Theme | null) {
+  const latest = useRef({ edit, theme });
+  latest.current = { edit, theme };
+  const can = edit !== null && theme !== null;
+  useEffect(() => {
+    if (!can) return;
+    const target: ResizeTarget = {
+      frameId,
+      path,
+      preview: (style) => latest.current.edit?.preview(style),
+      resize: ({ width, height }) => {
+        const { edit: now, theme: scale } = latest.current;
+        if (!now || !scale) return;
+        const style: Record<string, string> = {};
+        const utilities: string[] = [];
+        if (width !== undefined) {
+          style.width = `${width}px`;
+          utilities.push(spacingClass('w', width, scale));
+        }
+        if (height !== undefined) {
+          style.height = `${height}px`;
+          utilities.push(spacingClass('h', height, scale));
+        }
+        now.change({ label: 'Resize', style, utilities });
+      },
+    };
+    setResizeTarget(target);
+    return () => setResizeTarget(null, target);
+  }, [can, frameId, path]);
+}
+
+/** A place to write in, as the list names it: the file, or which uses of a component it changes. */
+function placeName(p: SourcePlace): string {
+  const at = `${p.file.split('/').slice(-2).join('/')}:${p.line}`;
+  if (p.instance) return `Only this ${p.instance} · ${at}`;
+  if (p.uses > 1 && p.component) return `Every ${p.component} (${p.uses}) · ${at}`;
+  return at;
+}
+
 const colorChange = (prefix: 'bg' | 'text', color: string, css: string): LookChange => ({
   label: prefix === 'bg' ? 'Change the fill' : 'Change the colour',
   style: { [prefix === 'bg' ? 'background-color' : 'color']: css },
@@ -506,9 +564,11 @@ export function StylePanel({
 }) {
   const edit = useElementEdit(projectId, root, frame, facts);
   const { look, places, place, note } = edit;
+  useResizable(frame.id, facts.path, look && place?.editable ? edit : null, look?.theme ?? null);
   if (!look || !places)
     return <Block title="Edit">{<p className="text-[12px] text-faint">Finding its code…</p>}</Block>;
   const several = places.length > 1;
+  const alone = places.some((p) => p.instance);
   const where = several && (
     <>
       <Field label="In">
@@ -521,12 +581,18 @@ export function StylePanel({
           {!place && <option value="">Choose…</option>}
           {places.map((p, i) => (
             <option key={`${p.file}:${p.start}`} value={i}>
-              {p.file.split('/').slice(-2).join('/')}:{p.line}
+              {placeName(p)}
             </option>
           ))}
         </Select>
       </Field>
-      {!place && <p className="text-[12px] text-muted">Several places fit this element: choose the one to change.</p>}
+      {!place && (
+        <p className="text-[12px] text-muted">
+          {alone
+            ? 'Change it in its component, for every use, or on this use only?'
+            : 'Several places fit this element: choose the one to change.'}
+        </p>
+      )}
     </>
   );
   if (!place && several) return <Block title="Edit">{where}</Block>;
@@ -551,6 +617,9 @@ export function StylePanel({
           <p className="truncate font-mono text-[11.5px] text-muted" title={`${place.file}:${place.line}`}>
             {place.file.split('/').pop()}:{place.line}
           </p>
+        )}
+        {place.instance && (
+          <p className="text-[12px] text-muted">Written on this {place.instance} only: the others stay as they are.</p>
         )}
         {place.uses > 1 && place.component && (
           <p className="text-[12px] text-warning">
@@ -577,7 +646,10 @@ export function StylePanel({
         </Block>
       )}
       <Block title="Padding">
-        <PaddingFields {...fields} />
+        <SpaceFields kind="padding" {...fields} />
+      </Block>
+      <Block title="Margin">
+        <SpaceFields kind="margin" {...fields} />
       </Block>
       <Block title="Colours">
         <Field label="Text">

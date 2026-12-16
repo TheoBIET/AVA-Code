@@ -45,6 +45,7 @@ import { pickLive } from '@/lib/design/liveFrames';
 import { planMounts } from '@/lib/design/mounts';
 import { attachProof, proofLabel } from '@/lib/design/proofs';
 import type { FrameMessage } from '@/lib/design/protocol';
+import { useResizeTarget } from '@/lib/design/resizing';
 import { closeReview, fitBelow, openReview, reviewBarPlace, useReviewAsk } from '@/lib/design/reviewAsk';
 import {
   alignChanges,
@@ -84,6 +85,7 @@ import { measureText, sectionChrome, uiFont } from './chrome';
 import { CommentComposer } from './CommentComposer';
 import { CommentPins, pinScreen } from './CommentPins';
 import { CommentThread } from './CommentThread';
+import { ElementHandles } from './ElementHandles';
 import { EmptyCanvas } from './EmptyCanvas';
 import { capturingFrames, FrameView, PresenceOutline } from './FrameView';
 import { Guides } from './Guides';
@@ -291,6 +293,7 @@ export function Canvas({
     mounted: new Set(),
     retiring: new Set(),
   }));
+  const resizeTarget = useResizeTarget();
   const review = useReview({
     projectId,
     root,
@@ -302,6 +305,15 @@ export function Canvas({
     newId,
     onTaskComment,
   });
+  // The selected element's handles, when its panel can write its size.
+  const resizeFrame = page?.frames.find((f) => f.id === review.element?.frameId);
+  const resizable =
+    resizeTarget &&
+    resizeFrame &&
+    resizeTarget.frameId === resizeFrame.id &&
+    resizeTarget.path === review.element?.facts.path
+      ? { frame: resizeFrame, target: resizeTarget }
+      : null;
   // What reads `liveFrame` while rendering (the panel, the menu) follows the frames coming and going live.
   useLiveFrames();
   const { element, clearElement } = review;
@@ -1287,6 +1299,14 @@ export function Canvas({
                 bounds={bounds}
                 handles={mode !== 'move' && tool === 'move'}
               />
+              {resizable && review.elementRect && (
+                <ElementHandles
+                  frame={resizable.frame}
+                  rect={review.elementRect}
+                  camera={camera}
+                  target={resizable.target}
+                />
+              )}
               <Guides
                 camera={camera}
                 guides={input.preview.guides}

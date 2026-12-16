@@ -464,6 +464,10 @@ pub struct Picked {
     pub names: Vec<String>,
     /// Its whole text, when it has only text in it.
     pub text: Option<String>,
+    /// How many of `names`, the nearest first, it is the outermost element of: classes written on a use of those
+    /// reach it.
+    #[serde(default)]
+    pub root: usize,
 }
 
 /// How well what is always written in `site` fits `seen`: `None` when it cannot be it, else the share of the page's
@@ -528,7 +532,18 @@ pub fn score(sites: &[Site], i: usize, picked: &Picked) -> Option<Score> {
     if share == 0.0 && !(text || (inside && seen.classes.is_empty())) {
         return None;
     }
-    // The elements around it, each found further out in the page than the one before.
+    let (near, within) = around(sites, site, picked);
+    Some(Score {
+        value: score + near,
+        told: inside || text || within,
+        same: share > 0.99 && seen.classes.len() >= 3,
+    })
+}
+
+/// What the elements around `site` add to its score, each found further out in the page than the one before, and
+/// whether one was.
+fn around(sites: &[Site], site: &Site, picked: &Picked) -> (f64, bool) {
+    let mut score = 0.0;
     let mut from = 1;
     let mut parent = site.parent;
     let mut within = false;
@@ -552,11 +567,29 @@ pub fn score(sites: &[Site], i: usize, picked: &Picked) -> Option<Score> {
             None => {}
         }
     }
-    Some(Score {
-        value: score,
-        told: inside || text || within,
-        same: share > 0.99 && seen.classes.len() >= 3,
-    })
+    (score, within)
+}
+
+/// How well the `i`th element of a file fits the picked one as a use of `component` written in `owner`
+/// (`<Button>` in `Hero`), whose own classes are put together elsewhere: classes written on this use go to the element
+/// (the component passes them on). `None` when it cannot be it.
+pub fn instance_score(sites: &[Site], i: usize, picked: &Picked, component: &str, owner: &str) -> Option<f64> {
+    let site = &sites[i];
+    let seen = picked.trail.first()?;
+    let name = site.name.rsplit('.').next().unwrap_or(&site.name);
+    if name != component || site.component.as_deref() != Some(owner) || site.classes == Classes::Elsewhere {
+        return None;
+    }
+    let written = site.classes.always();
+    if !written.iter().all(|w| seen.classes.contains(w)) {
+        return None;
+    }
+    let text = match (&site.text, &picked.text) {
+        (Some(a), Some(b)) => a.value == *b,
+        _ => false,
+    };
+    let share = written.len() as f64 / seen.classes.len().max(1) as f64;
+    Some(share * 10.0 + if text { 4.0 } else { 0.0 } + around(sites, site, picked).0)
 }
 
 /// The classes to take from an element and to give it.
@@ -750,6 +783,7 @@ const Hero = () => <h2 className="text-lg font-bold">Hello</h2>;
             trail,
             names: names.iter().map(|s| (*s).to_owned()).collect(),
             text: text.map(Into::into),
+            root: 0,
         };
         let section = || seen("section", "flex flex-col p-2 bg-surface");
         let h2 = seen("h2", "text-lg font-bold md:text-2xl");
@@ -773,6 +807,33 @@ const Hero = () => <h2 className="text-lg font-bold">Hello</h2>;
             Some(3)
         );
         assert_eq!(best(&picked(vec![seen("h2", "text-sm")], &["Other"], None)), None);
+    }
+
+    #[test]
+    fn a_use_of_a_component_is_found_by_what_it_is_written_in() {
+        let all = parsed();
+        let picked = Picked {
+            trail: vec![
+                seen("button", "inline-flex h-9 px-4 mt-2"),
+                seen("section", "flex flex-col p-4"),
+            ],
+            names: vec!["Button".into(), "Card".into()],
+            text: Some("Follow".into()),
+            root: 1,
+        };
+        let found: Vec<usize> = (0..all.len())
+            .filter(|&i| instance_score(&all, i, &picked, "Button", "Card").is_some())
+            .collect();
+        assert_eq!(found, [4]);
+        assert!(instance_score(&all, 4, &picked, "Button", "Hero").is_none());
+        let other = Picked {
+            trail: vec![seen("button", "inline-flex h-9")],
+            ..picked
+        };
+        assert!(
+            instance_score(&all, 4, &other, "Button", "Card").is_none(),
+            "mt-2 is not on it"
+        );
     }
 
     #[test]

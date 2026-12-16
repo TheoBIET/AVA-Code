@@ -23,6 +23,9 @@ describe('the class that says a value', () => {
     expect(spacingClass('gap', 18, theme)).toBe('gap-4.5');
     expect(spacingClass('px', 17, theme)).toBe('px-[17px]');
     expect(spacingClass('p', 18, { ...theme, spacing: null })).toBe('p-[18px]');
+    expect(spacingClass('mt', -16, theme)).toBe('-mt-4');
+    expect(spacingClass('mt', -17, theme)).toBe('mt-[-17px]');
+    expect(spacingClass('m', 0, theme)).toBe('m-0');
   });
 
   test('sizes, weights, corners and colours by the theme’s names', () => {
@@ -80,6 +83,15 @@ describe('classEdit', () => {
       add: ['md:px-6'],
       scope: 'md',
     });
+  });
+
+  test('in a page written mobile first, a desktop says its own from md up', () => {
+    const first = { ...all('flex p-4'), mobileFirst: true };
+    expect(classEdit('p-6', first, 1440, theme)).toEqual({ remove: [], add: ['md:p-6'], scope: 'md' });
+    expect(classEdit('p-2', first, 390, theme)).toEqual({ remove: [], add: ['max-md:p-2'], scope: 'max-md' });
+    const apart = { classes: ['p-4', 'md:p-8'], active: ['p-4', 'md:p-8'], mobileFirst: true };
+    expect(classEdit('p-6', apart, 1440, theme)).toEqual({ remove: ['md:p-8'], add: ['md:p-6'], scope: 'md' });
+    expect(classEdit('mt-2', all('mt-4'), 1440, theme).remove).toEqual(['mt-4']);
   });
 
   test('a tablet changes alone; a variant of the project’s own keeps it', () => {

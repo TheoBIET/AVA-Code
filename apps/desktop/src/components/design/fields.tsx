@@ -151,7 +151,7 @@ export function PixelField({
   }, [shown]);
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const read = (t: string) => (/^\d{1,4}(\.\d{1,2})?$/.test(t.trim()) ? Math.max(min, Number(t.trim())) : null);
+  const read = (t: string) => (/^-?\d{1,4}(\.\d{1,2})?$/.test(t.trim()) ? Math.max(min, Number(t.trim())) : null);
   const commit = (t: string) => {
     window.clearTimeout(timer.current);
     const px = read(t);
