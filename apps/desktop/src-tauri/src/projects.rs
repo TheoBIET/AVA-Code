@@ -335,8 +335,12 @@ pub fn set_project_logo(
 /// orders them). Removing one keeps its data.
 #[tauri::command]
 pub fn set_project_addons(store: State<'_, Store>, project_id: String, addons: Vec<String>) -> Result<Project> {
+    save_addons(&store, &project_id, addons)
+}
+
+fn save_addons(store: &Store, project_id: &str, addons: Vec<String>) -> Result<Project> {
     store.write(|d| {
-        let project = find(d, &project_id)?;
+        let project = find(d, project_id)?;
         let mut unique = Vec::new();
         for id in addons {
             if !unique.contains(&id) {
@@ -622,6 +626,18 @@ pub(crate) fn now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_project_has_no_add_ons_and_saves_each_once() {
+        let dir = std::env::temp_dir().join(format!("ava-addons-{}", uuid::Uuid::new_v4()));
+        let store = Store::open(dir.join("ava.json")).unwrap();
+        let project = new_project(&store, "P".into(), None).unwrap();
+        assert_eq!(project.addons, Some(Vec::new()));
+        let addons = vec!["railway".to_string(), "memory".to_string(), "railway".to_string()];
+        let saved = save_addons(&store, &project.id, addons).unwrap();
+        assert_eq!(saved.addons, Some(vec!["railway".to_string(), "memory".to_string()]));
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     #[test]
     fn checks_icons() {
