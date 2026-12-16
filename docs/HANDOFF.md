@@ -4,6 +4,21 @@
 
 ### Latest (December 2026)
 
+- Workflow rules (2026-12-16, 0.7.0-exp.27): automations that move a task to a column, tag, assign or comment, the
+  agent run optional, on board events, CI failing or "When the code ships" (PR/MR merged or closed, first tag or release
+  holding the merge, its pipeline, a deployment to a named environment) (`automations.rs`, `forge.rs`,
+  `lib/workflowRules.ts`, templates for the board's own columns in the new-automation dialog). Not done: two teammates
+  with the same rule both apply it; no "Check now" nor last forge state in the UI; a reopened PR is not followed; GitHub
+  pipelines are Actions runs only; not tried against a live repository.
+- Monitoring blocks (2026-12-16, 0.7.0-exp.27): a project's metrics source (Settings › the project › Metrics source,
+  `metrics.rs`), time series, stat, gauge and table blocks with PromQL queries on Overview pages, a Grafana dashboard
+  imported as a page (`grafana.rs`, `GrafanaImport.tsx`) and the blocks exported as YAML. Not done: `$__from`/`$__to`,
+  variable dropdowns, a page-wide time picker, heatmaps and logs (notes instead), export to Grafana JSON; not tried
+  against a real Prometheus from the app.
+- Sub-tasks on the board (2026-12-16, 0.7.0-exp.27): Hidden / Own cards / Nested per view, a focus on one or several
+  parents (card menu, Filter → Parent, saved in views, new tasks start as the parent's sub-task), the list's three modes
+  too (`components/TaskBoard.tsx`, `TaskList.tsx`, `lib/boardTasks.ts`, `useTaskMenu({ focus })`). Not done: reordering
+  nested lines, remembering which cards are open; the WIP count ignores sub-tasks.
 - AVA's MCP servers by concern (2026-12-16, 0.7.0-exp.26): `ava_mcp.rs` serves ava-board, ava-orchestrator, ava-ask,
   ava-memory (`memory_mcp.rs`: vault tools), ava-design and ava-pages at `127.0.0.1:9130/mcp/<slug>`; `/mcp` still has
   every tool. Each launch (terminal, chat, run, member, delegation, Home's lead) gets its project's servers on the

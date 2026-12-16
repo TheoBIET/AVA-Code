@@ -78,7 +78,12 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `runs.rs`: headless runs of the user's Claude Code (`claude -p`) or Codex (`codex exec`): stream into a record and a
   transcript (`runs/<id>.jsonl`), timeout, retries, cancel, API keys stripped so the subscription is billed,
   `automations.rs`: automations (a schedule or a board event starts a headless run; one scheduler thread, no polling),
-  the vault's nightly consolidation the first built-in one,
+  the vault's nightly consolidation the first built-in one; workflow rules (move, tag, assign, comment, the agent run
+  optional; `answers_since()`: a forge rule answers from max(created_at, last_fired), `last_fired` also set when it is
+  turned back on or given another trigger), `forge.rs`: what GitHub (`gh`) and GitLab (API, connected hosts only) say
+  of a task's PR/MR after it ships (merged or closed, first tag or release holding the merge, its pipeline, deployments
+  to a named environment), polled for the rules in `Data::forge`; UI `lib/workflowRules.ts` (the column templates),
+  `components/BoardActionsField.tsx` (`assigneesOf(project, bots)`, `assigneeName(project, bots)`),
   `memory.rs`: the agents' shared memory, an Obsidian vault (layout from `src-tauri/vault/`, migrated from the old
   `Projects/` one; a folder per project made when it is added; notes, GitHub sync, what Claude Code is told; its
   indexes written by the nightly consolidation, role `curator`),
@@ -89,7 +94,12 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `pages.rs`: a project's Overview pages, grids of blocks from templates (Weekly, Sprint planning, Sprint review,
   Services health, Blank) kept as `.ava/pages/<slug>.yaml` or in `ava.json` without a folder, `save_from_ui` refusing to
   write over an unreadable file, `page_*` tools on ava-pages; UI `components/pages/`, `lib/pages.ts`,
-  `lib/pageTemplates.ts` (the browser preview's copy of the templates),
+  `lib/pageTemplates.ts` (the browser preview's copy of the templates), `metrics.rs`: a project's metrics source
+  (a Prometheus-compatible API; its token or password kept as the integrations' keys, tied to the source's origin,
+  `forget_secret(project)` on delete; `window(secs)` keeps a range between a minute and 400 days) for the pages'
+  monitoring blocks (time series, stat, gauge, table: `components/pages/MetricBlocks.tsx`, `MetricSettings.tsx`,
+  `MetricsSourceSettings.tsx`, `lib/metrics.ts`), `grafana.rs`: a Grafana dashboard's JSON imported as a page's YAML and
+  a page's monitoring blocks exported as YAML (`components/pages/GrafanaImport.tsx`),
   `profile.rs`: the user's page opened from the avatar (its saved layout of blocks, Home's dashboard layout, and the GitHub account read in one
   GraphQL query: bio, status, contributions, pinned and active repositories, languages, organizations),
   `home_chat.rs`: Home's chat, the conversations with the lead (the user's own Claude Code or Codex across every
