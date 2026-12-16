@@ -382,7 +382,7 @@ impl UsageState {
         let output = crate::wsl::Command::new(&program)
             .args(["db", DATABASE_QUERY, "--format", "json"])
             .env("PATH", agents::program_path())
-            .stdin(std::process::Stdio::null())
+            .stdin(crate::wsl::Stdio::null())
             .output();
         let Some(output) = output.ok().filter(|o| o.status.success()) else {
             return known.into_iter().collect();
