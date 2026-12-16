@@ -363,37 +363,25 @@ pub(crate) fn job_of(url: &str) -> Option<(u64, u64)> {
 // ---------------------------------------------------------------------------------------------------------------
 // Failures that are not the code's
 
-/// Words GitHub's annotations and GitLab's failure reasons use when the CI could not run the job, by cause.
-const INFRA_WORDS: &[(Infra, &[&str])] = &[
+/// Sentences GitHub writes in a job's annotations when it could not run the job, by cause. Whole sentences, not words:
+/// a project's own failures (a test of its billing, an ESLint message) are annotations too, and stay the code's.
+const GITHUB_PHRASES: &[(Infra, &[&str])] = &[
     (
         Infra::Billing,
         &[
-            "billing",
-            "spending limit",
-            "account is locked",
             "account payments have failed",
-            "ci_quota_exceeded",
-            "quota exceeded",
-            "compute minutes",
-            "ci/cd minutes",
-            "user_blocked",
+            "spending limit needs to be increased",
+            "account is locked due to a billing issue",
+            "check the 'billing & plans' section",
         ],
     ),
     (
         Infra::Runner,
         &[
-            "not acquired by runner",
-            "no runner",
-            "no_matching_runner",
+            "was not acquired by runner",
             "lost communication with the server",
             "runner has received a shutdown signal",
             "hosted runner encountered an error",
-            "runner_system_failure",
-            "runner_unsupported",
-            "stuck_or_timeout_failure",
-            "scheduler_failure",
-            "api_failure",
-            "data_integrity_failure",
         ],
     ),
     (
@@ -407,17 +395,45 @@ const INFRA_WORDS: &[(Infra, &[&str])] = &[
     ),
 ];
 
-/// The cause a provider's message names when the CI could not run a job; `None` when it reads as the code's fault.
+/// GitLab's `failure_reason`s when the CI could not run the job (the others, `script_failure` first, are the code's).
+const GITLAB_REASONS: &[(Infra, &[&str])] = &[
+    (Infra::Billing, &["ci_quota_exceeded", "user_blocked"]),
+    (
+        Infra::Runner,
+        &[
+            "no_matching_runner",
+            "runner_system_failure",
+            "runner_unsupported",
+            "stuck_or_timeout_failure",
+            "scheduler_failure",
+            "api_failure",
+            "data_integrity_failure",
+        ],
+    ),
+];
+
+/// What GitHub says when a job's own steps ran and failed: then it is the code's, whatever else was said.
+const CODE_RAN: &str = "process completed with exit code";
+
+/// The cause a provider's message names when the CI could not run a job (a GitHub annotation's sentence, or a GitLab
+/// `failure_reason` as it is); `None` when it reads as the code's fault.
 pub(crate) fn infra_of(text: &str) -> Option<Infra> {
-    let lower = text.to_ascii_lowercase();
-    INFRA_WORDS
+    let lower = text.trim().to_ascii_lowercase();
+    if let Some((cause, _)) = GITLAB_REASONS
         .iter()
-        .find(|(_, words)| words.iter().any(|w| lower.contains(w)))
+        .find(|(_, reasons)| reasons.contains(&lower.as_str()))
+    {
+        return Some(*cause);
+    }
+    GITHUB_PHRASES
+        .iter()
+        .find(|(_, phrases)| phrases.iter().any(|p| lower.contains(p)))
         .map(|(cause, _)| *cause)
 }
 
-/// What a check run's annotations say (`gh api …/check-runs/<id>/annotations`): the first that names a cause that is not
-/// the code's, else the first failure.
+/// What a check run's annotations say (`gh api …/check-runs/<id>/annotations`). Not the code's fault when GitHub could
+/// not start or keep the job (billing, runner), or when it was only cancelled; the code's as soon as a step ran and
+/// failed, or a failure names nothing of the CI (a timeout, a test). The message: the cause's, else the first failure.
 pub(crate) fn diagnosis_of(annotations: &Value) -> Diagnosis {
     let messages: Vec<&str> = annotations
         .as_array()
@@ -426,10 +442,29 @@ pub(crate) fn diagnosis_of(annotations: &Value) -> Diagnosis {
         .filter(|a| a["annotation_level"].as_str().is_none_or(|l| l == "failure"))
         .filter_map(|a| a["message"].as_str().map(str::trim).filter(|m| !m.is_empty()))
         .collect();
-    let found = messages.iter().find_map(|m| infra_of(m).map(|cause| (cause, *m)));
-    let message = found.map(|(_, m)| m).or_else(|| messages.first().copied());
+    let ran = messages.iter().any(|m| m.to_ascii_lowercase().contains(CODE_RAN));
+    let causes: Vec<Option<Infra>> = messages.iter().map(|m| infra_of(m)).collect();
+    // Billing or runner: the job never ran. Cancelled: only when nothing else failed (a timeout cancels too).
+    let infra = if ran {
+        None
+    } else if let Some(cause) = causes.iter().flatten().copied().find(|c| *c != Infra::Cancelled) {
+        Some(cause)
+    } else if !causes.is_empty() && causes.iter().all(|c| *c == Some(Infra::Cancelled)) {
+        Some(Infra::Cancelled)
+    } else {
+        None
+    };
+    let message = infra
+        .and_then(|cause| {
+            messages
+                .iter()
+                .zip(&causes)
+                .find(|(_, c)| **c == Some(cause))
+                .map(|(m, _)| *m)
+        })
+        .or_else(|| messages.first().copied());
     Diagnosis {
-        infra: found.map(|(cause, _)| cause),
+        infra,
         message: message.map(|m| m.lines().next().unwrap_or(m).chars().take(240).collect()),
     }
 }
@@ -915,6 +950,10 @@ fn fetch_merge_request(url: &str) -> Result<Option<Fetched>> {
     let Some((host, path, iid)) = merge_request_parts(url) else {
         return Ok(None);
     };
+    // A link on a shared board may name any host: only gitlab.com and the hosts glab is signed in to are asked.
+    if !crate::repo::is_known_gitlab(&host) {
+        return Ok(None);
+    }
     let project = format!("projects/{}", crate::gitlab::encode(&path));
     let mr = run_glab_api(&host, &format!("{project}/merge_requests/{iid}"))?;
     let jobs = match mr["head_pipeline"]["id"].as_u64() {
@@ -967,8 +1006,9 @@ fn failing_logs(pull: &PullCi) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The failing checks read at most per look: one call each.
-const DIAGNOSED_PER_LOOK: usize = 6;
+/// The failing checks read at most per look: one call each. A billing outage fails every job of a matrix, all to read
+/// before the pull request counts as not the code's.
+const DIAGNOSED_PER_LOOK: usize = 20;
 
 /// Reads why GitHub Actions jobs failed, from their annotations, for the failing checks not read yet. A job GitHub could
 /// not start (billing, no runner) says so there. GitLab's jobs come read (`failure_reason`).
@@ -976,22 +1016,40 @@ fn diagnose(fetched: &mut Fetched) {
     let Some((owner, repo, _)) = pull_parts(&fetched.url) else {
         return;
     };
-    let unread = fetched
-        .checks
+    diagnose_with(&mut fetched.checks, |job| {
+        let endpoint = format!("repos/{owner}/{repo}/check-runs/{job}/annotations");
+        run_gh(&["api", &endpoint], None).and_then(|text| {
+            serde_json::from_str::<Value>(&text).map_err(|e| format!("gh answered something else: {e}"))
+        })
+    });
+}
+
+/// `diagnose` with its reader of a job's annotations. Once one failure is the code's, the pull request is the code's
+/// to fix and the other failures are not read (one call in the common case).
+fn diagnose_with(checks: &mut [Check], mut annotations: impl FnMut(u64) -> Result<Value>) {
+    let codes = |c: &Check| c.state == CheckState::Failing && c.diagnosis.as_ref().is_some_and(|d| d.infra.is_none());
+    if checks.iter().any(codes) {
+        return;
+    }
+    let unread = checks
         .iter_mut()
         .filter(|c| c.state == CheckState::Failing && c.diagnosis.is_none())
         .take(DIAGNOSED_PER_LOOK);
     for check in unread {
         let Some((_, job)) = check.url.as_deref().and_then(job_of) else {
-            // A commit status: nothing more to read.
+            // A commit status: nothing more to read, the code's.
             check.diagnosis = Some(Diagnosis::default());
-            continue;
+            return;
         };
-        let endpoint = format!("repos/{owner}/{repo}/check-runs/{job}/annotations");
-        match run_gh(&["api", &endpoint], None).and_then(|text| {
-            serde_json::from_str::<Value>(&text).map_err(|e| format!("gh answered something else: {e}"))
-        }) {
-            Ok(annotations) => check.diagnosis = Some(diagnosis_of(&annotations)),
+        match annotations(job) {
+            Ok(found) => {
+                let diagnosis = diagnosis_of(&found);
+                let code = diagnosis.infra.is_none();
+                check.diagnosis = Some(diagnosis);
+                if code {
+                    return;
+                }
+            }
             // Read again on the next look.
             Err(e) => eprintln!("ci: could not read the annotations of {}: {e}", check.name),
         }
@@ -1716,14 +1774,33 @@ mod tests {
         assert_eq!(infra_of("runner_system_failure"), Some(Infra::Runner));
         assert_eq!(infra_of("script_failure"), None);
 
+        // A project's own failure that speaks of billing or spending limits stays the code's.
+        assert_eq!(infra_of("billing.test.ts: expected the spending limit to be 500"), None);
+        assert_eq!(infra_of("no runner available in the test fixtures"), None);
+        assert_eq!(infra_of("api_failure in the payments client"), None);
+
         let annotations = json!([
             { "annotation_level": "warning", "message": "Node 16 is deprecated" },
-            { "annotation_level": "failure", "message": "Process completed with exit code 1." },
             { "annotation_level": "failure", "message": billing }
         ]);
         let found = diagnosis_of(&annotations);
         assert_eq!(found.infra, Some(Infra::Billing));
         assert!(found.message.unwrap().starts_with("The job was not started"));
+        // A step ran and failed: the code's, whatever else was said.
+        let ran = json!([
+            { "annotation_level": "failure", "message": "Process completed with exit code 1." },
+            { "annotation_level": "failure", "message": billing }
+        ]);
+        assert_eq!(diagnosis_of(&ran).infra, None);
+        // A timeout cancels the job: the code's (a hung test), not a cancelled run.
+        let timeout = json!([
+            { "annotation_level": "failure",
+              "message": "The job running on runner GitHub Actions 2 has exceeded the maximum execution time of 10 minutes." },
+            { "annotation_level": "failure", "message": "The operation was canceled." }
+        ]);
+        assert_eq!(diagnosis_of(&timeout).infra, None);
+        let cancelled = json!([{ "annotation_level": "failure", "message": "The operation was canceled." }]);
+        assert_eq!(diagnosis_of(&cancelled).infra, Some(Infra::Cancelled));
         let code =
             diagnosis_of(&json!([{ "annotation_level": "failure", "message": "Process completed with exit code 1." }]));
         assert_eq!(
@@ -1765,6 +1842,43 @@ mod tests {
                 .starts_with("Not the code's fault (no runner)")
         );
         red.state = CheckState::Passing;
+        assert_eq!(red.infra(), None);
+    }
+
+    #[test]
+    fn reads_failures_until_one_is_the_codes() {
+        let job = |n: u64| Check {
+            url: Some(format!("https://github.com/o/r/actions/runs/1/job/{n}")),
+            ..check(&format!("job {n}"), CheckState::Failing)
+        };
+        let billing = json!([{ "annotation_level": "failure",
+                               "message": "The job was not started because your account is locked due to a billing issue." }]);
+        let code = json!([{ "annotation_level": "failure", "message": "Process completed with exit code 1." }]);
+        // A matrix of 8 jobs all out of credit: every one read, the pull request is not the code's.
+        let mut checks: Vec<Check> = (1..=8).map(job).collect();
+        let mut calls = 0;
+        diagnose_with(&mut checks, |_| {
+            calls += 1;
+            Ok(billing.clone())
+        });
+        assert_eq!(calls, 8);
+        let mut red = pull(CheckState::Failing, "a1");
+        red.checks = checks;
+        assert_eq!(red.infra(), Some(Infra::Billing));
+        // The second is the code's: the rest are not read, now or on the next look.
+        let mut checks: Vec<Check> = (1..=8).map(job).collect();
+        let mut calls = 0;
+        diagnose_with(&mut checks, |n| {
+            calls += 1;
+            Ok(if n == 2 { code.clone() } else { billing.clone() })
+        });
+        assert_eq!(calls, 2);
+        diagnose_with(&mut checks, |_| {
+            calls += 1;
+            Ok(billing.clone())
+        });
+        assert_eq!(calls, 2);
+        red.checks = checks;
         assert_eq!(red.infra(), None);
     }
 
