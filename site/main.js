@@ -246,6 +246,12 @@ const AGENTS = {
   claude: { name: 'Claude Code', cli: 'claude', bullet: '⏺', icon: '<svg><use href="icons.svg#i-claude" /></svg>' },
   codex: { name: 'Codex', cli: 'codex', bullet: '•', icon: '<svg><use href="icons.svg#i-openai" /></svg>' },
   cursor: { name: 'Cursor', cli: 'cursor-agent', bullet: '●', icon: '<img src="agents/cursor.png" alt="" />' },
+  opencode: {
+    name: 'OpenCode',
+    cli: 'opencode',
+    bullet: '●',
+    icon: '<svg><use href="icons.svg#i-opencode" /></svg>',
+  },
   kilo: { name: 'Kilo', cli: 'kilo', bullet: '●', icon: '<i class="kilo"></i>' },
   antigravity: { name: 'Antigravity', cli: 'agy', bullet: '●', icon: '<img src="agents/antigravity.png" alt="" />' },
 };
@@ -396,6 +402,7 @@ const COLORS = {
   claude: 'var(--claude)',
   codex: 'var(--codex)',
   cursor: 'var(--fg)',
+  opencode: 'var(--opencode)',
   kilo: 'var(--kilo)',
   antigravity: 'var(--antigravity)',
 };

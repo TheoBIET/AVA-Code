@@ -4,6 +4,20 @@
 
 ### Latest (December 2026)
 
+- Every agent in the chats (2026-12-16, task/agent-runtimes, AVA-551 step 2): Home's chat and the project chats run
+  any agent. Claude Code and Codex keep their bridges; OpenCode, Kilo, Cursor and Antigravity speak ACP (`<cli> acp`,
+  `chat/acp.rs`, `AgentKind::chat_protocol`): streamed text and thoughts, tool calls, permission cards (the agent's
+  options, "always" when offered), cancel (`session/cancel`, open permissions answered cancelled), resume
+  (`session/resume`, else `session/load` with the replay ignored), the session's models, modes and thought level as
+  the composer's pickers (`configOptions`, or Cursor's older `models`/`modes`; a model filter past 12), the agent's
+  commands, usage and cost. OpenCode/Kilo get AVA's MCP servers and rules through their config (step 1); Cursor and
+  Antigravity get AVA's servers as ACP `mcpServers` and AVA's rules (the lead's role in Home) before the first
+  message, having no system prompt. A chat starts on `agents.<kind>.model`. Tried for real: OpenCode 1.19 and Kilo 7.8
+  over ACP on free models (prompt, tools, permission, cancel, resume, load), a custom OpenAI-compatible provider
+  through ACP end to end (key from `{env:…}`, listed in the picker), `cursor-agent acp` up to `session/new` and a mode
+  change (no prompt: it bills the user). Not done: Antigravity's `agy acp` untried (not installed); only Claude Code
+  and Codex switch a conversation between chat and terminal, and only theirs show subagents; usage limits of the ACP
+  agents are not read; the browser preview's Home chat on OpenCode plays the recorded demo.
 - OpenCode and Kilo as runtimes (2026-12-16, task/agent-runtimes, AVA-551 step 1): `AgentKind::Opencode` (detected in
   `~/.opencode/bin` too, its mark and `--ava-agent-opencode` tint); OpenCode and Kilo open in sessions (Settings → Agents →
   Default agent), run headless (`run --format json`: runs, automations, delegations as `opencode:<provider/model>`,

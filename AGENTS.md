@@ -51,7 +51,7 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   `user_settings.rs`: `settings.json` and `keybindings.json` (VS Code's format; VS Code's, Cursor's and Windsurf's
   read for import), the user's settings as files, and the Mac's fonts, `snippets.rs`: the user's and the project's
   snippets in VS Code's format (offered by `lib/snippets.ts`; Emmet is `lib/emmet.ts`, all UI), `terminal.rs`: terminals
-  (a PTY per tab), `chat.rs`: chats with Claude Code and Codex (stream-json and app-server bridges, transcripts in `chats/`), `browser.rs`: the built-in browser (native webviews), `annotate.rs`: notes on a page's elements (picked by
+  (a PTY per tab), `chat.rs`: chats with every agent (Claude Code's stream-json and Codex's app-server bridges, the others over ACP in `chat/acp.rs`: `opencode acp`, `kilo acp`, `cursor-agent acp`, `agy acp`, their modes and models as the composer's pickers, recorded fixtures in `chat/fixtures/`; transcripts in `chats/`), `browser.rs`: the built-in browser (native webviews), `annotate.rs`: notes on a page's elements (picked by
   `lib/annotator.js` in the page) written as one message for an agent, `docker.rs`: Docker containers and stats,
   `discord.rs`: Discord rich presence, `commit.rs`: commit messages written by an agent (gitmoji skill) and commits,
   plus `ask`, the one-shot headless agent call, `inline_edit.rs`: Ctrl+K in the Code tab, `complete.rs`: autocomplete
@@ -109,7 +109,7 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   a page's monitoring blocks exported as YAML (`components/pages/GrafanaImport.tsx`),
   `profile.rs`: the user's page opened from the avatar (its saved layout of blocks, Home's dashboard layout, and the GitHub account read in one
   GraphQL query: bio, status, contributions, pinned and active repositories, languages, organizations),
-  `home_chat.rs`: Home's chat, the conversations with the lead (the user's own Claude Code or Codex across every
+  `home_chat.rs`: Home's chat, the conversations with the lead (the user's own agent, any of them, across every
   project, `chat.rs` without a project, `X-AVA-Member: lead` on the boards), `stt.rs`: dictation
   (whisper.cpp through Homebrew, models in the app data dir), `format.rs`: Format Document with the project's own formatter, `scm.rs`: the Source control view (stage,
   discard, diffs, commit, branches, sync), `lsp.rs`: language servers for the Code tab (relayed to `lib/lsp.ts`), `lsp_servers.rs`: which server serves
