@@ -793,7 +793,22 @@ pub fn create_project_page(
 
 #[tauri::command]
 pub fn save_project_page(store: State<'_, Store>, project_id: String, page: Page) -> Result<Page> {
-    save(&store, &project_id, page, Origin::User)
+    save_from_ui(&store, &project_id, page)
+}
+
+/// The UI's save: a file that can't be read is never written over with the empty page AVA shows for it, so what was
+/// written by hand stays until it is fixed (or deleted, or rewritten by an agent that read it with page_read).
+fn save_from_ui(store: &Store, project_id: &str, page: Page) -> Result<Page> {
+    if let Some(broken) = list(store, project_id)?
+        .into_iter()
+        .find(|p| p.slug == page.slug && p.error.is_some())
+    {
+        return Err(format!(
+            "{} can't be read, so AVA leaves it as it is: fix it, or delete the page.",
+            broken.file.as_deref().unwrap_or(&broken.slug)
+        ));
+    }
+    save(store, project_id, page, Origin::User)
 }
 
 #[tauri::command]
@@ -951,28 +966,34 @@ fn run(name: &str, args: &Value, store: &Store, caller: &Caller) -> Result<Answe
                     Origin::Agent,
                 )?
             } else if let Some(template) = text("template") {
-                let page = create(
-                    store,
-                    &project,
-                    text("title").unwrap_or_default(),
-                    template,
-                    Origin::Agent,
-                )?;
-                if let Some(slug) = text("slug").filter(|s| *s != page.slug) {
-                    // The slug asked for: the page moves there.
-                    let moved = save(
+                match text("slug") {
+                    // The slug asked for: the template's page is written there, as a YAML one would be.
+                    Some(slug) => {
+                        check_slug(slug)?;
+                        let mut doc = template_doc(template)
+                            .ok_or_else(|| format!("There is no template “{template}”: see page_kinds."))?;
+                        if let Some(title) = text("title") {
+                            title.clone_into(&mut doc.title);
+                        }
+                        save(
+                            store,
+                            &project,
+                            Page {
+                                slug: slug.to_owned(),
+                                doc,
+                                error: None,
+                                file: None,
+                            },
+                            Origin::Agent,
+                        )?
+                    }
+                    None => create(
                         store,
                         &project,
-                        Page {
-                            slug: slug.to_owned(),
-                            ..page.clone()
-                        },
+                        text("title").unwrap_or_default(),
+                        template,
                         Origin::Agent,
-                    )?;
-                    delete(store, &project, &page.slug)?;
-                    moved
-                } else {
-                    page
+                    )?,
                 }
             } else {
                 return Err("Give the page as yaml, or a template.".into());
@@ -1167,6 +1188,12 @@ mod tests {
         assert_eq!(pages[0].slug, "launch");
         let broken = pages.iter().find(|p| p.slug == "broken").unwrap();
         assert!(broken.error.is_some());
+        // The UI never writes the empty page it shows over a file that can't be read.
+        assert!(save_from_ui(&store, "p1", broken.clone()).is_err());
+        assert_eq!(
+            fs::read_to_string(root.join(".ava/pages/broken.yaml")).unwrap(),
+            "title: [\n"
+        );
         // Saving the hand-written `.yml` writes it as `.yaml`, once.
         save(&store, "p1", pages[0].clone(), Origin::User).unwrap();
         assert!(!root.join(".ava/pages/launch.yml").exists());
@@ -1210,7 +1237,22 @@ mod tests {
             listed.contains("\"sprint-12\"") && listed.contains("\"launch\""),
             "{listed}"
         );
-        assert_eq!(list(&store, "p1").unwrap().len(), 2, "the template's own slug moved");
+        assert_eq!(
+            list(&store, "p1").unwrap().len(),
+            2,
+            "no page under the template's own slug"
+        );
+        // A slug that is not a file's name is refused before anything is written.
+        assert!(
+            run(
+                "page_write",
+                &json!({ "template": "weekly", "slug": "../weekly" }),
+                &store,
+                &agent
+            )
+            .is_err()
+        );
+        assert_eq!(list(&store, "p1").unwrap().len(), 2, "nothing left behind");
         // A wrong block says so; nothing is written.
         assert!(
             run(
