@@ -658,7 +658,15 @@ pub(crate) fn update(project: &mut Project, id: &str, fields: TaskFields, actor:
     let assignees = fields.assignees.map(|list| known_assignees(project, list));
     let properties = fields
         .properties
-        .map(|values| crate::properties::checked(project, values))
+        .map(|values| {
+            let current = project
+                .tasks
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| t.properties.clone())
+                .unwrap_or_default();
+            crate::properties::checked_over(project, values, &current)
+        })
         .transpose()?;
     // Each property that changed, in words, for the activity log.
     let property_changes: Vec<(Option<String>, Option<String>)> = match &properties {

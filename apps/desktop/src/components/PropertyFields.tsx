@@ -3,6 +3,7 @@ import type { MouseEvent, ReactNode } from 'react';
 
 import type { Project, Property, PropertyOption, PropertyValues, Service, Task } from '@/lib/api';
 import {
+  knownValues,
   optionColour,
   optionsOf,
   propertiesOf,
@@ -164,11 +165,11 @@ export function ServicePropertyChips({
   const { openMenu } = useOverlay();
   const properties = propertiesOf(project);
   if (!properties.length) return null;
-  const values = service.properties ?? {};
+  const values = knownValues(project, service.properties);
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-1">
       {properties.map((property) => {
-        const current = optionsOf(property, values[property.id]).map((o) => o.id);
+        const current = values[property.id] ?? [];
         const picked = optionsOf(property, current);
         return (
           <button

@@ -182,6 +182,18 @@ pub fn checked(project: &Project, values: Values) -> Result<Values> {
     Ok(out)
 }
 
+/// Values given for a task or a service that has `current`: those that changed are `checked`, those that did not are
+/// taken as they read (`known`). A value a teammate's change left behind (a property or an option gone, a multi-select
+/// made single) never stops an edit of anything else, while a new value must still mean something.
+pub fn checked_over(project: &Project, values: Values, current: &Values) -> Result<Values> {
+    let (same, changed): (Values, Values) = values
+        .into_iter()
+        .partition(|(id, options)| current.get(id) == Some(options));
+    let mut out = checked(project, changed)?;
+    out.extend(known(project, &same));
+    Ok(out)
+}
+
 /// Values as an agent writes them, over `current`: an object keyed by the property's name or id, each a name (or id)
 /// of an option or a list of them; `null`, `""` or `[]` clears it. Properties left out stay.
 pub fn from_words(project: &Project, given: &Value, current: &Values) -> Result<Values> {
@@ -362,7 +374,14 @@ pub fn set_service_properties(
 ) -> Result<crate::store::Project> {
     store.write(|d| {
         let project = find(d, &project_id)?;
-        let values = checked(project, values)?;
+        let current = project
+            .services
+            .iter()
+            .find(|s| s.id == service_id)
+            .ok_or_else(not_found)?
+            .properties
+            .clone();
+        let values = checked_over(project, values, &current)?;
         let service = project
             .services
             .iter_mut()
@@ -652,6 +671,33 @@ mod tests {
         // Always written, so a shared board sends a cleared value.
         let json = serde_json::to_value(p.tasks.iter().find(|t| t.id == epic).unwrap()).unwrap();
         assert_eq!(json["properties"], json!({}));
+    }
+
+    #[test]
+    fn values_a_teammate_left_behind_never_stop_an_edit() {
+        use crate::tasks::{self, TaskFields};
+        let mut p = project();
+        // A teammate removed a property and an option, and made Project a single select: the definitions came
+        // through sync, the values stayed on the task.
+        p.tasks[0].properties = values(&[("project", &["odp", "dae"]), ("gone", &["x"]), ("tier", &["t9"])]);
+        p.properties[0].kind = Kind::Select;
+        let mut fields = TaskFields::of(&p.tasks[0]);
+        fields.title = "A2".into();
+        tasks::update(&mut p, "a", fields, tasks::YOU).unwrap();
+        let task = &p.tasks[0];
+        assert_eq!(task.title, "A2");
+        assert_eq!(task.properties, values(&[("project", &["odp"])]));
+        // A new value must still mean something.
+        let mut fields = TaskFields::of(&p.tasks[0]);
+        fields.properties = Some(values(&[("project", &["odp"]), ("gone", &["y"])]));
+        assert!(tasks::update(&mut p, "a", fields, tasks::YOU).is_err());
+        let v = checked_over(
+            &p,
+            values(&[("tier", &["t2"]), ("gone", &["x"])]),
+            &values(&[("gone", &["x"])]),
+        )
+        .unwrap();
+        assert_eq!(v, values(&[("tier", &["t2"])]));
     }
 
     #[test]
