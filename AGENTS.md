@@ -94,7 +94,7 @@ packaging) until the product is clear. Prefer the smallest change that lets us t
   to a named environment), polled for the rules in `Data::forge`; UI `lib/workflowRules.ts` (the column templates),
   `components/BoardActionsField.tsx` (`assigneesOf(project, bots)`, `assigneeName(project, bots)`),
   `memory.rs`: the agents' shared memory, an Obsidian vault (layout from `src-tauri/vault/`, migrated from the old
-  `Projects/` one; a folder per project made when it is added; notes, GitHub sync, what Claude Code is told; its
+  `Projects/` one; a folder per project made when it is added; notes, backup and sync on GitHub or a GitLab (glab, a self-hosted host on a port too; glab's token given to the vault's HTTPS pushes by `clone::GlabToken`, SSH refused falls back to HTTPS), what Claude Code is told; its
   indexes written by the nightly consolidation, role `curator`),
   `memory_import.rs`: moving Claude Code's auto-memory into the vault, `limit_reset.rs`: when a usage limit resets (the message's time, else the account's quota windows),
   `limit_resume.rs`: resuming a stopped agent when its limit resets (stops in `ava.json`, a wall-clock thread, the

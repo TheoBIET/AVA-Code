@@ -4,6 +4,13 @@
 
 ### Latest (December 2026)
 
+- Forge finish (2026-12-16, task/forge-finish, AVA-548): the inbox's "CI could not run" item and a multi-repo
+  session's rows say the forge's words (`!7`, "2 merge requests", "1 pull request and 1 merge request"); Services
+  blocks, automation variables and the board's tool descriptions say "pull or merge request"; Home's account blocks
+  without an account open Settings › GitHub & GitLab; the vault backup works on a self-hosted GitLab, a port included,
+  tried against GitLab CE in Docker (details in the GitLab entry below). Not done: the Back up button not clicked in
+  the running app (the backend was driven directly), a self-hosted GitLab on HTTPS with a self-signed certificate
+  untried, any failed SSH push (even a rejected one) switches the vault's `origin` to HTTPS before retrying.
 - OpenCode and Kilo finished (2026-12-16, task/agents-finish, AVA-551): a chat opened again goes on with the model,
   effort and mode it last ran with (`ChatEvent::Settings` kept in its transcript each time one changes, read by
   `chat::last_settings` when the composer picked none; ACP's `models` event carries the model it runs); OpenCode's and
