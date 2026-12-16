@@ -62,6 +62,13 @@ pub fn variables_in(text: &str) -> Vec<String> {
 fn for_each_variable(text: &str, mut fill: impl FnMut(&str, Option<&str>) -> Option<String>) -> String {
     let bytes = text.as_bytes();
     let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    // A variable's name starts with a letter or `_`: a regex's `${1}` is a capture group, not one.
+    let is_name = |name: &str| {
+        name.as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+            && name.bytes().all(word)
+    };
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < bytes.len() {
@@ -71,7 +78,7 @@ fn for_each_variable(text: &str, mut fill: impl FnMut(&str, Option<&str>) -> Opt
         {
             let inner = &text[i + 2..i + 2 + len];
             let (name, format) = inner.split_once(':').map_or((inner, None), |(n, f)| (n, Some(f)));
-            if !name.is_empty() && name.bytes().all(word) {
+            if is_name(name) {
                 let whole = &text[i..i + 3 + len];
                 out.push_str(&fill(name, format).unwrap_or_else(|| whole.to_owned()));
                 i += 3 + len;
@@ -84,7 +91,7 @@ fn for_each_variable(text: &str, mut fill: impl FnMut(&str, Option<&str>) -> Opt
         {
             let inner = &text[i + 2..i + 2 + len];
             let (name, format) = inner.split_once(':').map_or((inner, None), |(n, f)| (n, Some(f)));
-            if !name.is_empty() && name.bytes().all(word) {
+            if is_name(name) {
                 let whole = &text[i..i + 4 + len];
                 out.push_str(&fill(name, format).unwrap_or_else(|| whole.to_owned()));
                 i += 4 + len;
@@ -397,6 +404,8 @@ fn unit_of(panel: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .map(str::to_owned)
         .filter(|u| !u.is_empty() && u != "none" && u != "short")
+        // A block's unit is 40 characters at most: a longer custom one is dropped rather than failing the import.
+        .filter(|u| u.chars().count() <= 40)
 }
 
 /// How a stat sums its series up, from Grafana's first calculation.
@@ -437,7 +446,7 @@ fn range_of(from: &str, to: &str) -> Option<String> {
     let back = from.trim().strip_prefix("now-")?;
     let back = back.split('/').next().unwrap_or(back);
     let secs = metrics::parse_duration(back)?;
-    Some(metrics::format_duration(secs.max(60)))
+    Some(metrics::window(secs))
 }
 
 struct Context<'a> {
@@ -612,7 +621,7 @@ impl Context<'_> {
             .get("timeFrom")
             .and_then(Value::as_str)
             .and_then(|t| metrics::parse_duration(t.trim_start_matches("now-")))
-            .map(|secs| metrics::format_duration(secs.max(60)))
+            .map(metrics::window)
             .or_else(|| self.range.clone());
         block.refresh.clone_from(&self.refresh);
         if panel
@@ -1085,12 +1094,30 @@ mod tests {
     }
 
     #[test]
+    fn keeps_long_windows_within_a_blocks_range() {
+        let long = r#"{
+            "title": "Capacity",
+            "time": { "from": "now-2y", "to": "now" },
+            "panels": [
+                { "type": "timeseries", "title": "Disk", "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+                  "targets": [{ "expr": "node_filesystem_avail_bytes" }] },
+                { "type": "stat", "title": "Growth", "timeFrom": "5y", "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+                  "targets": [{ "expr": "sum(node_filesystem_size_bytes)" }] }
+            ]
+        }"#;
+        let doc = import(long, true).unwrap().doc;
+        assert_eq!(doc.blocks[0].range.as_deref(), Some("400d"));
+        assert_eq!(doc.blocks[1].range.as_deref(), Some("400d"));
+    }
+
+    #[test]
     fn finds_and_fills_variables() {
         assert_eq!(
             variables_in("rate(x{a=\"$a\", b=~\"${b:regex}\", c=\"[[c]]\"}[$__rate_interval]) $a"),
             ["a", "b", "c", "__rate_interval"]
         );
         assert!(variables_in("up{job=~\"^api$|web$\"} $ 1").is_empty());
+        assert!(variables_in("label_replace(up, \"host\", \"${1}\", \"instance\", \"(.*):.*\")").is_empty());
         assert_eq!(color_of("semi-dark-red"), "red");
         assert_eq!(color_of("#EAB839"), "yellow");
         assert_eq!(color_of("#7EB26D"), "green");

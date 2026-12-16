@@ -213,7 +213,9 @@ export function gaugeShare(value: number | null, min?: number | null, max?: numb
 /** The variables a query still holds (`$cluster`, `${pod}`, `[[job]]`), Grafana's own aside: they need a value. */
 export function unfilledVariables(expr: string): string[] {
   const names = new Set<string>();
-  for (const m of expr.matchAll(/\$\{(\w+)(?::[^}]*)?\}|\[\[(\w+)(?::[^\]]*)?\]\]|\$([A-Za-z_]\w*)/g)) {
+  for (const m of expr.matchAll(
+    /\$\{([A-Za-z_]\w*)(?::[^}]*)?\}|\[\[([A-Za-z_]\w*)(?::[^\]]*)?\]\]|\$([A-Za-z_]\w*)/g,
+  )) {
     const name = m[1] ?? m[2] ?? m[3];
     if (name && !name.startsWith('__')) names.add(name);
   }

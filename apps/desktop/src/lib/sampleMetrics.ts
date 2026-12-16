@@ -148,13 +148,16 @@ export function sampleGrafanaImport(text: string, substitute: boolean): GrafanaI
   }
   const used = new Map<string, string | null>();
   const fill = (t: string) =>
-    t.replace(/\$\{(\w+)(?::[^}]*)?\}|\[\[(\w+)\]\]|\$([A-Za-z_]\w*)/g, (whole, a?: string, b?: string, c?: string) => {
-      const name = a ?? b ?? c ?? '';
-      if (name.startsWith('__')) return whole;
-      const v = values.get(name) ?? null;
-      used.set(name, v);
-      return v ?? whole;
-    });
+    t.replace(
+      /\$\{([A-Za-z_]\w*)(?::[^}]*)?\}|\[\[([A-Za-z_]\w*)\]\]|\$([A-Za-z_]\w*)/g,
+      (whole, a?: string, b?: string, c?: string) => {
+        const name = a ?? b ?? c ?? '';
+        if (name.startsWith('__')) return whole;
+        const v = values.get(name) ?? null;
+        used.set(name, v);
+        return v ?? whole;
+      },
+    );
   const panels: Json[] = [];
   const pos = (p: Json) => obj(p.gridPos);
   const order = (a: Json, b: Json) =>

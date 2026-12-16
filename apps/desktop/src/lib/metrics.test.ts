@@ -89,5 +89,6 @@ describe('monitoring blocks', () => {
       'job',
     ]);
     expect(unfilledVariables('up{job=~"api$"}')).toEqual([]);
+    expect(unfilledVariables('label_replace(up, "host", "${1}", "instance", "(.*):.*")')).toEqual([]);
   });
 });
