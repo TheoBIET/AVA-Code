@@ -573,9 +573,10 @@ fn is_own_tool(tool: &str) -> bool {
 
 /// A model list and when it was read.
 type Listed = (Instant, Vec<String>);
+/// Whose list: the CLI, and the project's folder it was listed in (none for the user's config alone).
+type ListedFor = (AgentKind, Option<PathBuf>);
 
-static MODELS: LazyLock<Mutex<HashMap<(AgentKind, Option<PathBuf>), Listed>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static MODELS: LazyLock<Mutex<HashMap<ListedFor, Listed>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// `provider/model` per line, as `models` prints them.
 pub fn parse_models(text: &str) -> Vec<String> {
