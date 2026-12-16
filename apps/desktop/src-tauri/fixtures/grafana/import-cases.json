@@ -1,0 +1,141 @@
+[
+  {
+    "name": "checkout on a Prometheus",
+    "fixture": "grafana/checkout-service.json",
+    "sources": [
+      {
+        "id": "prometheus",
+        "name": "Prometheus",
+        "type": "prometheus",
+        "url": "https://p",
+        "auth": "none",
+        "secretSaved": false
+      }
+    ]
+  },
+  {
+    "name": "checkout through a Grafana",
+    "fixture": "grafana/checkout-service.json",
+    "sources": [
+      {
+        "id": "grafana",
+        "name": "Grafana",
+        "type": "grafana",
+        "url": "https://grafana.example.com",
+        "secretSaved": true
+      },
+      {
+        "id": "prometheus",
+        "name": "Prometheus",
+        "type": "prometheus",
+        "url": "https://p",
+        "auth": "none",
+        "secretSaved": false
+      }
+    ]
+  },
+  {
+    "name": "archive on PostgreSQL",
+    "fixture": "grafana/archive-operations.json",
+    "sources": [
+      {
+        "id": "prometheus",
+        "name": "Prometheus",
+        "type": "prometheus",
+        "url": "https://p",
+        "auth": "none",
+        "secretSaved": false
+      },
+      {
+        "id": "archive-db",
+        "name": "Archive DB",
+        "type": "postgres",
+        "host": "db",
+        "port": 5432,
+        "database": "archive",
+        "user": "ro",
+        "sslmode": "require",
+        "secretSaved": true
+      }
+    ]
+  },
+  {
+    "name": "archive with no source that reads it",
+    "fixture": "grafana/archive-operations.json",
+    "sources": [
+      {
+        "id": "prometheus",
+        "name": "Prometheus",
+        "type": "prometheus",
+        "url": "https://p",
+        "auth": "none",
+        "secretSaved": false
+      }
+    ]
+  },
+  {
+    "name": "archive mapped by hand",
+    "fixture": "grafana/archive-operations.json",
+    "sources": [
+      {
+        "id": "grafana",
+        "name": "Grafana",
+        "type": "grafana",
+        "url": "https://grafana.example.com",
+        "secretSaved": true
+      },
+      {
+        "id": "archive-db",
+        "name": "Archive DB",
+        "type": "postgres",
+        "host": "db",
+        "port": 5432,
+        "database": "archive",
+        "user": "ro",
+        "sslmode": "require",
+        "secretSaved": true
+      }
+    ],
+    "chosen": { "P1809F7CD0C75ACF3": "archive-db" }
+  },
+  {
+    "name": "the test stack's dashboard, read directly",
+    "fixture": "monitoring/grafana/dashboards/archive-operations.json",
+    "sources": [
+      {
+        "id": "archive-db",
+        "name": "Archive DB",
+        "type": "postgres",
+        "host": "127.0.0.1",
+        "port": 55433,
+        "database": "archive",
+        "user": "ava_reader",
+        "sslmode": "disable",
+        "secretSaved": true
+      },
+      {
+        "id": "prometheus",
+        "name": "Prometheus",
+        "type": "prometheus",
+        "url": "http://127.0.0.1:59090",
+        "auth": "none",
+        "secretSaved": false
+      }
+    ],
+    "chosen": { "P1809F7CD0C75ACF3": "archive-db", "ava-test-prometheus": "prometheus" }
+  },
+  {
+    "name": "an old dashboard's rows",
+    "fixture": "grafana/legacy-rows.json",
+    "sources": [
+      {
+        "id": "prometheus",
+        "name": "Prometheus",
+        "type": "prometheus",
+        "url": "https://p",
+        "auth": "none",
+        "secretSaved": false
+      }
+    ]
+  }
+]

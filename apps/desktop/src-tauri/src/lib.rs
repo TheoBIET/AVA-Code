@@ -82,6 +82,8 @@ mod memory_mcp;
 mod metrics;
 mod metrics_sql;
 mod metrics_vars;
+#[cfg(test)]
+mod monitoring_stack;
 mod opencode;
 mod org_chart;
 mod pages;

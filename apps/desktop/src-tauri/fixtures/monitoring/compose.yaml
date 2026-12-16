@@ -1,0 +1,71 @@
+# A Grafana to try AVA's monitoring pages against: Grafana OSS provisioned with a PostgreSQL and a Prometheus data
+# source and the archive dashboard, the PostgreSQL it reads (the user's table shapes, seeded relative to now), and a
+# Prometheus scraping itself, node-exporter and Grafana. `pnpm monitoring:stack up` starts it (see README.md).
+name: ava-test-monitoring
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    container_name: ava-test-postgres
+    environment:
+      POSTGRES_PASSWORD: ava
+      POSTGRES_DB: archive
+    ports:
+      - '127.0.0.1:55433:5432'
+    volumes:
+      - ./postgres/seed.sql:/docker-entrypoint-initdb.d/seed.sql:ro
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -U postgres -d archive && psql -U postgres -d archive -tAc "SELECT 1 FROM job LIMIT 1" | grep -q 1',
+        ]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    container_name: ava-test-node-exporter
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    container_name: ava-test-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+    ports:
+      - '127.0.0.1:59090:9090'
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://localhost:9090/-/ready']
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  grafana:
+    image: grafana/grafana-oss:13.0.2
+    container_name: ava-test-grafana
+    depends_on:
+      postgres:
+        condition: service_healthy
+      prometheus:
+        condition: service_healthy
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ava-admin
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+      GF_NEWS_NEWS_FEED_ENABLED: 'false'
+    ports:
+      - '127.0.0.1:53000:3000'
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://localhost:3000/api/health']
+      interval: 2s
+      timeout: 5s
+      retries: 90

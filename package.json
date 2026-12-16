@@ -18,7 +18,8 @@
     "prepare": "husky",
     "bump": "node scripts/bump-version.mjs",
     "build:wsl-server": "node scripts/build-wsl-server.mjs",
-    "sample:workspace": "node scripts/sample-workspace.mjs"
+    "sample:workspace": "node scripts/sample-workspace.mjs",
+    "monitoring:stack": "node scripts/monitoring-stack.mjs"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@^7.0.2",

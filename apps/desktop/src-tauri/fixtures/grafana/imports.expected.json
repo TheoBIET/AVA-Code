@@ -1,0 +1,2613 @@
+{
+  "checkout on a Prometheus": {
+    "doc": {
+      "title": "Checkout service",
+      "origin": "user",
+      "columns": 12,
+      "created": 0,
+      "refresh": "30s",
+      "grafana": {
+        "uid": "checkout-svc",
+        "version": 42
+      },
+      "datasources": [
+        {
+          "uid": "${datasource}",
+          "type": "prometheus",
+          "name": "prometheus-prod",
+          "source": "prometheus",
+          "grafanaUid": "prometheus-prod"
+        }
+      ],
+      "variables": [
+        {
+          "name": "cluster",
+          "type": "query",
+          "label": "Cluster",
+          "query": "label_values(up{job=\"kube-state-metrics\"}, cluster)",
+          "datasource": "${datasource}",
+          "current": ["prod-eu-1"]
+        },
+        {
+          "name": "namespace",
+          "type": "query",
+          "label": "Namespace",
+          "query": "label_values(kube_namespace_labels{cluster=\"$cluster\"}, namespace)",
+          "datasource": "${datasource}",
+          "multi": true,
+          "includeAll": true,
+          "current": ["checkout", "payments"]
+        },
+        {
+          "name": "pod",
+          "type": "query",
+          "label": "Pod",
+          "query": "label_values(kube_pod_info{cluster=\"$cluster\", namespace=~\"$namespace\"}, pod)",
+          "datasource": "${datasource}",
+          "includeAll": true,
+          "current": ["$__all"]
+        },
+        {
+          "name": "region",
+          "type": "custom",
+          "label": "Region",
+          "query": "eu-west-1,eu-central-1,us-east-1",
+          "options": [
+            {
+              "text": "eu-west-1",
+              "value": "eu-west-1"
+            },
+            {
+              "text": "eu-central-1",
+              "value": "eu-central-1"
+            },
+            {
+              "text": "us-east-1",
+              "value": "us-east-1"
+            }
+          ]
+        }
+      ],
+      "blocks": [
+        {
+          "id": "b1",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Overview"
+        },
+        {
+          "id": "b2",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Requests / s",
+          "queries": [
+            {
+              "expr": "sum(rate(http_requests_total{cluster=\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval]))",
+              "refId": "A"
+            }
+          ],
+          "unit": "reqps",
+          "thresholds": [
+            {
+              "color": "green"
+            }
+          ],
+          "datasource": "${datasource}"
+        },
+        {
+          "id": "b3",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Error rate",
+          "queries": [
+            {
+              "expr": "sum(rate(http_requests_total{cluster=\"$cluster\", namespace=~\"$namespace\", status=~\"5..\"}[$__rate_interval]))\n/\nsum(rate(http_requests_total{cluster=\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval]))",
+              "refId": "A"
+            }
+          ],
+          "unit": "percentunit",
+          "thresholds": [
+            {
+              "color": "green"
+            },
+            {
+              "value": 0.01,
+              "color": "orange"
+            },
+            {
+              "value": 0.05,
+              "color": "red"
+            }
+          ],
+          "decimals": 2,
+          "reduce": "mean",
+          "datasource": "${datasource}"
+        },
+        {
+          "id": "b4",
+          "kind": "metricGauge",
+          "w": 3,
+          "h": 1,
+          "title": "CPU",
+          "queries": [
+            {
+              "expr": "100 * sum(rate(container_cpu_usage_seconds_total{cluster=\"$cluster\", namespace=~\"$namespace\", container!=\"\"}[$__rate_interval])) / sum(kube_pod_container_resource_requests{cluster=\"$cluster\", namespace=~\"$namespace\", resource=\"cpu\"})",
+              "refId": "A"
+            }
+          ],
+          "unit": "percent",
+          "thresholds": [
+            {
+              "color": "green"
+            },
+            {
+              "value": 140.0,
+              "color": "yellow"
+            },
+            {
+              "value": 180.0,
+              "color": "red"
+            }
+          ],
+          "min": 0.0,
+          "max": 200.0,
+          "datasource": "${datasource}"
+        },
+        {
+          "id": "b5",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "p99 latency",
+          "queries": [
+            {
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket{cluster=\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval])))",
+              "refId": "A"
+            }
+          ],
+          "unit": "s",
+          "thresholds": [
+            {
+              "color": "green"
+            },
+            {
+              "value": 0.5,
+              "color": "orange"
+            },
+            {
+              "value": 1.0,
+              "color": "red"
+            }
+          ],
+          "datasource": "${datasource}"
+        },
+        {
+          "id": "b6",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "Requests by status",
+          "queries": [
+            {
+              "expr": "sum by (status) (rate(http_requests_total{cluster=\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval]))",
+              "legend": "{{status}}",
+              "refId": "A"
+            }
+          ],
+          "unit": "reqps",
+          "datasource": "${datasource}"
+        },
+        {
+          "id": "b7",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "Latency p50 / p99",
+          "queries": [
+            {
+              "expr": "histogram_quantile(0.5, sum by (le) (rate(http_request_duration_seconds_bucket{cluster=\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval])))",
+              "legend": "p50",
+              "refId": "A"
+            },
+            {
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket{cluster=\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval])))",
+              "legend": "p99",
+              "refId": "B"
+            }
+          ],
+          "unit": "s",
+          "datasource": "${datasource}"
+        },
+        {
+          "id": "b8",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Pods"
+        },
+        {
+          "id": "b9",
+          "kind": "metricTable",
+          "w": 12,
+          "h": 2,
+          "title": "Pods",
+          "queries": [
+            {
+              "expr": "sum by (pod) (increase(kube_pod_container_status_restarts_total{cluster=\"$cluster\", namespace=~\"$namespace\", pod=~\"$pod\"}[1h]))",
+              "legend": "{{pod}}",
+              "format": "table",
+              "refId": "A"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "green"
+            },
+            {
+              "value": 3.0,
+              "color": "red"
+            }
+          ],
+          "range": "1h",
+          "datasource": "${datasource}",
+          "fields": [
+            {
+              "name": "Time",
+              "hidden": true
+            }
+          ]
+        },
+        {
+          "id": "b10",
+          "kind": "note",
+          "w": 6,
+          "h": 2,
+          "title": "Latency distribution",
+          "text": "**Latency distribution** was a Grafana *heatmap* panel: AVA does not draw heatmap panels yet."
+        },
+        {
+          "id": "b11",
+          "kind": "note",
+          "w": 6,
+          "h": 2,
+          "title": "Runbook",
+          "text": "## When the error rate climbs\n\n1. Check the last deploy on **$cluster** (the Deploys annotations).\n2. Look for `5xx` in the payments provider's status page.\n3. Roll back with `kubectl rollout undo deploy/checkout -n checkout`.\n\nOn call: #checkout-oncall"
+        },
+        {
+          "id": "b12",
+          "kind": "note",
+          "w": 12,
+          "h": 1,
+          "title": "Errors in the logs",
+          "text": "**Errors in the logs** was a Grafana *logs* panel: AVA does not draw logs panels yet."
+        },
+        {
+          "id": "b13",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Traffic"
+        },
+        {
+          "id": "b14",
+          "kind": "metricSeries",
+          "w": 12,
+          "h": 2,
+          "title": "Traffic by region",
+          "queries": [
+            {
+              "expr": "sum by (region) (rate(http_requests_total{cluster=\"$cluster\", region=\"$region\"}[$__rate_interval]))",
+              "legend": "{{region}}",
+              "refId": "A"
+            }
+          ],
+          "unit": "reqps",
+          "datasource": "${datasource}"
+        }
+      ]
+    },
+    "notes": [
+      "“CPU”: its thresholds were percentages, now values between its min and max.",
+      "“Latency distribution” became a note: AVA does not draw heatmap panels yet.",
+      "“Errors in the logs” became a note: AVA does not draw logs panels yet."
+    ],
+    "panels": 14,
+    "uses": {
+      "${datasource}": 8
+    }
+  },
+  "checkout through a Grafana": {
+    "doc": {
+      "title": "Checkout service",
+      "origin": "user",
+      "columns": 12,
+      "created": 0,
+      "refresh": "30s",
+      "grafana": {
+        "uid": "checkout-svc",
+        "version": 42
+      },
+      "datasources": [
+        {
+          "uid": "${datasource}",
+          "type": "prometheus",
+          "name": "prometheus-prod",
+          "source": "grafana",
+          "grafanaUid": "prometheus-prod"
+        }
+      ],
+      "variables": [
+        {
+          "name": "cluster",
+          "type": "query",
+          "label": "Cluster",
+          "query": "label_values(up{job=\"kube-state-metrics\"}, cluster)",
+          "datasource": "${datasource}",
+          "current": ["prod-eu-1"]
+        },
+        {
+          "name": "namespace",
+          "type": "query",
+          "label": "Namespace",
+          "query": "label_values(kube_namespace_labels{cluster=\"$cluster\"}, namespace)",
+          "datasource": "${datasource}",
+          "multi": true,
+          "includeAll": true,
+          "current": ["checkout", "payments"]
+        },
+        {
+          "name": "pod",
+          "type": "query",
+          "label": "Pod",
+          "query": "label_values(kube_pod_info{cluster=\"$cluster\", namespace=~\"$namespace\"}, pod)",
+          "datasource": "${datasource}",
+          "includeAll": true,
+          "current": ["$__all"]
+        },
+        {
+          "name": "region",
+          "type": "custom",
+          "label": "Region",
+          "query": "eu-west-1,eu-central-1,us-east-1",
+          "options": [
+            {
+              "text": "eu-west-1",
+              "value": "eu-west-1"
+            },
+            {
+              "text": "eu-central-1",
+              "value": "eu-central-1"
+            },
+            {
+              "text": "us-east-1",
+              "value": "us-east-1"
+            }
+          ]
+        }
+      ],
+      "blocks": [
+        {
+          "id": "b1",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Overview"
+        },
+        {
+          "id": "b2",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Requests / s",
+          "queries": [
+            {
+              "expr": "sum(rate(http_requests_total{cluster=\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval]))",
+              "refId": "A"
+            }
+          ],
+          "unit": "reqps",
+          "thresholds": [
+            {
+              "color": "green"
+            }
+          ],
+          "datasource": "${datasource}"
+        },
+        {
+          "id": "b3",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Error rate",
+          "queries": [
+            {
+              "expr": "sum(rate(http_requests_total{cluster=\"$cluster\", namespace=~\"$namespace\", status=~\"5..\"}[$__rate_interval]))\n/\nsum(rate(http_requests_total{cluster=\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval]))",
+              "refId": "A"
+            }
+          ],
+          "unit": "percentunit",
+          "thresholds": [
+            {
+              "color": "green"
+            },
+            {
+              "value": 0.01,
+              "color": "orange"
+            },
+            {
+              "value": 0.05,
+              "color": "red"
+            }
+          ],
+          "decimals": 2,
+          "reduce": "mean",
+          "datasource": "${datasource}"
+        },
+        {
+          "id": "b4",
+          "kind": "metricGauge",
+          "w": 3,
+          "h": 1,
+          "title": "CPU",
+          "queries": [
+            {
+              "expr": "100 * sum(rate(container_cpu_usage_seconds_total{cluster=\"$cluster\", namespace=~\"$namespace\", container!=\"\"}[$__rate_interval])) / sum(kube_pod_container_resource_requests{cluster=\"$cluster\", namespace=~\"$namespace\", resource=\"cpu\"})",
+              "refId": "A"
+            }
+          ],
+          "unit": "percent",
+          "thresholds": [
+            {
+              "color": "green"
+            },
+            {
+              "value": 140.0,
+              "color": "yellow"
+            },
+            {
+              "value": 180.0,
+              "color": "red"
+            }
+          ],
+          "min": 0.0,
+          "max": 200.0,
+          "datasource": "${datasource}"
+        },
+        {
+          "id": "b5",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "p99 latency",
+          "queries": [
+            {
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket{cluster=\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval])))",
+              "refId": "A"
+            }
+          ],
+          "unit": "s",
+          "thresholds": [
+            {
+              "color": "green"
+            },
+            {
+              "value": 0.5,
+              "color": "orange"
+            },
+            {
+              "value": 1.0,
+              "color": "red"
+            }
+          ],
+          "datasource": "${datasource}"
+        },
+        {
+          "id": "b6",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "Requests by status",
+          "queries": [
+            {
+              "expr": "sum by (status) (rate(http_requests_total{cluster=\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval]))",
+              "legend": "{{status}}",
+              "refId": "A"
+            }
+          ],
+          "unit": "reqps",
+          "datasource": "${datasource}"
+        },
+        {
+          "id": "b7",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "Latency p50 / p99",
+          "queries": [
+            {
+              "expr": "histogram_quantile(0.5, sum by (le) (rate(http_request_duration_seconds_bucket{cluster=\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval])))",
+              "legend": "p50",
+              "refId": "A"
+            },
+            {
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket{cluster=\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval])))",
+              "legend": "p99",
+              "refId": "B"
+            }
+          ],
+          "unit": "s",
+          "datasource": "${datasource}"
+        },
+        {
+          "id": "b8",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Pods"
+        },
+        {
+          "id": "b9",
+          "kind": "metricTable",
+          "w": 12,
+          "h": 2,
+          "title": "Pods",
+          "queries": [
+            {
+              "expr": "sum by (pod) (increase(kube_pod_container_status_restarts_total{cluster=\"$cluster\", namespace=~\"$namespace\", pod=~\"$pod\"}[1h]))",
+              "legend": "{{pod}}",
+              "format": "table",
+              "refId": "A"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "green"
+            },
+            {
+              "value": 3.0,
+              "color": "red"
+            }
+          ],
+          "range": "1h",
+          "datasource": "${datasource}",
+          "fields": [
+            {
+              "name": "Time",
+              "hidden": true
+            }
+          ]
+        },
+        {
+          "id": "b10",
+          "kind": "note",
+          "w": 6,
+          "h": 2,
+          "title": "Latency distribution",
+          "text": "**Latency distribution** was a Grafana *heatmap* panel: AVA does not draw heatmap panels yet."
+        },
+        {
+          "id": "b11",
+          "kind": "note",
+          "w": 6,
+          "h": 2,
+          "title": "Runbook",
+          "text": "## When the error rate climbs\n\n1. Check the last deploy on **$cluster** (the Deploys annotations).\n2. Look for `5xx` in the payments provider's status page.\n3. Roll back with `kubectl rollout undo deploy/checkout -n checkout`.\n\nOn call: #checkout-oncall"
+        },
+        {
+          "id": "b12",
+          "kind": "note",
+          "w": 12,
+          "h": 1,
+          "title": "Errors in the logs",
+          "text": "**Errors in the logs** was a Grafana *logs* panel: AVA does not draw logs panels yet."
+        },
+        {
+          "id": "b13",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Traffic"
+        },
+        {
+          "id": "b14",
+          "kind": "metricSeries",
+          "w": 12,
+          "h": 2,
+          "title": "Traffic by region",
+          "queries": [
+            {
+              "expr": "sum by (region) (rate(http_requests_total{cluster=\"$cluster\", region=\"$region\"}[$__rate_interval]))",
+              "legend": "{{region}}",
+              "refId": "A"
+            }
+          ],
+          "unit": "reqps",
+          "datasource": "${datasource}"
+        }
+      ]
+    },
+    "notes": [
+      "“CPU”: its thresholds were percentages, now values between its min and max.",
+      "“Latency distribution” became a note: AVA does not draw heatmap panels yet.",
+      "“Errors in the logs” became a note: AVA does not draw logs panels yet."
+    ],
+    "panels": 14,
+    "uses": {
+      "${datasource}": 8
+    }
+  },
+  "archive on PostgreSQL": {
+    "doc": {
+      "title": "Archive operations",
+      "origin": "user",
+      "columns": 12,
+      "created": 0,
+      "range": "1d",
+      "refresh": "1m",
+      "grafana": {
+        "uid": "archive-ops",
+        "version": 42
+      },
+      "datasources": [
+        {
+          "uid": "P1809F7CD0C75ACF3",
+          "type": "grafana-postgresql-datasource",
+          "source": "archive-db"
+        }
+      ],
+      "variables": [
+        {
+          "name": "collection",
+          "type": "query",
+          "label": "Collection",
+          "query": "SELECT id FROM pgstac.collections ORDER BY 1",
+          "datasource": "P1809F7CD0C75ACF3",
+          "multi": true,
+          "includeAll": true,
+          "current": ["S2_MSIL1C", "S1_GRD"]
+        },
+        {
+          "name": "month",
+          "type": "custom",
+          "label": "Month",
+          "query": "all,2026-12,2026-11,2026-10,2026-09",
+          "current": ["all"],
+          "options": [
+            {
+              "text": "all",
+              "value": "all"
+            },
+            {
+              "text": "2026-12",
+              "value": "2026-12"
+            },
+            {
+              "text": "2026-11",
+              "value": "2026-11"
+            },
+            {
+              "text": "2026-10",
+              "value": "2026-10"
+            },
+            {
+              "text": "2026-09",
+              "value": "2026-09"
+            }
+          ]
+        },
+        {
+          "name": "stuck_minutes",
+          "type": "textbox",
+          "label": "Stuck after (min)",
+          "query": "30",
+          "current": ["30"]
+        },
+        {
+          "name": "retention_days",
+          "type": "constant",
+          "query": "90",
+          "hide": true
+        }
+      ],
+      "blocks": [
+        {
+          "id": "b1",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Archive"
+        },
+        {
+          "id": "b2",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Total archived",
+          "queries": [
+            {
+              "expr": "SELECT archived_tb FROM archive_monthly ORDER BY month DESC LIMIT 1",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "unit": "suffix: TB",
+          "thresholds": [
+            {
+              "color": "green"
+            }
+          ],
+          "decimals": 1,
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b3",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Items in catalog",
+          "queries": [
+            {
+              "expr": "SELECT count(*) AS items FROM pgstac.items WHERE collection IN (${collection:sqlstring})",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "blue"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b4",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Conform collections",
+          "queries": [
+            {
+              "expr": "WITH latest AS (\n  SELECT DISTINCT ON (c.id) c.id, m.obtained_count - m.expected_count AS delta\n  FROM collections c\n  JOIN collection_monitoring m ON m.collection_id = c.id\n  WHERE c.collection IN (${collection:sqlstring})\n     OR c.product_types && ARRAY[${collection:sqlstring}]::text[]\n  ORDER BY c.id, m.created_at DESC\n)\nSELECT count(*) FILTER (WHERE delta = 0) || ' / ' || count(*) AS conform FROM latest",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "green"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b5",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Rate (last 30 min)",
+          "queries": [
+            {
+              "expr": "SELECT (SELECT count(*) * 2 FROM job j WHERE j.status = 'done' AND j.\"endedAt\" > now() - interval '30 minutes') AS \"products/h\"",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "red"
+            },
+            {
+              "value": 20.0,
+              "color": "orange"
+            },
+            {
+              "value": 60.0,
+              "color": "green"
+            }
+          ],
+          "decimals": 0,
+          "reduce": "mean",
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b6",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "Volume per month",
+          "queries": [
+            {
+              "expr": "SELECT month::timestamp AS time, ingested_tb AS \"Ingested\", archived_tb AS \"Archived\"\nFROM archive_monthly\nORDER BY month",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "unit": "suffix: TB",
+          "range": "400d",
+          "min": 0.0,
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "Archived",
+              "color": "green"
+            }
+          ]
+        },
+        {
+          "id": "b7",
+          "kind": "metricTable",
+          "w": 6,
+          "h": 2,
+          "title": "Monthly figures per mission",
+          "queries": [
+            {
+              "expr": "SELECT to_char(d.month, 'YYYY-MM') AS month, d.platform, d.platform_id, sum(d.products) AS products,\n       sum(d.ingested_tb) AS ingested_tb, sum(d.archived_tb) AS archived_tb\nFROM archive_monthly_collection d\nWHERE ${month:sqlstring} IN ('all', to_char(d.month, 'YYYY-MM'))\nGROUP BY d.month, d.platform, d.platform_id\nORDER BY d.month DESC, d.platform",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "decimals": 2,
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "ingested_tb",
+              "rename": "Ingested",
+              "unit": "suffix: TB"
+            },
+            {
+              "name": "platform",
+              "rename": "Mission"
+            },
+            {
+              "name": "products",
+              "rename": "Products"
+            },
+            {
+              "name": "archived_tb",
+              "rename": "Archived (TB)"
+            },
+            {
+              "name": "platform_id",
+              "hidden": true
+            }
+          ]
+        },
+        {
+          "id": "b8",
+          "kind": "metricSeries",
+          "w": 12,
+          "h": 2,
+          "title": "Delta per collection",
+          "queries": [
+            {
+              "expr": "SELECT m.created_at AS time, c.collection AS metric, m.obtained_count - m.expected_count AS value\nFROM collection_monitoring m\nJOIN collections c ON c.id = m.collection_id\nWHERE $__timeFilter(m.created_at)\n  AND c.collection IN (${collection:sqlstring})\nORDER BY 1",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "red"
+            },
+            {
+              "value": 0.0,
+              "color": "green"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b9",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Production"
+        },
+        {
+          "id": "b10",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "Products per 5 minutes",
+          "queries": [
+            {
+              "expr": "SELECT $__timeGroupAlias(j.\"endedAt\", '5m', 0), count(*) AS succeeded\nFROM job j\nJOIN product_type pt ON pt.id = j.product_type_id\nWHERE j.status = 'done' AND $__timeFilter(j.\"endedAt\")\n  AND pt.acronym IN (${collection:sqlstring})\nGROUP BY 1 ORDER BY 1",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            },
+            {
+              "expr": "SELECT $__timeGroupAlias(j.\"updatedAt\", '5m', 0), count(*) AS failed\nFROM job j\nJOIN product_type pt ON pt.id = j.product_type_id\nWHERE j.status = 'failed' AND $__timeFilter(j.\"updatedAt\")\n  AND pt.acronym IN (${collection:sqlstring})\nGROUP BY 1 ORDER BY 1",
+              "format": "time_series",
+              "refId": "B",
+              "key": "rawSql"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "failed",
+              "rename": "Failed",
+              "color": "red"
+            },
+            {
+              "name": "succeeded",
+              "rename": "Succeeded"
+            }
+          ]
+        },
+        {
+          "id": "b11",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "INGEST job duration",
+          "queries": [
+            {
+              "expr": "SELECT $__timeGroupAlias(j.\"endedAt\", '5m'),\n       avg(extract(epoch FROM j.\"endedAt\" - j.\"startedAt\")) AS mean,\n       percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM j.\"endedAt\" - j.\"startedAt\")) AS p95\nFROM job j\nJOIN processing_chain pc ON pc.id = j.chain_id\nWHERE pc.name = 'INGEST' AND j.status = 'done' AND $__timeFilter(j.\"endedAt\")\nGROUP BY 1 ORDER BY 1",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "unit": "s",
+          "min": 0.0,
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b12",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "Failures by cause",
+          "queries": [
+            {
+              "expr": "SELECT $__timeGroupAlias(j.\"updatedAt\", '10m'),\n       pc.name || ': ' || left(coalesce(j.\"lastError\", '?'), 60) AS metric,\n       count(*) AS value\nFROM job j\nJOIN processing_chain pc ON pc.id = j.chain_id\nWHERE j.status = 'failed' AND $__timeFilter(j.\"updatedAt\")\nGROUP BY 1, 2 ORDER BY 1",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b13",
+          "kind": "metricTable",
+          "w": 6,
+          "h": 2,
+          "title": "Stuck jobs",
+          "queries": [
+            {
+              "expr": "SELECT j.id AS job, pc.name AS chain, coalesce(pt.acronym, t.parameters->>'productType') AS product_type,\n       j.\"startedAt\" AS started, extract(epoch FROM now() - j.\"startedAt\") AS running_for\nFROM job j\nJOIN processing_chain pc ON pc.id = j.chain_id\nJOIN task t ON t.id = j.task_id\nLEFT JOIN product_type pt ON pt.id = j.product_type_id\nWHERE j.status = 'running'\n  AND j.\"startedAt\" < now() - (${stuck_minutes} || ' minutes')::interval\n  AND coalesce(pt.acronym, t.parameters->>'productType') IN (${collection:sqlstring})\nORDER BY j.\"startedAt\"",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "running_for",
+              "rename": "Running for",
+              "unit": "s"
+            }
+          ]
+        },
+        {
+          "id": "b14",
+          "kind": "metricTable",
+          "w": 12,
+          "h": 2,
+          "title": "Latest failures",
+          "queries": [
+            {
+              "expr": "SELECT j.\"updatedAt\" AS \"time\", j.id AS job, pc.name AS chain,\n       coalesce(p.name, t.parameters->>'productId', '?') AS product, j.\"lastError\" AS error\nFROM job j\nJOIN processing_chain pc ON pc.id = j.chain_id\nJOIN task t ON t.id = j.task_id\nLEFT JOIN product p ON p.id = j.product_id\nWHERE j.status = 'failed'\nORDER BY j.\"updatedAt\" DESC\nLIMIT 50",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "error",
+              "rename": "Error"
+            },
+            {
+              "name": "chain",
+              "rename": "Chain"
+            },
+            {
+              "name": "product",
+              "rename": "Product"
+            }
+          ]
+        },
+        {
+          "id": "b15",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Catalog lint"
+        },
+        {
+          "id": "b16",
+          "kind": "metricStat",
+          "w": 4,
+          "h": 1,
+          "title": "Last lint",
+          "queries": [
+            {
+              "expr": "SELECT max(created_at) AS last FROM collection_lint",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "unit": "dateTimeFromNow",
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b17",
+          "kind": "note",
+          "w": 8,
+          "h": 1,
+          "title": "About lint",
+          "text": "Lint runs every night on **$collection** and the other collections: see the runbook."
+        }
+      ]
+    },
+    "notes": [
+      "“Volume per month”: its overrides by byRegexp are left out (AVA keeps those by name).",
+      "“Latest failures”: its transformations (sortBy) are left out.",
+      "$filters is a Grafana adhoc variable: AVA leaves it out."
+    ],
+    "panels": 17,
+    "uses": {
+      "P1809F7CD0C75ACF3": 13
+    }
+  },
+  "archive with no source that reads it": {
+    "doc": {
+      "title": "Archive operations",
+      "origin": "user",
+      "columns": 12,
+      "created": 0,
+      "range": "1d",
+      "refresh": "1m",
+      "grafana": {
+        "uid": "archive-ops",
+        "version": 42
+      },
+      "datasources": [
+        {
+          "uid": "P1809F7CD0C75ACF3",
+          "type": "grafana-postgresql-datasource"
+        }
+      ],
+      "variables": [
+        {
+          "name": "collection",
+          "type": "query",
+          "label": "Collection",
+          "query": "SELECT id FROM pgstac.collections ORDER BY 1",
+          "datasource": "P1809F7CD0C75ACF3",
+          "multi": true,
+          "includeAll": true,
+          "current": ["S2_MSIL1C", "S1_GRD"]
+        },
+        {
+          "name": "month",
+          "type": "custom",
+          "label": "Month",
+          "query": "all,2026-12,2026-11,2026-10,2026-09",
+          "current": ["all"],
+          "options": [
+            {
+              "text": "all",
+              "value": "all"
+            },
+            {
+              "text": "2026-12",
+              "value": "2026-12"
+            },
+            {
+              "text": "2026-11",
+              "value": "2026-11"
+            },
+            {
+              "text": "2026-10",
+              "value": "2026-10"
+            },
+            {
+              "text": "2026-09",
+              "value": "2026-09"
+            }
+          ]
+        },
+        {
+          "name": "stuck_minutes",
+          "type": "textbox",
+          "label": "Stuck after (min)",
+          "query": "30",
+          "current": ["30"]
+        },
+        {
+          "name": "retention_days",
+          "type": "constant",
+          "query": "90",
+          "hide": true
+        }
+      ],
+      "blocks": [
+        {
+          "id": "b1",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Archive"
+        },
+        {
+          "id": "b2",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Total archived",
+          "queries": [
+            {
+              "expr": "SELECT archived_tb FROM archive_monthly ORDER BY month DESC LIMIT 1",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "unit": "suffix: TB",
+          "thresholds": [
+            {
+              "color": "green"
+            }
+          ],
+          "decimals": 1,
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b3",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Items in catalog",
+          "queries": [
+            {
+              "expr": "SELECT count(*) AS items FROM pgstac.items WHERE collection IN (${collection:sqlstring})",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "blue"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b4",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Conform collections",
+          "queries": [
+            {
+              "expr": "WITH latest AS (\n  SELECT DISTINCT ON (c.id) c.id, m.obtained_count - m.expected_count AS delta\n  FROM collections c\n  JOIN collection_monitoring m ON m.collection_id = c.id\n  WHERE c.collection IN (${collection:sqlstring})\n     OR c.product_types && ARRAY[${collection:sqlstring}]::text[]\n  ORDER BY c.id, m.created_at DESC\n)\nSELECT count(*) FILTER (WHERE delta = 0) || ' / ' || count(*) AS conform FROM latest",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "green"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b5",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Rate (last 30 min)",
+          "queries": [
+            {
+              "expr": "SELECT (SELECT count(*) * 2 FROM job j WHERE j.status = 'done' AND j.\"endedAt\" > now() - interval '30 minutes') AS \"products/h\"",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "red"
+            },
+            {
+              "value": 20.0,
+              "color": "orange"
+            },
+            {
+              "value": 60.0,
+              "color": "green"
+            }
+          ],
+          "decimals": 0,
+          "reduce": "mean",
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b6",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "Volume per month",
+          "queries": [
+            {
+              "expr": "SELECT month::timestamp AS time, ingested_tb AS \"Ingested\", archived_tb AS \"Archived\"\nFROM archive_monthly\nORDER BY month",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "unit": "suffix: TB",
+          "range": "400d",
+          "min": 0.0,
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "Archived",
+              "color": "green"
+            }
+          ]
+        },
+        {
+          "id": "b7",
+          "kind": "metricTable",
+          "w": 6,
+          "h": 2,
+          "title": "Monthly figures per mission",
+          "queries": [
+            {
+              "expr": "SELECT to_char(d.month, 'YYYY-MM') AS month, d.platform, d.platform_id, sum(d.products) AS products,\n       sum(d.ingested_tb) AS ingested_tb, sum(d.archived_tb) AS archived_tb\nFROM archive_monthly_collection d\nWHERE ${month:sqlstring} IN ('all', to_char(d.month, 'YYYY-MM'))\nGROUP BY d.month, d.platform, d.platform_id\nORDER BY d.month DESC, d.platform",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "decimals": 2,
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "ingested_tb",
+              "rename": "Ingested",
+              "unit": "suffix: TB"
+            },
+            {
+              "name": "platform",
+              "rename": "Mission"
+            },
+            {
+              "name": "products",
+              "rename": "Products"
+            },
+            {
+              "name": "archived_tb",
+              "rename": "Archived (TB)"
+            },
+            {
+              "name": "platform_id",
+              "hidden": true
+            }
+          ]
+        },
+        {
+          "id": "b8",
+          "kind": "metricSeries",
+          "w": 12,
+          "h": 2,
+          "title": "Delta per collection",
+          "queries": [
+            {
+              "expr": "SELECT m.created_at AS time, c.collection AS metric, m.obtained_count - m.expected_count AS value\nFROM collection_monitoring m\nJOIN collections c ON c.id = m.collection_id\nWHERE $__timeFilter(m.created_at)\n  AND c.collection IN (${collection:sqlstring})\nORDER BY 1",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "red"
+            },
+            {
+              "value": 0.0,
+              "color": "green"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b9",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Production"
+        },
+        {
+          "id": "b10",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "Products per 5 minutes",
+          "queries": [
+            {
+              "expr": "SELECT $__timeGroupAlias(j.\"endedAt\", '5m', 0), count(*) AS succeeded\nFROM job j\nJOIN product_type pt ON pt.id = j.product_type_id\nWHERE j.status = 'done' AND $__timeFilter(j.\"endedAt\")\n  AND pt.acronym IN (${collection:sqlstring})\nGROUP BY 1 ORDER BY 1",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            },
+            {
+              "expr": "SELECT $__timeGroupAlias(j.\"updatedAt\", '5m', 0), count(*) AS failed\nFROM job j\nJOIN product_type pt ON pt.id = j.product_type_id\nWHERE j.status = 'failed' AND $__timeFilter(j.\"updatedAt\")\n  AND pt.acronym IN (${collection:sqlstring})\nGROUP BY 1 ORDER BY 1",
+              "format": "time_series",
+              "refId": "B",
+              "key": "rawSql"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "failed",
+              "rename": "Failed",
+              "color": "red"
+            },
+            {
+              "name": "succeeded",
+              "rename": "Succeeded"
+            }
+          ]
+        },
+        {
+          "id": "b11",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "INGEST job duration",
+          "queries": [
+            {
+              "expr": "SELECT $__timeGroupAlias(j.\"endedAt\", '5m'),\n       avg(extract(epoch FROM j.\"endedAt\" - j.\"startedAt\")) AS mean,\n       percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM j.\"endedAt\" - j.\"startedAt\")) AS p95\nFROM job j\nJOIN processing_chain pc ON pc.id = j.chain_id\nWHERE pc.name = 'INGEST' AND j.status = 'done' AND $__timeFilter(j.\"endedAt\")\nGROUP BY 1 ORDER BY 1",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "unit": "s",
+          "min": 0.0,
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b12",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "Failures by cause",
+          "queries": [
+            {
+              "expr": "SELECT $__timeGroupAlias(j.\"updatedAt\", '10m'),\n       pc.name || ': ' || left(coalesce(j.\"lastError\", '?'), 60) AS metric,\n       count(*) AS value\nFROM job j\nJOIN processing_chain pc ON pc.id = j.chain_id\nWHERE j.status = 'failed' AND $__timeFilter(j.\"updatedAt\")\nGROUP BY 1, 2 ORDER BY 1",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b13",
+          "kind": "metricTable",
+          "w": 6,
+          "h": 2,
+          "title": "Stuck jobs",
+          "queries": [
+            {
+              "expr": "SELECT j.id AS job, pc.name AS chain, coalesce(pt.acronym, t.parameters->>'productType') AS product_type,\n       j.\"startedAt\" AS started, extract(epoch FROM now() - j.\"startedAt\") AS running_for\nFROM job j\nJOIN processing_chain pc ON pc.id = j.chain_id\nJOIN task t ON t.id = j.task_id\nLEFT JOIN product_type pt ON pt.id = j.product_type_id\nWHERE j.status = 'running'\n  AND j.\"startedAt\" < now() - (${stuck_minutes} || ' minutes')::interval\n  AND coalesce(pt.acronym, t.parameters->>'productType') IN (${collection:sqlstring})\nORDER BY j.\"startedAt\"",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "running_for",
+              "rename": "Running for",
+              "unit": "s"
+            }
+          ]
+        },
+        {
+          "id": "b14",
+          "kind": "metricTable",
+          "w": 12,
+          "h": 2,
+          "title": "Latest failures",
+          "queries": [
+            {
+              "expr": "SELECT j.\"updatedAt\" AS \"time\", j.id AS job, pc.name AS chain,\n       coalesce(p.name, t.parameters->>'productId', '?') AS product, j.\"lastError\" AS error\nFROM job j\nJOIN processing_chain pc ON pc.id = j.chain_id\nJOIN task t ON t.id = j.task_id\nLEFT JOIN product p ON p.id = j.product_id\nWHERE j.status = 'failed'\nORDER BY j.\"updatedAt\" DESC\nLIMIT 50",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "error",
+              "rename": "Error"
+            },
+            {
+              "name": "chain",
+              "rename": "Chain"
+            },
+            {
+              "name": "product",
+              "rename": "Product"
+            }
+          ]
+        },
+        {
+          "id": "b15",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Catalog lint"
+        },
+        {
+          "id": "b16",
+          "kind": "metricStat",
+          "w": 4,
+          "h": 1,
+          "title": "Last lint",
+          "queries": [
+            {
+              "expr": "SELECT max(created_at) AS last FROM collection_lint",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "unit": "dateTimeFromNow",
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b17",
+          "kind": "note",
+          "w": 8,
+          "h": 1,
+          "title": "About lint",
+          "text": "Lint runs every night on **$collection** and the other collections: see the runbook."
+        }
+      ]
+    },
+    "notes": [
+      "“Volume per month”: its overrides by byRegexp are left out (AVA keeps those by name).",
+      "“Latest failures”: its transformations (sortBy) are left out.",
+      "$filters is a Grafana adhoc variable: AVA leaves it out.",
+      "13 panels read P1809F7CD0C75ACF3 (PostgreSQL), which no source of the project reads yet: map it, or add a source."
+    ],
+    "panels": 17,
+    "uses": {
+      "P1809F7CD0C75ACF3": 13
+    }
+  },
+  "archive mapped by hand": {
+    "doc": {
+      "title": "Archive operations",
+      "origin": "user",
+      "columns": 12,
+      "created": 0,
+      "range": "1d",
+      "refresh": "1m",
+      "grafana": {
+        "uid": "archive-ops",
+        "version": 42
+      },
+      "datasources": [
+        {
+          "uid": "P1809F7CD0C75ACF3",
+          "type": "grafana-postgresql-datasource",
+          "source": "archive-db"
+        }
+      ],
+      "variables": [
+        {
+          "name": "collection",
+          "type": "query",
+          "label": "Collection",
+          "query": "SELECT id FROM pgstac.collections ORDER BY 1",
+          "datasource": "P1809F7CD0C75ACF3",
+          "multi": true,
+          "includeAll": true,
+          "current": ["S2_MSIL1C", "S1_GRD"]
+        },
+        {
+          "name": "month",
+          "type": "custom",
+          "label": "Month",
+          "query": "all,2026-12,2026-11,2026-10,2026-09",
+          "current": ["all"],
+          "options": [
+            {
+              "text": "all",
+              "value": "all"
+            },
+            {
+              "text": "2026-12",
+              "value": "2026-12"
+            },
+            {
+              "text": "2026-11",
+              "value": "2026-11"
+            },
+            {
+              "text": "2026-10",
+              "value": "2026-10"
+            },
+            {
+              "text": "2026-09",
+              "value": "2026-09"
+            }
+          ]
+        },
+        {
+          "name": "stuck_minutes",
+          "type": "textbox",
+          "label": "Stuck after (min)",
+          "query": "30",
+          "current": ["30"]
+        },
+        {
+          "name": "retention_days",
+          "type": "constant",
+          "query": "90",
+          "hide": true
+        }
+      ],
+      "blocks": [
+        {
+          "id": "b1",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Archive"
+        },
+        {
+          "id": "b2",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Total archived",
+          "queries": [
+            {
+              "expr": "SELECT archived_tb FROM archive_monthly ORDER BY month DESC LIMIT 1",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "unit": "suffix: TB",
+          "thresholds": [
+            {
+              "color": "green"
+            }
+          ],
+          "decimals": 1,
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b3",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Items in catalog",
+          "queries": [
+            {
+              "expr": "SELECT count(*) AS items FROM pgstac.items WHERE collection IN (${collection:sqlstring})",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "blue"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b4",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Conform collections",
+          "queries": [
+            {
+              "expr": "WITH latest AS (\n  SELECT DISTINCT ON (c.id) c.id, m.obtained_count - m.expected_count AS delta\n  FROM collections c\n  JOIN collection_monitoring m ON m.collection_id = c.id\n  WHERE c.collection IN (${collection:sqlstring})\n     OR c.product_types && ARRAY[${collection:sqlstring}]::text[]\n  ORDER BY c.id, m.created_at DESC\n)\nSELECT count(*) FILTER (WHERE delta = 0) || ' / ' || count(*) AS conform FROM latest",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "green"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b5",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Rate (last 30 min)",
+          "queries": [
+            {
+              "expr": "SELECT (SELECT count(*) * 2 FROM job j WHERE j.status = 'done' AND j.\"endedAt\" > now() - interval '30 minutes') AS \"products/h\"",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "red"
+            },
+            {
+              "value": 20.0,
+              "color": "orange"
+            },
+            {
+              "value": 60.0,
+              "color": "green"
+            }
+          ],
+          "decimals": 0,
+          "reduce": "mean",
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b6",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "Volume per month",
+          "queries": [
+            {
+              "expr": "SELECT month::timestamp AS time, ingested_tb AS \"Ingested\", archived_tb AS \"Archived\"\nFROM archive_monthly\nORDER BY month",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "unit": "suffix: TB",
+          "range": "400d",
+          "min": 0.0,
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "Archived",
+              "color": "green"
+            }
+          ]
+        },
+        {
+          "id": "b7",
+          "kind": "metricTable",
+          "w": 6,
+          "h": 2,
+          "title": "Monthly figures per mission",
+          "queries": [
+            {
+              "expr": "SELECT to_char(d.month, 'YYYY-MM') AS month, d.platform, d.platform_id, sum(d.products) AS products,\n       sum(d.ingested_tb) AS ingested_tb, sum(d.archived_tb) AS archived_tb\nFROM archive_monthly_collection d\nWHERE ${month:sqlstring} IN ('all', to_char(d.month, 'YYYY-MM'))\nGROUP BY d.month, d.platform, d.platform_id\nORDER BY d.month DESC, d.platform",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "decimals": 2,
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "ingested_tb",
+              "rename": "Ingested",
+              "unit": "suffix: TB"
+            },
+            {
+              "name": "platform",
+              "rename": "Mission"
+            },
+            {
+              "name": "products",
+              "rename": "Products"
+            },
+            {
+              "name": "archived_tb",
+              "rename": "Archived (TB)"
+            },
+            {
+              "name": "platform_id",
+              "hidden": true
+            }
+          ]
+        },
+        {
+          "id": "b8",
+          "kind": "metricSeries",
+          "w": 12,
+          "h": 2,
+          "title": "Delta per collection",
+          "queries": [
+            {
+              "expr": "SELECT m.created_at AS time, c.collection AS metric, m.obtained_count - m.expected_count AS value\nFROM collection_monitoring m\nJOIN collections c ON c.id = m.collection_id\nWHERE $__timeFilter(m.created_at)\n  AND c.collection IN (${collection:sqlstring})\nORDER BY 1",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "red"
+            },
+            {
+              "value": 0.0,
+              "color": "green"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b9",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Production"
+        },
+        {
+          "id": "b10",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "Products per 5 minutes",
+          "queries": [
+            {
+              "expr": "SELECT $__timeGroupAlias(j.\"endedAt\", '5m', 0), count(*) AS succeeded\nFROM job j\nJOIN product_type pt ON pt.id = j.product_type_id\nWHERE j.status = 'done' AND $__timeFilter(j.\"endedAt\")\n  AND pt.acronym IN (${collection:sqlstring})\nGROUP BY 1 ORDER BY 1",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            },
+            {
+              "expr": "SELECT $__timeGroupAlias(j.\"updatedAt\", '5m', 0), count(*) AS failed\nFROM job j\nJOIN product_type pt ON pt.id = j.product_type_id\nWHERE j.status = 'failed' AND $__timeFilter(j.\"updatedAt\")\n  AND pt.acronym IN (${collection:sqlstring})\nGROUP BY 1 ORDER BY 1",
+              "format": "time_series",
+              "refId": "B",
+              "key": "rawSql"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "failed",
+              "rename": "Failed",
+              "color": "red"
+            },
+            {
+              "name": "succeeded",
+              "rename": "Succeeded"
+            }
+          ]
+        },
+        {
+          "id": "b11",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "INGEST job duration",
+          "queries": [
+            {
+              "expr": "SELECT $__timeGroupAlias(j.\"endedAt\", '5m'),\n       avg(extract(epoch FROM j.\"endedAt\" - j.\"startedAt\")) AS mean,\n       percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM j.\"endedAt\" - j.\"startedAt\")) AS p95\nFROM job j\nJOIN processing_chain pc ON pc.id = j.chain_id\nWHERE pc.name = 'INGEST' AND j.status = 'done' AND $__timeFilter(j.\"endedAt\")\nGROUP BY 1 ORDER BY 1",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "unit": "s",
+          "min": 0.0,
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b12",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "Failures by cause",
+          "queries": [
+            {
+              "expr": "SELECT $__timeGroupAlias(j.\"updatedAt\", '10m'),\n       pc.name || ': ' || left(coalesce(j.\"lastError\", '?'), 60) AS metric,\n       count(*) AS value\nFROM job j\nJOIN processing_chain pc ON pc.id = j.chain_id\nWHERE j.status = 'failed' AND $__timeFilter(j.\"updatedAt\")\nGROUP BY 1, 2 ORDER BY 1",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b13",
+          "kind": "metricTable",
+          "w": 6,
+          "h": 2,
+          "title": "Stuck jobs",
+          "queries": [
+            {
+              "expr": "SELECT j.id AS job, pc.name AS chain, coalesce(pt.acronym, t.parameters->>'productType') AS product_type,\n       j.\"startedAt\" AS started, extract(epoch FROM now() - j.\"startedAt\") AS running_for\nFROM job j\nJOIN processing_chain pc ON pc.id = j.chain_id\nJOIN task t ON t.id = j.task_id\nLEFT JOIN product_type pt ON pt.id = j.product_type_id\nWHERE j.status = 'running'\n  AND j.\"startedAt\" < now() - (${stuck_minutes} || ' minutes')::interval\n  AND coalesce(pt.acronym, t.parameters->>'productType') IN (${collection:sqlstring})\nORDER BY j.\"startedAt\"",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "running_for",
+              "rename": "Running for",
+              "unit": "s"
+            }
+          ]
+        },
+        {
+          "id": "b14",
+          "kind": "metricTable",
+          "w": 12,
+          "h": 2,
+          "title": "Latest failures",
+          "queries": [
+            {
+              "expr": "SELECT j.\"updatedAt\" AS \"time\", j.id AS job, pc.name AS chain,\n       coalesce(p.name, t.parameters->>'productId', '?') AS product, j.\"lastError\" AS error\nFROM job j\nJOIN processing_chain pc ON pc.id = j.chain_id\nJOIN task t ON t.id = j.task_id\nLEFT JOIN product p ON p.id = j.product_id\nWHERE j.status = 'failed'\nORDER BY j.\"updatedAt\" DESC\nLIMIT 50",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "error",
+              "rename": "Error"
+            },
+            {
+              "name": "chain",
+              "rename": "Chain"
+            },
+            {
+              "name": "product",
+              "rename": "Product"
+            }
+          ]
+        },
+        {
+          "id": "b15",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Catalog lint"
+        },
+        {
+          "id": "b16",
+          "kind": "metricStat",
+          "w": 4,
+          "h": 1,
+          "title": "Last lint",
+          "queries": [
+            {
+              "expr": "SELECT max(created_at) AS last FROM collection_lint",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "unit": "dateTimeFromNow",
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b17",
+          "kind": "note",
+          "w": 8,
+          "h": 1,
+          "title": "About lint",
+          "text": "Lint runs every night on **$collection** and the other collections: see the runbook."
+        }
+      ]
+    },
+    "notes": [
+      "“Volume per month”: its overrides by byRegexp are left out (AVA keeps those by name).",
+      "“Latest failures”: its transformations (sortBy) are left out.",
+      "$filters is a Grafana adhoc variable: AVA leaves it out."
+    ],
+    "panels": 17,
+    "uses": {
+      "P1809F7CD0C75ACF3": 13
+    }
+  },
+  "the test stack's dashboard, read directly": {
+    "doc": {
+      "title": "Archive operations",
+      "origin": "user",
+      "columns": 12,
+      "created": 0,
+      "range": "1d",
+      "refresh": "1m",
+      "grafana": {
+        "uid": "archive-ops",
+        "version": 42
+      },
+      "datasources": [
+        {
+          "uid": "P1809F7CD0C75ACF3",
+          "type": "grafana-postgresql-datasource",
+          "source": "archive-db"
+        },
+        {
+          "uid": "ava-test-prometheus",
+          "type": "prometheus",
+          "source": "prometheus"
+        }
+      ],
+      "variables": [
+        {
+          "name": "collection",
+          "type": "query",
+          "label": "Collection",
+          "query": "SELECT id FROM pgstac.collections ORDER BY 1",
+          "datasource": "P1809F7CD0C75ACF3",
+          "multi": true,
+          "includeAll": true,
+          "current": ["S2_MSIL1C", "S1_GRD"]
+        },
+        {
+          "name": "month",
+          "type": "custom",
+          "label": "Month",
+          "query": "all,2026-12,2026-11,2026-10,2026-09",
+          "current": ["all"],
+          "options": [
+            {
+              "text": "all",
+              "value": "all"
+            },
+            {
+              "text": "2026-12",
+              "value": "2026-12"
+            },
+            {
+              "text": "2026-11",
+              "value": "2026-11"
+            },
+            {
+              "text": "2026-10",
+              "value": "2026-10"
+            },
+            {
+              "text": "2026-09",
+              "value": "2026-09"
+            }
+          ]
+        },
+        {
+          "name": "stuck_minutes",
+          "type": "textbox",
+          "label": "Stuck after (min)",
+          "query": "30",
+          "current": ["30"]
+        },
+        {
+          "name": "retention_days",
+          "type": "constant",
+          "query": "90",
+          "hide": true
+        },
+        {
+          "name": "job",
+          "type": "query",
+          "label": "Scrape job",
+          "query": "label_values(up, job)",
+          "datasource": "ava-test-prometheus",
+          "multi": true,
+          "includeAll": true,
+          "current": ["$__all"]
+        }
+      ],
+      "blocks": [
+        {
+          "id": "b1",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Archive"
+        },
+        {
+          "id": "b2",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Total archived",
+          "queries": [
+            {
+              "expr": "SELECT archived_tb FROM archive_monthly ORDER BY month DESC LIMIT 1",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "unit": "suffix: TB",
+          "thresholds": [
+            {
+              "color": "green"
+            }
+          ],
+          "decimals": 1,
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b3",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Items in catalog",
+          "queries": [
+            {
+              "expr": "SELECT count(*) AS items FROM pgstac.items WHERE collection IN (${collection:sqlstring})",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "blue"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b4",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Conform collections",
+          "queries": [
+            {
+              "expr": "WITH latest AS (\n  SELECT DISTINCT ON (c.id) c.id, m.obtained_count - m.expected_count AS delta\n  FROM collections c\n  JOIN collection_monitoring m ON m.collection_id = c.id\n  WHERE c.collection IN (${collection:sqlstring})\n     OR c.product_types && ARRAY[${collection:sqlstring}]::text[]\n  ORDER BY c.id, m.created_at DESC\n)\nSELECT count(*) FILTER (WHERE delta = 0) || ' / ' || count(*) AS conform FROM latest",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "green"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b5",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 1,
+          "title": "Rate (last 30 min)",
+          "queries": [
+            {
+              "expr": "SELECT (SELECT count(*) * 2 FROM job j WHERE j.status = 'done' AND j.\"endedAt\" > now() - interval '30 minutes') AS \"products/h\"",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "red"
+            },
+            {
+              "value": 20.0,
+              "color": "orange"
+            },
+            {
+              "value": 60.0,
+              "color": "green"
+            }
+          ],
+          "decimals": 0,
+          "reduce": "mean",
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b6",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "Volume per month",
+          "queries": [
+            {
+              "expr": "SELECT month::timestamp AS time, ingested_tb AS \"Ingested\", archived_tb AS \"Archived\"\nFROM archive_monthly\nORDER BY month",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "unit": "suffix: TB",
+          "range": "400d",
+          "min": 0.0,
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "Archived",
+              "color": "green"
+            }
+          ]
+        },
+        {
+          "id": "b7",
+          "kind": "metricTable",
+          "w": 6,
+          "h": 2,
+          "title": "Monthly figures per mission",
+          "queries": [
+            {
+              "expr": "SELECT to_char(d.month, 'YYYY-MM') AS month, d.platform, d.platform_id, sum(d.products) AS products,\n       sum(d.ingested_tb) AS ingested_tb, sum(d.archived_tb) AS archived_tb\nFROM archive_monthly_collection d\nWHERE ${month:sqlstring} IN ('all', to_char(d.month, 'YYYY-MM'))\nGROUP BY d.month, d.platform, d.platform_id\nORDER BY d.month DESC, d.platform",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "decimals": 2,
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "ingested_tb",
+              "rename": "Ingested",
+              "unit": "suffix: TB"
+            },
+            {
+              "name": "platform",
+              "rename": "Mission"
+            },
+            {
+              "name": "products",
+              "rename": "Products"
+            },
+            {
+              "name": "archived_tb",
+              "rename": "Archived (TB)"
+            },
+            {
+              "name": "platform_id",
+              "hidden": true
+            }
+          ]
+        },
+        {
+          "id": "b8",
+          "kind": "metricSeries",
+          "w": 12,
+          "h": 2,
+          "title": "Delta per collection",
+          "queries": [
+            {
+              "expr": "SELECT m.created_at AS time, c.collection AS metric, m.obtained_count - m.expected_count AS value\nFROM collection_monitoring m\nJOIN collections c ON c.id = m.collection_id\nWHERE $__timeFilter(m.created_at)\n  AND c.collection IN (${collection:sqlstring})\nORDER BY 1",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "red"
+            },
+            {
+              "value": 0.0,
+              "color": "green"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b9",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Production"
+        },
+        {
+          "id": "b10",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "Products per 5 minutes",
+          "queries": [
+            {
+              "expr": "SELECT $__timeGroupAlias(j.\"endedAt\", '5m', 0), count(*) AS succeeded\nFROM job j\nJOIN product_type pt ON pt.id = j.product_type_id\nWHERE j.status = 'done' AND $__timeFilter(j.\"endedAt\")\n  AND pt.acronym IN (${collection:sqlstring})\nGROUP BY 1 ORDER BY 1",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            },
+            {
+              "expr": "SELECT $__timeGroupAlias(j.\"updatedAt\", '5m', 0), count(*) AS failed\nFROM job j\nJOIN product_type pt ON pt.id = j.product_type_id\nWHERE j.status = 'failed' AND $__timeFilter(j.\"updatedAt\")\n  AND pt.acronym IN (${collection:sqlstring})\nGROUP BY 1 ORDER BY 1",
+              "format": "time_series",
+              "refId": "B",
+              "key": "rawSql"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "failed",
+              "rename": "Failed",
+              "color": "red"
+            },
+            {
+              "name": "succeeded",
+              "rename": "Succeeded"
+            }
+          ]
+        },
+        {
+          "id": "b11",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "INGEST job duration",
+          "queries": [
+            {
+              "expr": "SELECT $__timeGroupAlias(j.\"endedAt\", '5m'),\n       avg(extract(epoch FROM j.\"endedAt\" - j.\"startedAt\")) AS mean,\n       percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM j.\"endedAt\" - j.\"startedAt\")) AS p95\nFROM job j\nJOIN production_chain pc ON pc.id = j.chain_id\nWHERE pc.name = 'INGEST' AND j.status = 'done' AND $__timeFilter(j.\"endedAt\")\nGROUP BY 1 ORDER BY 1",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "unit": "s",
+          "min": 0.0,
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b12",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "Failures by cause",
+          "queries": [
+            {
+              "expr": "SELECT $__timeGroupAlias(j.\"updatedAt\", '10m'),\n       pc.name || ': ' || left(coalesce(j.\"lastError\", '?'), 60) AS metric,\n       count(*) AS value\nFROM job j\nJOIN production_chain pc ON pc.id = j.chain_id\nWHERE j.status = 'failed' AND $__timeFilter(j.\"updatedAt\")\nGROUP BY 1, 2 ORDER BY 1",
+              "format": "time_series",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b13",
+          "kind": "metricTable",
+          "w": 6,
+          "h": 2,
+          "title": "Stuck jobs",
+          "queries": [
+            {
+              "expr": "SELECT j.id AS job, pc.name AS chain, coalesce(pt.acronym, t.parameters->>'productType') AS product_type,\n       j.\"startedAt\" AS started, extract(epoch FROM now() - j.\"startedAt\") AS running_for\nFROM job j\nJOIN production_chain pc ON pc.id = j.chain_id\nJOIN task t ON t.id = j.task_id\nLEFT JOIN product_type pt ON pt.id = j.product_type_id\nWHERE j.status = 'running'\n  AND j.\"startedAt\" < now() - (${stuck_minutes} || ' minutes')::interval\n  AND coalesce(pt.acronym, t.parameters->>'productType') IN (${collection:sqlstring})\nORDER BY j.\"startedAt\"",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "running_for",
+              "rename": "Running for",
+              "unit": "s"
+            }
+          ]
+        },
+        {
+          "id": "b14",
+          "kind": "metricTable",
+          "w": 12,
+          "h": 2,
+          "title": "Latest failures",
+          "queries": [
+            {
+              "expr": "SELECT j.\"updatedAt\" AS \"time\", j.id AS job, pc.name AS chain,\n       coalesce(p.name, t.parameters->>'productId', '?') AS product, j.\"lastError\" AS error\nFROM job j\nJOIN production_chain pc ON pc.id = j.chain_id\nJOIN task t ON t.id = j.task_id\nLEFT JOIN product p ON p.id = j.product_id\nWHERE j.status = 'failed'\nORDER BY j.\"updatedAt\" DESC\nLIMIT 50",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3",
+          "fields": [
+            {
+              "name": "error",
+              "rename": "Error"
+            },
+            {
+              "name": "chain",
+              "rename": "Chain"
+            },
+            {
+              "name": "product",
+              "rename": "Product"
+            }
+          ]
+        },
+        {
+          "id": "b15",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Platform"
+        },
+        {
+          "id": "b16",
+          "kind": "metricStat",
+          "w": 4,
+          "h": 1,
+          "title": "Targets up",
+          "queries": [
+            {
+              "expr": "sum(up{job=~\"$job\"})",
+              "refId": "A"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "green"
+            }
+          ],
+          "datasource": "ava-test-prometheus"
+        },
+        {
+          "id": "b17",
+          "kind": "metricStat",
+          "w": 4,
+          "h": 1,
+          "title": "Jobs in the range",
+          "queries": [
+            {
+              "expr": "SELECT count(*) AS jobs\nFROM job j\nWHERE j.\"endedAt\" >= to_timestamp($__from / 1000.0)\n  AND j.\"endedAt\" < '${__to:date:iso}'::timestamptz",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "green"
+            }
+          ],
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b18",
+          "kind": "metricStat",
+          "w": 4,
+          "h": 1,
+          "title": "Scrape samples",
+          "queries": [
+            {
+              "expr": "sum(scrape_samples_scraped{job=~\"$job\"})",
+              "refId": "A"
+            }
+          ],
+          "thresholds": [
+            {
+              "color": "green"
+            }
+          ],
+          "datasource": "ava-test-prometheus"
+        },
+        {
+          "id": "b19",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "CPU by mode",
+          "queries": [
+            {
+              "expr": "sum by (mode) (rate(node_cpu_seconds_total{mode!=\"idle\"}[$__rate_interval])) / scalar(count(count by (cpu) (node_cpu_seconds_total)))",
+              "legend": "{{mode}}",
+              "refId": "A"
+            }
+          ],
+          "unit": "percentunit",
+          "min": 0.0,
+          "datasource": "ava-test-prometheus"
+        },
+        {
+          "id": "b20",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "HTTP requests by handler",
+          "queries": [
+            {
+              "expr": "topk(5, sum by (handler) (rate(prometheus_http_requests_total{job=~\"$job\"}[$__rate_interval])))",
+              "legend": "{{handler}}",
+              "refId": "A"
+            }
+          ],
+          "unit": "reqps",
+          "datasource": "ava-test-prometheus"
+        },
+        {
+          "id": "b21",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Catalog lint"
+        },
+        {
+          "id": "b22",
+          "kind": "metricStat",
+          "w": 4,
+          "h": 1,
+          "title": "Last lint",
+          "queries": [
+            {
+              "expr": "SELECT max(created_at) AS last FROM collection_lint",
+              "format": "table",
+              "refId": "A",
+              "key": "rawSql"
+            }
+          ],
+          "unit": "dateTimeFromNow",
+          "datasource": "P1809F7CD0C75ACF3"
+        },
+        {
+          "id": "b23",
+          "kind": "note",
+          "w": 8,
+          "h": 1,
+          "title": "About lint",
+          "text": "Lint runs every night on **$collection** and the other collections: see the runbook."
+        }
+      ]
+    },
+    "notes": [
+      "“Volume per month”: its overrides by byRegexp are left out (AVA keeps those by name).",
+      "“Latest failures”: its transformations (sortBy) are left out.",
+      "$filters is a Grafana adhoc variable: AVA leaves it out."
+    ],
+    "panels": 23,
+    "uses": {
+      "P1809F7CD0C75ACF3": 14,
+      "ava-test-prometheus": 4
+    }
+  },
+  "an old dashboard's rows": {
+    "doc": {
+      "title": "Legacy",
+      "origin": "user",
+      "columns": 12,
+      "created": 0,
+      "range": "1d",
+      "datasources": [
+        {
+          "uid": "default",
+          "name": "The dashboard's default",
+          "source": "prometheus"
+        }
+      ],
+      "blocks": [
+        {
+          "id": "b1",
+          "kind": "heading",
+          "w": 12,
+          "h": 1,
+          "text": "Web"
+        },
+        {
+          "id": "b2",
+          "kind": "metricSeries",
+          "w": 6,
+          "h": 2,
+          "title": "Load",
+          "queries": [
+            {
+              "expr": "node_load1"
+            }
+          ],
+          "datasource": "default"
+        },
+        {
+          "id": "b3",
+          "kind": "metricStat",
+          "w": 6,
+          "h": 2,
+          "title": "Up",
+          "queries": [
+            {
+              "expr": "avg(up)"
+            }
+          ],
+          "unit": "percent",
+          "thresholds": [
+            {
+              "color": "red"
+            },
+            {
+              "value": 50.0,
+              "color": "orange"
+            },
+            {
+              "value": 80.0,
+              "color": "green"
+            }
+          ],
+          "datasource": "default"
+        },
+        {
+          "id": "b4",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 2,
+          "title": "Hosts",
+          "queries": [
+            {
+              "expr": "count(up)"
+            }
+          ],
+          "datasource": "default"
+        },
+        {
+          "id": "b5",
+          "kind": "metricStat",
+          "w": 3,
+          "h": 2,
+          "title": "Down",
+          "queries": [
+            {
+              "expr": "count(up == 0)"
+            }
+          ],
+          "datasource": "default"
+        },
+        {
+          "id": "b6",
+          "kind": "note",
+          "w": 6,
+          "h": 2,
+          "title": "Latency",
+          "text": "**Latency** was a Grafana *heatmap* panel: AVA does not draw heatmap panels yet."
+        }
+      ]
+    },
+    "notes": ["“Latency” became a note: AVA does not draw heatmap panels yet."],
+    "panels": 6,
+    "uses": {
+      "default": 4
+    }
+  }
+}

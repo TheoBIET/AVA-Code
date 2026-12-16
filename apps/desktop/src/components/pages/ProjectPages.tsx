@@ -21,6 +21,7 @@ import {
 import { keep, peek } from '@/lib/cache';
 import { notify } from '@/lib/notify';
 import { optimistic } from '@/lib/optimistic';
+import { COARSE, unitOf } from '@/lib/pageGrid';
 import { keyLabel } from '@/lib/platform';
 import {
   BLOCKS,
@@ -237,7 +238,8 @@ function PageView({
   const selectedBlock = selected && !sheet ? findBlock(blocks, selected) : null;
   editor.removeSelected.current = selectedBlock ? () => removeBlock(selectedBlock) : null;
   function addBlock(kind: ProfileBlockKind, w: number, h: number) {
-    const block = newBlock(kind, { w, h });
+    // The gallery sizes on the coarse grid: a fine page's (12 or 24 columns) takes its multiple.
+    const block = newBlock(kind, { w: Math.min(layout.columns, w * unitOf(layout.columns)), h });
     change((list) => [...list, block]);
     setSheet(null);
     setSelected(block.id);
@@ -478,7 +480,7 @@ function PageView({
           {sheet === 'gallery' && (
             <WidgetGallery
               surface="project"
-              columns={layout.columns}
+              columns={Math.min(COARSE, layout.columns)}
               blocks={blocks}
               cards="outline"
               preview={shared}

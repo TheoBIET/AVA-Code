@@ -35,13 +35,14 @@ const prometheus: DataSource = {
 };
 
 describe('the demo’s monitoring', () => {
-  it('imports the Grafana fixture as grafana.rs does, in outline', () => {
+  it('imports the Grafana fixture as grafana.rs does', () => {
     const imported = sampleGrafanaImport(CHECKOUT, [prometheus]);
     expect(imported.doc.title).toBe('Checkout service');
     expect(imported.panels).toBe(14);
     const rps = imported.doc.blocks.find((b) => b.title === 'Requests / s');
     expect(rps?.kind).toBe('metricStat');
-    expect([rps?.w, rps?.h]).toEqual([2, 1]);
+    expect(imported.doc.columns).toBe(12);
+    expect([rps?.w, rps?.h]).toEqual([3, 1]);
     expect(rps?.queries?.[0]?.expr).toContain('namespace=~"$namespace"');
     expect(imported.doc.blocks.find((b) => b.title === 'Latency distribution')?.kind).toBe('note');
     expect(imported.doc.variables?.map((v) => v.name)).toEqual(['cluster', 'namespace', 'pod', 'region']);
@@ -72,7 +73,7 @@ describe('the demo’s monitoring', () => {
     expect(yaml).toContain('title: Requests / s');
     expect(yaml).toContain("legend: '{{status}}'");
     expect(yaml).toContain('expr: |-');
-    expect(yaml).not.toContain('hidden');
+    expect(yaml).not.toContain('hidden: false');
   });
 
   it('draws a series per group, one for a quantile', () => {

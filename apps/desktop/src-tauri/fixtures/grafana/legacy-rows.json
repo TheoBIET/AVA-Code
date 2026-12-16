@@ -1,0 +1,38 @@
+{
+  "title": "Legacy",
+  "time": { "from": "now-24h", "to": "now" },
+  "rows": [
+    {
+      "title": "Web",
+      "showTitle": true,
+      "height": "250px",
+      "panels": [
+        {
+          "type": "graph",
+          "title": "Load",
+          "span": 6,
+          "targets": [{ "expr": "node_load1" }],
+          "yaxes": [{ "format": "short" }]
+        },
+        {
+          "type": "singlestat",
+          "title": "Up",
+          "span": 6,
+          "format": "percent",
+          "thresholds": "50,80",
+          "colors": ["#d44a3a", "rgba(237, 129, 40, 0.89)", "#299c46"],
+          "targets": [{ "expr": "avg(up)" }]
+        }
+      ]
+    },
+    {
+      "title": "Hosts",
+      "height": 300,
+      "panels": [
+        { "type": "singlestat", "title": "Hosts", "span": 3, "targets": [{ "expr": "count(up)" }] },
+        { "type": "singlestat", "title": "Down", "span": 3, "targets": [{ "expr": "count(up == 0)" }] },
+        { "type": "heatmap", "title": "Latency", "span": 6, "targets": [{ "expr": "rate(x_bucket[5m])" }] }
+      ]
+    }
+  ]
+}

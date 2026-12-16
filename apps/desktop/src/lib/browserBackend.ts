@@ -12,6 +12,7 @@ import {
   type AskAnswer,
   type DataSource,
   type DataSourceKind,
+  type GrafanaDatasource,
   type AskReply,
   type BoardAccess,
   type McpHit,
@@ -103,6 +104,7 @@ import { sampleHomeChats } from './demoHomeChat';
 import { BrowserCanvases, BrowserMedia, browserDesignEvents, demoServer, stoppedServer } from './design/browserCanvas';
 import { reviewRefusal, sameFolder } from './design/reviewAsk';
 import type { Canvas, DesignServerConfig, ServerStatus } from './design/types';
+import { pickGrafanaUids } from './grafanaImport';
 import { CATEGORIES, type CatalogIntegration } from './integrations';
 import { applyTextEdits } from './lspProtocol';
 import { queueRun } from './memberRuns';
@@ -362,6 +364,13 @@ const events = sampleEvents();
 const pulls: PullCi[] = samplePulls();
 
 // The pull requests opened in AVA, as reviewed and merged in this preview.
+/** The demo Grafana's data sources, as `grafanaDatasources` lists them and an import maps to them. */
+const SAMPLE_GRAFANA_DATASOURCES: GrafanaDatasource[] = [
+  { uid: 'P3A1F0C9D2E5B7A41', name: 'orders-db', type: 'grafana-postgresql-datasource', isDefault: false },
+  { uid: 'prometheus-prod', name: 'Prometheus', type: 'prometheus', isDefault: true },
+  { uid: 'loki-prod', name: 'Loki', type: 'loki', isDefault: false },
+];
+
 const pullViews = new Map<string, PullView>();
 function pullView(url: string): PullView {
   const known = samplePullView(url);
@@ -4609,8 +4618,12 @@ const sampleBackend: Backend = {
   importGrafanaPage: async (projectId, json, title, mapping, update) => {
     await delay(400);
     const list = pagesOf(projectId);
-    const imported = sampleGrafanaImport(json, find(projectId).sources ?? [], mapping, list);
-    const { doc } = imported;
+    const sources = find(projectId).sources ?? [];
+    const imported = sampleGrafanaImport(json, sources, mapping, list, update !== false);
+    const doc = pickGrafanaUids(imported.doc, sources, (id) => {
+      const source = sources.find((s) => s.id === id);
+      return source?.type === 'grafana' ? SAMPLE_GRAFANA_DATASOURCES : null;
+    });
     const before = update && imported.update ? list.find((p) => p.slug === imported.update?.slug) : undefined;
     const named = title?.trim() || before?.title || doc.title;
     const page: ProjectPage = {
@@ -4725,11 +4738,7 @@ const sampleBackend: Backend = {
     await delay(300);
     const source = (find(projectId).sources ?? []).find((x) => x.id === sourceId);
     if (source?.type !== 'grafana') throw new Error('Only a Grafana source has data sources of its own.');
-    return [
-      { uid: 'P3A1F0C9D2E5B7A41', name: 'orders-db', type: 'grafana-postgresql-datasource', isDefault: false },
-      { uid: 'prometheus-prod', name: 'Prometheus', type: 'prometheus', isDefault: true },
-      { uid: 'loki-prod', name: 'Loki', type: 'loki', isDefault: false },
-    ];
+    return structuredClone(SAMPLE_GRAFANA_DATASOURCES);
   },
   metricsQuery: async (projectId, queries, range, instant, points, variables) => {
     await delay(250);

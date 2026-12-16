@@ -265,6 +265,7 @@ fn free_id(name: &str, taken: &[&str]) -> String {
 }
 
 /// A project's source, and its secret when it has one.
+#[derive(Clone)]
 pub struct Resolved {
     pub source: DataSource,
     pub secret: Option<String>,
@@ -453,15 +454,20 @@ pub fn remove_data_source(
 #[tauri::command]
 pub async fn test_data_source(store: State<'_, Store>, project_id: String, source_id: String) -> Result<String> {
     let resolved = resolve(&store, &project_id, Some(&source_id))?;
+    test(&project_id, &resolved).await
+}
+
+/// What a source's test says: its answer, or why it gave none.
+pub async fn test(project_id: &str, resolved: &Resolved) -> Result<String> {
     match &resolved.source.kind {
         SourceKind::Prometheus { .. } => {
-            let client = crate::metrics::Client::new(&resolved)?;
+            let client = crate::metrics::Client::new(resolved)?;
             client.call("query", &[("query", "1".into())]).await?;
             Ok(format!("{} answers.", client.base))
         }
-        SourceKind::Postgres { .. } => crate::metrics_sql::test(&project_id, &resolved).await,
+        SourceKind::Postgres { .. } => crate::metrics_sql::test(project_id, resolved).await,
         SourceKind::Grafana { .. } => {
-            let list = crate::grafana_proxy::datasources(&resolved).await?;
+            let list = crate::grafana_proxy::datasources(resolved).await?;
             Ok(format!(
                 "Grafana answers: {} data {}.",
                 list.len(),

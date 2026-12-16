@@ -28,8 +28,8 @@ import { Dialog } from './PageDialog';
  */
 
 export type Monitoring = {
-  /** The page's map of data sources. */
-  doc: Pick<PageDoc, 'datasources'>;
+  /** The page's map of data sources, and its grid's columns (a block's points follow its share of the width). */
+  doc: Pick<PageDoc, 'datasources'> & { columns?: number };
   /** Its variables with their choices and the values picked. */
   variables: PageVariable[];
   /** The window picked at the top, or the page's own. */

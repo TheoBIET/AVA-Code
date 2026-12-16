@@ -1,0 +1,9 @@
+apiVersion: 1
+
+providers:
+  - name: AVA test dashboards
+    folder: AVA
+    type: file
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards

@@ -479,6 +479,27 @@ fn pos_of(panel: &Value) -> Pos {
     }
 }
 
+/// The page's grid for the dashboard's panels: the coarsest of 6, 12 or 24 columns their edges all fall on, so that
+/// equal panels keep equal widths and a Grafana row of them still fills one row of the page (four stats of 6 are 3
+/// each on 12 columns, not 2, 1, 2, 1 on 6).
+pub fn grid_of(panels: &[Value]) -> u8 {
+    let edges: Vec<f64> = panels
+        .iter()
+        .filter(|p| p.get("type").and_then(Value::as_str) != Some("row"))
+        .flat_map(|p| {
+            let pos = pos_of(p);
+            [pos.x, pos.w]
+        })
+        .collect();
+    for columns in pages::GRIDS {
+        let cell = GRAFANA_COLUMNS / f64::from(columns);
+        if edges.iter().all(|e| (e / cell - (e / cell).round()).abs() < 1e-9) {
+            return columns;
+        }
+    }
+    pages::GRIDS[pages::GRIDS.len() - 1]
+}
+
 /// A panel's size on a page of `columns`: the page's columns its left and right edges fall on (so a Grafana row of
 /// panels still fits one row of the page), and its height in the page's rows.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -1162,6 +1183,7 @@ pub fn import(
         notes,
     };
     let panels = panels_in_order(dashboard);
+    context.columns = grid_of(&panels);
     let mut blocks = Vec::new();
     for panel in &panels {
         if blocks.len() == MAX_BLOCKS {
@@ -1175,7 +1197,12 @@ pub fn import(
         blocks.push(block);
     }
     let page_variables = read_variables(dashboard, &context.sources, &mut context.map, &mut context.notes);
-    let Context { map, mut notes, .. } = context;
+    let Context {
+        map,
+        mut notes,
+        columns: context_columns,
+        ..
+    } = context;
     for ds in map.list.iter().filter(|d| d.source.is_none()) {
         let n = map.uses.get(&ds.uid).copied().unwrap_or_default();
         let name = ds.name.clone().unwrap_or_else(|| ds.uid.clone());
@@ -1193,7 +1220,7 @@ pub fn import(
         title,
         origin: Origin::User,
         template: None,
-        columns: 6,
+        columns: context_columns,
         created: 0,
         range: range.filter(|r| r != metrics::DEFAULT_RANGE),
         refresh,
@@ -1531,9 +1558,11 @@ mod tests {
                 "metricSeries",
             ]
         );
-        // gridPos: 6 of 24 columns and 4 cells high is a 1×1 tile; 12 by 8, half the page and two rows.
+        // gridPos: its stats of 6 make the page's grid 12 columns, where each is 3, the four of a row equal; 4 cells
+        // high is a row; 12 by 8, half the page and two rows.
+        assert_eq!(doc.columns, 12);
         let rps = block(doc, "Requests / s");
-        assert_eq!((rps.w, rps.h), (2, 1));
+        assert_eq!((rps.w, rps.h), (3, 1));
         assert_eq!(rps.unit.as_deref(), Some("reqps"));
         assert_eq!(rps.reduce, None, "lastNotNull is the default");
         // The queries keep their variables: the page's pickers put them in.
@@ -1565,7 +1594,7 @@ mod tests {
         assert_eq!((cpu.min, cpu.max), (Some(0.0), Some(200.0)));
         assert_eq!(cpu.thresholds[1].value, Some(140.0));
         let by_status = block(doc, "Requests by status");
-        assert_eq!((by_status.w, by_status.h), (3, 2));
+        assert_eq!((by_status.w, by_status.h), (6, 2));
         assert_eq!(by_status.queries.len(), 1, "the hidden target is left out");
         assert_eq!(by_status.queries[0].legend.as_deref(), Some("{{status}}"));
         assert_eq!(block(doc, "Latency p50 / p99").queries.len(), 2);
@@ -1874,6 +1903,66 @@ mod tests {
             }
             assert_eq!(checked, 26, "the 13 panels, with two collections and with All");
         });
+    }
+
+    /// Unset values (null, false, an empty list or map) left out: Rust's answer and `grafanaImport.ts`'s compared as
+    /// data.
+    fn normalized(value: Value) -> Value {
+        match value {
+            Value::Array(list) => Value::Array(list.into_iter().map(normalized).collect()),
+            Value::Object(map) => Value::Object(
+                map.into_iter()
+                    .map(|(k, v)| (k, normalized(v)))
+                    .filter(|(_, v)| match v {
+                        Value::Null | Value::Bool(false) => false,
+                        Value::Array(a) => !a.is_empty(),
+                        Value::Object(o) => !o.is_empty(),
+                        _ => true,
+                    })
+                    .collect(),
+            ),
+            other => other,
+        }
+    }
+
+    /// The fixtures' imports as `fixtures/grafana/imports.expected.json` has them, which `lib/grafanaImport.ts` (the
+    /// browser preview's copy) is held to as well: change the import here, write the answers again with
+    /// `AVA_BLESS=1 cargo test imports_as_the_goldens_say`, and make the TypeScript follow (`pnpm test:ui`).
+    #[test]
+    fn imports_as_the_goldens_say() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures");
+        let read = |path: &str| std::fs::read_to_string(format!("{dir}/{path}")).unwrap();
+        let cases: Vec<Value> = serde_json::from_str(&read("grafana/import-cases.json")).unwrap();
+        let mut answers = Map::new();
+        for case in &cases {
+            let name = case["name"].as_str().unwrap();
+            let sources: Vec<DataSource> = serde_json::from_value(case["sources"].clone()).unwrap();
+            let chosen: BTreeMap<String, String> =
+                serde_json::from_value(case.get("chosen").cloned().unwrap_or_else(|| json!({}))).unwrap();
+            let imported = import(&read(case["fixture"].as_str().unwrap()), &sources, None, &chosen)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let answer = json!({
+                "doc": imported.doc,
+                "notes": imported.notes,
+                "panels": imported.panels,
+                "uses": imported.uses,
+            });
+            answers.insert(name.to_owned(), normalized(answer));
+        }
+        let path = format!("{dir}/grafana/imports.expected.json");
+        let answers = Value::Object(answers);
+        if std::env::var_os("AVA_BLESS").is_some() {
+            std::fs::write(&path, serde_json::to_string_pretty(&answers).unwrap() + "\n").unwrap();
+        }
+        let expected: Value = serde_json::from_str(&read("grafana/imports.expected.json")).unwrap();
+        for (name, answer) in answers.as_object().unwrap() {
+            assert_eq!(
+                Some(answer),
+                expected.get(name),
+                "{name}: the import changed; AVA_BLESS=1 writes the answers again (grafanaImport.ts must follow)"
+            );
+        }
+        assert_eq!(answers.as_object().unwrap().len(), expected.as_object().unwrap().len());
     }
 
     #[test]
