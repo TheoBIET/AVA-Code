@@ -20,6 +20,23 @@ Two channels, picked in Settings → About → Updates:
   the experimental channel get them (and the stable versions newer than theirs). `main` takes `experimental` once it
   has been tried.
 
+## 0.7.0-exp.34 (2026-12-16)
+
+### New
+
+- **Chat with any agent you have installed.** Home's New conversation and a project's chats now offer OpenCode, Kilo, Cursor and Antigravity next to Claude Code and Codex. Their replies and thinking stream in, their tool calls show, and they ask before acting with their own choices (allow once, always, reject). You can stop a reply and reopen an earlier conversation.
+- **Your agent's own models and modes in the composer.** The pickers under the message box list what the agent itself offers, including the providers you declared yourself: with OpenCode, an internal LLM from your `opencode.json` can be picked and used for the conversation. A search box appears when there are many models.
+- AVA's tools (the boards, memory, your MCP servers) and its rules reach every one of these agents in the chat.
+- The website and the README now list OpenCode and Kilo among the supported agents.
+
+### Improved
+
+- When your agents' interface is set to Chat, OpenCode, Kilo, Cursor and Antigravity sessions now open as chats too, not as terminals. Only Claude Code and Codex can switch a conversation between chat and terminal.
+
+### Fixed
+
+- **Closing a chat stops everything its agent started.** Kilo's and Cursor's background processes used to keep running after their chat was closed; Claude Code's helper processes are cleaned up too.
+
 ## 0.7.0-exp.33 (2026-12-16)
 
 ### Fixed
