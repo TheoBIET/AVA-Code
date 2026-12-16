@@ -380,6 +380,20 @@ async fn write(
     path: &str,
     body: Value,
 ) -> Result<Value> {
+    write_or(client, host, token, method, path, body, None).await
+}
+
+/// The same, with what a 401 means for this write when it is not a token turned down: GitLab answers an approval the
+/// account may not give (its own merge request, or one it approved already) with 401.
+async fn write_or(
+    client: &reqwest::Client,
+    host: &str,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Value,
+    not_allowed: Option<&str>,
+) -> Result<Value> {
     let url = gitlab::url(host, path);
     let request = match method {
         "PUT" => client.put(&url),
@@ -395,6 +409,13 @@ async fn write(
     let text = response.text().await.unwrap_or_default();
     if (200..300).contains(&status) {
         return Ok(serde_json::from_str(&text).unwrap_or(Value::Null));
+    }
+    if status == 401
+        && let Some(why) = not_allowed
+        && gitlab::get::<ApiUser>(client, host, Some(token), "/user").await.is_ok()
+    {
+        // The token is good: the refusal is about this write.
+        return Err(format!("{host} refused: {why}"));
     }
     Err(refusal(host, status, &text))
 }
@@ -469,7 +490,16 @@ pub(crate) async fn review(url: &str, verdict: &str, body: &str) -> Result<()> {
     let body = body.trim();
     match verdict {
         "approve" => {
-            write(&client, &r.host, &token, "POST", &r.api("/approve"), json!({})).await?;
+            write_or(
+                &client,
+                &r.host,
+                &token,
+                "POST",
+                &r.api("/approve"),
+                json!({}),
+                Some("you approved it already, or this project does not let you approve it (its author, say)."),
+            )
+            .await?;
             if !body.is_empty() {
                 write(
                     &client,
