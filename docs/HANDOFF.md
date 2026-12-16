@@ -23,7 +23,9 @@
   turn V2 resources (grid, rows, tabs, auto grid layouts; `DataQuery` targets; `QueryVariable`…) and V1 ones into the
   classic JSON first, checked against the stack's own V2 export (same page as the classic one, live in the ignored
   stack test too). dev:web's SQL answers read the outer `SELECT` of a `WITH`, months, missions, chains, `a || ' / ' ||
-  b` and `startedAt` as such.
+  b` and `startedAt` as such. Not done: Grafana 12.0's v2alpha1 `GridLayoutRow` rows not converted, no note when a
+  panel of an unknown layout kind is dropped, the V2 file's import through a Grafana source not in the live stack test.
+  Shipped in 0.7.1-exp.5.
 - Forge finish (2026-12-16, task/forge-finish, AVA-548): the inbox's "CI could not run" item and a multi-repo
   session's rows say the forge's words (`!7`, "2 merge requests", "1 pull request and 1 merge request"); Services
   blocks, automation variables and the board's tool descriptions say "pull or merge request"; Home's account blocks
