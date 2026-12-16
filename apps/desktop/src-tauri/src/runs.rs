@@ -9,10 +9,10 @@
 //! messages, Ctrl+K), builds its command line and environment here too.
 
 use crate::wsl::Command;
+use crate::wsl::Stdio;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Duration;

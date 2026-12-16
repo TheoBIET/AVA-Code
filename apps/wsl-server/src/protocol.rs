@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use serde::{Deserialize, Serialize};
 
 /// The server's protocol version: AVA starts the server of its own version, and checks this on `Hello`.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// The most a frame's payload may hold: a larger one means the stream is broken.
 const MOST: usize = 64 * 1024 * 1024;
@@ -26,6 +26,15 @@ pub enum Kind {
     Kill = 4,
     /// A terminal's new size: `cols: u16, rows: u16`.
     Resize = 5,
+    /// Listen on `127.0.0.1:<id>` in Linux and hand AVA each connection (`Accepted`): agents in WSL reach AVA's
+    /// servers there, over a connection AVA opened, so Windows never listens on WSL's network (nor asks its firewall).
+    Listen = 6,
+
+    // Both ways.
+    /// Bytes for a forwarded connection.
+    Data = 7,
+    /// The sender's side of a forwarded connection ended.
+    Close = 8,
 
     // The server to AVA.
     /// The server is up: its `VERSION` as a u32 (id 0).
@@ -44,6 +53,12 @@ pub enum Kind {
     StderrEnd = 16,
     /// It ended, after its output: its exit code as an i32, or 128 + the signal that ended it.
     Exit = 17,
+    /// The port (`id`) listens.
+    Listening = 18,
+    /// The port (`id`) could not listen: why, as text.
+    ListenFailed = 19,
+    /// A connection (`id`, the server's number) came on a port, the port as a u16.
+    Accepted = 20,
 }
 
 impl Kind {
@@ -54,6 +69,9 @@ impl Kind {
             3 => Self::CloseStdin,
             4 => Self::Kill,
             5 => Self::Resize,
+            6 => Self::Listen,
+            7 => Self::Data,
+            8 => Self::Close,
             10 => Self::Hello,
             11 => Self::Spawned,
             12 => Self::Failed,
@@ -62,6 +80,9 @@ impl Kind {
             15 => Self::StdoutEnd,
             16 => Self::StderrEnd,
             17 => Self::Exit,
+            18 => Self::Listening,
+            19 => Self::ListenFailed,
+            20 => Self::Accepted,
             _ => return None,
         })
     }

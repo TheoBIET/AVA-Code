@@ -4,10 +4,10 @@
 //! server says. Edits a server makes to files no editor holds are applied here (`lsp_apply_edit`).
 
 use crate::wsl::Command;
+use crate::wsl::{Child, ChildStdin, Stdio};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;

@@ -17,6 +17,7 @@
     "format:check": "oxfmt --check",
     "prepare": "husky",
     "bump": "node scripts/bump-version.mjs",
+    "build:wsl-server": "node scripts/build-wsl-server.mjs",
     "sample:workspace": "node scripts/sample-workspace.mjs"
   },
   "devDependencies": {

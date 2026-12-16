@@ -4,11 +4,11 @@
 //! The runners' reports are read by the UI (`lib/testResults.ts`).
 
 use crate::wsl::Command;
+use crate::wsl::Stdio;
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 

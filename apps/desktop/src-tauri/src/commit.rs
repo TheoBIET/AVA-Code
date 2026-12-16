@@ -2,9 +2,9 @@
 //! from `TheoBIET/skills/gitmoji`), and the commit itself.
 
 use crate::wsl::Command;
+use crate::wsl::Stdio;
 use std::io::Write;
 use std::path::Path;
-use std::process::Stdio;
 
 use tauri::State;
 

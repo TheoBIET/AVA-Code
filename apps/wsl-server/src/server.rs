@@ -40,18 +40,24 @@ struct Proc {
 
 type Procs = Arc<Mutex<HashMap<u32, Proc>>>;
 
+/// The connections agents opened on the ports AVA forwards, each one's way in (`None` ends it).
+type Tunnels = Arc<Mutex<HashMap<u32, Sender<Option<Vec<u8>>>>>>;
+
 /// Serves AVA on `input` and `output` until the input ends.
 pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::Result<()> {
     let out = Out(Arc::new(Mutex::new(Box::new(BufWriter::new(output)))));
     out.send(Kind::Hello, 0, VERSION.to_le_bytes());
     let procs: Procs = Arc::default();
+    let tunnels: Tunnels = Arc::default();
     let result = loop {
         let frame = match Frame::read(&mut input) {
             Ok(Some(frame)) => frame,
             Ok(None) => break Ok(()),
             Err(e) => break Err(e),
         };
-        handle(frame, &out, &procs);
+        if !tunnel(&frame, &out, &tunnels) {
+            handle(frame, &out, &procs);
+        }
     };
     // AVA has gone: so do the processes it started.
     if let Ok(procs) = procs.lock() {
@@ -103,6 +109,79 @@ fn handle(frame: Frame, out: &Out, procs: &Procs) {
         // The server's own kinds, never sent to it.
         _ => {}
     }
+}
+
+/// The ports AVA forwards: listens in Linux, and carries each connection over AVA's input and output, so agents in WSL
+/// reach AVA's servers on Windows without Windows listening on WSL's network. True when `frame` was about that.
+fn tunnel(frame: &Frame, out: &Out, tunnels: &Tunnels) -> bool {
+    match frame.kind {
+        Kind::Listen => {
+            let port = frame.id;
+            match u16::try_from(port)
+                .map_err(io::Error::other)
+                .and_then(|p| std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, p)))
+            {
+                Ok(listener) => {
+                    out.send(Kind::Listening, port, Vec::new());
+                    let (out, tunnels) = (out.clone(), tunnels.clone());
+                    thread::spawn(move || accept(&listener, port as u16, &out, &tunnels));
+                }
+                Err(e) => out.send(Kind::ListenFailed, port, e.to_string()),
+            }
+        }
+        Kind::Data => {
+            if let Some(feed) = tunnels.lock().ok().and_then(|t| t.get(&frame.id).cloned()) {
+                let _ = feed.send(Some(frame.payload.clone()));
+            }
+        }
+        Kind::Close => {
+            if let Some(feed) = tunnels.lock().ok().and_then(|mut t| t.remove(&frame.id)) {
+                let _ = feed.send(None);
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Hands AVA each connection on `listener`: `Accepted`, then its bytes both ways until either side closes.
+fn accept(listener: &std::net::TcpListener, port: u16, out: &Out, tunnels: &Tunnels) {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    for stream in listener.incoming().flatten() {
+        let Ok(writing) = stream.try_clone() else {
+            continue;
+        };
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let feed = closing_feeder(writing);
+        if let Ok(mut tunnels) = tunnels.lock() {
+            tunnels.insert(id, feed);
+        }
+        out.send(Kind::Accepted, id, port.to_le_bytes());
+        let out = out.clone();
+        thread::spawn(move || {
+            let mut stream = stream;
+            let mut buf = vec![0u8; 64 * 1024];
+            while let Ok(n @ 1..) = stream.read(&mut buf) {
+                out.send(Kind::Data, id, buf[..n].to_vec());
+            }
+            out.send(Kind::Close, id, Vec::new());
+        });
+    }
+}
+
+/// [`feeder`] for a connection: its write side shut when AVA's side closes.
+fn closing_feeder(to: std::net::TcpStream) -> Sender<Option<Vec<u8>>> {
+    let (send, receive) = mpsc::channel::<Option<Vec<u8>>>();
+    thread::spawn(move || {
+        let mut to = to;
+        while let Ok(Some(bytes)) = receive.recv() {
+            if to.write_all(&bytes).is_err() {
+                break;
+            }
+        }
+        let _ = to.shutdown(std::net::Shutdown::Write);
+    });
+    send
 }
 
 fn kill_group(group: i32) {

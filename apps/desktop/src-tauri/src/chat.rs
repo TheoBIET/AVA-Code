@@ -3,10 +3,10 @@
 //! `ChatEvent`s for the page, and they are kept in `chats/<id>.jsonl` so a chat comes back after a restart.
 
 use crate::wsl::Command;
+use crate::wsl::{Child, ChildStdin, Stdio};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -2422,7 +2422,7 @@ mod tests {
 
     /// Reads lines of a child's stdout until `done` says so (or `seconds` pass), parsed by `parse`.
     fn read_until(
-        stdout: std::process::ChildStdout,
+        stdout: crate::wsl::ChildStdout,
         seconds: u64,
         parse: fn(&str) -> Vec<Incoming>,
         mut done: impl FnMut(&Incoming) -> bool + Send + 'static,

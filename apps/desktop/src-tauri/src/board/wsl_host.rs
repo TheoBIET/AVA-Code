@@ -12,6 +12,10 @@
 //!
 //! The servers listen on that address as well as on `127.0.0.1`, with the same handler, so the same token, Host and
 //! Origin checks; the URLs and the environment AVA gives agents name it.
+//!
+//! All that is the fallback. First AVA's server in WSL (`wsl::server`) carries each port into the distro, where agents
+//! reach it at `127.0.0.1` over a connection Windows opened: no listening on WSL's network, so no firewall prompt nor
+//! rule to block it, as VS Code's and Orca's servers in WSL do it.
 
 use std::net::{Ipv4Addr, TcpStream};
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -25,7 +29,11 @@ const RETRY: Duration = Duration::from_secs(15);
 /// The host of the URLs given to agents in WSL: the Windows side of WSL's NAT network, else `127.0.0.1`.
 pub fn host() -> &'static str {
     #[cfg(windows)]
-    return RESOLVER.host(detect);
+    return if crate::wsl::server::forwarding() {
+        LOOPBACK
+    } else {
+        RESOLVER.host(detect)
+    };
     #[cfg(not(windows))]
     LOOPBACK
 }
@@ -112,6 +120,11 @@ pub fn listen(port: u16, serve: impl Fn(TcpStream) + Send + 'static) {
     }
     // Finding the address runs a program in WSL: off the thread that starts the servers.
     std::thread::spawn(move || {
+        // Through AVA's server in WSL; on WSL's network only should AVA give that up.
+        #[cfg(windows)]
+        if crate::wsl::server::forward(port) {
+            crate::wsl::server::wait_for_fallback();
+        }
         // Until WSL answers: the loopback listener serves meanwhile.
         let host = loop {
             let host = host();

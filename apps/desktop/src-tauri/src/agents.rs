@@ -6,10 +6,11 @@
 //! Signing in and launching run the CLI in Terminal, so its own interactive login flow works unchanged.
 
 use crate::wsl::Command;
+use crate::wsl::Stdio;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
+use std::process::Output;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 

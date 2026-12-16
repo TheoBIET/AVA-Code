@@ -12,11 +12,11 @@
 //! the MCP view), off by default: servers that keep state per client (a browser, a shell) should stay unshared.
 
 use crate::wsl::Command;
+use crate::wsl::{Child, ChildStdin, Stdio};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
