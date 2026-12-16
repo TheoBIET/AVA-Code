@@ -50,6 +50,12 @@ export function MergePanel({
   // Another method: its own default message, unless the user wrote one.
   const shown = message.method === method ? message : { method, ...defaultMergeMessage(pull, method) };
   const writes = !queued && method !== 'rebase';
+  // GitHub's auto-merge deletes the branch as the repository says, not as asked here.
+  const deletes = !queued && !(canAuto && auto);
+  // The message as the provider would write it is left to the provider: its own has more (GitHub's squash lists the
+  // commits and their co-authors), and a template of the repository's own.
+  const fallback = defaultMergeMessage(pull, method);
+  const edited = shown.subject.trim() !== fallback.subject.trim() || shown.body.trim() !== fallback.body.trim();
   let label = METHOD_LABELS[method] ?? 'Merge';
   if (queued || (pull.mergeQueue && !auto)) label = confirmLabel;
   else if (auto) label = 'Enable auto-merge';
@@ -61,9 +67,9 @@ export function MergePanel({
       onSubmit={(e) => {
         e.preventDefault();
         onMerge({
-          subject: writes ? shown.subject.trim() || null : null,
-          body: writes ? shown.body.trim() || null : null,
-          deleteBranch: !queued && deleteBranch,
+          subject: writes && edited ? shown.subject.trim() || null : null,
+          body: writes && edited ? shown.body.trim() || null : null,
+          deleteBranch: deletes && deleteBranch,
           auto: canAuto && auto,
         });
       }}
@@ -106,7 +112,7 @@ export function MergePanel({
           </div>
         </>
       )}
-      {!queued && (
+      {deletes && (
         <label className="flex cursor-pointer items-center gap-2 text-[13px] text-muted">
           <input
             type="checkbox"
