@@ -1,9 +1,10 @@
 //! A GitHub pull request in AVA: what it is (one GraphQL query: its state, branches, size, reviews, whether its base
 //! has a merge queue and who is looking), and the reviewer's moves from its header: approve, request changes, merge or
-//! add to the merge queue, through `gh` (signed in by the GitHub CLI; AVA keeps no token). A GitLab merge request's
-//! link gets the same, from `gitlab_mr.rs`.
+//! add to the merge queue (a message edited, the branch deleted, or auto-merge once the checks pass), draft and ready,
+//! through `gh` (signed in by the GitHub CLI; AVA keeps no token). A GitLab merge request's link gets the same, from
+//! `gitlab_mr.rs`. Its files, commits and comments are `pull_review.rs`'s, its pipelines `pull_pipelines.rs`'s.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ci::{pull_parts, run_gh};
@@ -61,6 +62,42 @@ pub struct PullView {
     pub reviews: Vec<PullReview>,
     /// The people and teams asked to review.
     pub requested: Vec<String>,
+    /// It merges by itself once its checks pass (GitHub's auto-merge, GitLab's "merge when pipeline succeeds").
+    pub auto_merge: bool,
+    /// The repository lets a pull request merge by itself once its checks pass.
+    pub auto_merge_allowed: bool,
+    /// The repository deletes a merged branch: the dialog's "Delete the branch" starts ticked.
+    pub delete_branch_default: bool,
+    /// Its head branch is still there (a merged one whose branch was deleted is not).
+    pub head_exists: bool,
+}
+
+/// How to merge, from the dialog's merge panel: the commit's message, the branch deleted after, or merged by itself
+/// once the checks pass.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MergeOptions {
+    /// The merge or squash commit's first line; the provider's own when none.
+    pub subject: Option<String>,
+    /// The rest of its message.
+    pub body: Option<String>,
+    /// Delete its head branch once merged; `None` leaves it to the provider (GitLab: the merge request's own setting).
+    pub delete_branch: Option<bool>,
+    /// Merge once the checks pass instead of now.
+    pub auto: bool,
+}
+
+impl MergeOptions {
+    /// The whole message, `None` when no subject was given.
+    pub(crate) fn message(&self) -> Option<String> {
+        let subject = self.subject.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+        let body = self.body.as_deref().map(str::trim).unwrap_or_default();
+        Some(if body.is_empty() {
+            subject.to_owned()
+        } else {
+            format!("{subject}\n\n{body}")
+        })
+    }
 }
 
 /// One query for everything the header shows; the parts come from `pull_parts`, so they are safe in the query.
@@ -71,10 +108,12 @@ fn query(owner: &str, repo: &str, number: u64) -> String {
   repository(owner: "{owner}", name: "{repo}") {{
     defaultBranchRef {{ name }}
     mergeQueue {{ url }}
-    squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed
+    squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed autoMergeAllowed deleteBranchOnMerge
     pullRequest(number: {number}) {{
       number title url state isDraft body createdAt
       author {{ login avatarUrl }}
+      autoMergeRequest {{ enabledAt }}
+      headRef {{ name }}
       headRefName baseRefName additions deletions changedFiles
       reviewDecision mergeable mergeStateStatus isInMergeQueue
       latestReviews(first: 30) {{ nodes {{ author {{ login }} state submittedAt }} }}
@@ -179,6 +218,10 @@ fn parse(data: &Value, owner: &str, repo: &str, number_asked: u64) -> Result<Pul
         viewer,
         reviews,
         requested,
+        auto_merge: pull.get("autoMergeRequest").is_some_and(|a| !a.is_null()),
+        auto_merge_allowed: flag("autoMergeAllowed"),
+        delete_branch_default: flag("deleteBranchOnMerge"),
+        head_exists: pull.get("headRef").is_some_and(|h| !h.is_null()),
     })
 }
 
@@ -205,9 +248,11 @@ fn review_args(url: &str, verdict: &str, body: &str) -> Result<Vec<String>> {
     Ok(args)
 }
 
-/// `gh pr merge`'s arguments: into the merge queue (GitHub picks the method; it waits for the checks), or merged now
-/// with `method`.
-fn merge_args(url: &str, queue: bool, method: &str) -> Result<Vec<String>> {
+/// `gh pr merge`'s arguments: into the merge queue (GitHub picks the method; it waits for the checks), set to merge once
+/// the checks pass (`--auto`), or merged now with `method`; the message as the options say. The branch is deleted by
+/// AVA after (`delete_head`), not by `--delete-branch`: gh would also delete a local branch of that name, or switch
+/// branches, in whatever repository AVA runs from, and call the merge a failure when that branch is a session's.
+fn merge_args(url: &str, queue: bool, method: &str, options: &MergeOptions) -> Result<Vec<String>> {
     let mut args = vec!["pr".to_owned(), "merge".to_owned(), url.to_owned()];
     if queue {
         return Ok(args);
@@ -216,7 +261,56 @@ fn merge_args(url: &str, queue: bool, method: &str) -> Result<Vec<String>> {
         "squash" | "merge" | "rebase" => args.push(format!("--{method}")),
         _ => return Err(format!("Unknown merge method: {method}.")),
     }
+    if options.auto {
+        args.push("--auto".to_owned());
+    }
+    // A rebase writes no commit of its own: no message to give.
+    if method != "rebase"
+        && let Some(subject) = options.subject.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    {
+        args.extend(["--subject".to_owned(), subject.to_owned()]);
+        args.extend([
+            "--body".to_owned(),
+            options.body.as_deref().map(str::trim).unwrap_or_default().to_owned(),
+        ]);
+    }
     Ok(args)
+}
+
+/// The repository a pull request's head branch is in (`owner/name`): a fork's for a pull request from one, `None` when
+/// that fork is gone.
+fn head_repo(owner: &str, repo: &str, number: u64) -> Result<Option<String>> {
+    let out = run_gh(
+        &[
+            "api",
+            &format!("repos/{owner}/{repo}/pulls/{number}"),
+            "--jq",
+            ".head.repo.full_name // \"\"",
+        ],
+        None,
+    )?;
+    Ok(Some(out.trim().to_owned()).filter(|s| !s.is_empty()))
+}
+
+/// Deletes the pull request's head branch, in the repository it is in (a fork's own, never one of the same name in the
+/// base repository).
+async fn delete_head(pull: &PullView) -> Result<()> {
+    let (owner, repo, number, head) = (pull.owner.clone(), pull.repo.clone(), pull.number, pull.head.clone());
+    github::blocking(move || {
+        let full = head_repo(&owner, &repo, number)?.ok_or("Its head repository is gone.")?;
+        let path = format!("repos/{full}/git/refs/heads/{}", branch_path(&head));
+        run_gh(&["api", "-X", "DELETE", &path], None).map(|_| ())
+    })
+    .await
+}
+
+/// A branch's name in a REST path: its slashes kept, anything else outside `[A-Za-z0-9._-]` escaped.
+pub(crate) fn branch_path(branch: &str) -> String {
+    branch
+        .split('/')
+        .map(crate::gitlab::encode)
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 async fn gh(args: Vec<String>) -> Result<()> {
@@ -253,18 +347,84 @@ pub async fn pull_review(url: String, verdict: String, body: String) -> Result<P
     view(&url).await
 }
 
-/// Merges the pull request (`method`, one the repository allows), or adds it to its base's merge queue.
+/// Merges the pull request (`method`, one the repository allows), or adds it to its base's merge queue; `options`
+/// edit the message, delete the branch, or set it to merge once its checks pass.
 #[tauri::command]
-pub async fn pull_merge(url: String, method: String) -> Result<PullView> {
+pub async fn pull_merge(url: String, method: String, options: Option<MergeOptions>) -> Result<PullView> {
+    let options = options.unwrap_or_default();
     if gitlab_mr::parse(&url).is_some() {
         let current = gitlab_mr::view(&url).await?;
-        gitlab_mr::merge(&url, &method, &current).await?;
+        gitlab_mr::merge(&url, &method, &current, &options).await?;
         crate::ci::ci_refresh(Some(current.url.clone()));
         return gitlab_mr::view(&url).await;
     }
     let current = view(&url).await?;
-    gh(merge_args(&current.url, current.merge_queue, &method)?).await?;
+    if options.auto && !current.auto_merge_allowed {
+        return Err("This repository does not allow auto-merge: turn it on in its settings on GitHub.".into());
+    }
+    gh(merge_args(&current.url, current.merge_queue, &method, &options)?).await?;
     crate::ci::ci_refresh(Some(current.url.clone()));
+    let next = view(&url).await?;
+    // Merged now: its branch goes as asked. Best effort: one left shows "Delete the branch" in the dialog.
+    if options.delete_branch == Some(true) && next.state == "merged" && next.head_exists {
+        if delete_head(&next).await.is_err() {
+            return Ok(next);
+        }
+        return view(&url).await;
+    }
+    Ok(next)
+}
+
+/// Takes back auto-merge: it waits for someone to merge it again.
+#[tauri::command]
+pub async fn pull_auto_merge_off(url: String) -> Result<PullView> {
+    if gitlab_mr::parse(&url).is_some() {
+        gitlab_mr::auto_merge_off(&url).await?;
+        return gitlab_mr::view(&url).await;
+    }
+    let current = view(&url).await?;
+    gh(vec![
+        "pr".into(),
+        "merge".into(),
+        current.url.clone(),
+        "--disable-auto".into(),
+    ])
+    .await?;
+    view(&url).await
+}
+
+/// Marks it ready for review, or turns it back into a draft.
+#[tauri::command]
+pub async fn pull_set_draft(url: String, draft: bool) -> Result<PullView> {
+    if gitlab_mr::parse(&url).is_some() {
+        gitlab_mr::set_draft(&url, draft).await?;
+        return gitlab_mr::view(&url).await;
+    }
+    let current = view(&url).await?;
+    let mut args = vec!["pr".to_owned(), "ready".to_owned(), current.url.clone()];
+    if draft {
+        args.push("--undo".to_owned());
+    }
+    gh(args).await?;
+    view(&url).await
+}
+
+/// Deletes its head branch on GitHub or GitLab, once it is merged or closed.
+#[tauri::command]
+pub async fn pull_delete_branch(url: String) -> Result<PullView> {
+    if gitlab_mr::parse(&url).is_some() {
+        let current = gitlab_mr::view(&url).await?;
+        if current.state == "open" {
+            return Err("It is still open: merge or close it first.".into());
+        }
+        gitlab_mr::delete_branch(&url).await?;
+        return gitlab_mr::view(&url).await;
+    }
+    let current = view(&url).await?;
+    if current.state == "open" {
+        return Err("It is still open: merge or close it first.".into());
+    }
+    delete_head(&current).await?;
     view(&url).await
 }
 
@@ -357,11 +517,63 @@ mod tests {
     #[test]
     fn builds_the_merge_command() {
         let url = "https://github.com/halden/store/pull/214";
-        assert_eq!(merge_args(url, true, "squash").unwrap(), ["pr", "merge", url]);
+        let none = MergeOptions::default();
+        assert_eq!(merge_args(url, true, "squash", &none).unwrap(), ["pr", "merge", url]);
         assert_eq!(
-            merge_args(url, false, "squash").unwrap(),
+            merge_args(url, false, "squash", &none).unwrap(),
             ["pr", "merge", url, "--squash"]
         );
-        assert!(merge_args(url, false, "--admin").is_err());
+        assert!(merge_args(url, false, "--admin", &none).is_err());
+        let options = MergeOptions {
+            subject: Some("Cart: totals in cents (#214)".into()),
+            body: Some("- Rounds once\n".into()),
+            delete_branch: Some(true),
+            auto: true,
+        };
+        assert_eq!(
+            merge_args(url, false, "squash", &options).unwrap(),
+            [
+                "pr",
+                "merge",
+                url,
+                "--squash",
+                "--auto",
+                "--subject",
+                "Cart: totals in cents (#214)",
+                "--body",
+                "- Rounds once"
+            ]
+        );
+        // A rebase has no commit message of its own.
+        assert!(
+            !merge_args(url, false, "rebase", &options)
+                .unwrap()
+                .contains(&"--subject".to_owned())
+        );
+    }
+
+    #[test]
+    fn reads_auto_merge_and_the_head_branch() {
+        let mut data = answer("maya", false);
+        let pull = parse(&data, "halden", "store", 214).unwrap();
+        assert!(!pull.auto_merge && !pull.head_exists && !pull.auto_merge_allowed);
+        data["repository"]["autoMergeAllowed"] = json!(true);
+        data["repository"]["deleteBranchOnMerge"] = json!(true);
+        data["repository"]["pullRequest"]["autoMergeRequest"] = json!({ "enabledAt": "2026-12-12T10:00:00Z" });
+        data["repository"]["pullRequest"]["headRef"] = json!({ "name": "fix/cart-cents" });
+        let pull = parse(&data, "halden", "store", 214).unwrap();
+        assert!(pull.auto_merge && pull.head_exists && pull.auto_merge_allowed && pull.delete_branch_default);
+    }
+
+    #[test]
+    fn joins_the_merge_message() {
+        let options = MergeOptions {
+            subject: Some(" Title ".into()),
+            body: Some("\nBody\n".into()),
+            ..MergeOptions::default()
+        };
+        assert_eq!(options.message().as_deref(), Some("Title\n\nBody"));
+        assert_eq!(MergeOptions::default().message(), None);
+        assert_eq!(branch_path("fix/cart cents#1"), "fix/cart%20cents%231");
     }
 }

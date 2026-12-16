@@ -11,6 +11,9 @@ import type {
   InboxItem,
   Project,
   PullCi,
+  PullCommit,
+  PullDiscussion,
+  PullFile,
   PullView,
   RailwayUsage,
   Repo,
@@ -2278,6 +2281,10 @@ export function samplePullView(url: string): PullView | null {
     viewer: 'jules-moreau',
     reviews: [],
     requested: [],
+    autoMerge: false,
+    autoMergeAllowed: repo === 'payments-api',
+    deleteBranchDefault: true,
+    headExists: true,
     ...(fields ?? { title: `Pull request #${number}`, author: 'mara-lindqvist', head: `feature-${number}` }),
     mine: fields?.author === 'jules-moreau',
   };
@@ -2329,5 +2336,367 @@ function sampleMergeRequestView(url: string): PullView | null {
       ? [{ author: 'tomasz-k', state: 'APPROVED', submittedAt: new Date(Date.now() - 2 * hour).toISOString() }]
       : [],
     requested: known ? ['jules-moreau'] : [],
+    autoMerge: false,
+    autoMergeAllowed: false,
+    deleteBranchDefault: true,
+    headExists: true,
   };
+}
+
+/** A demo file of a pull request: its text before and after (`null` where it is not there). */
+type SampleFile = { path: string; previousPath?: string; before: string | null; after: string | null };
+
+const PAYMENT_FORM_BEFORE = `import { useState } from 'react';
+
+import { CardInput } from './CardInput';
+import { createIntent } from '../api/intents';
+
+export function PaymentForm({ cart }: { cart: Cart }) {
+  const [card, setCard] = useState<CardDetails | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function pay() {
+    if (!card) return;
+    const intent = await createIntent(cart.totalCents);
+    const result = await intent.confirm(card);
+    if (result.error) setError(result.error.message);
+  }
+
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); void pay(); }}>
+      <CardInput onChange={setCard} />
+      {error && <p role="alert">{error}</p>}
+      <button type="submit" disabled={!card}>Pay {formatCents(cart.totalCents)}</button>
+    </form>
+  );
+}
+`;
+
+const PAYMENT_FORM_AFTER = `import { PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js';
+import { useState } from 'react';
+
+import { useDeclined } from './useDeclined';
+
+export function PaymentForm({ cart }: { cart: Cart }) {
+  const stripe = useStripe();
+  const elements = useElements();
+  const [busy, setBusy] = useState(false);
+  const declined = useDeclined();
+
+  async function pay() {
+    if (!stripe || !elements) return;
+    setBusy(true);
+    const { error } = await stripe.confirmPayment({
+      elements,
+      confirmParams: { return_url: \`\${location.origin}/order/done\` },
+    });
+    if (error) declined.show(error);
+    setBusy(false);
+  }
+
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); void pay(); }}>
+      <PaymentElement options={{ layout: 'tabs', wallets: { applePay: flags.applePay ? 'auto' : 'never' } }} />
+      {declined.message && <p role="alert">{declined.message}</p>}
+      <button type="submit" disabled={!stripe || busy}>Pay {formatCents(cart.totalCents)}</button>
+    </form>
+  );
+}
+`;
+
+const RENDER_BEFORE = `package receipt
+
+import (
+\t"bytes"
+\t"fmt"
+
+\t"github.com/halden/email-worker/internal/mjml"
+)
+
+// Render writes an order's receipt in the store's language.
+func Render(order Order, store Store) ([]byte, error) {
+\ttemplate, err := mjml.Load("receipt." + store.Locale + ".mjml")
+\tif err != nil {
+\t\treturn nil, fmt.Errorf("receipt template: %w", err)
+\t}
+\tvar out bytes.Buffer
+\terr = template.Execute(&out, order)
+\treturn out.Bytes(), err
+}
+`;
+
+const RENDER_AFTER = `package receipt
+
+import (
+\t"bytes"
+\t"errors"
+\t"fmt"
+\t"io/fs"
+
+\t"github.com/halden/email-worker/internal/mjml"
+)
+
+// Render writes an order's receipt in the shopper's language, English when there is no template for it.
+func Render(order Order, store Store) ([]byte, error) {
+\tlocale := order.Locale
+\tif locale == "" {
+\t\tlocale = store.Locale
+\t}
+\ttemplate, err := mjml.Load("receipt." + locale + ".mjml")
+\tif errors.Is(err, fs.ErrNotExist) {
+\t\ttemplate, err = mjml.Load("receipt.en.mjml")
+\t}
+\tif err != nil {
+\t\treturn nil, fmt.Errorf("receipt template: %w", err)
+\t}
+\tvar out bytes.Buffer
+\terr = template.Execute(&out, order)
+\treturn out.Bytes(), err
+}
+`;
+
+const SAMPLE_FILES: Record<string, SampleFile[]> = {
+  'https://github.com/halden/store-web/pull/231': [
+    { path: 'src/checkout/PaymentForm.tsx', before: PAYMENT_FORM_BEFORE, after: PAYMENT_FORM_AFTER },
+    {
+      path: 'src/checkout/useDeclined.ts',
+      before: null,
+      after: `import type { StripeError } from '@stripe/stripe-js';
+import { useState } from 'react';
+
+const WORDS: Record<string, string> = {
+  card_declined: 'Your bank declined the card. Try another one.',
+  insufficient_funds: 'The card has not enough funds.',
+  expired_card: 'The card has expired.',
+};
+
+/** A declined payment's message, in words a shopper understands. */
+export function useDeclined() {
+  const [message, setMessage] = useState<string | null>(null);
+  return {
+    message,
+    show: (error: StripeError) => setMessage(WORDS[error.decline_code ?? error.code ?? ''] ?? error.message ?? null),
+  };
+}
+`,
+    },
+    {
+      path: 'src/checkout/CardInput.tsx',
+      before: `import { CardElement } from '@stripe/react-stripe-js';
+
+export function CardInput({ onChange }: { onChange: (card: CardDetails | null) => void }) {
+  return <CardElement onChange={(e) => onChange(e.complete ? e : null)} />;
+}
+`,
+      after: null,
+    },
+  ],
+  'https://gitlab.com/halden/store/email-worker/-/merge_requests/17': [
+    { path: 'internal/receipt/render.go', before: RENDER_BEFORE, after: RENDER_AFTER },
+    {
+      path: 'templates/receipt.de.mjml',
+      before: null,
+      after: `<mjml>
+  <mj-body>
+    <mj-section>
+      <mj-column>
+        <mj-text font-size="20px">Danke für deine Bestellung, {{ .Customer.FirstName }}!</mj-text>
+        <mj-text>Bestellnummer {{ .Number }} · {{ .Total | money }}</mj-text>
+      </mj-column>
+    </mj-section>
+  </mj-body>
+</mjml>
+`,
+    },
+    {
+      path: 'internal/receipt/render_test.go',
+      before: `package receipt
+
+import "testing"
+
+func TestRender(t *testing.T) {
+\tif _, err := Render(sampleOrder(), Store{Locale: "en"}); err != nil {
+\t\tt.Fatal(err)
+\t}
+}
+`,
+      after: `package receipt
+
+import "testing"
+
+func TestRender(t *testing.T) {
+\tfor _, locale := range []string{"en", "de", "fr", "sv", "pt"} {
+\t\torder := sampleOrder()
+\t\torder.Locale = locale
+\t\tif _, err := Render(order, Store{Locale: "en"}); err != nil {
+\t\t\tt.Fatalf("%s: %v", locale, err)
+\t\t}
+\t}
+}
+`,
+    },
+  ],
+};
+
+/** The demo's files of a pull request, or one plain file for a pull request the demo does not know. */
+function sampleFilesOf(pull: PullView): SampleFile[] {
+  return (
+    SAMPLE_FILES[pull.url] ?? [
+      {
+        path: `src/${pull.head}.ts`,
+        before: `export const enabled = false;\n`,
+        after: `// ${pull.title}\nexport const enabled = true;\n`,
+      },
+    ]
+  );
+}
+
+/** Lines added and removed between two texts, and the one hunk the demo gives each file. */
+function sampleDiff(before: string | null, after: string | null) {
+  const a = before ? before.split('\n') : [];
+  const b = after ? after.split('\n') : [];
+  const old = new Set(a);
+  const now = new Set(b);
+  const additions = b.filter((l) => !old.has(l)).length;
+  const deletions = a.filter((l) => !now.has(l)).length;
+  return { additions, deletions, hunks: [{ oldStart: 1, oldLines: a.length, newStart: 1, newLines: b.length }] };
+}
+
+function sampleStatus(f: SampleFile): PullFile['status'] {
+  if (f.before === null) return 'added';
+  if (f.after === null) return 'removed';
+  return f.previousPath ? 'renamed' : 'modified';
+}
+
+export function samplePullFiles(pull: PullView): PullFile[] {
+  return sampleFilesOf(pull).map((f) => ({
+    path: f.path,
+    previousPath: f.previousPath ?? null,
+    status: sampleStatus(f),
+    noDiff: false,
+    ...sampleDiff(f.before, f.after),
+  }));
+}
+
+export function samplePullFileTexts(pull: PullView, path: string): { before: string | null; after: string | null } {
+  const file = sampleFilesOf(pull).find((f) => f.path === path);
+  return { before: file?.before ?? null, after: file?.after ?? null };
+}
+
+export function samplePullCommits(pull: PullView): PullCommit[] {
+  const hour = 3_600_000;
+  const titles: Record<string, string[]> = {
+    'https://github.com/halden/store-web/pull/231': [
+      'Payment Element in place of the card input',
+      'Declined cards say why, in words',
+      'Apple Pay behind the applePay flag',
+    ],
+    'https://gitlab.com/halden/store/email-worker/-/merge_requests/17': [
+      'Receipts follow the order’s locale',
+      'German receipt template',
+      'Fall back to English when a template is missing',
+    ],
+  };
+  const list = titles[pull.url] ?? [pull.title];
+  return list.map((title, i) => {
+    const sha = `${(0x2be81f4 + i * 0x1f3a7 + pull.number).toString(16)}c90d1a7e3`.slice(0, 12).padEnd(40, '0');
+    return {
+      sha,
+      title,
+      author: pull.author,
+      avatar: null,
+      at: new Date(Date.now() - (list.length - i) * 5 * hour).toISOString(),
+      url:
+        pull.provider === 'gitlab'
+          ? `${pull.url.replace(/\/-\/merge_requests\/.*/, '')}/-/commit/${sha}`
+          : `https://github.com/${pull.owner}/${pull.repo}/commit/${sha}`,
+    };
+  });
+}
+
+/** The demo's threads and comments: a question on a line, a resolved one, a word on the whole. */
+export function samplePullDiscussion(pull: PullView): PullDiscussion {
+  const hour = 3_600_000;
+  const at = (ago: number) => new Date(Date.now() - ago * hour).toISOString();
+  const comment = (id: string, author: string, body: string, ago: number) => ({
+    id,
+    author,
+    avatar: null,
+    body,
+    createdAt: at(ago),
+    mine: author === pull.viewer,
+    review: null,
+  });
+  if (pull.url === 'https://github.com/halden/store-web/pull/231') {
+    return {
+      threads: [
+        {
+          id: 'PRRT_store-web-231-1',
+          path: 'src/checkout/PaymentForm.tsx',
+          line: 17,
+          oldLine: null,
+          resolved: false,
+          resolvable: true,
+          outdated: false,
+          comments: [
+            comment(
+              'c1',
+              'tomasz-k',
+              'Should `return_url` carry the order id? The done page reads it to show the receipt.',
+              3,
+            ),
+          ],
+        },
+        {
+          id: 'PRRT_store-web-231-2',
+          path: 'src/checkout/useDeclined.ts',
+          line: 6,
+          oldLine: null,
+          resolved: true,
+          resolvable: true,
+          outdated: false,
+          comments: [
+            comment('c2', 'tomasz-k', 'Is `insufficient_funds` worth telling apart?', 4),
+            comment('c3', 'mara-lindqvist', 'Support asked for it: shoppers retry the same card otherwise.', 3.5),
+          ],
+        },
+      ],
+      comments: [
+        {
+          ...comment('c4', 'tomasz-k', 'Works in Safari with Apple Pay on. Two notes on the form.', 3),
+          review: 'COMMENTED',
+        },
+      ],
+    };
+  }
+  if (pull.url === 'https://gitlab.com/halden/store/email-worker/-/merge_requests/17') {
+    return {
+      threads: [
+        {
+          id: 'a91c3e0f5b7d2e4c6a8b0d1f3e5a7c9b1d3f5e7a',
+          path: 'internal/receipt/render.go',
+          line: 19,
+          oldLine: null,
+          resolved: false,
+          resolvable: true,
+          outdated: false,
+          comments: [
+            comment('n1', 'tomasz-k', 'Log the fallback? We would like to know which locales miss a template.', 2),
+          ],
+        },
+        {
+          id: 'b02d4f1a6c8e3f5d7b9c1e2a4f6b8d0c2e4a6f8b',
+          path: null,
+          line: null,
+          oldLine: null,
+          resolved: false,
+          resolvable: true,
+          outdated: false,
+          comments: [comment('n2', 'kai-oduya', 'French and Swedish templates come in a follow-up.', 5)],
+        },
+      ],
+      comments: [comment('n3', 'tomasz-k', 'Approved: the snapshots read well.', 2)],
+    };
+  }
+  return { threads: [], comments: [] };
 }

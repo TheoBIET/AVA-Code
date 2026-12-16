@@ -244,7 +244,7 @@ pub(crate) fn reference(url: &str, number: u64) -> String {
 }
 
 /// A GitHub Actions job's state from its status and conclusion.
-fn run_state(status: &str, conclusion: &str) -> CheckState {
+pub(crate) fn run_state(status: &str, conclusion: &str) -> CheckState {
     if !status.eq_ignore_ascii_case("completed") {
         return CheckState::Pending;
     }
@@ -495,7 +495,7 @@ pub(crate) fn carry_diagnoses(kept: Option<&PullCi>, checks: &mut [Check]) {
 }
 
 /// A log line without its timestamp, colours and GitHub's markers.
-fn clean(line: &str) -> Option<String> {
+pub(crate) fn clean(line: &str) -> Option<String> {
     let mut text = line;
     // `2026-12-12T10:03:41.1234567Z text`.
     if let Some((stamp, rest)) = text.split_once(' ')

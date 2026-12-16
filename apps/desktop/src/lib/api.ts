@@ -1282,7 +1282,120 @@ export type PullView = {
   mine: boolean;
   reviews: { author: string; state: string; submittedAt: string | null }[];
   requested: string[];
+  /** It merges by itself once its checks pass (GitHub's auto-merge, GitLab's "merge when pipeline succeeds"). */
+  autoMerge: boolean;
+  /** The repository lets it merge by itself once its checks pass. */
+  autoMergeAllowed: boolean;
+  /** The repository deletes merged branches: "Delete the branch" starts ticked. */
+  deleteBranchDefault: boolean;
+  /** Its head branch is still there. */
+  headExists: boolean;
 };
+
+/** How to merge, from the dialog's merge panel (`pulls.rs` `MergeOptions`). */
+export type MergeOptions = {
+  /** The merge or squash commit's first line; the provider's own when empty. */
+  subject: string | null;
+  body: string | null;
+  deleteBranch: boolean;
+  /** Merge once the checks pass instead of now. */
+  auto: boolean;
+};
+
+/** One `@@ -a,b +c,d @@` of a file's diff: where GitHub takes comments. */
+export type DiffHunk = { oldStart: number; oldLines: number; newStart: number; newLines: number };
+
+/** A changed file of a pull request (`pull_review.rs`). */
+export type PullFile = {
+  path: string;
+  previousPath: string | null;
+  status: 'added' | 'modified' | 'removed' | 'renamed';
+  additions: number;
+  deletions: number;
+  hunks: DiffHunk[];
+  /** The provider gave no diff (binary, too large). */
+  noDiff: boolean;
+};
+
+export type PullFiles = { baseSha: string; headSha: string; startSha: string; files: PullFile[] };
+
+/** A file's text before and after, for the diff view. */
+export type FileTexts = { before: string | null; after: string | null; binary: boolean; tooLarge: boolean };
+
+export type PullCommit = {
+  sha: string;
+  title: string;
+  author: string;
+  avatar: string | null;
+  at: string | null;
+  url: string | null;
+};
+
+export type PullComment = {
+  id: string;
+  author: string;
+  avatar: string | null;
+  body: string;
+  createdAt: string | null;
+  mine: boolean;
+  /** A review's verdict when the comment is a review's body. */
+  review: string | null;
+};
+
+/** A thread on a line of a file, or (GitLab) a discussion on the merge request itself (`path` null). */
+export type ReviewThread = {
+  id: string;
+  path: string | null;
+  line: number | null;
+  oldLine: number | null;
+  resolved: boolean;
+  resolvable: boolean;
+  outdated: boolean;
+  comments: PullComment[];
+};
+
+export type PullDiscussion = { threads: ReviewThread[]; comments: PullComment[] };
+
+/** Where a new comment on a line goes. */
+export type LinePlace = {
+  path: string;
+  oldPath: string | null;
+  line: number | null;
+  oldLine: number | null;
+  baseSha: string;
+  headSha: string;
+  startSha: string;
+};
+
+export type PipelineJob = {
+  id: string;
+  name: string;
+  stage: string | null;
+  state: CheckState;
+  status: string;
+  url: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  canRetry: boolean;
+  canCancel: boolean;
+  canPlay: boolean;
+};
+
+/** A GitHub Actions workflow run, or a GitLab pipeline (`pull_pipelines.rs`). */
+export type Pipeline = {
+  id: string;
+  name: string;
+  state: CheckState;
+  status: string;
+  url: string | null;
+  createdAt: string | null;
+  event: string | null;
+  jobs: PipelineJob[];
+  canRetry: boolean;
+  canCancel: boolean;
+};
+
+export type PipelineAction = 'retry' | 'cancel' | 'play';
 
 /** What Fix it sends: the failing logs in a prompt, and the session on the branch when there is one. */
 export type CiFixPlan = { url: string; sha: string; prompt: string; folder: string | null };
@@ -2958,7 +3071,30 @@ export type Backend = CloudflareBackend & {
   /** Approves it or requests changes (a comment needed then); the pull request read again. */
   pullReview: (url: string, verdict: 'approve' | 'requestChanges', body: string) => Promise<PullView>;
   /** Merges it with `method`, or adds it to its merge queue when its base has one. */
-  pullMerge: (url: string, method: string) => Promise<PullView>;
+  pullMerge: (url: string, method: string, options?: MergeOptions) => Promise<PullView>;
+  /** Takes back auto-merge. */
+  pullAutoMergeOff: (url: string) => Promise<PullView>;
+  /** Marks it ready for review, or a draft again. */
+  pullSetDraft: (url: string, draft: boolean) => Promise<PullView>;
+  /** Deletes its head branch, once merged or closed. */
+  pullDeleteBranch: (url: string) => Promise<PullView>;
+  /** Its changed files and the commits its diff is between. */
+  pullFiles: (url: string) => Promise<PullFiles>;
+  /** A file's text before and after. */
+  pullFileTexts: (url: string, file: PullFile, baseSha: string, headSha: string) => Promise<FileTexts>;
+  pullCommits: (url: string) => Promise<PullCommit[]>;
+  /** Its threads on lines and its comments. */
+  pullDiscussion: (url: string) => Promise<PullDiscussion>;
+  pullComment: (url: string, body: string) => Promise<PullDiscussion>;
+  pullThreadStart: (url: string, place: LinePlace, body: string) => Promise<PullDiscussion>;
+  pullThreadReply: (url: string, threadId: string, body: string) => Promise<PullDiscussion>;
+  pullThreadResolve: (url: string, threadId: string, resolved: boolean) => Promise<PullDiscussion>;
+  /** Its pipelines (GitHub Actions' runs on its head, GitLab's pipelines), newest first. */
+  pullPipelines: (url: string) => Promise<Pipeline[]>;
+  /** A job's log, its last lines. */
+  pullJobLog: (url: string, jobId: string) => Promise<string>;
+  pullPipelineAction: (url: string, pipelineId: string, action: PipelineAction) => Promise<Pipeline[]>;
+  pullJobAction: (url: string, jobId: string, action: PipelineAction) => Promise<Pipeline[]>;
   /** Fix it went to the agent's terminal: counted. */
   ciFixSent: (url: string, sha: string) => Promise<void>;
   /** Fix it without a terminal: a headless run on the pull request's branch. */
@@ -3536,7 +3672,30 @@ const tauriBackend: Backend = {
   ciRefresh: (url) => invoke('ci_refresh', { url }),
   pullView: (url) => invoke('pull_view', { url }),
   pullReview: (url, verdict, body) => invoke('pull_review', { url, verdict, body }),
-  pullMerge: (url, method) => invoke('pull_merge', { url, method }),
+  pullMerge: (url, method, options) => invoke('pull_merge', { url, method, options: options ?? null }),
+  pullAutoMergeOff: (url) => invoke('pull_auto_merge_off', { url }),
+  pullSetDraft: (url, draft) => invoke('pull_set_draft', { url, draft }),
+  pullDeleteBranch: (url) => invoke('pull_delete_branch', { url }),
+  pullFiles: (url) => invoke('pull_files', { url }),
+  pullFileTexts: (url, file, baseSha, headSha) =>
+    invoke('pull_file_texts', {
+      url,
+      path: file.path,
+      previousPath: file.previousPath,
+      status: file.status,
+      baseSha,
+      headSha,
+    }),
+  pullCommits: (url) => invoke('pull_commits', { url }),
+  pullDiscussion: (url) => invoke('pull_discussion', { url }),
+  pullComment: (url, body) => invoke('pull_comment', { url, body }),
+  pullThreadStart: (url, place, body) => invoke('pull_thread_start', { url, place, body }),
+  pullThreadReply: (url, threadId, body) => invoke('pull_thread_reply', { url, threadId, body }),
+  pullThreadResolve: (url, threadId, resolved) => invoke('pull_thread_resolve', { url, threadId, resolved }),
+  pullPipelines: (url) => invoke('pull_pipelines', { url }),
+  pullJobLog: (url, jobId) => invoke('pull_job_log', { url, jobId }),
+  pullPipelineAction: (url, pipelineId, action) => invoke('pull_pipeline_action', { url, pipelineId, action }),
+  pullJobAction: (url, jobId, action) => invoke('pull_job_action', { url, jobId, action }),
   ciFixPlan: (url) => invoke('ci_fix_plan', { url }),
   ciFixSent: (url, sha) => invoke('ci_fix_sent', { url, sha }),
   ciFixRun: (url, prompt) => invoke('ci_fix_run', { url, prompt }),
