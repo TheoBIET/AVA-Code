@@ -352,8 +352,20 @@ pub(crate) fn reconcile(group_path: &Path, branch: &str, members: &[Member]) -> 
     reconcile_with(group_path, branch, members, true)
 }
 
+/// Held while links in `node_modules` are made or undone: the sessions are listed from several views at once, and two
+/// listings linking the same package would put AVA's own link aside as the consumer's copy, losing it.
+static NODE_LINKS: Mutex<()> = Mutex::new(());
+/// Held while an editable install, or its undoing, runs: one at a time, so two libraries going into one environment
+/// neither run their installers together nor lose each other's line in its record.
+static PYTHON_INSTALLS: Mutex<()> = Mutex::new(());
+
+fn hold(lock: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
+    lock.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// `act` false only reads: nothing is linked and no install starts.
 fn reconcile_with(group_path: &Path, branch: &str, members: &[Member], act: bool) -> Vec<LinkView> {
+    let _held = hold(&NODE_LINKS);
     let views: Vec<LinkView> = detect(members)
         .iter()
         .map(|pair| match pair.kind {
@@ -535,6 +547,10 @@ fn node_link(pair: &Pair, act: bool) -> LinkView {
 
 /// Puts the consumer's own entry aside (a folder npm installed, pnpm's link) and links the library's folder there.
 fn link_node(target: &Path, library: &Path, package: &str) -> Result<(), String> {
+    if fs::read_link(target).is_ok_and(|to| to == library) {
+        // Linked already: AVA's own link is never put aside as the consumer's copy.
+        return Ok(());
+    }
     if fs::symlink_metadata(target).is_ok() {
         let backup = backup_of(target, package).ok_or("no node_modules above it")?;
         remove_any(&backup);
@@ -573,6 +589,7 @@ fn remove_any(path: &Path) {
 }
 
 fn undo_node(pair: &Pair) {
+    let _held = hold(&NODE_LINKS);
     for dir in node_modules_dirs(pair) {
         let target = dir.join(&pair.package);
         if !fs::read_link(&target).is_ok_and(|to| to == pair.library_dir) {
@@ -810,7 +827,26 @@ fn python_link(pair: &Pair, act: bool) -> LinkView {
     drop(attempts);
     let job = pair.clone();
     std::thread::spawn(move || {
-        let done = install_editable(&job, &venv, &tool, found.as_ref());
+        let done = {
+            let _held = hold(&PYTHON_INSTALLS);
+            // What another install left meanwhile, not what this listing saw.
+            let before = installed(&venv, &job.package);
+            install_editable(&job, &venv, &tool, before.as_ref()).and_then(|()| {
+                // An installer that does not record an editable install the standard way (an old setuptools' egg-link)
+                // would be installed again at each listing: it counts as failed.
+                let ours = installed(&venv, &job.package)
+                    .and_then(|i| i.editable_at)
+                    .is_some_and(|at| same(&at, &job.library_dir));
+                if ours {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "{} installed it, but not as an editable install AVA can see (an older setuptools?)",
+                        tool.manager
+                    ))
+                }
+            })
+        };
         let mut attempts = ATTEMPTS.lock().unwrap_or_else(|e| e.into_inner());
         match done {
             Ok(()) => {
@@ -871,9 +907,14 @@ fn egg_info(root: &Path) -> Vec<PathBuf> {
 /// The library installed in editable mode into the consumer's environment, run at the consumer's folder (where uv
 /// reads its index settings); what was installed before is recorded to come back.
 fn install_editable(pair: &Pair, venv: &Path, tool: &Installer, before: Option<&Installed>) -> Result<(), String> {
-    let mut record = read_record(venv);
-    record.insert(pair.package.clone(), before.map(|i| i.version.clone()));
-    write_record(venv, &record);
+    let ours = before
+        .and_then(|i| i.editable_at.as_deref())
+        .is_some_and(|at| same(at, &pair.library_dir));
+    if !ours {
+        let mut record = read_record(venv);
+        record.insert(pair.package.clone(), before.map(|i| i.version.clone()));
+        write_record(venv, &record);
+    }
     let eggs = egg_info(&pair.library_root);
     let mut args = tool.install.clone();
     args.extend([OsString::from("-e"), pair.library_dir.clone().into_os_string()]);
@@ -885,6 +926,7 @@ fn install_editable(pair: &Pair, venv: &Path, tool: &Installer, before: Option<&
 }
 
 fn undo_python(pair: &Pair) {
+    let _held = hold(&PYTHON_INSTALLS);
     let Some(venv) = venv_of(&pair.consumer_root) else {
         return;
     };
@@ -1177,6 +1219,9 @@ mod tests {
         fs::create_dir_all(&own).unwrap();
         fs::write(own.join("index.js"), "reinstalled").unwrap();
         assert_eq!(reconcile(&s.dir, "shared-auth", &members)[0].state, LinkState::Linked);
+        // Linking again (a second listing at the same time) never puts AVA's own link aside as the consumer's copy.
+        link_node(&own, &core.path, "@acme/core").unwrap();
+        assert_eq!(fs::read_link(&own).unwrap(), core.path);
 
         // The library goes: the consumer's own copy comes back.
         undo(&detect(&members));
@@ -1265,6 +1310,26 @@ mod tests {
         let views = reconcile_with(&s.dir, "b", &members, false);
         assert_eq!(views[0].state, LinkState::Linked, "{views:?}");
         assert_eq!(git(&svc.path, &["status", "--porcelain"]).unwrap(), "");
+
+        // Installing again over AVA's own editable install keeps the registry's version to put back.
+        let pair = &detect(&members)[0];
+        let tool = Installer {
+            manager: "pip",
+            program: PathBuf::from("true"),
+            install: Vec::new(),
+            uninstall: Vec::new(),
+        };
+        write_record(&venv, &BTreeMap::from([("acme-core".to_owned(), Some("1.4.0".to_owned()))]));
+        let ours = installed(&venv, "acme-core");
+        install_editable(pair, &venv, &tool, ours.as_ref()).unwrap();
+        assert_eq!(read_record(&venv)["acme-core"].as_deref(), Some("1.4.0"));
+        let registry = Installed {
+            dist_info: info.clone(),
+            version: "1.5.0".into(),
+            editable_at: None,
+        };
+        install_editable(pair, &venv, &tool, Some(&registry)).unwrap();
+        assert_eq!(read_record(&venv)["acme-core"].as_deref(), Some("1.5.0"));
     }
 
     /// End to end with the real tools: `cargo test -- --ignored links_for_real` with pnpm and uv installed.
