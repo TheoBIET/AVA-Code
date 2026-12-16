@@ -956,6 +956,17 @@ mod tests {
     }
 
     #[test]
+    fn the_ui_says_where_unfinished_tasks_go() {
+        let read = |v: Value| serde_json::from_value::<Rollover>(v).unwrap();
+        assert_eq!(
+            read(json!({ "to": "sprint", "sprintId": "s2" })),
+            Rollover::Sprint("s2".into())
+        );
+        assert_eq!(read(json!({ "to": "new" })), Rollover::New);
+        assert_eq!(read(json!({ "to": "none" })), Rollover::None);
+    }
+
+    #[test]
     fn deleting_a_sprint_unplans_its_tasks() {
         let mut p = project();
         let one = save(&mut p, sprint("Sprint 1", "2026-12-01", "2026-12-14")).unwrap();

@@ -18,6 +18,8 @@ import type {
   RunEntry,
   Service,
   Session,
+  Sprint,
+  SprintStats,
   Task,
   TaskPriority,
   TaskStatus,
@@ -240,11 +242,107 @@ export function sampleProjects(): Project[] {
     'sample-relay': 'REL',
   };
   // Keys and numbers as the app gives them: tasks numbered in board order.
-  return rawProjects().map((project) => ({
-    ...project,
-    key: keys[project.id],
-    tasks: project.tasks.map((t, i) => ({ ...t, number: i + 1 })),
-  }));
+  return rawProjects().map((project) => {
+    const numbered = {
+      ...project,
+      key: keys[project.id],
+      tasks: project.tasks.map((t, i) => ({ ...t, number: i + 1 })),
+    };
+    return project.id === 'sample-checkout' ? withSprints(numbered) : numbered;
+  });
+}
+
+/** A closed sprint's numbers as AVA kept them: a burndown that ends at what was left undone. */
+function closedResult(committed: number, completed: number, start: number, days: number): SprintStats {
+  // Work lands in steps, slow at first: each day's remaining never above the day before's.
+  let left = committed;
+  const burndown = Array.from({ length: days }, (_, i) => {
+    const ease = i === days - 1 ? 1 : Math.max(0, (i / (days - 1)) ** 1.3 + (spread(`d${start}${i}`, 7) - 3) / 50);
+    left = Math.min(left, Math.max(committed - completed, Math.round(committed - completed * Math.min(1, ease))));
+    return { day: inDays(start + i), remaining: left, ideal: (committed * (days - 1 - i)) / (days - 1) };
+  });
+  return {
+    committed,
+    scope: committed,
+    completed,
+    tasks: Math.round(committed / 2.4),
+    doneTasks: Math.round(completed / 2.4),
+    unsizedTasks: 0,
+    capacity: committed + 4,
+    members: [],
+    unassigned: 0,
+    burndown,
+    taskIds: [],
+  };
+}
+
+/**
+ * Halden Store runs two-week sprints: three closed ones for the velocity, Sprint 9 under way since six days ago, and
+ * Sprint 10 being planned. The current sprint's done tasks say when they got there, for its burndown.
+ */
+function withSprints(project: Project): Project {
+  const closed = (id: string, n: number, start: number, committed: number, completed: number): Sprint => ({
+    id,
+    name: `Sprint ${n}`,
+    start: inDays(start),
+    end: inDays(start + 13),
+    goal: '',
+    state: 'closed',
+    startedAt: Date.now() + start * day,
+    closedAt: Date.now() + (start + 13) * day,
+    committed,
+    capacity: {},
+    result: closedResult(committed, completed, start, 14),
+  });
+  const list: Sprint[] = [
+    closed('s6', 6, -48, 24, 21),
+    closed('s7', 7, -34, 30, 26),
+    closed('s8', 8, -20, 32, 29),
+    {
+      id: 's9',
+      name: 'Sprint 9',
+      start: inDays(-6),
+      end: inDays(7),
+      goal: 'Stripe Elements live behind a flag for **EU shoppers**, and refunds from the back office.',
+      state: 'active',
+      startedAt: Date.now() - 6 * day,
+      committed: 32,
+      capacity: { 'p-mara': 10, 'p-tomasz': 12, 'p-kai': 6, you: 5, 'p-ines': 3 },
+    },
+    {
+      id: 's10',
+      name: 'Sprint 10',
+      start: inDays(8),
+      end: inDays(21),
+      goal: 'Ready for the spring sale: load tested, retries on every webhook.',
+      state: 'planned',
+      capacity: { 'p-mara': 10, 'p-tomasz': 12, 'p-kai': 8, you: 5, 'p-ines': 3 },
+    },
+  ];
+  const current = ['t1', 't1a', 't1b', 't1c', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9', 't13', 't15'];
+  const next = ['t10', 't16', 't17'];
+  // When the current sprint's done tasks got to done, in days ago.
+  const doneAgo: Record<string, number> = { t1a: 4, t13: 5, t15: 2 };
+  const tasks = project.tasks.map((t) => {
+    const sprintId = [
+      { id: 's9', has: current.includes(t.id) },
+      { id: 's10', has: next.includes(t.id) },
+      { id: 's8', has: t.id === 't14' },
+    ].find((s) => s.has)?.id;
+    const ago = doneAgo[t.id];
+    return {
+      ...t,
+      sprintId,
+      ...(ago === undefined
+        ? {}
+        : {
+            activity: [
+              { at: Date.now() - ago * day - 3 * hour, actor: 'you', action: 'status', from: 'inReview', to: 'done' },
+            ],
+          }),
+    };
+  });
+  return { ...project, tasks, sprints: { enabled: true, list } };
 }
 
 function rawProjects(): Project[] {
