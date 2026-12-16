@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Project } from './api';
-import { findPullUrl, parsePullUrl, projectOfPull, pullLabel } from './pulls';
+import { findPullUrl, parsePullUrl, projectOfPull, pullLabel, refOfUrl } from './pulls';
 import { sampleProjects } from './sampleData';
 
 describe('pull request links', () => {
@@ -69,5 +69,15 @@ describe('pull request links', () => {
     expect(mr && projectOfPull(projects, mr)?.id).toBe('sample-checkout');
     const elsewhere = parsePullUrl('https://gitlab.example.org/halden/store/email-worker/-/merge_requests/17');
     expect(elsewhere && projectOfPull(projects, elsewhere)).toBeNull();
+  });
+});
+
+describe('a link as its number', () => {
+  it('names a pull request with #, a merge request with !', () => {
+    expect(refOfUrl('https://github.com/halden/store-web/pull/231')).toBe('#231');
+    expect(refOfUrl('https://github.com/halden/store-web/issues/9')).toBe('#9');
+    expect(refOfUrl('https://gitlab.halden.dev/halden/store/api/-/merge_requests/17')).toBe('!17');
+    expect(refOfUrl('https://example.com/docs')).toBeNull();
+    expect(refOfUrl(null)).toBeNull();
   });
 });

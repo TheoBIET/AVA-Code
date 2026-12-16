@@ -875,7 +875,7 @@ function Templates({
                     <span className="font-medium">{t.name}</span>
                     <span className="text-xs text-muted">{t.summary}</span>
                     <span className="text-xs text-faint">
-                      {[describeTrigger(t.trigger), describePrecheck(t.precheck)].filter(Boolean).join(' · ')}
+                      {[describeTrigger(t.trigger, project), describePrecheck(t.precheck)].filter(Boolean).join(' · ')}
                     </span>
                   </span>
                   <CaretRightIcon className="size-4 shrink-0 text-faint opacity-0 transition-opacity group-hover:opacity-100" />

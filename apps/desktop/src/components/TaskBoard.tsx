@@ -90,7 +90,7 @@ import {
   valuesOf,
   withValue,
 } from '@/lib/properties';
-import { isMergeRequestUrl, pullNoun } from '@/lib/pulls';
+import { isMergeRequestUrl, pullNoun, refOfUrl as numberOf } from '@/lib/pulls';
 import { SharedContext, claimLabel, readOnlyOf, useClaim, useReadOnly, useShared } from '@/lib/shared';
 import { currentSprint, openSprints, sprintsOf, sprintsOn } from '@/lib/sprints';
 import type { TaskAgent } from '@/lib/taskAgents';
@@ -1923,13 +1923,6 @@ type CardProps = {
   /** A shared board that takes no change: the card does not drag. */
   readOnly: boolean;
 };
-
-/** `#214` for a GitHub or GitLab pull request or issue URL, else null. */
-function numberOf(url: string | null | undefined): string | null {
-  const match = url ? /\/(pull|issues|merge_requests)\/(\d+)/.exec(url) : null;
-  // GitLab names a merge request `!12`.
-  return match ? `${match[1] === 'merge_requests' ? '!' : '#'}${match[2]}` : null;
-}
 
 /**
  * A quiet card on a plate: its key, priority and people on top, the title, what blocks it, its facts as small chips,

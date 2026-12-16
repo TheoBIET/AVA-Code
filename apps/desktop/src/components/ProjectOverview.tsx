@@ -18,6 +18,7 @@ import { useSettingValue, useUserSettingValue } from '@/lib/appearance';
 import { type Forge, forgeName, forgesOf, projectForge } from '@/lib/forge';
 import { optimistic } from '@/lib/optimistic';
 import { useProjectRequest } from '@/lib/projectRequest';
+import { refOfUrl } from '@/lib/pulls';
 import { focusedAmong, focusedService, hostedRepos, isMultiRepo, repoKey, repoServices } from '@/lib/repos';
 import { type TaskAgent, elapsedLabel } from '@/lib/taskAgents';
 import { isDone, isStarted, keyOf, progress, shownServices, startColumn, statusLabel } from '@/lib/tasks';
@@ -887,7 +888,7 @@ function FlightRow({
   onOpen: () => void;
 }) {
   const { done, total } = progress(project.tasks, task.id, project);
-  const pr = task.pullRequest ? /\/pull\/(\d+)/.exec(task.pullRequest)?.[1] : undefined;
+  const pr = refOfUrl(task.pullRequest);
   const now = agent?.status === 'working' && agent.path ? doing(agent.path) : null;
   let where = <span className="text-muted">{statusLabel(project, task.status)}</span>;
   if (agent?.status === 'waiting') where = <span className="text-warning">Waiting for you</span>;
@@ -918,7 +919,8 @@ function FlightRow({
       {total > 0 && <Chip>{`${done}/${total}`}</Chip>}
       {pr && (
         <Chip>
-          <GitPullRequestIcon className="size-3" />#{pr}
+          <GitPullRequestIcon className="size-3" />
+          {pr}
         </Chip>
       )}
       {agent && (
