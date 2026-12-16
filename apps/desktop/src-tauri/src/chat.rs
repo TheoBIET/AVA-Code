@@ -24,7 +24,7 @@ type Result<T> = std::result::Result<T, String>;
 /// What a tool's output may weigh in a chat (and in its transcript).
 const OUTPUT_CAP: usize = 4 * 1024;
 /// Why a chat's Claude Code may not use its own question form: the question goes to AVA's inbox through `ask_user`.
-const ASK_INSTEAD: &str = "AVA doesn't draw this form in a chat: ask with ask_user on the ava-boards MCP server instead \
+const ASK_INSTEAD: &str = "AVA doesn't draw this form in a chat: ask with ask_user (AVA's ava-ask MCP server) instead \
                            (2–4 options per question); the user answers from AVA's inbox. If it answers status \
                            pending, read the answer later with ask_answer and its id.";
 

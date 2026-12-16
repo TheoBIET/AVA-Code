@@ -52,7 +52,7 @@ Ask yourself: "did I learn something that stays true after this task?"
 | A fact true for every project (convention, tool, environment, lesson) | a proposal in `inbox/YYYY-MM-DD-<role>-<slug>.md` (template `_meta/templates/proposal.md`) |
 | A reusable procedure (how to do X) | a skill in `skills/<name>/SKILL.md`, reviewed by the person |
 | Who the person is, stable preferences | a proposal in `inbox/` |
-| Task progress | AVA's boards (the `ava-boards` MCP server), not memory |
+| Task progress | AVA's boards (AVA's `ava-board` MCP server), not memory |
 
 Triage rule: do not memorize what can be derived from the code, what is already in a repository's AGENTS.md, or raw
 dumps.
@@ -101,7 +101,7 @@ project `MEMORY.md` files. Two moments:
    project, observed at least twice or by two roles, and likely to change a future decision. Otherwise project level,
    or nothing.
 3. Before promoting, check the cited source (`source:`) where you can reach it. In the vault: re-read it. On GitHub (a
-   commit, a file of a repository): look with `gh`. About a tool you have too (the `ava-boards` MCP server): see what it
+   commit, a file of a repository): look with `gh`. About a tool you have too (AVA's `ava-board` MCP server): see what it
    does today. If the source is gone or says something else, do not promote. Anywhere else (a coding agent's session or
    own memory, a file on the person's Mac) you cannot open it, and need not: the proposal is the testimony of the agent
    that was there. Judge it on its evidence, promote it when it meets the criteria and contradicts nothing you can

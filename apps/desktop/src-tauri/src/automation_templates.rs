@@ -114,7 +114,7 @@ mod tests {
             );
             assert!(template.prompt.contains("{{project.name}}"), "{}", template.id);
             assert!(
-                template.prompt.contains("ava-boards"),
+                template.prompt.contains("ava-board"),
                 "{} names the boards",
                 template.id
             );

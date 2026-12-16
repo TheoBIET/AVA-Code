@@ -1,6 +1,6 @@
 ---
 name: team-lead
-description: Lead the teams of AVA Code's projects through the ava-boards MCP server - decide who does which task, follow who is working, waiting or blocked, answer the members, and keep the work moving to the user's review. Use when the user asks you, the lead, to run a project, to hand out its tasks or to say where the agents stand, or when a member writes to the lead.
+description: Lead the teams of AVA Code's projects through AVA's ava-board and ava-orchestrator MCP servers - decide who does which task, follow who is working, waiting or blocked, answer the members, and keep the work moving to the user's review. Use when the user asks you, the lead, to run a project, to hand out its tasks or to say where the agents stand, or when a member writes to the lead.
 ---
 
 # Leading a project's team
