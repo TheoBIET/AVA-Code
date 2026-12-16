@@ -1087,6 +1087,7 @@ export const sampleSessions: Record<string, Session[]> = {
     session('ava-code', 'Demo clips', 'claude', {
       taskId: 'ava-1',
       memberId: 'm-ava-dev',
+      origin: 'member',
       changes: 9,
       ahead: 3,
       subject: 'showcase: a capture per clip',
@@ -1095,6 +1096,7 @@ export const sampleSessions: Record<string, Session[]> = {
     session('ava-code', 'Shared boards', 'codex', {
       taskId: 'ava-9',
       memberId: 'm-ava-review',
+      origin: 'member',
       ahead: 2,
       subject: 'sync: refused changes show on the board',
       ago: 35 * 60_000,
@@ -1130,6 +1132,7 @@ export const sampleSessions: Record<string, Session[]> = {
     session('halden-store', 'Apple Pay', 'claude', {
       taskId: 't1b',
       memberId: 'm-dev',
+      origin: 'member',
       changes: 2,
       ahead: 1,
       subject: 'Apple Pay button on the payment step',
@@ -1142,12 +1145,15 @@ export const sampleSessions: Record<string, Session[]> = {
       subject: '3-D Secure: handleNextAction on requires_action',
       ago: 80 * 60_000,
       base: 'stripe-elements',
+      origin: 'delegation',
     }),
     session('halden-store', 'Wallet buttons', 'claude', {
       changes: 4,
       subject: 'Express Checkout buttons above the Payment Element',
       ago: 2 * 60_000,
       base: 'stripe-elements',
+      origin: 'delegation',
+      touchedAt: Date.now() - 40_000,
     }),
     session('halden-store', 'Payment error messages', 'codex', {
       changes: 3,
@@ -1155,6 +1161,7 @@ export const sampleSessions: Record<string, Session[]> = {
       subject: 'Decline codes mapped to the design doc copy',
       ago: 31 * 60_000,
       base: 'stripe-elements',
+      origin: 'delegation',
     }),
     session('halden-store', 'Partial refunds', 'codex', {
       taskId: 't3',
@@ -1182,6 +1189,13 @@ export const sampleSessions: Record<string, Session[]> = {
       subject: 'Store the idempotency key with the intent',
       ago: 20 * hour,
     }),
+    // An agent AVA started on a failing check: the agents' filter shows it.
+    session('halden-store', 'Flaky checkout spec', 'codex', {
+      origin: 'ci',
+      ahead: 1,
+      subject: 'checkout.spec: wait for the Payment Element frame',
+      ago: 50 * 60_000,
+    }),
     session('halden-store', 'Coupon codes', 'claude', {
       state: 'merged',
       subject: 'Percentage and fixed coupons at checkout',
@@ -1193,6 +1207,13 @@ export const sampleSessions: Record<string, Session[]> = {
       behind: 14,
       subject: 'Round tax per line, not per order',
       ago: 23 * 24 * hour,
+    }),
+    // The nightly dependency run's session, left as it was: idle, it folds into Inactive.
+    session('halden-store', 'Dependency bumps', 'claude', {
+      origin: 'run',
+      ahead: 1,
+      subject: 'Bump stripe-node to 19.2',
+      ago: 3 * 24 * hour,
     }),
   ],
   // Tidewater's offline bookings touch its two clones: one multi-repo session, a worktree of each in one folder.

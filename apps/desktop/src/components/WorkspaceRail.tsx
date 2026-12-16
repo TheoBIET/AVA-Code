@@ -4,6 +4,7 @@ import {
   FolderMinusIcon,
   FolderOpenIcon,
   LinkSimpleHorizontalIcon,
+  RobotIcon,
 } from '@getnothing/icons';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
@@ -19,12 +20,13 @@ import {
   type Service,
   type Session,
   type SessionLink,
+  type SessionOrigin,
   type SubagentCount,
   api,
 } from '@/lib/api';
 import { keep, peek } from '@/lib/cache';
 import { pullOfBranch, pullTitle, usePulls } from '@/lib/ci';
-import { DELEGATION_WORDS, childLabel, isLive, nest, useDelegations } from '@/lib/delegations';
+import { DELEGATION_WORDS, type Nested, childLabel, isLive, nest, useDelegations } from '@/lib/delegations';
 import { authorColor, useDesignActivity } from '@/lib/design/activity';
 import { foregroundInterval } from '@/lib/interval';
 import { useFallbacks } from '@/lib/limits';
@@ -35,6 +37,18 @@ import { pullLabel } from '@/lib/pulls';
 import { clonedServices } from '@/lib/repos';
 import { useSessionStates } from '@/lib/sessionActivity';
 import { linkLabel, linkTitle, linkWords } from '@/lib/sessionLinks';
+import {
+  ORIGIN_WORDS,
+  type Row,
+  SESSION_FILTERS,
+  type SessionFilter,
+  type Tier,
+  arrange,
+  blocksOf,
+  filterCounts,
+  originOf,
+  parseFilter,
+} from '@/lib/sessionList';
 import { sessionState } from '@/lib/sessionState';
 import { useSubagentCounts } from '@/lib/subagents';
 import { useMemberBot } from '@/lib/workforce';
@@ -45,15 +59,18 @@ import { CiDot } from './CiStatus';
 import { continueItems, continueOn, resumeItems } from './LimitHandover';
 import { type MenuItem, useOverlay } from './Overlay';
 import { ServiceIconView } from './ServiceIcon';
-import { SessionGrid, SessionTile } from './SessionGrid';
+import { SessionFold, SessionGrid, SessionTile, useSessionLook } from './SessionGrid';
 import { SESSIONS_CHANGED, useSessionMenu } from './SessionsView';
+import { useSidebarFolded } from './SidebarSlot';
 import { Input } from './ui';
 
 /**
  * The project's sessions in the sidebar: the project's folder, then each session (a worktree). The one chosen is where
  * the explorer, the Code tab, search, problems and new terminals work. A grid of agent marks or a list of rows (mark,
  * name, branch, state), chosen in the header and remembered; folded into the rail, the marks alone, their names in the
- * tooltip.
+ * tooltip. The sessions with an agent at work or waiting come first, then the recent ones; the idle and merged ones
+ * fold into "Inactive" (`lib/sessionList.ts`). Once agents have sessions of their own, a filter shows the user's, the
+ * agents' or all, remembered per project with the fold.
  */
 type Status = 'working' | 'waiting' | 'news' | 'stopped';
 
@@ -177,6 +194,27 @@ export function WorkspaceRail({
   const { confirm } = useOverlay();
   // Leads with no session here whose children are folded away.
   const [folded, setFolded] = useState<string[]>([]);
+  // The filter and the inactive fold, remembered per project.
+  const filterKey = `ava.sessions.filter:${project.id}`;
+  const inactiveKey = `ava.sessions.inactive:${project.id}`;
+  const [filterChoice, setFilterChoice] = useState<SessionFilter>(() => parseFilter(localStorage.getItem(filterKey)));
+  const [inactiveOpen, setInactiveOpen] = useState(() => localStorage.getItem(inactiveKey) === '1');
+  const railFolded = useSidebarFolded();
+  // Another project in the same sidebar: its own choices.
+  useEffect(() => {
+    setFilterChoice(parseFilter(localStorage.getItem(filterKey)));
+    setInactiveOpen(localStorage.getItem(inactiveKey) === '1');
+  }, [filterKey, inactiveKey]);
+  function chooseFilter(next: SessionFilter) {
+    if (next === 'all') localStorage.removeItem(filterKey);
+    else localStorage.setItem(filterKey, next);
+    setFilterChoice(next);
+  }
+  function toggleInactive() {
+    if (inactiveOpen) localStorage.removeItem(inactiveKey);
+    else localStorage.setItem(inactiveKey, '1');
+    setInactiveOpen(!inactiveOpen);
+  }
 
   /** Stops the live children `of` delegated, asked first. */
   async function stopChildren(of: Delegation[], leadName: string) {
@@ -309,6 +347,41 @@ export function WorkspaceRail({
   const nested = nest(sessions, all, data?.branch ?? null);
   const childrenOf = (branch: string | null) => all.filter((d) => branch !== null && d.leadBranch === branch);
 
+  // Active first, the idle and merged folded, the user's or the agents' (lib/sessionList.ts).
+  const everyRow: Row[] = [
+    ...nested.rows,
+    ...nested.underFolder.map((c) => ({ ...c, depth: 1 })),
+    ...nested.orphans.flatMap((g) => g.children.map((c) => ({ ...c, depth: 1 }))),
+  ];
+  const tally = filterCounts(everyRow);
+  // Shown once agents have sessions of their own; until then every session is the user's, as before. The rail has no
+  // room for the chips: it shows every session rather than hide some with no word of why.
+  const filtering = tally.agents > 0;
+  const filter: SessionFilter = filtering && !railFolded ? filterChoice : 'all';
+  const activeRow = (r: Row) => {
+    const path = r.session.path;
+    return (
+      status(path) !== 'stopped' ||
+      activity.folder(path) !== null ||
+      (r.delegation !== null && isLive(r.delegation.status)) ||
+      (subagents.get(path)?.running ?? 0) > 0
+    );
+  };
+  const look = { active: activeRow, selected: current, now: Date.now() };
+  const tiers = arrange(blocksOf(nested.rows), look, filter);
+  const folderKids = arrange(
+    nested.underFolder.map((c) => ({ rows: [{ ...c, depth: 1 }] })),
+    look,
+    filter,
+  );
+  const orphanGroups = arrange(
+    nested.orphans.map((group) => ({ group, rows: group.children.map((c) => ({ ...c, depth: 1 })) })),
+    look,
+    filter,
+  );
+  const inactive = tiers.inactive.length + folderKids.inactive.length + orphanGroups.inactive.length;
+  const shownTiers: Tier[] = ['active', 'recent'];
+
   const folderName = project.path?.split('/').pop() ?? project.name;
   // Where an agent draws in the project's main copy: its folder or the repository in focus, one of its clones.
   const folderRoots = [project.path, ...clonedServices(project).map((s) => s.folder)].filter(
@@ -332,6 +405,29 @@ export function WorkspaceRail({
       loading={!data}
       onNew={onNewSession}
       newLabel="New session"
+      toolbar={
+        filtering && (
+          <div role="group" aria-label="Show the sessions started by" className="flex items-center gap-1 px-1.5 pb-1.5">
+            {SESSION_FILTERS.map(({ id, label, title }) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={filter === id}
+                onClick={() => chooseFilter(id)}
+                title={title}
+                className={`inline-flex h-5 press items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors duration-[120ms] ${
+                  filter === id
+                    ? 'bg-selected text-foreground shadow-[inset_0_0_0_1px_var(--color-border-strong)]'
+                    : 'text-faint hover:bg-hover hover:text-muted'
+                }`}
+              >
+                {label}
+                <span className="num font-normal text-faint">{tally[id]}</span>
+              </button>
+            ))}
+          </div>
+        )
+      }
       after={
         <>
           {/* Worktrees AVA did not open: a quiet line, not a call to action. */}
@@ -400,60 +496,85 @@ export function WorkspaceRail({
         )}
         menu={folderMenu}
       />
-      {nested.underFolder.map(({ session, delegation }) => sessionItem(session, delegation, 1))}
-      {nested.orphans.map((group) => {
-        const live = group.children.filter((c) => isLive(c.delegation.status)).length;
-        const open = !folded.includes(group.lead);
-        const failed = group.children.filter((c) => c.delegation.status === 'failed').length;
-        return [
-          <SessionTile
-            key={`lead:${group.lead}`}
-            selected={false}
-            onSelect={() => setFolded((f) => (open ? [...f, group.lead] : f.filter((x) => x !== group.lead)))}
-            mark={(size) => (
-              <AgentMark
-                kind={group.children[0]?.delegation.leadAgent ?? null}
-                state={live > 0 ? 'working' : 'idle'}
-                size={size}
-                title={`${group.leadName} · ${live} working`}
-              />
-            )}
-            name={group.leadName}
-            detail={[
-              `${group.children.length} ${group.children.length === 1 ? 'child' : 'children'}`,
-              failed ? `${failed} failed` : '',
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-            said={live > 0 ? { word: `${live} working`, tone: 'text-accent-text' } : null}
-            title={`${group.leadName}: the agents it delegated to${open ? '' : ' (folded)'}`}
-            menu={() => [
-              {
-                label: open ? 'Fold its children' : 'Show its children',
-                onSelect: () => setFolded((f) => (open ? [...f, group.lead] : f.filter((x) => x !== group.lead))),
-              },
-              ...(live > 0
-                ? [
-                    'separator' as const,
-                    {
-                      label: 'Stop its children…',
-                      danger: true,
-                      onSelect: () =>
-                        void stopChildren(
-                          group.children.map((c) => c.delegation),
-                          group.leadName,
-                        ),
-                    },
-                  ]
-                : []),
-            ]}
-          />,
-          ...(open ? group.children.map(({ session, delegation }) => sessionItem(session, delegation, 1)) : []),
-        ];
-      })}
-      {nested.rows.map(({ session, delegation, depth }) => sessionItem(session, delegation, depth))}
+      {shownTiers
+        .flatMap((t) => folderKids[t])
+        .map(({ rows: [kid] }) => kid && sessionItem(kid.session, kid.delegation, 1))}
+      {shownTiers.flatMap((t) => orphanGroups[t]).map(({ group }) => orphanGroup(group))}
+      {shownTiers
+        .flatMap((t) => tiers[t])
+        .flatMap((b) => b.rows.map((r) => sessionItem(r.session, r.delegation, r.depth)))}
+      {inactive > 0 && (
+        <SessionFold
+          label="Inactive"
+          count={inactive}
+          open={inactiveOpen}
+          onToggle={toggleInactive}
+          title={
+            inactiveOpen
+              ? 'Fold the inactive sessions'
+              : 'Merged sessions, and the ones with no agent and no change for a day'
+          }
+        />
+      )}
+      {inactiveOpen && [
+        ...folderKids.inactive.map(({ rows: [kid] }) => kid && sessionItem(kid.session, kid.delegation, 0)),
+        ...orphanGroups.inactive.map(({ group }) => orphanGroup(group)),
+        ...tiers.inactive.flatMap((b) => b.rows.map((r) => sessionItem(r.session, r.delegation, r.depth))),
+      ]}
     </SessionGrid>
   );
+
+  /** Children of a lead with no session here (Home's lead): its tile, then them unless folded. */
+  function orphanGroup(group: Nested['orphans'][number]) {
+    const live = group.children.filter((c) => isLive(c.delegation.status)).length;
+    const open = !folded.includes(group.lead);
+    const failed = group.children.filter((c) => c.delegation.status === 'failed').length;
+    return [
+      <SessionTile
+        key={`lead:${group.lead}`}
+        selected={false}
+        onSelect={() => setFolded((f) => (open ? [...f, group.lead] : f.filter((x) => x !== group.lead)))}
+        mark={(size) => (
+          <AgentMark
+            kind={group.children[0]?.delegation.leadAgent ?? null}
+            state={live > 0 ? 'working' : 'idle'}
+            size={size}
+            title={`${group.leadName} · ${live} working`}
+          />
+        )}
+        name={group.leadName}
+        detail={[
+          `${group.children.length} ${group.children.length === 1 ? 'child' : 'children'}`,
+          failed ? `${failed} failed` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        said={live > 0 ? { word: `${live} working`, tone: 'text-accent-text' } : null}
+        title={`${group.leadName}: the agents it delegated to${open ? '' : ' (folded)'}`}
+        menu={() => [
+          {
+            label: open ? 'Fold its children' : 'Show its children',
+            onSelect: () => setFolded((f) => (open ? [...f, group.lead] : f.filter((x) => x !== group.lead))),
+          },
+          ...(live > 0
+            ? [
+                'separator' as const,
+                {
+                  label: 'Stop its children…',
+                  danger: true,
+                  onSelect: () =>
+                    void stopChildren(
+                      group.children.map((c) => c.delegation),
+                      group.leadName,
+                    ),
+                },
+              ]
+            : []),
+        ]}
+      />,
+      ...(open ? group.children.map(({ session, delegation }) => sessionItem(session, delegation, 1)) : []),
+    ];
+  }
 
   function sessionItem(session: Session, delegation: Delegation | null, depth: number) {
     const state = sessionState(session, data?.defaultBranch ?? null);
@@ -486,6 +607,7 @@ export function WorkspaceRail({
         onSelect={() => onChoose(session.path)}
         kind={session.agent ?? agents.get(session.path) ?? null}
         bot={botOf(session.memberId)}
+        origin={originOf(session, delegation)}
         name={session.name}
         branch={session.branch ?? 'detached'}
         branchState={state}
@@ -493,6 +615,7 @@ export function WorkspaceRail({
         pull={pull}
         title={[
           session.name,
+          originOf(session, delegation) !== 'user' && ORIGIN_WORDS[originOf(session, delegation)],
           delegation &&
             `${childLabel(delegation)} for ${delegation.leadName}, ${DELEGATION_WORDS[delegation.status].word.toLowerCase()}`,
           repo?.name,
@@ -614,7 +737,10 @@ function Item({
   subagents = null,
   members = null,
   links = [],
+  origin = 'user',
 }: {
+  /** Who started it: AVA for an agent gets a small mark. */
+  origin?: SessionOrigin;
   /** A multi-repo session's repositories, listed under its row. */
   members?: MemberLine[] | null;
   /** A multi-repo session's libraries linked into the members that use them, listed under its repositories. */
@@ -654,6 +780,9 @@ function Item({
   title: string;
 }) {
   const drawing = useDesignActivity(roots);
+  const look = useSessionLook();
+  // Started by AVA for an agent: a small robot, in the corner of the mark in the grid, before the branch in the list.
+  const agentMade = origin !== 'user' ? ORIGIN_WORDS[origin] : null;
   const ring = selected ? 'var(--ava-selected)' : 'var(--ava-glass-ring)';
   // A question or a call for attention takes the mark's corner: its badge says it, not the state's dot.
   const call = activity?.kind === 'asking' || activity?.kind === 'attention' ? activity.label : null;
@@ -687,6 +816,12 @@ function Item({
           aria-hidden
           className="absolute -top-0.5 -left-0.5 size-2 animate-pulse rounded-full"
           style={{ background: authorColor(drawing.author), boxShadow: `0 0 0 1.5px ${ring}` }}
+        />
+      )}
+      {agentMade && look !== 'list' && (
+        <RobotIcon
+          aria-hidden
+          className="pointer-events-none absolute -top-0.5 -right-0.5 size-3 rounded-full bg-glass-ring p-px text-faint"
         />
       )}
       <ActivityBadge
@@ -732,6 +867,11 @@ function Item({
       }
       detail={
         <>
+          {agentMade && (
+            <span title={agentMade} aria-label={agentMade} className="mr-1 inline-block align-[-2px]">
+              <RobotIcon className="size-3" />
+            </span>
+          )}
           {repo && (
             <>
               {repo.service && <RepoIcon service={repo.service} />}

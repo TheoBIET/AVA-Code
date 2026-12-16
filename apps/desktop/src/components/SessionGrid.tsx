@@ -1,4 +1,4 @@
-import { ArrowElbowDownRightIcon, ListBulletsIcon, PlusIcon, SquaresFourIcon } from '@getnothing/icons';
+import { ArrowElbowDownRightIcon, CaretRightIcon, ListBulletsIcon, PlusIcon, SquaresFourIcon } from '@getnothing/icons';
 import { type ReactNode, createContext, useContext, useState } from 'react';
 
 import { type MenuItem, useOverlay } from './Overlay';
@@ -61,8 +61,11 @@ export function SessionGrid({
   newLabel,
   children,
   after = null,
+  toolbar = null,
   defaultLayout,
 }: {
+  /** Between the header and the items, in the open sidebar: a filter. */
+  toolbar?: ReactNode;
   title: string;
   /** The list's accessible name. */
   label: string;
@@ -93,6 +96,7 @@ export function SessionGrid({
           </IconButton>
         </SidebarSectionHeader>
       )}
+      {!compact && toolbar}
       <div role="listbox" aria-label={label} className={LISTBOX[look]}>
         <Look value={look}>{children}</Look>
         {loading &&
@@ -219,6 +223,52 @@ export function SessionTile({
           className="pointer-events-none absolute -top-0.5 -left-0.5 size-3 rounded-full bg-glass-ring text-faint"
         />
       )}
+    </button>
+  );
+}
+
+/**
+ * A fold among a `SessionGrid`'s items: its name and how many it holds, opened and closed in one click. A row of its
+ * own in the list and the grid; in the rail, the count alone.
+ */
+export function SessionFold({
+  label,
+  count,
+  open,
+  onToggle,
+  title,
+}: {
+  label: string;
+  count: number;
+  open: boolean;
+  onToggle: () => void;
+  title: string;
+}) {
+  const look = useSessionLook();
+  if (look === 'rail')
+    return (
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={`${label} (${count})`}
+        title={title}
+        onClick={onToggle}
+        className="num grid h-6 press place-items-center rounded-control px-1.5 text-[11px] text-faint hover:bg-hover hover:text-foreground"
+      >
+        {open ? '−' : `+${count}`}
+      </button>
+    );
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      title={title}
+      onClick={onToggle}
+      className="col-span-full flex h-7 press items-center gap-1.5 self-stretch justify-self-stretch rounded-control px-2 text-left text-[11px] font-medium text-faint hover:bg-hover hover:text-muted"
+    >
+      <CaretRightIcon className={`size-3 shrink-0 transition-transform duration-[120ms] ${open ? 'rotate-90' : ''}`} />
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <span className="num font-normal">{count}</span>
     </button>
   );
 }

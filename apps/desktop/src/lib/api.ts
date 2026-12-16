@@ -1895,6 +1895,10 @@ export type Session = {
   focus?: string | null;
   /** A multi-repo session: its libraries linked into the members that use them (session_links.rs). */
   links?: SessionLink[];
+  /** Who started it: the user, or AVA for an agent; older sessions are the user's. */
+  origin?: SessionOrigin;
+  /** The newest uncommitted change on disk, in milliseconds. */
+  touchedAt?: number | null;
 };
 
 /**
@@ -1916,6 +1920,9 @@ export type SessionLink = {
   /** A command that links it by hand. */
   byHand: string | null;
 };
+
+/** Who started a session (sessions.rs `SessionOrigin`). */
+export type SessionOrigin = 'user' | 'member' | 'delegation' | 'run' | 'ci';
 
 /** A session's goal: Claude Code's own `/goal` (`native`), or AVA's loop that re-prompts at each turn's end. */
 export type SessionGoal = {

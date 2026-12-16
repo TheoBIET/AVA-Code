@@ -16,6 +16,23 @@ use crate::store::Store;
 
 type Result<T> = std::result::Result<T, String>;
 
+/// Who started a session: the user, or AVA on an agent's behalf. Sessions from before it was recorded, and worktrees
+/// brought in, count as the user's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionOrigin {
+    #[default]
+    User,
+    /// A team member's, started for it (`start_member`, a task given to it).
+    Member,
+    /// A delegation's child (delegations.rs).
+    Delegation,
+    /// A headless run's, or an automation's (runs.rs).
+    Run,
+    /// An agent fixing a failing CI (ci.rs).
+    Ci,
+}
+
 /// What AVA remembers of a session it started.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +64,8 @@ pub struct Session {
     /// The multi-repo session it is a member of (`SessionGroup::id`, session_groups.rs).
     #[serde(default)]
     pub group_id: Option<String>,
+    #[serde(default)]
+    pub origin: SessionOrigin,
 }
 
 /// Where a session's branch stands, from local git only.
@@ -100,6 +119,9 @@ pub struct SessionView {
     /// A multi-repo session: its libraries linked into the members that use them (session_links.rs).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<crate::session_links::LinkView>,
+    pub origin: SessionOrigin,
+    /// The newest change on disk not yet committed (the latest modified of its changed files), in milliseconds.
+    pub touched_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -405,6 +427,11 @@ pub async fn create_session(
             created_at: now(),
             task_id,
             agent,
+            origin: if member_id.is_some() {
+                SessionOrigin::Member
+            } else {
+                SessionOrigin::User
+            },
             member_id,
             service_id,
             slot: None,
@@ -461,7 +488,7 @@ pub(crate) fn session_for_run(
     task_id: Option<&str>,
     agent: AgentKind,
 ) -> Result<Started> {
-    session_off(store, project_id, name, task_id, agent, None, None)
+    session_off(store, project_id, name, task_id, agent, None, None, SessionOrigin::Run)
 }
 
 /// A new session for a delegation's child (delegations.rs): as `session_for_run`, off `base` (the lead's branch) when
@@ -476,7 +503,16 @@ pub(crate) fn session_for_delegation(
     base: Option<String>,
     member_id: Option<String>,
 ) -> Result<Started> {
-    session_off(store, project_id, name, task_id, agent, base, member_id)
+    session_off(
+        store,
+        project_id,
+        name,
+        task_id,
+        agent,
+        base,
+        member_id,
+        SessionOrigin::Delegation,
+    )
 }
 
 /// The repositories a session AVA starts on its own covers: the lead's group's when `base` is a group's branch, else
@@ -518,6 +554,7 @@ fn services_for(
     ids
 }
 
+#[allow(clippy::too_many_arguments)]
 fn session_off(
     store: &Store,
     project_id: &str,
@@ -526,12 +563,14 @@ fn session_off(
     agent: AgentKind,
     base: Option<String>,
     member_id: Option<String>,
+    origin: SessionOrigin,
 ) -> Result<Started> {
     let (roots, _) = roots_of(store, project_id)?;
     let several = services_for(store, project_id, &roots, task_id, base.as_deref());
     if several.len() > 1 {
-        let (group, members) =
-            crate::session_groups::start(store, project_id, name, &several, base, task_id, agent, member_id)?;
+        let (group, members) = crate::session_groups::start(
+            store, project_id, name, &several, base, task_id, agent, member_id, origin,
+        )?;
         let below = |path: &str| {
             Path::new(path)
                 .strip_prefix(&group.path)
@@ -571,6 +610,7 @@ fn session_off(
         slot: None,
         goal: None,
         group_id: None,
+        origin,
     };
     store.write(|d| {
         find(d, project_id)?.sessions.push(session.clone());
@@ -684,6 +724,7 @@ pub(crate) fn folder_on_branch(
         slot: None,
         goal: None,
         group_id: None,
+        origin: SessionOrigin::Ci,
     };
     store.write(|d| {
         find(d, project_id)?.sessions.push(session);
@@ -780,6 +821,7 @@ fn imported(trees: Vec<Worktree>, paths: &[String], base: &str, service_id: Opti
                 slot: None,
                 goal: None,
                 group_id: None,
+                origin: SessionOrigin::User,
             }
         })
         .collect()
@@ -1180,6 +1222,7 @@ pub(crate) fn read(
                 _ => (0, 0),
             };
             let last = if missing { None } else { last_commit(dir) };
+            let (changes, touched_at) = if missing { (0, None) } else { changes(dir) };
             let state = match (&tree.branch, missing) {
                 (Some(b), false) => merge_state(root, b, default.as_deref(), &gone, last.as_ref()),
                 _ => MergeState::Active,
@@ -1198,7 +1241,8 @@ pub(crate) fn read(
                 agent: own.and_then(|s| s.agent),
                 member_id: own.and_then(|s| s.member_id.clone()),
                 service_id: own.and_then(|s| s.service_id.clone()),
-                changes: if missing { 0 } else { changes(dir) },
+                changes,
+                touched_at,
                 ahead,
                 behind,
                 last_commit: last,
@@ -1211,6 +1255,7 @@ pub(crate) fn read(
                 members: Vec::new(),
                 focus: None,
                 links: Vec::new(),
+                origin: own.map(|s| s.origin).unwrap_or_default(),
             }
         })
         .collect();
@@ -1350,8 +1395,30 @@ fn merge_state(root: &Path, branch: &str, default: Option<&str>, gone: &[String]
     if old { MergeState::Stale } else { MergeState::Active }
 }
 
-fn changes(dir: &Path) -> usize {
-    git(dir, &["status", "--porcelain"]).map_or(0, |out| out.lines().count())
+/// Files a session's changes touch at most, to date them: enough to see an agent still at work.
+const TOUCHED_FILES: usize = 64;
+
+/// Uncommitted changes, and when the newest of them was made on disk (deleted files left out).
+fn changes(dir: &Path) -> (usize, Option<u64>) {
+    let Ok(out) = git(dir, &["status", "--porcelain"]) else {
+        return (0, None);
+    };
+    let touched = out
+        .lines()
+        .take(TOUCHED_FILES)
+        .filter_map(changed_path)
+        .filter_map(|file| std::fs::metadata(dir.join(file)).ok()?.modified().ok())
+        .filter_map(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .max();
+    (out.lines().count(), touched)
+}
+
+/// The file a line of `git status --porcelain` names: the new name of a rename, unquoted.
+fn changed_path(line: &str) -> Option<&str> {
+    let path = line.get(3..)?;
+    let path = path.rsplit_once(" -> ").map_or(path, |(_, to)| to);
+    Some(path.trim_matches('"').trim_end_matches('/'))
 }
 
 fn last_commit(dir: &Path) -> Option<Commit> {
@@ -1647,6 +1714,29 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_changed_files_paths() {
+        assert_eq!(changed_path(" M src/main.rs"), Some("src/main.rs"));
+        assert_eq!(changed_path("?? notes/"), Some("notes"));
+        assert_eq!(changed_path("R  old.rs -> new.rs"), Some("new.rs"));
+        assert_eq!(changed_path("?? \"a b.txt\""), Some("a b.txt"));
+        assert_eq!(changed_path("M"), None);
+    }
+
+    /// Sessions saved before their origin was recorded load as the user's.
+    #[test]
+    fn old_sessions_count_as_the_users() {
+        let old = r#"{"id":"s","name":"n","path":"/p","branch":"b","base":"main","createdAt":1}"#;
+        let session: Session = serde_json::from_str(old).unwrap();
+        assert_eq!(session.origin, SessionOrigin::User);
+        let saved = serde_json::to_value(Session {
+            origin: SessionOrigin::Ci,
+            ..session
+        })
+        .unwrap();
+        assert_eq!(saved["origin"], "ci");
+    }
+
+    #[test]
     fn gives_the_task_as_prompt() {
         assert_eq!(prompt("Fix login", "  "), "Fix login");
         assert_eq!(prompt("Fix login", "The *button*."), "Fix login\n\nThe *button*.");
@@ -1682,6 +1772,11 @@ mod tests {
         let session = &overview.sessions[0];
         assert_eq!(session.branch.as_deref(), Some("try"));
         assert_eq!(session.changes, 1);
+        // Dated by its newest change on disk; a worktree AVA did not make counts as the user's.
+        let written = std::fs::metadata(tree.join("new.txt")).unwrap().modified().unwrap();
+        let written = u64::try_from(written.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()).unwrap();
+        assert_eq!(session.touched_at, Some(written));
+        assert_eq!(session.origin, SessionOrigin::User);
         assert_eq!((session.ahead, session.behind), (0, 0));
         assert_eq!(session.last_commit.as_ref().map(|c| c.subject.as_str()), Some("first"));
         // Untouched since it was made: not merged, though its head is in main.
@@ -1754,8 +1849,10 @@ mod tests {
             slot: None,
             goal: None,
             group_id: None,
+            origin: SessionOrigin::Run,
         }];
         let (overview, kept) = read_all(&roots, &stored, &[]);
+        assert_eq!(overview.sessions[0].origin, SessionOrigin::Run);
         assert_eq!(overview.repos.len(), 2);
         assert_eq!(overview.repos[1].branches, ["main", "offline-bookings"]);
         assert_eq!(overview.sessions.len(), 1);
